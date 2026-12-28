@@ -15,6 +15,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 | Handy / Uhr | Android-App mit Widgets und schwebendem Kreis, Wear-OS-App |
 | Raspberry Pi (Knoten) | ohne Bildschirm, immer an: Brücke für USB, WLAN, Bluetooth, GPIO und Heimnetz. Ein ThinkKiraGAT am USB erscheint auch im [ThinkKira-Programm und in der App](docs/ANLEITUNG.md#jarvis-knoten-raspberry-pi-ohne-bildschirm), ebenso an einem [Pi mit Home Assistant](docs/ANLEITUNG.md#jarvis-in-home-assistant) |
 | Rabbit R1 | wird per USB vollautomatisch zum Jarvis-Gerät umgeflasht ([Anleitung](docs/ANLEITUNG.md#rabbit-r1-als-jarvis-gerät)) |
+| Rundes Display | kleines rundes ESP32-Display, per USB vom PC aus geflasht, Aussehen frei einstellbar ([Anleitung](docs/ANLEITUNG.md#rundes-display-als-jarvis-gerät)) |
 | Echo Spot (2017) | statt Alexa: per USB vollautomatisch LineageOS + Jarvis, runde Ansicht ([Anleitung](docs/ANLEITUNG.md#echo-spot-als-jarvis-gerät)) |
 
 ## Was Jarvis kann
@@ -66,6 +67,10 @@ Alle Funktionen im Detail: [Funktionen im HUD](docs/ANLEITUNG.md#funktionen-im-h
    - **Linux-PC:** `curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/client/install-jarvis.sh | bash`
    - **Raspberry Pi (Knoten):** [jarvis-knoten-pi.img.xz herunterladen](https://github.com/Kirakodo/Jarvis_AMP/releases/download/raspberry-pi/jarvis-knoten-pi.img.xz), mit dem Raspberry Pi Imager auf die SD-Karte, `jarvis.txt` ausfüllen ([Anleitung](docs/ANLEITUNG.md#jarvis-knoten-raspberry-pi-ohne-bildschirm)).
    - **Browser:** eine Adresse aus der Konsole öffnen, Zertifikat-Warnung einmal bestätigen, mit dem HUD-Passwort anmelden.
+
+**Ohne AMP, auf einem reinen Debian-Server** (12 oder neuer), als root:
+`curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/debian/install-server.sh | bash`
+([Anleitung](docs/ANLEITUNG.md#jarvis-auf-einem-reinen-debian-server-ohne-amp), [Umzug von AMP dorthin](docs/ANLEITUNG.md#umzug-auf-einen-anderen-server)).
 
 Details: [Einrichtung](docs/ANLEITUNG.md#einrichtung), [echtes Zertifikat (optional)](docs/ANLEITUNG.md#optional-echtes-zertifikat),
 [Verbindungen und Zugangsdaten](docs/ANLEITUNG.md#verbindungen-und-zugangsdaten).

@@ -122,14 +122,15 @@ def check(ok, text):
 
 async def main():
     h._db_init()
-    h._mdl_fit = lambda size: ((True, "passt") if size < 10e9 else (False, "zu groß für den Arbeitsspeicher"))
+    h._mdl_fit = lambda size, name="": ((True, "passt") if size < 10e9 else (False, "zu groß für den Arbeitsspeicher"))
     os.environ.pop("JARVIS_NEMOTRON_AUTO", None)
 
-    for w in ("unzensiert", "Qwen unzensiert", "uncensored", "das abliterierte Modell", "Qwen 4", "qwen4 ohne Zensur"):
+    for w in ("unzensiert", "Qwen unzensiert", "uncensored", "das abliterierte Modell", "qwen4 ohne Zensur"):
         check(h._mdl_alias(w) == UNZ, f"„{w}“ -> {UNZ}")
     for w, n in (("Qwen 3.5 unzensiert", "huihui_ai/qwen3.5-abliterated:9b"), ("unzensiert 3.6", "huihui_ai/Qwen3.6-abliterated:35b"),
                  ("qwen3.8 uncensored", "huihui_ai/Qwen3.8-abliterated:27b-q4_K_M"), ("Qwen 4 unzensiert", UNZ)):
         check(h._mdl_alias(w) == n, f"„{w}“ -> {n}")
+    check(h._mdl_alias("Qwen 4") == h._mdl_alias("qwen4") == h._MDL_QWEN4, "„Qwen 4“ ist das normale Modell, „Qwen 4 unzensiert“ das ohne Filter")
     titel = {a["titel"] for a in h._MDL_ALTERNATIVEN}
     check({"Qwen 3.5 unzensiert", "Qwen 3.6 unzensiert", "Qwen 3.8 unzensiert", "Qwen 4 unzensiert"} <= titel, "alle unzensierten zur Auswahl")
     check(h._mdl_alias("Nemotron") == BOLT and h._mdl_alias("standard") == STD, "Nemotron/Standard unverändert")

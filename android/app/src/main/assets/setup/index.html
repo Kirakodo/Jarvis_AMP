@@ -109,6 +109,18 @@
   .fp-cap { font: 500 11px "JetBrains Mono", monospace; color: var(--muted); letter-spacing: .12em; text-transform: uppercase; }
   footer { text-align: center; color: #3e5b6c; font: 500 11px "JetBrains Mono", monospace; letter-spacing: .14em; margin-top: 18px; text-transform: uppercase; }
   footer i { color: var(--ok); font-style: normal; }
+  /* Rechtliches direkt in der App (Texte: recht.js) */
+  .recht-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin-top: 18px; }
+  .recht-links button, .recht-link { font: 600 16px "Rajdhani", sans-serif; padding: 8px 0; border: 0; background: none; color: var(--muted); text-decoration: underline; white-space: nowrap; }
+  .recht-link { font: inherit; padding: 0; color: var(--cyan); }
+  #recht { position: fixed; inset: 0; z-index: 10; display: none; flex-direction: column; background: var(--void); padding: max(16px, env(safe-area-inset-top)) 0 0; }
+  #recht.show { display: flex; }
+  #recht .kopf { width: 100%; max-width: 680px; margin: 0 auto; padding: 0 20px 10px; }
+  #recht .kopf .btn { width: auto; padding: 10px 16px; margin: 0; }
+  #recht h2 { font: 700 19px "Orbitron", sans-serif; margin: 14px 0 0; color: var(--text); overflow-wrap: anywhere; }
+  #rechtText { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 680px; margin: 0 auto; padding: 0 20px max(28px, env(safe-area-inset-bottom)); overflow-wrap: anywhere; }
+  #rechtText h3 { font: 600 18px "Rajdhani", sans-serif; color: var(--cyan); margin: 20px 0 4px; }
+  #rechtText p { margin: 6px 0; } #rechtText ul { margin: 6px 0; padding-left: 20px; } #rechtText li { margin: 4px 0; }
   /* Eigene Jarvis-Tastatur: nur die Zeichen, die im Feld gehen (Sven 19.12.) */
   input.kb, textarea.kb { cursor: pointer; }
   input.kb.on, textarea.kb.on { border-color: var(--glow); box-shadow: 0 0 0 3px rgba(34, 211, 238, .15), 0 0 22px rgba(34, 211, 238, .18); }
@@ -153,6 +165,9 @@
   body.rund #kp button { font-size: 18px; padding: 9px 0; }
   body.rund #kp button.fn, body.rund #kp button.go { font-size: 9px; letter-spacing: .06em; }
   body.rund.kpon { padding-bottom: 18vmin; }
+  body.rund .recht-links { margin-top: 10px; gap: 0 12px; } body.rund .recht-links button { font-size: 13px; padding: 5px 0; }
+  body.rund #recht { padding-top: 9vmin; } body.rund #recht .kopf { text-align: center; padding: 0 19vmin 4px; } body.rund #recht h2 { font-size: 12px; margin-top: 6px; }
+  body.rund #rechtText { padding: 0 15vmin 24vmin; font-size: 14px; } body.rund #rechtText h3 { font-size: 15px; }
 </style>
 </head>
 <body>
@@ -210,6 +225,16 @@
   </section>
 
   <footer><i>●</i> Privat · per Fingerabdruck geprüft</footer>
+  <div class="recht-links">
+    <button type="button" data-recht="impressum">Impressum</button>
+    <button type="button" data-recht="datenschutz">Datenschutz</button>
+    <button type="button" data-recht="nutzungsbedingungen">Nutzungsbedingungen</button>
+  </div>
+</div>
+
+<div id="recht" role="dialog" aria-modal="true" aria-labelledby="rechtTitel">
+  <div class="kopf"><button class="btn ghost" id="rechtZu">Zurück</button><h2 id="rechtTitel"></h2></div>
+  <div id="rechtText"></div>
 </div>
 
 <div id="kp" aria-hidden="true">
@@ -217,6 +242,7 @@
   <div class="keys" id="kpK"></div>
 </div>
 
+<script src="recht.js"></script>
 <script>
   // Brücke zur App: window.Setup (probe, save, current). Ohne App (Vorschau im Browser) gibt es eine Attrappe.
   const S = window.Setup || {
@@ -328,6 +354,15 @@
     else return; e.preventDefault();
   });
   $("check").addEventListener("click", kbZu, true);
+  // ---- Rechtliches: Impressum, Datenschutz, Nutzungsbedingungen, auch ohne Verbindung zum Server ----
+  // Die Zurück-Taste schließt den Text (window.rechtZu, SetupActivity fragt danach)
+  window.rechtZu = () => { const auf = $("recht").classList.contains("show"); $("recht").classList.remove("show"); return auf; };
+  $("rechtZu").onclick = window.rechtZu;
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-recht]"); if (!b) return;
+    kbZu(); $("rechtTitel").textContent = JARVIS_RECHT.seite(b.dataset.recht).titel;
+    $("rechtText").innerHTML = JARVIS_RECHT.html(b.dataset.recht); $("recht").classList.add("show"); $("rechtText").scrollTop = 0;
+  });
 </script>
 </body>
 </html>

@@ -96,6 +96,7 @@ async def fake_states(force=False):
     return STATES
 
 
+echt_req = h.ha_req
 h.ha_req, h.ha_ws, h.ha_states = fake_req, fake_ws, fake_states
 h._ha_area_of["light.kuche"] = "Küche"
 
@@ -216,6 +217,36 @@ with TestClient(h.app):
     check("Alltagslicht" in a.get("say", ""), "Agent antwortet")
     check("Svens Home Assistant (fest gelernt" in seen[0], "Agent bekommt das Wissen im System-Text")
     check(any("Helfer-Kategorien" in s for s in seen) and any('"sicherung"' in s for s in seen), "Agent liest wissen, Ergebnis nennt Sicherung")
+
+    # 12) Gelernt am 26.12.: neue Themen, Synonyme, nichts Geheimes (Repo ist öffentlich)
+    for wort, muss in (("govee", "script.lichtvorhang_gross"), ("fehler", "system_log/list"), ("löschen", "search/related"),
+                       ("update", "update.install"), ("kiraportal", "Webhook-Adressen"), ("neustart", "VORHER"),
+                       ("zusammenarbeit", "eigenen Port")):
+        check(muss in run(h._agent_tool("wissen", {"thema": wort}))["wissen"], f"wissen {wort}: {muss}")
+    check("VORHER Bescheid" in sp and "integrationen_pflegen" in sp, "System-Text: Neustart-Regel und neue Themen")
+    alles = " ".join(z for v in h.HA_WISSEN.values() for z in v[1])
+    check(not h._re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b|/api/webhook/|pass(word|wort)?=|\bkg\b", alles), "keine Adressen, Links oder Messwerte im HA-Wissen")
+
+    # 13) Neustart-Sperre 19:50 bis 20:10, auf dem gemeinsamen Weg ha_req
+    um = lambda st, mi: h._dt.datetime(2026, 12, 26, st, mi)  # noqa: E731
+    p = "services/homeassistant/restart"
+    check(all(h._ha_neustart_sperre("POST", p, um(*t)) for t in ((19, 50), (20, 0), (20, 9))), "Neustart um 20 Uhr gesperrt")
+    check(not any(h._ha_neustart_sperre("POST", p, um(*t)) for t in ((19, 49), (20, 10), (20, 15))), "Neustart sonst erlaubt")
+    check(not h._ha_neustart_sperre("POST", "services/light/turn_on", um(20, 0)), "Licht um 20 Uhr bleibt erlaubt")
+    alt_sperre, h._ha_neustart_sperre = h._ha_neustart_sperre, lambda *a: "gesperrt"
+    try:
+        run(echt_req("POST", p, {}))
+        check(False, "ha_req hält die Sperre ein")
+    except RuntimeError as exc:
+        check("gesperrt" in str(exc), "ha_req hält die Sperre ein")
+    h._ha_neustart_sperre = alt_sperre
+
+    # 14) Fest Gelerntes wird auch hinter 20000 neueren Einträgen gefunden (ohne Wortsuche, nur Grundsuche)
+    with h._db_lock, h._db() as con:
+        con.executemany("INSERT INTO facts(ts, kind, text, source, ref, status, updated) VALUES(?, 'foto', ?, 'x.jpg', '', 'ok', ?)",
+                        [(h.time.time() + 60 + i, f"Bild {i}", h.time.time()) for i in range(20000)])
+    hits = run(h._mem_search_p0("Lichtvorhang Szene über beide Vorhänge", k=5))
+    check(any(x["source"] == "HA-Wissen" and "lichtvorhang" in x["ref"] for x in hits), "HA-Wissen hinter 20000 neueren Einträgen gefunden")
 
 print(f"\n{len(fehler)} Fehler" if fehler else "\nalles ok")
 shutil.rmtree(tmp, ignore_errors=True)

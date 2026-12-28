@@ -5,17 +5,23 @@ Regel Nr. 1: Deine Programme gehen vor. Jarvis nimmt nur den Rest:
   * eigene Rechenarbeit läuft mit niedrigster Priorität und nur auf einem Teil der Kerne (Anteil, Standard 50 %, Pi 75 %)
   * brauchen andere Programme viel Leistung, läuft ein Spiel/Vollbild, ist der Akku dran, wird es zu heiß oder der Speicher knapp,
     hört Jarvis nach spätestens 3 Sekunden auf und gibt die Arbeit zurück (der Server macht sie dann selbst)
+Regel Nr. 2: Die Hardware wird geschont (Klasse Schutz, gilt auch am Server): Temperatur-Grenzen weit unter denen der Hersteller, Reserve
+in Arbeits- und Grafikspeicher. Lässt sich eine Temperatur nicht lesen, macht Jarvis Pausen und nimmt höchstens die halbe CPU.
+Regel Nr. 3: Speicher wird immer freigegeben: übrig gebliebene KI-Prozesse und ständig wachsender Verbrauch werden erkannt und behoben.
 Feste Auftragsarten (nichts anderes wird ausgeführt): ki (eine Frage an das Sprach-/Bildmodell in Ollama auf diesem Gerät),
 abschrift (Ton mit Whisper abschreiben), ocr (Text aus einem Bild mit tesseract).
 Grafikkarte: Ollama nutzt NVIDIA (CUDA), AMD (ROCm oder Vulkan) und Intel (Vulkan) von selbst, ohne passende Karte rechnet die CPU.
+Qwen 4 35B läuft nicht in Ollama, sondern in llama.cpp (Klasse Turbo): Das Modell ist größer als die meisten Grafikkarten, --moe-cache-fit
+hält die gerade gebrauchten Teile auf der Karte und den Rest im Arbeitsspeicher (docs/moe-cache.md in ggml-org/llama.cpp).
 
-Aufruf als eigener Prozess: --arbeiter <Modell-Ordner> <Threads> (Whisper, wird bei Bedarf hart beendet) | --ollama <Programm> (endet mit dem HUD).
+Aufruf als eigener Prozess: --arbeiter <Modell-Ordner> <Threads> (Whisper, wird bei Bedarf hart beendet) | --ollama <Programm> | --kind <Programm> <Argumente …> (enden mit dem HUD).
 """
 import hashlib
 import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -27,8 +33,55 @@ from pathlib import Path
 WIN = os.name == "nt"
 OLLAMA_PORT = 11444
 OLLAMA_RELEASE = "https://github.com/ollama/ollama/releases"
+TURBO_PORT = 11445
+QWEN4 = "qwen4:35b-a3b"                               # gleicher Name wie in der Ollama-Bibliothek: Server und PC meinen dasselbe Modell
+QWEN4_FREI = "huihui_ai/Qwen4-abliterated:latest"     # dasselbe Modell ohne Ablehnungen (abliteriert)
+_LL = "https://github.com/ggml-org/llama.cpp/releases/download/b13699/"
+# Fester Stand mit fester Prüfsumme (nicht „latest“): Es läuft nur das, was mit Jarvis geprüft wurde. (System, Rechenweg) -> [(Datei, SHA-256)]
+_LL_DATEIEN = {
+    ("win", "cuda13"): [("llama-b13699-bin-win-cuda-13.5-x64.zip", "436b8f7469f054e68a1c7d106723d5e8a4e03349214b6cf555314b7d11351e95"),
+                        ("cudart-llama-bin-win-cuda-13.5-x64.zip", "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba")],
+    ("win", "cuda12"): [("llama-b13699-bin-win-cuda-12.4-x64.zip", "f2d779686330e72756c5209232a20695708064d4e5f462de33113bff3e15f7b1"),
+                        ("cudart-llama-bin-win-cuda-12.4-x64.zip", "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6")],
+    ("win", "vulkan"): [("llama-b13699-bin-win-vulkan-x64.zip", "6414c2b8dcf2ec77f0b80e6694c16eeb69dafec75b7abc4ea9c7589bdd69d5e8")],
+    ("linux", "cuda13"): [("llama-b13699-bin-ubuntu-cuda-13.5-x64.tar.gz", "d5f32d2687b4bccd8aa5ff3060c18412cfb3618ec27835d78fcee993009cf7f6"),
+                          ("cudart-llama-b13699-bin-ubuntu-cuda-13.5-x64.tar.gz", "94d1311f01adbc05fbd0931681d951afa7b7fb780d9320958b9b8c6888e37731")],
+    ("linux", "cuda12"): [("llama-b13699-bin-ubuntu-cuda-12.8-x64.tar.gz", "75d8fa34ba6af6f4ca723e4e170746dfb48fc08c7f1608a7c3aa14040f6401e4"),
+                          ("cudart-llama-b13699-bin-ubuntu-cuda-12.8-x64.tar.gz", "d003bc892b2238958dc0622c0c13ea53bc500a4e21313fb2312bd7c435706712")],
+    ("linux", "vulkan"): [("llama-b13699-bin-ubuntu-vulkan-x64.tar.gz", "3dcbb616e87cbca4d4c49e7e5879c3b483b7327d0c5214b9c188491157e81ba8")],
+}
+_HF_Q = "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/3491e7cd686ae33d406931faf76db98fc6cb9c06/"
+_HF_H = "https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/resolve/cd4a6a66a2fa23be677e1fca1a415361aa894ecb/unsloth/"
+# (Modell, Stufe) -> [(Adresse, Bytes, SHA-256)]. Rund 11 GB davon sind eine Nachschlage-Tabelle, die llama.cpp von der Platte liest (kein RAM).
+_GGUF = {
+    (QWEN4, "Q4"): [(_HF_Q + "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf", 10948032, "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"),
+                    (_HF_Q + "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf", 27989660224, "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"),
+                    (_HF_Q + "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf", 4897230240, "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7")],
+    (QWEN4, "Q2"): [(_HF_Q + "Qwen4-35B-A3B-Q2_K-00001-of-00003.gguf", 10948256, "6461af7b5ba3b888925e85cfbd15834705e30e69234c528963170b1ee051efd1"),
+                    (_HF_Q + "Qwen4-35B-A3B-Q2_K-00002-of-00003.gguf", 23459811904, "71b83f6501e5356adffa7ae5c4dbb485018e2c47b9c1784b44d903cc31af174f"),
+                    (_HF_Q + "Qwen4-35B-A3B-Q2_K-00003-of-00003.gguf", 4393913760, "92caba995e51efe9f9ccca4752f14d4cf753d893e7ed57d5d171483f66a86f8f")],
+    (QWEN4_FREI, "Q4"): [(_HF_H + "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", 23664328800, "b565fa2e0fab71d01e987948ac17048089072b2dbbf97dfa4d137088141997e0"),
+                         (_HF_H + "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf", 11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")],
+    (QWEN4_FREI, "Q2"): [(_HF_H + "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf", 16161538144, "2dd6293b2a0976c67f0d4d2051ff144248985bc0e1c81eae67f023b052c70c08"),
+                         (_HF_H + "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf", 11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")],
+}
+# Augen für Qwen 4 (Bilder ansehen), für beide Fassungen dieselbe Datei
+_BILD = (_HF_Q + "mmproj-Qwen4-35B-A3B-Q8_0.gguf", 614194208, "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491")
+_TURBO_RAM = {"Q4": 24.0, "Q2": 17.0}                 # GB, die wirklich in Arbeits- oder Grafikspeicher liegen müssen
 BUSY_AN, BUSY_AUS, BUSY_RUHE = 50.0, 30.0, 10.0   # fremde CPU-Last in %: ab hier Platz machen / wieder frei nach x Sekunden Ruhe
+TEMP_AUS, TEMP_AN = {"cpu": 85.0, "gpu": 80.0, "pi": 80.0}, 10.0   # ab hier Pause / weiter, wenn es um so viel Grad kühler ist
+DAUER_MAX, DAUER_PAUSE = 600.0, 120.0      # ohne lesbare Temperatur der Grafikkarte: höchstens so lange am Stück rechnen, dann so lange Pause
+KARTE_KLEIN = 8.0                          # GB: darunter teilen sich Windows, Browser und Jarvis eine schon volle Karte
+UNTAETIG_S = 180.0                         # so lange keine Maus/Tastatur: Jarvis darf auch auf kleinen Karten Hintergrund-Arbeit rechnen
+SPIEL_WEG_S = 60.0                         # so lange muss ein Spiel im Hintergrund liegen, bevor Jarvis wieder mitrechnet (kurz umschalten zählt nicht)
+SPIEL_VRAM, SPIEL_3D = 250.0, 2.0          # MB Grafikspeicher und % 3D-Last: ab hier ist ein Programm ein Spiel oder 3D-Programm
 _NOWIN = 0x08000000 if WIN else 0
+# Zeichnen über die Grafikkarte, sind aber keine Spiele
+_ALLTAG = re.compile(r"^(dwm|explorer|csrss|winlogon|system|idle|search\w*|startmenu\w*|shellexperience\w*|shellhost|textinputhost|applicationframehost|widgets?|"
+                     r"msedge\w*|chrome|firefox|brave|opera|vivaldi|zen|librewolf|claude|code|cursor|discord|slack|teams|ms-teams|whatsapp\w*|telegram|signal|spotify|"
+                     r"steam|steamwebhelper|epicgameslauncher|epicwebhelper|battle\.net|eadesktop|labymod ?launcher|minecraft ?launcher|obs\d*|vlc|snippingtool|"
+                     r"screenclippinghost|photos|onedrive|outlook|olk|winword|excel|powerpnt|onenote|acrobat|notepad|windowsterminal|taskmgr|systemsettings|"
+                     r"wallpaper\w*|nvidia\w*|nvcontainer|radeonsoftware|python\w*|llama-server|ollama\w*|rustdesk|anydesk|teamviewer\w*|parsecd?)$", re.I)
 
 
 def _run(cmd: list, timeout: float = 8.0, **kw) -> str:
@@ -141,6 +194,9 @@ class _Pdh:
             raise OSError("PDH")
         self.last = self._neu(r"\GPU Engine(*)\Utilization Percentage")
         self.vram = self._neu(r"\GPU Adapter Memory(*)\Dedicated Usage")
+        self.pvram = self._neu(r"\GPU Process Memory(*)\Dedicated Usage")
+        self.grad = self._neu(r"\Thermal Zone Information(*)\Temperature")   # Kelvin, je nach Mainboard ungenau: zählt nur als Warnung nach oben
+        self.je_pid: dict = {}   # PID -> [3D-Last in %, Grafikspeicher in MB]
         self.dll.PdhCollectQueryData(self.q)
 
     def _neu(self, pfad):
@@ -162,20 +218,249 @@ class _Pdh:
 
     def lesen(self, eigene: set) -> tuple:
         """(gesamt %, davon Jarvis %, belegter Grafikspeicher in GB)"""
+        self.fremd = 0.0   # % des Chips, die andere Programme brauchen (Kopieren und Video-Dekoder bremsen niemanden)
         if self.dll.PdhCollectQueryData(self.q):
             return 0.0, 0.0, 0.0
-        alle, ich = {}, {}
+        alle, ich, je = {}, {}, {}
         for name, v in self._werte(self.last):
-            m = re.match(r"pid_(\d+)_(luid_\w+?_eng_\d+)", name)
+            m = re.match(r"pid_(\d+)_(luid_\w+?)_eng_(\d+)(?:_engtype_(.*))?", name)
+            if not m:
+                continue
+            pid, typ = int(m[1]), (m[4] or "").lower()
+            # 3D und Rechnen teilen sich denselben Chip: zusammenzählen. Einzeln betrachtet sah eine zu 75 % volle Karte nach 25 % aus (Sven, 26.12.)
+            k = (m[2], "chip" if typ.startswith(("3d", "compute", "cuda")) else m[3])
+            alle[k] = alle.get(k, 0.0) + v
+            if pid in eigene:
+                ich[k] = ich.get(k, 0.0) + v
+            if typ.startswith("3d"):
+                je.setdefault(pid, [0.0, 0.0])[0] += v
+        for name, v in self._werte(self.pvram):
+            m = re.match(r"pid_(\d+)_", name)
             if m:
-                alle[m[2]] = alle.get(m[2], 0.0) + v
-                if int(m[1]) in eigene:
-                    ich[m[2]] = ich.get(m[2], 0.0) + v
+                je.setdefault(int(m[1]), [0.0, 0.0])[1] += v / 1024**2
+        self.je_pid = je
+        self.fremd = min(100.0, max((v - ich.get(k, 0.0) for k, v in alle.items() if k[1] == "chip"), default=0.0))
         return (min(100.0, max(alle.values(), default=0.0)), min(100.0, max(ich.values(), default=0.0)),
                 max((v for _n, v in self._werte(self.vram)), default=0.0) / 1024**3)
 
+    def cpu_grad(self) -> float | None:
+        w = [v - 273.15 for _n, v in self._werte(self.grad) if 293 < v < 403]
+        return max(w) if w else None
+
+
+# ---------------- Schutz für CPU, Grafikkarte und Speicher (PC, Pi und Server) ----------------
+class _Nvml:
+    """Temperatur, Last und Speicher der NVIDIA-Karte direkt vom Treiber (ohne jedes Mal nvidia-smi zu starten)."""
+
+    def __init__(self):
+        import ctypes  # noqa: PLC0415
+        self.c = ctypes
+        self.dll = ctypes.CDLL("nvml.dll" if WIN else "libnvidia-ml.so.1")
+        if self.dll.nvmlInit_v2():
+            raise OSError("NVML")
+        n = ctypes.c_uint()
+        self.dll.nvmlDeviceGetCount_v2(ctypes.byref(n))
+        self.karten = []
+        for i in range(n.value):
+            h = ctypes.c_void_p()
+            if self.dll.nvmlDeviceGetHandleByIndex_v2(i, ctypes.byref(h)) == 0:
+                self.karten.append(h)
+        if not self.karten:
+            raise OSError("NVML ohne Karte")
+
+    def lesen(self) -> dict:
+        c, grad, last, vram, grenze = self.c, [], [], [], []
+        for h in self.karten:
+            x, u, m = c.c_uint(), (c.c_uint * 2)(), (c.c_ulonglong * 3)()
+            if self.dll.nvmlDeviceGetTemperature(h, 0, c.byref(x)) == 0:
+                grad.append(float(x.value))
+            if self.dll.nvmlDeviceGetTemperatureThreshold(h, 1, c.byref(x)) == 0 and 60 < x.value < 130:   # ab hier bremst der Treiber selbst
+                grenze.append(float(x.value))
+            if self.dll.nvmlDeviceGetUtilizationRates(h, c.byref(u)) == 0:
+                last.append(float(u[0]))
+            if self.dll.nvmlDeviceGetMemoryInfo(h, c.byref(m)) == 0:
+                vram.append(m[2] / 1024**3)
+        return {"grad": max(grad, default=None), "last": max(last, default=None), "vram": max(vram, default=None), "grenze": min(grenze, default=None)}
+
+    def bremse(self) -> list:
+        """Warum taktet die Karte gerade herunter? Leer = gar nicht oder nur im Leerlauf."""
+        g, x = set(), self.c.c_ulonglong()
+        for h in self.karten:
+            if self.dll.nvmlDeviceGetCurrentClocksThrottleReasons(h, self.c.byref(x)) == 0:
+                g |= {t for b, t in ((0x20, "zu warm"), (0x40, "zu warm"), (0x04, "Stromgrenze erreicht"), (0x80, "Netzteil liefert zu wenig")) if x.value & b}
+        return sorted(g)
+
+
+_CPU_FUEHLER = ("coretemp", "k10temp", "zenpower", "cpu_thermal", "cpu-thermal", "soc_thermal", "x86_pkg_temp")
+
+
+def cpu_temperatur(ps) -> tuple:
+    """(wärmster CPU-Fühler in °C oder None, Grenze des Herstellers oder None)"""
+    grad, grenze = [], []
+    try:
+        for k, arr in (ps.sensors_temperatures() or {}).items():
+            if k in _CPU_FUEHLER:
+                for t in arr:
+                    if t.current and 0 < t.current < 130:
+                        grad.append(float(t.current))
+                    if t.critical and 70 <= t.critical < 130:
+                        grenze.append(float(t.critical))
+    except Exception:  # noqa: BLE001 - gibt es unter Windows nicht
+        pass
+    if not grad and not WIN:
+        for z in Path("/sys/class/thermal").glob("thermal_zone*"):
+            try:
+                v = int((z / "temp").read_text()) / 1000
+                if 0 < v < 130 and re.search(r"cpu|x86_pkg|soc", (z / "type").read_text(), re.I):
+                    grad.append(v)
+            except (OSError, ValueError):
+                continue
+    return max(grad, default=None), min(grenze, default=None)
+
+
+def ram_grenzen(gesamt_gb: float, art: str = "pc") -> tuple:
+    """(so viel GB bleiben immer frei, darunter wird das große Modell beendet)"""
+    if art == "pi":
+        return 0.4, 0.4
+    return min(4.0, max(1.5, gesamt_gb * 0.03)), min(6.0, max(3.0, gesamt_gb * 0.05))
+
+
+class Schutz:
+    """Feste Grenzen, gilt für alles, was Jarvis rechnet. Die Hersteller-Grenzen liegen bei etwa 90 bis 105 °C, Jarvis hört früher auf."""
+
+    def __init__(self, ps, art: str = "pc"):
+        self.ps, self.art = ps, art
+        self.grad: dict = {"cpu": None, "gpu": None}
+        self.grenze: dict = {"cpu": TEMP_AUS["pi" if art == "pi" else "cpu"], "gpu": TEMP_AUS["gpu"]}
+        self.heiss: set = set()
+        self.seit = self.pause = self.t = 0.0
+        self.gemessen = False
+
+    def setzen(self, teil: str, grad, hersteller=None) -> None:
+        self.grad[teil] = grad
+        if hersteller:
+            self.grenze[teil] = min(TEMP_AUS["pi" if teil == "cpu" and self.art == "pi" else teil], hersteller - 10)
+        if grad is not None and grad >= self.grenze[teil]:
+            self.heiss.add(teil)
+        elif grad is None or grad <= self.grenze[teil] - TEMP_AN:
+            self.heiss.discard(teil)
+
+    def cpu_messen(self, ersatz=None) -> None:
+        g, h = cpu_temperatur(self.ps)
+        self.setzen("cpu", g if g is not None else ersatz, h)
+        self.gemessen = True
+
+    def grund(self, gpu_arbeit: bool = False) -> str:
+        """Warum Jarvis gerade nicht rechnen darf, "" = alles gut."""
+        for teil, name in (("cpu", "CPU"), ("gpu", "Grafikkarte")):
+            if teil in self.heiss:
+                return f"Abkühlpause: {name} ist {round(self.grad[teil])} °C warm (Grenze {round(self.grenze[teil])} °C)"
+        jetzt = time.time()
+        if jetzt < self.pause:
+            return "Kurze Pause zum Abkühlen (Temperatur der Grafikkarte nicht lesbar)"
+        if gpu_arbeit and self.grad["gpu"] is None:
+            self.seit = self.seit or jetzt
+            if jetzt - self.seit > DAUER_MAX:
+                self.seit, self.pause = 0.0, jetzt + DAUER_PAUSE
+                return "Kurze Pause zum Abkühlen (Temperatur der Grafikkarte nicht lesbar)"
+        else:
+            self.seit = 0.0
+        return ""
+
+    def status(self) -> dict:
+        return {k: {"grad": None if self.grad[k] is None else round(self.grad[k]), "grenze": round(self.grenze[k])} for k in ("cpu", "gpu")}
+
+
+def eigener_speicher(ps, pid: int) -> float:
+    """GB, die nur diesem Prozess gehören (ohne eingeblendete Modell-Dateien)."""
+    m = ps.Process(pid).memory_info()
+    return (getattr(m, "private", None) or max(0, m.rss - getattr(m, "shared", 0))) / 1024**3
+
+
+class Wuchs:
+    """Merkt, wenn ein Programm immer mehr Speicher nimmt und nichts zurückgibt (Speicherleck). Einmal je Minute füttern."""
+
+    def __init__(self, gb: float, anlauf: int = 15, dauer: int = 10):
+        self.gb, self.anlauf, self.dauer = gb, anlauf, dauer
+        self.neu()
+
+    def neu(self, wer=None) -> None:
+        self.wer, self.n, self.basis, self.hoch, self.jetzt = wer, 0, 0.0, 0, 0.0
+
+    def messen(self, wer, gb: float) -> bool:
+        """True = seit `dauer` Minuten um mehr als die Grenze gewachsen."""
+        if wer != self.wer:
+            self.neu(wer)
+        self.n, self.jetzt = self.n + 1, gb
+        if self.n <= self.anlauf:   # Modelle laden, Speicher füllt sich: normal
+            self.basis = max(self.basis, gb)
+            return False
+        self.hoch = self.hoch + 1 if gb > self.basis + max(self.gb, self.basis * 0.5) else 0
+        return self.hoch >= self.dauer
+
+
+def aufraeumen(ps, ordner: Path, nur_zeigen: bool = False) -> list:
+    """Übrig gebliebene KI-Prozesse von Jarvis beenden (nach Absturz oder hartem Ende des HUD). Nur Programme aus dem Jarvis-Ordner,
+    die nicht mehr zu diesem Jarvis gehören. Ollama und andere Programme, die du selbst installiert hast, bleiben unberührt."""
+    ich, weg = os.getpid(), []
+    ordner, datei = os.path.normcase(os.path.realpath(ordner)) + os.sep, os.path.normcase(os.path.abspath(__file__))
+    for p in ps.process_iter(["name"]):
+        n = (p.info["name"] or "").lower()
+        if p.pid == ich or not n.startswith(("llama-server", "ollama", "python")):
+            continue
+        try:
+            if n.startswith("python"):
+                arg = p.cmdline()
+                if not (any(a in ("--arbeiter", "--ollama", "--kind") for a in arg) and any(os.path.normcase(a) == datei for a in arg)):
+                    continue
+            elif not os.path.normcase(os.path.realpath(p.exe())).startswith(ordner):
+                continue
+            if any(e.pid == ich for e in p.parents()) or time.time() - p.create_time() < 30:
+                continue
+            if not nur_zeigen:
+                p.kill()
+            weg.append(p.info["name"])
+        except (ps.Error, OSError):
+            continue
+    return weg
+
+
+def untaetig() -> float | None:
+    """Sekunden seit der letzten Maus-/Tastatur-Eingabe, None = nicht feststellbar."""
+    if not WIN:
+        return None
+    try:
+        import ctypes  # noqa: PLC0415
+
+        class Info(ctypes.Structure):
+            _fields_ = [("groesse", ctypes.c_uint), ("t", ctypes.c_uint)]
+        i = Info()
+        i.groesse = ctypes.sizeof(Info)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(i)):
+            return None
+        return ((ctypes.windll.kernel32.GetTickCount() - i.t) & 0xFFFFFFFF) / 1000
+    except Exception:  # noqa: BLE001
+        return None
+
 
 # ---------------- Windows: Spiel oder Vollbild? ----------------
+def vordergrund() -> int | None:
+    """Prozess des Fensters, das gerade vorne ist (0 = keins), None = nicht feststellbar."""
+    if not WIN:
+        return None
+    try:
+        import ctypes  # noqa: PLC0415
+        from ctypes import wintypes as w  # noqa: PLC0415
+        u = ctypes.windll.user32
+        u.GetForegroundWindow.restype = w.HWND
+        pid = w.DWORD(0)
+        if h := u.GetForegroundWindow():
+            u.GetWindowThreadProcessId(w.HWND(h), ctypes.byref(pid))
+        return pid.value
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def vollbild() -> bool:
     if not WIN:
         return False
@@ -242,6 +527,25 @@ def _start(cmd: list, sanft: bool = False, **kw) -> subprocess.Popen:
         except OSError:
             pass
     return p
+
+
+def _beenden(ps, p) -> None:
+    """Programm mit allen Kindern beenden: erst freundlich (Leitung zu), nach 5 s hart. Danach ist sein Speicher sicher frei."""
+    try:
+        kinder = ps.Process(p.pid).children(recursive=True)
+    except (ps.Error, OSError):
+        kinder = []
+    try:
+        p.stdin.close()
+        p.wait(5)
+    except (OSError, subprocess.SubprocessError):
+        p.kill()
+    for k in kinder:
+        try:
+            if k.is_running():   # prüft auch, ob die Nummer inzwischen jemand anderem gehört
+                k.kill()
+        except (ps.Error, OSError):
+            pass
 
 
 class Abbruch(Exception):
@@ -326,6 +630,394 @@ def _ollama_main(exe: str) -> None:
         p.kill()
 
 
+def _kind_main(cmd: list) -> None:
+    """Programm als Kind dieses Prozesses: endet mit dem HUD, und stürzt es ab, endet auch dieser Prozess (dann merkt es der Helfer)."""
+    log = os.environ.pop("JARVIS_KIND_LOG", "")
+    raus = open(log, "wb") if log else subprocess.DEVNULL  # noqa: SIM115
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=raus, stderr=subprocess.STDOUT, creationflags=_NOWIN)
+    threading.Thread(target=lambda: os._exit(p.wait() and 1), daemon=True).start()
+    try:
+        while sys.stdin.buffer.read(1):
+            pass
+    finally:
+        p.kill()
+
+
+# ---------------- Übersetzen: Ollama-Anfrage <-> llama.cpp (OpenAI-Format) ----------------
+def llama_anfrage(body: dict) -> dict:
+    """Aus einer Ollama-Anfrage (/api/chat) eine für llama.cpp machen (/v1/chat/completions)."""
+    msgs, offen, n = [], [], 0
+    for m in body.get("messages") or []:
+        x = {"role": m.get("role") or "user", "content": m.get("content") or ""}
+        if m.get("images"):   # Ollama schickt nur base64, llama.cpp will eine Daten-Adresse
+            x["content"] = [{"type": "image_url", "image_url": {"url": f"data:image/{'png' if str(b).startswith('iVBOR') else 'jpeg'};base64,{b}"}}
+                            for b in m["images"]] + [{"type": "text", "text": x["content"]}]
+        if m.get("tool_calls"):
+            x["tool_calls"], offen = [], []
+            for t in m["tool_calls"]:
+                f, n = t.get("function") or {}, n + 1
+                a = f.get("arguments")
+                offen.append(f"call_{n}")
+                x["tool_calls"].append({"id": offen[-1], "type": "function", "function": {"name": f.get("name") or "",
+                                        "arguments": a if isinstance(a, str) else json.dumps(a or {}, ensure_ascii=False)}})
+        elif x["role"] == "tool":
+            x["tool_call_id"] = m.get("tool_call_id") or (offen.pop(0) if offen else "call_0")
+        msgs.append(x)
+    o, denk = body.get("options") or {}, body.get("think")
+    out = {"model": body.get("model"), "messages": msgs, "stream": True, "temperature": o.get("temperature", 0.7), "top_p": o.get("top_p", 0.8),
+           "top_k": o.get("top_k", 20), "min_p": o.get("min_p", 0.0), "chat_template_kwargs": {"enable_thinking": bool(denk)}}
+    if isinstance(denk, str):
+        out["chat_template_kwargs"]["reasoning_effort"] = denk
+    if int(o.get("num_predict") or 0) > 0:
+        out["max_tokens"] = int(o["num_predict"])
+    for k in ("stop", "seed"):
+        if o.get(k) is not None:
+            out[k] = o[k]
+    if body.get("tools"):
+        out["tools"] = body["tools"]
+    if body.get("format") == "json":
+        out["response_format"] = {"type": "json_object"}
+    elif isinstance(body.get("format"), dict):
+        out["response_format"] = {"type": "json_schema", "json_schema": {"name": "antwort", "schema": body["format"]}}
+    return out
+
+
+def llama_zeilen(zeilen, modell: str):
+    """Aus dem Datenstrom von llama.cpp die Zeilen machen, die Ollama schreiben würde."""
+    rufe, ende = {}, None
+
+    def z(msg: dict, **kw) -> str:
+        return json.dumps({"model": modell, "message": {"role": "assistant", "content": "", **msg}, "done": False, **kw}, ensure_ascii=False)
+    for zeile in zeilen:
+        if not zeile.startswith("data:"):
+            if zeile.startswith("error:"):
+                raise RuntimeError(zeile[6:].strip()[:200])
+            continue
+        d = zeile[5:].strip()
+        if d == "[DONE]":
+            break
+        d = json.loads(d)
+        if d.get("error"):
+            raise RuntimeError(str((d["error"] or {}).get("message") if isinstance(d["error"], dict) else d["error"])[:200])
+        c = (d.get("choices") or [{}])[0]
+        x = c.get("delta") or {}
+        if x.get("reasoning_content"):
+            yield z({"thinking": x["reasoning_content"]})
+        if x.get("content"):
+            yield z({"content": x["content"]})
+        for t in x.get("tool_calls") or []:
+            r = rufe.setdefault(t.get("index") or 0, {"name": "", "arguments": ""})
+            f = t.get("function") or {}
+            r["name"] += f.get("name") or ""
+            r["arguments"] += f.get("arguments") or ""
+        if c.get("finish_reason"):
+            ende = {"grund": c["finish_reason"], "t": ende["t"] if ende else {}}
+        if d.get("timings"):
+            ende = {"grund": ende["grund"] if ende else "stop", "t": d["timings"]}
+    if ende is None:
+        raise RuntimeError("llama.cpp hat mitten in der Antwort aufgehört")
+    if rufe:
+        fertig = []
+        for r in rufe.values():
+            try:
+                a = json.loads(r["arguments"] or "{}")
+            except ValueError:
+                a = {}
+            fertig.append({"function": {"name": r["name"], "arguments": a}})
+        yield z({"tool_calls": fertig})
+    t = ende["t"]
+    yield z({}, done=True, done_reason="length" if ende["grund"] == "length" else "stop", eval_count=int(t.get("predicted_n") or 0),
+            eval_duration=int(float(t.get("predicted_ms") or 0) * 1e6), prompt_eval_count=int(t.get("prompt_n") or 0),
+            prompt_eval_duration=int(float(t.get("prompt_ms") or 0) * 1e6))
+
+
+# ---------------- Qwen 4 35B in llama.cpp ----------------
+class Turbo:
+    """Ein llama.cpp-Server mit einem Modell zur Zeit (normal oder ohne Filter). Braucht jemand die Grafikkarte, ist es sofort weg."""
+
+    def __init__(self, h: "Helfer"):
+        self.h, self.ordner, self.datei = h, h.daten / "llama", h.daten / "llama" / "turbo.json"
+        self.url, self.key = f"http://127.0.0.1:{TURBO_PORT}", secrets.token_hex(16)
+        self.p, self.geladen, self.laedt, self.fehler = None, "", "", ""
+        self.pids: set = set()
+        self.lk = threading.RLock()
+        self.aktiv, self.sieht = 0, False   # sieht = läuft gerade mit Bild-Datei
+        self.zuletzt = self.gestoppt = self.pause = 0.0
+        self.versuche, self.versuch_t = 0, 0.0
+        self.mehr_frei = 0   # MB, die zusätzlich frei bleiben, nachdem der Grafikspeicher einmal voll war
+
+    # ---- passt es auf dieses Gerät? ----
+    def karte(self) -> dict:
+        k = [g for g in self.h.gpus if g["hersteller"] in ("NVIDIA", "AMD")]
+        return max(k, key=lambda g: g["vram_gb"]) if k else {}
+
+    def stufe(self) -> tuple:
+        """(Stufe Q4|Q2 oder "", Grund warum nicht)"""
+        k, ram = self.karte(), self.h.ps.virtual_memory().total / 1024**3
+        if self.h.art == "pi" or platform.machine().lower() not in ("amd64", "x86_64"):
+            return "", "nur für PCs mit Grafikkarte"
+        if not k or k["vram_gb"] < 5.5:
+            return "", "keine NVIDIA- oder AMD-Grafikkarte mit mindestens 6 GB Speicher"
+        for q, gb in _TURBO_RAM.items():
+            if k["vram_gb"] >= gb + 2 or ram * 0.65 >= gb or (k["vram_gb"] >= gb - 2 and ram >= 30):
+                return q, ""
+        return "", f"zu wenig Arbeitsspeicher ({ram:.0f} GB, nötig sind etwa 32 GB)"
+
+    def weg(self) -> str:
+        """Welcher Rechenweg? CUDA 13 braucht einen Treiber ab 580 und eine Karte ab GTX 16/RTX 20, sonst CUDA 12."""
+        k = self.karte()
+        if k["hersteller"] != "NVIDIA":
+            return "vulkan"
+        t = re.match(r"\d+", _run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"]).strip()) if shutil.which("nvidia-smi") else None
+        alt = re.search(r"\b(?:GTX\s*(?:[789]\d\d|10\d\d)|GT\s*\d+|TITAN\s*(?:X|V)|QUADRO\s*[PMK]\d+)", k["name"], re.I)
+        return "cuda13" if t and int(t[0]) >= 580 and not alt else "cuda12"
+
+    # ---- Dateien ----
+    def merken(self, **kw) -> dict:
+        try:
+            d = json.loads(self.datei.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        if kw:
+            d.update(kw)
+            self.ordner.mkdir(parents=True, exist_ok=True)
+            self.datei.write_text(json.dumps(d), encoding="utf-8")
+        return d
+
+    @property
+    def exe(self) -> Path:
+        return self.ordner / "programm" / ("llama-server.exe" if WIN else "llama-server")
+
+    def dateien(self, name: str) -> list:
+        q = self.merken().get("stufe") or ""
+        return [self.ordner / "modelle" / u.rsplit("/", 1)[-1] for u, _n, _s in _GGUF.get((name, q)) or []]
+
+    def da(self) -> list:
+        if not self.exe.exists():
+            return []
+        return [n for n in (QWEN4, QWEN4_FREI) if (f := self.dateien(n)) and all(x.exists() for x in f)]
+
+    @property
+    def auge(self) -> Path:
+        return self.ordner / "modelle" / _BILD[0].rsplit("/", 1)[-1]
+
+    def bild_da(self) -> bool:
+        return self.auge.exists() and not self.merken().get("bild_fehler")
+
+    def einrichten(self) -> None:
+        import httpx  # noqa: PLC0415
+        q, grund = self.stufe()
+        if not q:
+            raise RuntimeError(f"Qwen 4 35B passt nicht auf dieses Gerät: {grund}.")
+        self.versuche, self.versuch_t = self.versuche + 1, time.time()
+        self.merken(soll=True, stufe=q)
+        mod, prog = self.ordner / "modelle", self.exe.parent
+        mod.mkdir(parents=True, exist_ok=True)
+
+        def fehlt(name: str) -> float:
+            return sum(max(0, n - (t.stat().st_size if (t := mod / (u.rsplit("/", 1)[-1] + ".teil")).exists() else 0))
+                       for u, n, _s in _GGUF[(name, q)] if not (mod / u.rsplit("/", 1)[-1]).exists()) / 1e9
+        frei = self.h.ps.disk_usage(str(self.ordner)).free / 1e9
+        if (b := fehlt(QWEN4) + 15) > frei + 0.1 and fehlt(QWEN4):
+            raise RuntimeError(f"Zu wenig Platz auf der Festplatte für Qwen 4 35B: {b:.0f} GB nötig, {frei:.0f} GB frei.")
+        with httpx.Client(timeout=httpx.Timeout(30, read=120), follow_redirects=True) as c:
+            if not self.exe.exists():
+                neu = self.ordner / "programm.neu"
+                shutil.rmtree(neu, ignore_errors=True)
+                neu.mkdir(parents=True)
+                for n, summe in _LL_DATEIEN[("win" if WIN else "linux", self.weg())]:
+                    teil = self.ordner / (n + ".teil")
+                    self.h._laden(c, _LL + n, teil, summe, "llama.cpp wird geladen")
+                    self._auspacken(teil, n, neu)
+                    teil.unlink(missing_ok=True)
+                shutil.rmtree(prog, ignore_errors=True)
+                os.replace(neu, prog)
+            for name, titel in ((QWEN4, "Qwen 4 35B"), (QWEN4_FREI, "Qwen 4 35B ohne Filter")):
+                if name == QWEN4_FREI and fehlt(name) and fehlt(name) + 15 > self.h.ps.disk_usage(str(self.ordner)).free / 1e9:
+                    self.merken(ohne_filter="zu wenig Platz auf der Festplatte")
+                    self.h.log("Qwen 4 ohne Filter: zu wenig Platz auf der Festplatte, der Server übernimmt diese Fragen")
+                    break
+                viele = _GGUF[(name, q)] + ([_BILD] if name == QWEN4 else [])
+                for i, (u, _n, summe) in enumerate(viele, 1):
+                    ziel = mod / u.rsplit("/", 1)[-1]
+                    if not ziel.exists():
+                        teil = mod / (ziel.name + ".teil")
+                        self.h._laden(c, u, teil, summe, f"{titel}, Teil {i} von {len(viele)}")
+                        os.replace(teil, ziel)
+                if name == QWEN4:   # sofort benutzbar, die zweite Fassung lädt danach weiter
+                    if self.laeuft() and not self.sieht and not self.aktiv and self.bild_da():
+                        self.stopp()   # läuft noch ohne Bild-Datei: neu starten
+                    self.h._schritt("Qwen 4 35B startet", 100)
+                    if not self.h.grund and not self.h.gpu_grund and self.platz():
+                        self.sicher(QWEN4)
+                        self.fertig()
+        self.versuche = 0
+
+    @staticmethod
+    def _auspacken(teil: Path, name: str, ziel: Path) -> None:
+        if name.endswith(".zip"):
+            import zipfile  # noqa: PLC0415
+            with zipfile.ZipFile(teil) as zf:
+                zf.extractall(ziel)
+            return
+        import tarfile  # noqa: PLC0415
+        with tarfile.open(teil) as tf:
+            for m in tf.getmembers():   # Unterordner weglassen: Programm und CUDA-Teile gehören nebeneinander
+                m.name = m.name.rsplit("/", 1)[-1]
+                if (m.isfile() or m.issym()) and m.name and "/" not in (m.linkname or ""):
+                    tf.extract(m, ziel, filter="data")
+
+    # ---- Laufen ----
+    def laeuft(self) -> bool:
+        return bool(self.p) and self.p.poll() is None
+
+    def platz(self) -> bool:
+        """Genug freier Speicher, ohne deine Programme zu verdrängen?"""
+        gb = _TURBO_RAM.get(self.merken().get("stufe") or "Q4", 24.0)
+        vm = self.h.ps.virtual_memory()
+        return self.karte().get("vram_gb", 0) >= gb + 2 or vm.available / 1024**3 >= gb + ram_grenzen(vm.total / 1024**3)[1]
+
+    def klein(self) -> bool:
+        return 0 < self.karte().get("vram_gb", 0) < KARTE_KLEIN
+
+    @property
+    def ctx(self) -> int:
+        """So viel Text passt in alle Antworten zusammen. Auf kleinen Karten weniger, sonst ist für das Modell kaum noch Platz."""
+        return 24576 if self.klein() else 65536
+
+    def nutzbar(self) -> list:
+        h = self.h
+        if not h.einst["an"] or h.grund or h.gpu_grund or time.time() < self.pause or not (self.laeuft() or self.platz()):
+            return []
+        return self.da()
+
+    def argumente(self, name: str) -> list:
+        # Die Bild-Datei liegt mit auf der Grafikkarte: entsprechend mehr Platz frei lassen. Auf kleinen Karten rechnet die CPU die Bilder.
+        klein = self.klein()
+        auge = ["--mmproj", str(self.auge), *(["--no-mmproj-offload"] if klein else [])] if self.bild_da() else []
+        frei = (2048 if klein else 2560 if auge else 1536) + self.mehr_frei
+        return [*auge, "-m", str(self.dateien(name)[0]), "--alias", name, "--host", "127.0.0.1", "--port", str(TURBO_PORT), "-c", str(self.ctx), "-np", "2",
+                "--kv-unified", "--moe-cache-fit", "--fit-target", str(frei), "-t", str(max(2, self.h.threads)), "--no-ui", "--sleep-idle-seconds", "1800",
+                "--cache-ram", "2048", "--ctx-checkpoints", "8"]   # Merkspeicher für alte Gespräche: höchstens 2 GB (Vorgabe wären 8)
+
+    def sicher(self, name: str, abbruch=lambda: "") -> None:
+        """Sorgt dafür, dass dieses Modell läuft (startet oder wechselt, dauert dann bis zu ein paar Minuten)."""
+        import httpx  # noqa: PLC0415
+        t0 = time.time()
+        while True:
+            with self.lk:
+                if self.laeuft() and self.geladen == name:
+                    self.aktiv += 1
+                    return
+                if not self.laedt and not (self.laeuft() and self.aktiv):
+                    self.laedt = name
+                    break
+            if abbruch() or time.time() - t0 > 300:
+                raise Abbruch(abbruch() or "Modell ist belegt")
+            time.sleep(0.3)
+        try:
+            self.stopp()
+            log, arg = self.ordner / "llama.log", self.argumente(name)
+            self.sieht = "--mmproj" in arg
+            self.p = _start([sys.executable, "-I", os.path.abspath(__file__), "--kind", str(self.exe), *arg], sanft=True,
+                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            env={**os.environ, "LLAMA_API_KEY": self.key, "JARVIS_KIND_LOG": str(log)})
+            p, t0 = self.p, time.time()
+            with httpx.Client(timeout=3, trust_env=False) as c:
+                while True:
+                    if p.poll() is not None:
+                        if self.p is not p:   # wurde absichtlich beendet (Spiel gestartet …)
+                            raise Abbruch(self.h.grund or "deine Programme gehen vor")
+                        if self.sieht:   # mit Bild-Datei geht es auf dieser Karte nicht: beim nächsten Mal ohne, Bilder macht dann der Server
+                            self.merken(bild_fehler=int(time.time()))
+                            self.h.log("Qwen 4 startet mit der Bild-Datei nicht, ab jetzt ohne")
+                            self.laedt = ""
+                            return self.sicher(name, abbruch)
+                        self.pause = time.time() + 1800
+                        z = [x for x in log.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()][-3:] if log.exists() else []
+                        self.fehler = ("llama.cpp startet nicht: " + " | ".join(z))[:300]
+                        self.h.log(self.fehler)
+                        raise RuntimeError(self.fehler)
+                    try:
+                        self.pids = {x.pid for x in self.h.ps.Process(p.pid).children(recursive=True)}
+                    except self.h.ps.Error:
+                        pass
+                    try:
+                        if c.get(self.url + "/health").status_code == 200:
+                            break
+                    except httpx.HTTPError:
+                        pass
+                    if time.time() - t0 > 420:
+                        self.stopp()
+                        self.pause, self.fehler = time.time() + 1800, "Qwen 4 lädt zu lange"
+                        raise RuntimeError(self.fehler)
+                    time.sleep(0.4)
+            with self.lk:
+                if self.p is not p:
+                    raise Abbruch(self.h.grund or "deine Programme gehen vor")
+                self.geladen, self.fehler, self.zuletzt = name, "", time.time()
+                self.aktiv += 1
+            self.h.weck.set()
+        finally:
+            self.laedt = ""
+
+    def fertig(self) -> None:
+        with self.lk:
+            self.aktiv, self.zuletzt = max(0, self.aktiv - 1), time.time()
+
+    def stopp(self) -> None:
+        with self.lk:
+            p, self.p, self.geladen, self.pids = self.p, None, "", set()
+        if not p:
+            return
+        self.gestoppt = time.time()
+        _beenden(self.h.ps, p)
+
+    def pflege(self) -> None:
+        """Einmal je Minute: abgebrochene Einrichtung fortsetzen, Modell bereithalten, nach „ohne Filter“ zurückwechseln."""
+        h = self.h
+        if not h.einst["an"] or h.setup["laeuft"]:
+            return
+        if self.merken().get("soll") and QWEN4 not in self.da() and self.versuche < 3 and time.time() - self.versuch_t > 1800:
+            h.einrichten("turbo")
+            return
+        if QWEN4 in self.da() and not self.auge.exists() and not self.aktiv and self.versuche < 3 and time.time() - self.versuch_t > 1800 \
+                and h.ps.disk_usage(str(self.ordner)).free > 6e9:   # vor dem 26.12. eingerichtet: die Bild-Datei fehlt noch (600 MB)
+            h.einrichten("turbo")
+            return
+        zurueck = self.laeuft() and self.geladen == QWEN4_FREI and not self.aktiv and time.time() - self.zuletzt > 600
+        neu = not self.laeuft() and time.time() - self.gestoppt > 120
+        if (zurueck or neu) and not self.laedt and QWEN4 in self.nutzbar():
+            def tun():
+                try:
+                    self.sicher(QWEN4)
+                    self.fertig()
+                except Exception:  # noqa: BLE001 - steht in self.fehler
+                    pass
+            threading.Thread(target=tun, daemon=True).start()
+
+    def frage(self, body: dict, j: dict, zu: dict):
+        """Eine Chat-Frage, liefert Zeilen wie Ollama."""
+        import httpx  # noqa: PLC0415
+        name = body["model"]
+        self.sicher(name, lambda: j.get("abbruch") or "")
+        try:
+            with httpx.Client(timeout=httpx.Timeout(10, read=600), trust_env=False, headers={"Authorization": f"Bearer {self.key}"}) as o, \
+                    o.stream("POST", self.url + "/v1/chat/completions", json=llama_anfrage(body)) as r:
+                zu["r"] = r
+                if r.status_code != 200:
+                    raise RuntimeError(f"HTTP {r.status_code}: {r.read().decode('utf-8', 'replace')[:200]}")
+                yield from llama_zeilen(r.iter_lines(), name)
+        finally:
+            self.fertig()
+
+    def status(self) -> dict:
+        q, grund = self.stufe()
+        da = self.da()
+        return {"passt": bool(q), "grund": grund, "stufe": self.merken().get("stufe") or q, "da": da, "modelle": self.nutzbar(), "geladen": self.geladen,
+                "laedt": self.laedt, "fehler": self.fehler, "bild": self.bild_da() and (self.sieht or not self.laeuft()), "ohne_filter": self.merken().get("ohne_filter", "") if QWEN4_FREI not in da else ""}
+
+
 # ---------------- Der Helfer ----------------
 class Helfer:
     def __init__(self, server: str, kopf, pruefung, daten: Path, log=print, art: str = "", start_warten: float = 20.0):
@@ -359,7 +1051,16 @@ class Helfer:
         self.whisper: list = []
         self.setup = {"laeuft": False, "schritt": "", "p": 0, "fehler": "", "fertig": False}
         self.gpus: list = []
-        self.mess = {"cpu": 0.0, "ich": 0.0, "gpu": None, "gpu_ich": 0.0, "vram": 0.0}
+        self.turbo = Turbo(self)
+        self.schutz = Schutz(psutil, self.art)
+        self.wuchs, self.hud_wuchs = Wuchs(4.0), Wuchs(3.0)
+        self.neustart = None       # vom HUD gesetzt: startet das Jarvis-Programm auf diesem Gerät neu
+        self.geheilt: list = []    # was Jarvis selbst behoben hat: [Zeit, Text]
+        self.spiel, self._spiel_n = "", 0
+        self.spiel_pid, self.spiel_vorne = 0, 0.0   # Prozess des Spiels, wann es zuletzt vorne war
+        self.arbeiter_t = 0.0
+        self._nvml = None
+        self.mess = {"cpu": 0.0, "ich": 0.0, "gpu": None, "gpu_ich": 0.0, "gpu_fremd": 0.0, "vram": 0.0}
         self.grund, self.gpu_grund = "Startet gerade", ""
         self.frei_seit = 0.0
         self.verbunden = 0.0
@@ -406,13 +1107,20 @@ class Helfer:
         if not self.einst["an"]:
             self.grund = "Ausgeschaltet"
             self._abbrechen("ausgeschaltet", alle=True)
+            self.turbo.stopp()
+            if self.arbeiter:
+                self.arbeiter.ende()
+                self.arbeiter = None
         elif self.grund == "Ausgeschaltet":
             self.grund = ""
         self.weck.set()
 
     @property
     def threads(self) -> int:
-        return max(1, int(self.kerne * self.einst["anteil"] / 100))
+        anteil = self.einst["anteil"]
+        if self.schutz.gemessen and self.schutz.grad["cpu"] is None:   # Temperatur nicht lesbar: nie mehr als die halbe CPU
+            anteil = min(50, anteil)
+        return max(1, int(self.kerne * anteil / 100))
 
     # ---- Messen und Platz machen ----
     def _eigene_pids(self) -> set:
@@ -432,7 +1140,7 @@ class Helfer:
                 pass
         if self.ollama_p or any(j["art"] == "ki" for j in list(self.jobs.values())):
             p |= self.ollama_pids
-        return p
+        return p | self.turbo.pids
 
     def messen(self) -> None:
         jetzt, t = time.time(), self.ps.cpu_times()
@@ -454,8 +1162,67 @@ class Helfer:
             m = self.mess
             m["cpu"] = max(0.0, min(100.0, m["cpu"] * 0.5 + cpu * 0.5))
             m["ich"] = max(0.0, min(m["cpu"], m["ich"] * 0.5 + ich * 0.5))
-        if self.gpus and int(jetzt) % 3 == 0:
-            self._gpu_messen(pids)
+        if jetzt - self.schutz.t >= 3:
+            self.schutz.t = jetzt
+            if self.gpus:
+                self._gpu_messen(pids)
+                self._spiel_suchen(pids)
+            self._temperatur()
+
+    def _temperatur(self) -> None:
+        self.schutz.cpu_messen(self._pdh.cpu_grad() if self._pdh else None)
+        if not self.gpus:
+            return
+        grad = grenze = None
+        if self._nvml is None and any(g["hersteller"] == "NVIDIA" for g in self.gpus):
+            try:
+                self._nvml = _Nvml()
+            except Exception:  # noqa: BLE001 - kein NVIDIA-Treiber
+                self._nvml = False
+        if self._nvml:
+            d = self._nvml.lesen()
+            grad, grenze, m = d["grad"], d["grenze"], self.mess
+            if d["last"] is not None:   # der Treiber weiß es am genauesten
+                m["gpu"] = max(m["gpu"] or 0.0, d["last"])
+                m["vram"] = max(m["vram"], d["vram"] or 0.0)
+        elif not WIN:
+            for f in Path("/sys/class/drm").glob("card[0-9]*/device/hwmon/hwmon*/temp*_input"):
+                try:
+                    grad = max(grad or 0.0, int(f.read_text()) / 1000)
+                except (OSError, ValueError):
+                    continue
+        self.schutz.setzen("gpu", grad, grenze)
+
+    def _spiel_suchen(self, pids: set) -> None:
+        """Spiel oder 3D-Programm, auch im Fenster (Minecraft, Blender): braucht Grafikspeicher und zeichnet in 3D."""
+        name = ""
+        for pid, (last, mb) in (self._pdh.je_pid if self._pdh else {}).items():
+            # Rechnet Jarvis gerade, bekommt das Spiel weniger ab: Einmal erkannt, reicht schon wenig Last
+            if pid in pids or mb < SPIEL_VRAM or last < (0.3 if self.spiel else SPIEL_3D):
+                continue
+            try:
+                n = re.sub(r"\.exe$", "", self.ps.Process(pid).name(), flags=re.I)
+            except self.ps.Error:
+                continue
+            if not _ALLTAG.match(n):
+                name = "Minecraft/Java" if n.lower() == "javaw" else n
+                if pid != self.spiel_pid:   # neu: gilt erst einmal als gespielt
+                    self.spiel_pid, self.spiel_vorne = pid, time.time()
+                break
+        self._spiel_n = min(10, self._spiel_n + 1) if name else 0 if self._spiel_n < 2 else self._spiel_n - 3   # Ladebildschirm: nicht gleich wieder loslegen
+        if self._spiel_n >= 2:
+            self.spiel = name or self.spiel
+        elif self._spiel_n <= 0:
+            self.spiel, self.spiel_pid = "", 0
+
+    def spielt(self) -> bool:
+        """Wird das Spiel gerade gespielt? Liegt es länger im Hintergrund, darf Jarvis rechnen. Nicht feststellbar zählt als gespielt."""
+        if not self.spiel:
+            return False
+        v = vordergrund()
+        if v is None or v == self.spiel_pid:
+            self.spiel_vorne = time.time()
+        return time.time() - self.spiel_vorne < SPIEL_WEG_S
 
     def _gpu_messen(self, pids: set) -> None:
         m = self.mess
@@ -464,6 +1231,8 @@ class Helfer:
                 if self._pdh is None:
                     self._pdh = _Pdh()
                 m["gpu"], m["gpu_ich"], m["vram"] = self._pdh.lesen(pids)
+                # Aus derselben Quelle rechnen: Der Treiberwert unten zählt mehr mit (Kopieren), der Rest sähe sonst wie ein fremdes Programm aus
+                m["gpu_fremd"] = self._pdh.fremd
                 return
         except Exception as exc:  # noqa: BLE001
             self._pdh = False
@@ -484,7 +1253,8 @@ class Helfer:
                     continue
         if g is not None:   # ohne Zähler je Prozess: solange Jarvis eine KI-Aufgabe rechnet, zählt die Last als seine
             m["gpu"], m["vram"] = g, v or 0.0
-            m["gpu_ich"] = g if any(j["art"] == "ki" for j in list(self.jobs.values())) else 0.0
+            m["gpu_ich"] = g if self.turbo.laedt or any(j["art"] == "ki" for j in list(self.jobs.values())) else 0.0
+            m["gpu_fremd"] = max(0.0, m["gpu"] - m["gpu_ich"])
 
     def _sperre(self) -> tuple:
         """(Grund oder "", sofort aufhören?)"""
@@ -498,14 +1268,15 @@ class Helfer:
             pass
         if vollbild():
             return "Spiel oder Vollbild läuft", True
-        if not WIN:
-            try:
-                if int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) > 80000 and self.art == "pi":
-                    return "Zu warm (über 80 °C)", True
-            except (OSError, ValueError):
-                pass
-        frei = self.ps.virtual_memory().available / 1024**3
-        if frei < (0.4 if self.art == "pi" else 1.5):
+        if self.spielt():
+            return f"{self.spiel} läuft (Spiel oder 3D-Programm)", True
+        if g := self.schutz.grund(self.turbo.laeuft() and self.turbo.aktiv > 0 or any(j["art"] == "ki" for j in list(self.jobs.values()))):
+            return g, True
+        vm = self.ps.virtual_memory()
+        frei, (knapp, gross) = vm.available / 1024**3, ram_grenzen(vm.total / 1024**3, self.art)
+        if self.turbo.laeuft() and frei < gross and not self.turbo.karte().get("vram_gb", 0) >= 26:   # erst das große Modell weg, dann reicht es meist wieder
+            self.turbo.stopp()
+        elif frei < knapp:
             return "Arbeitsspeicher ist knapp", True
         fremd = self.mess["cpu"] - self.mess["ich"]
         if fremd > (BUSY_AUS if self.grund.startswith("Deine Programme") else BUSY_AN):
@@ -513,7 +1284,8 @@ class Helfer:
         return "", False
 
     def _wache(self) -> None:
-        belegt = gpu_belegt = 0
+        belegt = gpu_belegt = voll = 0
+        gpu_t = 0.0
         while not self.halt.is_set():
             try:
                 self.messen()
@@ -526,8 +1298,10 @@ class Helfer:
                             self.weck.set()
                         self.grund = g
                     if sofort or belegt >= 3:
-                        self._abbrechen(g, alle=sofort)
+                        self._abbrechen(g, alle=sofort or belegt >= 20)   # auch eine Antwort, auf die du wartest, bremst dich höchstens 20 s
                         self._modell_raus()
+                        if sofort and (self.turbo.laeuft() or self.turbo.laedt):   # Spiel, Akku, aus: Grafikspeicher sofort frei
+                            self.turbo.stopp()
                 elif self.grund:
                     self.frei_seit = self.frei_seit or time.time()
                     if time.time() - self.frei_seit >= (BUSY_RUHE if belegt else 1.0):
@@ -536,14 +1310,63 @@ class Helfer:
                 else:
                     belegt = 0
                 m = self.mess
-                gpu_belegt = gpu_belegt + 1 if m["gpu"] is not None and m["gpu"] - m["gpu_ich"] > 50 else 0
+                klein = self.turbo.klein()
+                gpu_neu, gpu_t = self.schutz.t != gpu_t, self.schutz.t
+                if gpu_neu:   # nur neue Messwerte zählen (alle 3 Sekunden): eine kurze Spitze im Browser beendet Qwen 4 nicht
+                    gpu_belegt = gpu_belegt + 1 if m["gpu"] is not None and m["gpu_fremd"] > 50 else 0
+                # Grafikspeicher fast voll: Windows lagert dann in den Arbeitsspeicher aus, und alles ruckelt
+                k = self.turbo.karte().get("vram_gb", 0)
+                voll = voll + 1 if self.turbo.laeuft() and not self.turbo.laedt and k and m["vram"] > k * 0.95 else 0
+                if voll >= 10:
+                    voll = 0
+                    self.turbo.mehr_frei = min(2048, self.turbo.mehr_frei + 512)
+                    self.turbo.pause = time.time() + 600
+                    self._abbrechen("Grafikspeicher ist voll", alle=True, nur="ki")
+                    self.turbo.stopp()
+                    self._heilen("Grafikspeicher war fast voll: Qwen 4 beendet, startet in 10 Minuten mit mehr Reserve")
+                if klein and self.aktiv_da() and any(j["art"] == "ki" and not j.get("live") for j in list(self.jobs.values())):
+                    self._abbrechen("du bist am PC", nur="ki")
                 self.gpu_grund = "Grafikkarte wird gerade gebraucht" if gpu_belegt >= 3 else ""
-                if gpu_belegt == 3:
+                if gpu_belegt == 3 and gpu_neu:
                     self._abbrechen(self.gpu_grund, nur="ki")
                     self._modell_raus()
+                    self.turbo.stopp()
             except Exception as exc:  # noqa: BLE001
                 self.log(f"Cluster-Wache: {type(exc).__name__}: {exc}")
             self.halt.wait(1.0)
+
+    def aktiv_da(self) -> bool:
+        """Sitzt gerade jemand am Gerät? Nicht feststellbar zählt als ja."""
+        u = untaetig()
+        return u is None or u < UNTAETIG_S
+
+    def _heilen(self, text: str) -> None:
+        self.geheilt = [*self.geheilt[-9:], [int(time.time()), text]]
+        self.log(f"Cluster: {text}")
+
+    def _speicher_pflege(self) -> None:
+        """Einmal je Minute: Übriggebliebenes beenden, Unbenutztes freigeben, wachsenden Verbrauch beheben."""
+        if weg := aufraeumen(self.ps, self.daten):
+            self._heilen(f"{len(weg)} übrig gebliebene KI-Prozesse beendet, Speicher ist wieder frei" if len(weg) > 1 else "Übrig gebliebenen KI-Prozess beendet, Speicher ist wieder frei")
+        with self.jl:   # Whisper hält sein Modell im Speicher: nach 10 Minuten ohne Arbeit weg damit
+            if self.arbeiter and time.time() - self.arbeiter_t > 600 and not any(j["art"] == "abschrift" for j in self.jobs.values()):
+                self.arbeiter.ende()
+                self.arbeiter = None
+        tu = self.turbo
+        if tu.laeuft() and tu.pids and not tu.laedt:
+            try:
+                if self.wuchs.messen(tu.p.pid, sum(eigener_speicher(self.ps, x) for x in tu.pids)) and not tu.aktiv:
+                    tu.stopp()   # pflege() startet es nach 2 Minuten frisch
+                    self._heilen(f"Qwen 4 brauchte immer mehr Speicher ({self.wuchs.jetzt:.0f} GB): neu gestartet")
+            except (self.ps.Error, OSError):
+                pass
+        if self.hud_wuchs.messen("hud", eigener_speicher(self.ps, os.getpid())):
+            import gc  # noqa: PLC0415
+            gc.collect()
+            if self.neustart and not self.jobs and not self.setup["laeuft"] and (self.art == "pi" or (untaetig() or 0) > 600):   # niemand am PC: unbemerkt neu starten
+                self._heilen(f"Jarvis brauchte immer mehr Speicher ({self.hud_wuchs.jetzt:.0f} GB): startet neu")
+                self.hud_wuchs.neu("hud")
+                self.neustart()
 
     def _abbrechen(self, grund: str, alle: bool = False, nur: str = "") -> None:
         """Laufendes zurückgeben. Eine Antwort, auf die du gerade wartest, darf fertig werden (außer bei „sofort“)."""
@@ -609,7 +1432,8 @@ class Helfer:
                 return
             if not (self.ollama_p and self.ollama_p.poll() is None):
                 env = {**os.environ, "OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}", "OLLAMA_MODELS": str(self.daten / "ollama" / "modelle"),
-                       "OLLAMA_KEEP_ALIVE": "5m", "OLLAMA_NUM_PARALLEL": "2", "OLLAMA_MAX_LOADED_MODELS": "2"}
+                       "OLLAMA_KEEP_ALIVE": "5m", "OLLAMA_NUM_PARALLEL": "2", "OLLAMA_MAX_LOADED_MODELS": "2",
+                       "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0"}   # halber Platzbedarf für den Gesprächstext auf der Grafikkarte
                 if not any(g["hersteller"] == "NVIDIA" for g in self.gpus):   # AMD und Intel rechnen über Vulkan (AMD auch ROCm)
                     env["OLLAMA_VULKAN"] = "1" if self.gpus else "0"
                 self.ollama_p = _start([sys.executable, "-I", os.path.abspath(__file__), "--ollama", str(self.ollama_exe)], sanft=True,
@@ -627,27 +1451,25 @@ class Helfer:
     def _ollama_stopp(self) -> None:
         p, self.ollama_p = self.ollama_p, None
         if p:
-            try:
-                p.stdin.close()
-                p.wait(5)
-            except (OSError, subprocess.SubprocessError):
-                p.kill()
+            _beenden(self.ps, p)
 
     # ---- Einrichten (nur auf Knopfdruck oder per Sprache) ----
-    def einrichten(self) -> str:
+    def einrichten(self, was: str = "alles") -> str:
         if self.setup["laeuft"]:
             return "Die Einrichtung läuft schon."
         self.setup = {"laeuft": True, "schritt": "Wird vorbereitet", "p": 0, "fehler": "", "fertig": False}
-        threading.Thread(target=self._einrichten, daemon=True).start()
+        threading.Thread(target=self._einrichten, args=(was,), daemon=True).start()
         return "Die Einrichtung läuft im Hintergrund."
 
     def _schritt(self, text: str, p: float = 0) -> None:
         self.setup.update(schritt=text, p=round(p))
         self.weck.set()
 
-    def _einrichten(self) -> None:
+    def _einrichten(self, was: str = "alles") -> None:
         try:
-            if self.art == "pi" or platform.machine().lower() in ("aarch64", "arm64", "armv7l"):
+            if was == "turbo":
+                self.turbo.einrichten()
+            elif self.art == "pi" or platform.machine().lower() in ("aarch64", "arm64", "armv7l"):
                 self._schritt("Texterkennung (tesseract) wird installiert")
                 if not shutil.which("tesseract"):
                     _run(["sudo", "-n", "apt-get", "install", "-y", "tesseract-ocr", "tesseract-ocr-deu"], 900)
@@ -655,6 +1477,8 @@ class Helfer:
                     raise RuntimeError("Texterkennung ließ sich nicht installieren (sudo apt install tesseract-ocr tesseract-ocr-deu)")
             else:
                 self._einrichten_ki()
+                if self.turbo.stufe()[0]:
+                    self.turbo.einrichten()
             self.setup.update(laeuft=False, fertig=True, schritt="Fertig eingerichtet", p=100)
         except Exception as exc:  # noqa: BLE001
             self.setup.update(laeuft=False, fehler=str(exc)[:300] or type(exc).__name__, schritt="Einrichtung nicht fertig")
@@ -666,8 +1490,10 @@ class Helfer:
         self.ollama_suchen()
         frei = self.ps.disk_usage(str(self.daten)).free / 1e9
         ram = self.ps.virtual_memory().total / 1024**3 + max([g["vram_gb"] for g in self.gpus if g["hersteller"] != "Intel"] or [0])
-        plan, passt_nicht = [], []
+        plan, passt_nicht, turbo = [], [], bool(self.turbo.stufe()[0])
         for m in self.wunsch.get("modelle") or []:
+            if turbo and m["name"] in (QWEN4, QWEN4_FREI):   # läuft hier in llama.cpp, nicht doppelt laden
+                continue
             gb = float(m.get("gb") or 0)
             if modell_name(m["name"]) in self.modelle:
                 continue
@@ -702,6 +1528,43 @@ class Helfer:
     def _ollama_tag(c) -> str:
         return str(c.head(OLLAMA_RELEASE + "/latest").url).rstrip("/").rsplit("/", 1)[-1]
 
+    def _laden(self, c, url: str, teil: Path, summe: str, text: str) -> None:
+        """Große Datei laden (geht nach Abbruch an der gleichen Stelle weiter) und die Prüfsumme prüfen."""
+        import httpx  # noqa: PLC0415
+        for versuch in range(8):
+            da = teil.stat().st_size if teil.exists() else 0
+            try:
+                with c.stream("GET", url, headers={"Range": f"bytes={da}-"} if da else {}) as r:
+                    if r.status_code == 416:
+                        break
+                    r.raise_for_status()
+                    if r.status_code != 206:
+                        da = 0
+                    alles = da + int(r.headers.get("content-length") or 0)
+                    t = 0.0
+                    with open(teil, "ab" if da else "wb") as f:
+                        for b in r.iter_bytes(1 << 20):
+                            f.write(b)
+                            da += len(b)
+                            if self.halt.is_set():
+                                raise RuntimeError("Jarvis wird beendet, der Download geht beim nächsten Start weiter.")
+                            if time.time() - t > 1:
+                                t = time.time()
+                                self._schritt(f"{text} ({da / 1e9:.1f} von {alles / 1e9:.1f} GB)", 100 * da / max(1, alles))
+                break
+            except httpx.TransportError:
+                if versuch == 7:
+                    raise RuntimeError("Download abgebrochen. Nochmal einrichten, dann geht es dort weiter.") from None
+                self.halt.wait(3 * (versuch + 1))
+        self._schritt(f"{text}: wird geprüft", 100)
+        h = hashlib.sha256()
+        with open(teil, "rb") as f:
+            while b := f.read(1 << 22):
+                h.update(b)
+        if h.hexdigest() != summe:
+            teil.unlink(missing_ok=True)
+            raise RuntimeError("Der Download war beschädigt (Prüfsumme falsch). Bitte nochmal einrichten.")
+
     def _ollama_laden(self, httpx) -> None:
         ziel, nv = self.daten / "ollama", any(g["hersteller"] == "NVIDIA" for g in self.gpus)
         ziel.mkdir(parents=True, exist_ok=True)
@@ -723,37 +1586,8 @@ class Helfer:
                 if n not in summen:
                     raise RuntimeError(f"Keine Prüfsumme für {n}")
                 teil = ziel / f"{tag}-{n}.teil"
-                for versuch in range(5):  # bricht die Leitung ab, geht es an der gleichen Stelle weiter
-                    da = teil.stat().st_size if teil.exists() else 0
-                    try:
-                        with c.stream("GET", basis + n, headers={"Range": f"bytes={da}-"} if da else {}) as r:
-                            if r.status_code == 416:
-                                break
-                            r.raise_for_status()
-                            if r.status_code != 206:
-                                da = 0
-                            alles = da + int(r.headers.get("content-length") or 0)
-                            t = 0.0
-                            with open(teil, "ab" if da else "wb") as f:
-                                for b in r.iter_bytes(1 << 20):
-                                    f.write(b)
-                                    da += len(b)
-                                    if time.time() - t > 1:
-                                        t = time.time()
-                                        self._schritt(f"KI-Programm wird geladen ({da / 1e9:.1f} von {alles / 1e9:.1f} GB)", 100 * da / max(1, alles))
-                        break
-                    except httpx.TransportError:
-                        if versuch == 4:
-                            raise RuntimeError("Download abgebrochen. Nochmal einrichten, dann geht es dort weiter.") from None
-                        time.sleep(3)
-                self._schritt("KI-Programm wird geprüft und entpackt", 100)
-                h = hashlib.sha256()
-                with open(teil, "rb") as f:
-                    while b := f.read(1 << 20):
-                        h.update(b)
-                if h.hexdigest() != summen[n]:
-                    teil.unlink(missing_ok=True)
-                    raise RuntimeError("Der Download war beschädigt (Prüfsumme falsch). Bitte nochmal einrichten.")
+                self._laden(c, basis + n, teil, summen[n], "KI-Programm wird geladen")
+                self._schritt("KI-Programm wird entpackt", 100)
                 if n.endswith(".zip"):
                     import zipfile  # noqa: PLC0415
                     with zipfile.ZipFile(teil) as zf:
@@ -771,8 +1605,13 @@ class Helfer:
         if self.arbeiter:
             self.arbeiter.ende()
             self.arbeiter = None
-        for o in (self.daten / "ollama", self.ordner):
-            shutil.rmtree(o, ignore_errors=True)
+        self.turbo.stopp()
+        for o in (self.daten / "ollama", self.daten / "llama", self.ordner):
+            for _ in range(10):   # Windows gibt Dateien eines gerade beendeten Programms erst kurz danach frei
+                shutil.rmtree(o, ignore_errors=True)
+                if not o.exists():
+                    break
+                time.sleep(0.5)
         self.whisper, self.setup["fertig"] = [], False
         self.ollama_suchen()
         return "Die KI ist von diesem Gerät entfernt."
@@ -784,8 +1623,12 @@ class Helfer:
         with self.jl:
             ki = sum(j["art"] == "ki" for j in self.jobs.values())
             cpu = sum(j["art"] != "ki" for j in self.jobs.values())
+        if self.turbo.klein() and self.aktiv_da():   # kleine Karte und du bist am PC: nur Antworten, auf die du wartest, eine nach der anderen
+            return {"ki": max(0, 1 - ki) if (self.ki_url or self.turbo.nutzbar()) and not self.gpu_grund else 0, "cpu": max(0, max(1, self.threads // 2) - cpu),
+                    "nur_live": True}
         gpu = bool(self.gpus) and (self.ki_gpu > 0.5 or self.gpus[0]["hersteller"] != "Intel")
-        return {"ki": max(0, (3 if gpu else 1) - ki) if self.ki_url and not self.gpu_grund else 0, "cpu": max(0, max(1, self.threads // 2) - cpu)}
+        # Qwen 4 liegt meist nur teilweise auf der Karte: höchstens 2 gleichzeitig, sonst wird jede Antwort zu langsam
+        return {"ki": max(0, (2 if self.turbo.nutzbar() else 3 if gpu else 1) - ki) if (self.ki_url or self.turbo.nutzbar()) and not self.gpu_grund else 0, "cpu": max(0, max(1, self.threads // 2) - cpu)}
 
     def status(self) -> dict:
         m, vm = self.mess, self.ps.virtual_memory()
@@ -793,6 +1636,7 @@ class Helfer:
             du = self.ps.disk_usage(os.environ.get("SystemDrive", "C:") + "\\" if WIN else "/")
         except OSError:
             du = None
+        tu = self.turbo.status()
         zustand = "aus" if not self.einst["an"] else "platz" if self.grund else "rechnet" if self.jobs else "bereit"
         return {"id": self.id, "name": self.host, "art": self.art, "os": f"{platform.system()} {platform.release()}", "zustand": zustand,
                 "grund": self.grund or (self.gpu_grund if self.ki_url else ""), "an": self.einst["an"], "anteil": self.einst["anteil"], "ts": self.einst["ts"],
@@ -801,8 +1645,9 @@ class Helfer:
                 "disk_gb": round(du.total / 1024**3) if du else 0, "disk_belegt_gb": round(du.used / 1024**3) if du else 0,
                 "gpus": self.gpus, "gpu": None if m["gpu"] is None else round(m["gpu"], 1), "gpu_jarvis": round(m["gpu_ich"], 1),
                 "vram_gb": round(sum(g["vram_gb"] for g in self.gpus), 1), "vram_belegt_gb": round(m["vram"], 1),
-                "ki": bool(self.ki_url), "ki_eigen": self.ollama_exe.exists(), "ki_gpu": round(self.ki_gpu, 2), "modelle": self.modelle,
-                "ocr": bool(shutil.which("tesseract")), "whisper": self.whisper, "setup": self.setup,
+                "ki": bool(self.ki_url or tu["modelle"]), "ki_eigen": self.ollama_exe.exists() or bool(tu["da"]), "ki_gpu": round(self.ki_gpu, 2),
+                "modelle": {**self.modelle, **{n: "llama.cpp" for n in tu["modelle"]}}, "turbo": tu,
+                "ocr": bool(shutil.which("tesseract")), "whisper": self.whisper, "setup": self.setup, "schutz": self.schutz.status(), "geheilt": self.geheilt[-3:],
                 "jobs": [j["art"] for j in list(self.jobs.values())], "erledigt": self.erledigt}
 
     def _client(self):
@@ -824,6 +1669,8 @@ class Helfer:
                     geprueft = time.time()
                     self.ollama_suchen()
                     self._whisper_pruefen()
+                    self.turbo.pflege()
+                    self._speicher_pflege()
                 c = c or self._client()
                 self.weck.clear()
                 an = self.annehmen()
@@ -841,8 +1688,8 @@ class Helfer:
                 e = d.get("einst") or {}
                 if int(e.get("ts") or 0) > self.einst["ts"]:
                     self.setzen(e.get("an"), e.get("anteil"), int(e["ts"]))
-                if d.get("befehl") == "einrichten":
-                    self.einrichten()
+                if d.get("befehl") in ("einrichten", "turbo"):
+                    self.einrichten("turbo" if d["befehl"] == "turbo" else "alles")
                 elif d.get("befehl") == "entfernen":
                     threading.Thread(target=self.entfernen, daemon=True).start()
                 for j in d.get("jobs") or []:
@@ -965,8 +1812,15 @@ class Helfer:
     def _ki(self, j: dict, c, melden) -> dict:
         import httpx  # noqa: PLC0415
         pfad, body = j.get("pfad"), dict(j.get("body") or {})
-        if pfad not in ("/api/chat", "/api/embed") or modell_name(body.get("model")) not in self.modelle or not self.ki_url:
+        turbo = pfad == "/api/chat" and body.get("model") in self.turbo.nutzbar()
+        if not turbo and (pfad not in ("/api/chat", "/api/embed") or modell_name(body.get("model")) not in self.modelle or not self.ki_url):
             raise Abbruch("Modell fehlt hier")
+        if turbo and int((body.get("options") or {}).get("num_ctx") or 0) > self.turbo.ctx:
+            raise Abbruch("zu lang für dieses Gerät")
+        if turbo and not self.turbo.bild_da() and any(m.get("images") for m in body.get("messages") or []):
+            raise Abbruch("Bilder macht hier ein anderes Modell")
+        if turbo and not j.get("live") and self.turbo.geladen not in ("", body["model"]):   # nur für Hintergrund-Arbeit nicht umladen
+            raise Abbruch("gerade ist die andere Fassung geladen")
         body["keep_alive"] = "5m"
         if not self.gpus:   # nur CPU: höchstens der eingestellte Anteil der Kerne
             body["options"] = {**(body.get("options") or {}), "num_thread": self.threads}
@@ -978,6 +1832,12 @@ class Helfer:
 
         def lauf():
             try:
+                if turbo:
+                    for z in self.turbo.frage(body, j, zu):
+                        if j.get("abbruch"):
+                            return
+                        teile.append(z)
+                    return
                 with httpx.Client(timeout=httpx.Timeout(10, read=600), trust_env=False) as o:
                     zu["c"] = o
                     if pfad == "/api/embed":
@@ -1015,7 +1875,8 @@ class Helfer:
             raise Abbruch(j["abbruch"])
         if "f" in zu:
             raise zu["f"]
-        self._gpu_anteil()
+        if not turbo:
+            self._gpu_anteil()
         return {"antwort": zu.get("antwort")} if zu.get("antwort") else {}
 
     def _gpu_anteil(self) -> None:
@@ -1033,7 +1894,7 @@ class Helfer:
         if j.get("modell") not in self.whisper:
             raise Abbruch("Modell fehlt hier")
         pcm = self._daten(j, c)
-        j["t0"] = time.time()
+        j["t0"] = self.arbeiter_t = time.time()
         with self.jl:
             if not self.arbeiter or not self.arbeiter.lebt() or self.arbeiter.threads != self.threads:
                 if self.arbeiter:
@@ -1041,6 +1902,7 @@ class Helfer:
                 self.arbeiter = Arbeiter(self.ordner, self.threads)
             a = self.arbeiter
         r = self._nebenher(j, melden, lambda: a.auftrag({"art": "abschrift", "modell": j["modell"], "sprache": j.get("sprache")}, pcm))
+        self.arbeiter_t = time.time()
         if not r.get("ok"):
             raise RuntimeError(r.get("fehler") or "Abschrift fehlgeschlagen")
         return {"text": r["text"]}
@@ -1084,6 +1946,7 @@ class Helfer:
         if self.arbeiter:
             self.arbeiter.ende()
         self._ollama_stopp()
+        self.turbo.stopp()
 
 
 if __name__ == "__main__":
@@ -1091,3 +1954,5 @@ if __name__ == "__main__":
         _arbeiter_main(sys.argv[2], int(sys.argv[3]))
     elif sys.argv[1:2] == ["--ollama"]:
         _ollama_main(sys.argv[2])
+    elif sys.argv[1:2] == ["--kind"]:
+        _kind_main(sys.argv[2:])

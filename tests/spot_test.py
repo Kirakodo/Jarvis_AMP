@@ -68,13 +68,16 @@ def log(x):
 # mode: aus | fastboot | fireos (adb) | twrp (adb recovery) | lineage (adb)
 (fake / "bin" / "adb").write_text("#!" + sys.executable + "\n" + COMMON + """
 a = sys.argv[1:]
+serie = a[1] if a[:1] == ["-s"] else ""
+if serie: a = a[2:]
 log("adb " + " ".join(a))
-if a[:1] == ["-s"]:
-    a = a[2:]
+with open(ST.with_name("ziele.txt"), "a", encoding="utf-8") as f: f.write("adb|" + serie + "|" + " ".join(a) + "\\n")
+if serie == "192.168.1.50:41234": print("Samsung"); sys.exit(0)
 s = st()
 m = s.get("mode")
 if a[:1] == ["devices"]:
     print("List of devices attached")
+    print("192.168.1.50:41234\\tdevice")  # Svens Handy: WLAN-Debugging bleibt an und darf nie einen Befehl bekommen
     if m in ("fireos", "lineage"):
         print("G0SPOT\\t" + ("unauthorized" if s.get("unauth") else "device"))
     elif m == "twrp":
@@ -107,7 +110,10 @@ if a[:1] == ["reboot"]:
     sys.exit(0)
 if a[:1] == ["shell"]:
     c = a[1]
-    if "ro.product.device" in c:
+    if c.strip() == "getprop":
+        print("[ro.product.device]: [rook]\\n[ro.product.model]: [Echo Spot]\\n[ro.product.manufacturer]: [Amazon]"
+              + ("\\n[ro.twrp.version]: [3.7.0_9-0]" if m == "twrp" else "\\n[ro.lineage.version]: [18.1-20261202-UNOFFICIAL-rook]" if m == "lineage" else ""))
+    elif "ro.product.device" in c:
         print("rook\\nEcho Spot\\n" + ("3.7.0_9-0" if m == "twrp" else ""))
     elif "ro.twrp.version" in c: print("3.7.0_9-0" if m == "twrp" else "")
     elif "RECORD_AUDIO" in c and "versionName" in c:  # Echo-Bericht: Version + Mikro-Freigabe
@@ -184,7 +190,11 @@ if a[:1] == ["shell"]:
 """, encoding="utf-8")
 (fake / "bin" / "fastboot").write_text("#!" + sys.executable + "\n" + COMMON + """
 a = sys.argv[1:]
+serie = a[1] if a[:1] == ["-s"] else ""
+if serie: a = a[2:]
 log("fastboot " + " ".join(a))
+with open(ST.with_name("ziele.txt"), "a", encoding="utf-8") as f: f.write("fastboot|" + serie + "|" + " ".join(a) + "\\n")
+if serie == "192.168.1.50:41234": print("Samsung"); sys.exit(0)
 if a[:1] == ["devices"]:
     if st().get("mode") == "fastboot": print("G0SPOT\\tfastboot")
     sys.exit(0)
@@ -211,6 +221,14 @@ if cmd == "backup" and "--no-update-check" in a:
     print("firebreak: error: unrecognized arguments: --no-update-check"); sys.exit(2)
 assert "--force" in a, a
 slow = float(os.environ.get("FAKE_FB_SLOW") or 0)
+if cmd == "unlock" and os.environ.get("FAKE_FB_WARTEN"):
+    for z in ("Waiting for an Echo to appear and say which device it is.",
+              "Waiting for the Echo to say which device it is, which it does in fastboot, in a",
+              "recovery and in a Fire OS that answers adb. This continues by itself once it",
+              "does. An Echo that shows no light never says: hold its bootrom with `firebreak",
+              "short` first, and the run after that reads the name from its flash."):
+        print(z); sys.stdout.flush()
+    time.sleep(30); sys.exit(1)
 if cmd == "unlock":
     print("Unplug the USB cable and the power cable. Plug the power cable back in while you hold all three buttons on top: volume up,"
           " volume down and mute. Let go when the screen shows FASTBOOT mode, then plug the USB cable back in."); sys.stdout.flush()
@@ -269,6 +287,8 @@ BASE = f"http://127.0.0.1:{srv.server_address[1]}"
 hud = tmp / "hud"
 hud.mkdir()
 shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", hud / "hud_server.py")
+(hud / "assets").mkdir()
+shutil.copy2(ROOT / "server" / "hud" / "assets" / "jarvis_geraeteschutz.py", hud / "assets")
 (hud / "autoupdate.flag").write_text("0", encoding="ascii")
 for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
     os.environ.pop(k)
@@ -281,6 +301,7 @@ os.environ["HOME"] = str(tmp / "home")  # eigener adb-Schlüssel, den Jarvis in 
 os.chdir(hud)
 sys.path.insert(0, str(hud))
 import hud_server as h  # noqa: E402
+h._geraeteschutz().usb = lambda: {} if state().get("mode") in (None, "aus") else {"G0SPOT": ("1949", "0001")}
 sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
 h.SPOT_IMG_REPOS = []
 h.SPOT_IMG_FEST = {"tag": "rook-test", "url": BASE + "/rook.zip", "sha256": sha((web / "rook.zip").read_bytes()), "groesse": (web / "rook.zip").stat().st_size}
@@ -599,7 +620,7 @@ check("immersive()" in setup_java and "onWindowFocusChanged" in setup_java, "Ein
 check(h._geraete_wlan() == ("", ""), "ohne Eintrag kein gemerktes WLAN")
 check(h._geraete_wlan("Heim", "geheim123") == ("Heim", "geheim123") and h._geraete_wlan() == ("Heim", "geheim123"), "WLAN einmal eintragen, für weitere Geräte gemerkt")
 check(h._geraete_wlan("Heim", "") == ("Heim", "geheim123") and h._geraete_wlan_name() == "Heim", "gleicher Name ohne Passwort nimmt das gemerkte")
-check("Server-Adresse vom PC übernommen" in src and "PREFS_UPSTREAM.rstrip" in src, "Server-Adresse kommt vom PC, wenn der Server sie nicht kennt")
+check("vom PC'} übernommen: {url}" in src and "PREFS_UPSTREAM.rstrip" in src, "Server-Adresse kommt vom PC, wenn der Server sie nicht kennt")
 check("--es einrichten_url" in src and "SetupActivity" in src, "ohne root: Adresse per Start-Extra, danach geprüft")
 check("echo_update" in h.TOOLS and 'data-act="spot-update"' in html and '"img"' in src and "Update suchen und einspielen" in (ROOT / "android/app/src/main/java/de/devsven/jarvis/Diagnose.java").read_text(encoding="utf-8"),
       "Update per Sprache, Fenster und Gerätediagnose")
@@ -632,7 +653,7 @@ check("ECHO.dnd()" in html and 'classList.contains("r1face") || (typeof ECHO' in
 check(h.SPOT_TASTEN_STD["mute_kurz"] == "mikro" and {"mikro", "nicht_stoeren", "schnell"} <= set(h.SPOT_AKTIONEN), "Mute-Taste = Mikrofon aus wie bei Alexa")
 check("boolean geraet()" in java and "volumeStill(" in java and "brightness(float v)" in java and "fullscreen && !geraet()" in java, "App: Jarvis-Gerät ohne Android-Leisten/-Regler")
 check("service call alarm 3 s16" in src and "auto_time_zone 0" in src and "--ez geraet true" in src, "Zeitzone ohne root fest, App startet als Jarvis-Gerät")
-check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"spot", "ruview"' in html, "HUD: Fenster Echo Spot, Gruppe Geräte")
+check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"spot", "rund", "ruview"' in html, "HUD: Fenster Echo Spot, Gruppe Geräte")
 check('classList.toggle("rund"' in html and "body.rund .dlg" in html, "HUD: runde Ansicht für 480×480")
 check("const SPOTFACE = (() => {" in html and "window.jarvisKey = key" in html and 'data-act="spot-tab"' in html, "HUD: Zifferblatt, Tasten, Reiter Ansicht/Tasten")
 java = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "MainActivity.java").read_text(encoding="utf-8")
@@ -776,6 +797,25 @@ check(D({"hart": False, "dropbox": "== system_server_crash\njava.lang.NullPointe
       and D({"hart": True, "boot_reason": "cold"})["art"] == "strom" and D({"hart": True, "jarvis": "Update"})["art"] == "jarvis"
       and D({"hart": False, "dropbox": "", "sysui_aus": False, "schlank": True})["heilen"] == "apps",
       "Neustart-Gründe gedeutet: Android-Oberfläche, Kernel (60 Hz), Wärme, Strom, Jarvis selbst, Apps")
+# Sven 27.12. (echte Berichte 23./24.12.): reboot,ota nach Image-Update ist kein Absturz, wdt_by_pass_pwk kommt bei jedem MTK-Start
+check(D({"hart": True, "boot_reason": "reboot,ota", "bootreason": "wdt_by_pass_pwk", "boot_history": "reboot,ota,1 / reboot,adb,2"})["art"] == "befehl"
+      and D({"hart": True, "boot_reason": "cold,charger", "bootreason": "wdt_by_pass_pwk"})["art"] == "strom"
+      and "Grafik-Speicher" in D({"hart": False, "dropbox": "FATAL EXCEPTION IN SYSTEM PROCESS: android.display\nandroid.view.Surface$OutOfResourcesException"})["text"],
+      "Neustart-Gründe: Update-Neustart kein Absturz, MTK-wdt-Kennung kein Watchdog, Grafik-Speicher voll erkannt")
+_au_ = h._echo_bericht_deuten({"Absturz-Puffer": "F libc: new failed to allocate 1610612736 bytes\nF libc: Fatal signal 6 (SIGABRT), code -1 in tid 2127 (writer), pid 272 (audio.service)\n#02 pc 000189cd libasp.so"}, [])
+check(any("Audio-Dienst 1× abgestürzt" in x["text"] for x in _au_), "Bericht erkennt Audio-Absturz in libasp")
+_st_ = {"lauf": "running", "befehle": []}
+def _st_sh(c, t=30):
+    _st_["befehle"].append(c)
+    if c == "getprop ro.board.platform": return "mt8163\n"
+    if c == "getprop init.svc.securetime": return _st_["lauf"] + "\n"
+    if c == "id -u": return "0\n"
+    if c == "setprop ctl.stop securetime": _st_["lauf"] = "stopped"
+    return ""
+_st_t_ = h._echo_securetime("G0SPOT", _st_sh)
+check("securetime" in _st_t_ and _st_["lauf"] == "stopped" and h._echo_securetime("G0SPOT", _st_sh) == ""
+      and h._echo_securetime("G0SPOT", lambda c, t=30: "mt6765" if "platform" in c else "running") == "",
+      "securetime (ein CPU-Kern Dauerlast) wird nur auf MT8163 angehalten, nur wenn er läuft")
 h._echo_leisten_flag().unlink(missing_ok=True)
 h._echo_boot_datei().unlink(missing_ok=True)
 h._echo_neustart_t.clear()
@@ -816,9 +856,9 @@ check("const LEISE_START" in html and 'echoDev() ? "aus"' in html and "window.ja
 _ma_ = (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8")
 _ab_ = (ROOT / "android/app/src/main/java/de/devsven/jarvis/Absturz.java").read_text(encoding="utf-8")
 check("leise=1" in _ma_ and "onTrimMemory" in _ma_ and "jarvisWenigSpeicher" in _ma_ and "Absturz.geraetStart(this)" in _ma_
-      and "static void geraetStart" in _ab_ and "api() { return 26; }" in _ma_, "App api 26: stilles Neuladen, Speicher-Warnung ans HUD, Geräte-Neustart gemerkt")
-check('["zustand", "Zustand"]' in html and 'S.tab === "zustand"' in html and "function zustandHtml(" in html and 'tab: "zustand"' in html,
-      "Fenster Echo Spot: Reiter Zustand zuerst, „Abstürze prüfen“ gut sichtbar")
+      and "static void geraetStart" in _ab_ and "api() { return 27; }" in _ma_, "App api 27: stilles Neuladen, Speicher-Warnung ans HUD, Geräte-Neustart gemerkt")
+check('["zustand", "Übersicht"]' in html and 'S.tab === "zustand"' in html and "function zustandHtml(" in html and 'tab: "zustand"' in html,
+      "Fenster Echo Spot: Übersicht zuerst, „Abstürze prüfen“ gut sichtbar")
 check("Echo Spot" in rb_["meldung"] and "echo_bericht" in h.TOOLS and 'data-act="spot-bericht"' in html and "function berichtHtml(" in html,
       "Bericht per Sprache und im Fenster Echo Spot")
 r5 = h._spot_pc_do("spot_leisten", {"an": True})
@@ -891,6 +931,33 @@ _tt.join(10)
 _sys = [t for t in _seen if t["name"] == "system"]
 check(_sys and _sys[-1]["mb"] > 0 and _sys[-1]["sek"] >= 1 and _sys[-1]["schaetz"] == 3 and _sys[-1]["n"] == 2 and _sys[-1]["von"] == 5
       and 50 < _tj["prozent"] <= 70 and _tj.get("teil") is None, f"Sicherung: laufender Teil live (Sekunden, MB, Teil 2/5) ({_sys[-1:] if _sys else _seen[-2:]}, {_tj['prozent']} %)")
+# Sven (27.12.): firebreak wartete auf ein Gerät (Spot lief mit TECHO5). Kein Abbrechen-Knopf, „wird beschrieben“, „Startmodus … öffnen“.
+os.environ["FAKE_FB_WARTEN"] = "1"
+_wj = {"prozent": 0, "hinweis": "", "abbrechen": False, "abbrechbar": False, "log": ""}
+_werg = []
+def _wlauf():
+    try:
+        h._spot_fb_lauf(_wj, lambda *a_: None, ["unlock"], ["--force"], 19, 50, 60, "Entsperren")
+    except BaseException as e:  # noqa: BLE001
+        _werg.append(e)
+_wt = threading.Thread(target=_wlauf, daemon=True)
+_wt.start()
+for _i in range(50):
+    time.sleep(0.2)
+    if _wj["abbrechbar"]:
+        break
+_w_ab = _wj["abbrechbar"]
+_wj["abbrechen"] = True
+_wt.join(10)
+os.environ.pop("FAKE_FB_WARTEN", None)
+check(_w_ab and _werg and type(_werg[0]).__name__ == "_R1Stop" and "öffnest" not in _wj["hinweis"],
+      f"firebreak wartet nur auf den Spot: Abbrechen geht, kein falscher „Startmodus/öffnen“-Hinweis ({_werg}, {_wj['hinweis']!r})")
+# Sven (27.12. 17:03): „firebreak twrp“ wartet mit anderem Text; „`firebreak short` reaches that one“ ist kein Öffnen-Aufruf
+check(all(h._SPOT_FB_WARTEN.search(z) for z in ("Waiting for the Echo on USB. A reboot reads this way until it comes back. An",
+                                                  "Echo that shows no light never does: `firebreak short` reaches that one."))
+      and "Keine Tasten" in h._T5_FASTBOOT and "Lautstärke-leiser halten" not in (ROOT / "server/hud/hud_server.py").read_text(encoding="utf-8")
+      and "echo UNIT-OK" in h._T5_KONSOLE and "rebootto recovery) >/dev/null 2>&1 &" in h._T5_KONSOLE,
+      "TWRP-Warten: kein falscher Hinweis; Konsole erst prüfen, Neustart im Hintergrund, keine Tasten (dunkel = Boot-ROM)")
 check("function teilZeile(t)" in html and "Läuft noch: " in html and "j.teil ? teilZeile(j.teil)" in html, "Fenster zeigt den laufenden Teil mit Balken und Restzeit")
 check(h._hud_shared_clean({"stille": 99})["stille"] == 30 and h._hud_shared_clean({"stille": 0})["stille"] == 0, "Stille-Zeit für alle Geräte gespeichert (0–30 s)")
 check(".core-wrap .core.core { position: fixed !important; left: 50% !important; top: 50% !important;" in html, "Jarvis-Kreis genau mittig im runden Bildschirm")
@@ -898,6 +965,11 @@ check("window.jarvisKeyCode" in html and "jarvisKeyCode(" in (ROOT / "android/ap
       "unbekannte Spot-Taste = Mute, Code wird gemerkt")
 h._adb_pc, h._urlopen_heil = _ap, _uo
 h._urlreq.urlopen, h._ssl_heilen = _orig_open, _orig_heil
+# ------------------------------------------------------------------ Geräteschutz: über den ganzen Lauf kein Befehl ohne festes Ziel
+ziele = [z.split("|", 2) for z in (STATE.with_name("ziele.txt")).read_text(encoding="utf-8").splitlines()]
+check(len(ziele) > 50 and not [z for z in ziele if z[1] == "192.168.1.50:41234"], "das Handy am selben PC (WLAN-Debugging) bekam keinen einzigen Befehl")
+ohne = {z[2] for z in ziele if not z[1] and not z[2].startswith(("devices", "start-server"))}
+check(not ohne, f"jeder adb- und fastboot-Befehl ging an eine feste Seriennummer: {sorted(ohne)[:5]}")
 srv.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))

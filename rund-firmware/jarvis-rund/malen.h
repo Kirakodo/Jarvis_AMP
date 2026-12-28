@@ -1,0 +1,35 @@
+// Malen ohne Bibliothek: Kreise, Bögen, Linien und Text mit glatten Rändern in einen Streifen (RGB565).
+// Läuft gleich auf dem Gerät und am PC (test/malen_test.cpp).
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+constexpr int BREIT = 466, HOCH = 466;
+constexpr float MITTE = 232.5f;
+
+struct Streifen { uint16_t *px; int y0, h; };  // Zeilen y0 .. y0+h-1, volle Breite
+
+struct Glyphe { uint16_t z; uint32_t ofs; uint8_t w, h; int16_t x, y; uint8_t vor; };
+struct Schrift { const uint8_t *daten; const Glyphe *g; int n, auf, ab; };
+
+enum Phase : uint8_t { RUHE, HOERT, DENKT, SPRICHT, MELDUNG, FEHLER, LAUTSTAERKE, LADEN };
+enum RingStil : uint8_t { STIL_JARVIS, STIL_ALEXA, STIL_SEGMENTE, STIL_WELLE, STIL_PUNKTE };
+
+struct Ring {
+  uint8_t stil = STIL_JARVIS;
+  float breite = 1.0f, hell = 1.0f, tempo = 1.0f;
+  bool glanz = true, animation = true;
+};
+
+uint16_t farbe565(uint32_t rgb);
+void mischen(uint16_t &ziel, uint32_t rgb, int alpha);  // alpha 0..255
+
+// Bogen am Mittelpunkt der Anzeige; von/bis in Umdrehungen ab 12 Uhr im Uhrzeigersinn (0..1)
+void bogen(Streifen &s, float r, float dicke, float von, float bis, uint32_t rgb, int alpha);
+void linie(Streifen &s, float x0, float y0, float x1, float y1, float dicke, uint32_t rgb, int alpha);
+void rechteck(Streifen &s, int x, int y, int w, int h, int rund, uint32_t rgb, int alpha);
+int textBreite(const Schrift &f, const char *t);
+void text(Streifen &s, const Schrift &f, const char *t, int xMitte, int yGrund, uint32_t rgb, int alpha);
+
+// Lichtring am Rand. t = Sekunden, laut = 0..1 (Stimme bzw. Lautstärke/Fortschritt)
+void ringMalen(Streifen &s, const Ring &r, Phase p, float t, float laut, uint32_t rgb);

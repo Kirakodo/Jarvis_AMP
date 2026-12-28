@@ -16,7 +16,7 @@ function tryIntent() { return "fest"; }
 function histContent(m) { return m.content; }
 eval(s.slice(s.indexOf("function escapeHtml"), s.indexOf("function msgEl")));
 function msgEl(m) { return { querySelector: () => ({ querySelectorAll: () => [], innerHTML: "" }), querySelectorAll: () => [] }; }
-const blk = s.slice(s.indexOf("const JFB = (() => {"), s.lastIndexOf("</script>"));
+const JA = s.indexOf("const JFB = (() => {"), blk = s.slice(JA, s.indexOf("</script>", JA));
 eval(blk.replace(/^const (JFB|FOLLOW) =/gm, "global.$1 ="));
 const fehler = [], ok = (c, m) => { if (!c) fehler.push(m); };
 
@@ -68,6 +68,17 @@ history.push({ role: "user", content: "Hilf mir einen Text zu schreiben", ts: Da
 ok(FOLLOW.is("Dann bitte erstelle mir jetzt den Fragebogen passend zu dem was du über mein Krankheitsbild weißt und zu der Stellungnahme passt"), "Folgefrage erkannt");
 ok(FOLLOW.is("Analysiere erstmal das Bild und stelle mir Fragen dazu"), "das Bild / dazu");
 ok(!FOLLOW.is("Mach das Licht im Wohnzimmer an"), "Licht bleibt fester Befehl");
+// Links (Sven, 26.12.): Adressen erkennen, auch ohne https://, und Rückfragen dazu gehen an die KI
+global.LINK_RE = eval(/const LINK_RE = (.*);/.exec(s)[1]);
+global.LINKS = eval("(" + s.slice(s.indexOf("const LINKS = {") + 14, s.indexOf("\n};", s.indexOf("const LINKS = {")) + 2) + ")");
+ok(LINKS.find("Prüfe den Link https://shop.example.com/a-b.")[0] === "https://shop.example.com/a-b" && LINKS.find("was kostet das auf shop.example.com/abc?")[0] === "https://shop.example.com/abc", "Links erkannt");
+ok(!LINKS.find("Mail an sven@devsven.de, siehe main.py, 24.12. um 16.30 Uhr").length, "Mail/Datei/Datum sind keine Links");
+for (const [t, soll] of [["Ist dieser Link Betrug: X", 1], ["Ist der Link sicher X", 1], ["Merk dir den Link X", 1], ["Notiere X", 1], ["Öffne X am PC", 1], ["Spiel X", 1], ["Verbinde den Discord-Bot-Server X", 1],
+  ["Starte die Simulation X", 1], ["Teste X auf Sicherheitslücken", 1], ["Prüfe den Link X", 0], ["Merk dir was auf der Seite steht X", 0], ["Was steht da? X", 0], ["Übersetze X", 0], ["X", 0]])
+  ok(LINKS.BEFEHL.test(LINKS.ohne(t.replace("X", "https://shop.example.com/a"))) === !!soll, (soll ? "fester Befehl: " : "an die KI: ") + t);
+const altHist = history; history = [{ role: "user", content: "https://shop.example.com/a-b" }, { role: "assistant", content: "Ein Ticket-Shop." }];
+ok(FOLLOW.is("Was kostet das Parken?"), "Rückfrage zum Link"); ok(!FOLLOW.is("Mach das Licht im Wohnzimmer an"), "Licht nach Link bleibt fester Befehl");
+history = altHist;
 ok(!FOLLOW.is("Ja"), "Ja geht an Rückfrage");
 ok(!FOLLOW.is("Wie spät ist es?"), "normale Frage bleibt");
 

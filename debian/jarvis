@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Befehl "jarvis" auf dem Debian-Server. Hilfe: jarvis hilfe
+set -uo pipefail
+. /usr/local/lib/jarvis/gemeinsam.sh
+root() { [[ $EUID == 0 ]] || exec sudo -- /usr/local/bin/jarvis "${ALLES[@]}"; }
+ALLES=("$@")
+was="${1:-status}"; shift || true
+case "$was" in
+  status)
+    root; systemctl --no-pager -n 0 status $DIENST | sed -n '1,8p'
+    hud_antwortet && echo "  App-Zugang: antwortet" || echo "  App-Zugang: antwortet nicht (Protokoll: jarvis log)"
+    adressen
+    df -h --output=size,used,avail,pcent "$ORDNER" | sed 's/^/  /' ;;
+  log) root; exec journalctl -u $DIENST -o cat -n "${1:-100}" -f ;;
+  start) root; systemctl start $DIENST ;;
+  stop) root; systemctl stop $DIENST ;;
+  neustart) root; systemctl restart $DIENST ;;
+  adresse) root; adressen ;;
+  platz) root; du -h --max-depth=2 "$ORDNER" 2>/dev/null | sort -rh | head -25 ;;
+  update|reparieren)
+    root; z="$(sed -n 's/^JARVIS_REPO_BRANCH=//p' "$ORDNER/data/settings.env" 2>/dev/null | tail -1 | tr -d '\r')"; [[ $z =~ ^[A-Za-z0-9._/-]+$ ]] || z=main
+    t="$(mktemp)"; trap 'rm -f "$t"' EXIT
+    curl -fsSL "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/$z/debian/install-server.sh" -o "$t" || ende "GitHub nicht erreichbar."
+    bash "$t" --zweig "$z" ;;
+  passwort)
+    root
+    if [[ "${1:-}" == zeigen ]]; then env_lesen JARVIS_HUD_PASSWORD; exit; fi
+    read -rsp "Neues Passwort für App und PC (mindestens 12 Zeichen): " a; echo
+    (( ${#a} >= 12 )) || ende "Zu kurz."
+    read -rsp "Noch einmal: " b; echo
+    [[ $a == "$b" ]] || ende "Die beiden sind nicht gleich."
+    env_setzen JARVIS_HUD_PASSWORD "$a"; systemctl restart $DIENST
+    echo "✓ Geändert, Jarvis startet neu. PCs brauchen das neue Passwort auch." ;;
+  befehl)   # wie die Konsole in AMP: jarvis befehl geraete
+    root; (( $# )) || ende "Zum Beispiel: jarvis befehl hilfe"
+    als_jarvis bash -c 'printf "%s\n" "$1" >> data/console.cmds' _ "$*"
+    exec timeout 20 journalctl -u $DIENST -o cat -n 0 -f ;;
+  umzug)
+    root
+    case "${1:-}" in
+      "") exec "$LIB/umzug.sh" ansehen ;;
+      nochmal) exec "$LIB/umzug.sh" starten ;;
+      *) ende "So geht es: jarvis umzug (ansehen) oder jarvis umzug nochmal" ;;
+    esac ;;
+  umzug-pcs) root; exec "$LIB/umzug-pcs.sh" "$@" ;;
+  entfernen)
+    root; read -rp "Jarvis als Dienst entfernen? Die Daten in $ORDNER bleiben. (ja/nein) " a
+    [[ $a == ja ]] || exit 0
+    systemctl disable -q --now $DIENST; rm -f /etc/systemd/system/$DIENST; systemctl daemon-reload
+    echo "✓ Entfernt. Wieder installieren: Installationsbefehl noch einmal ausführen." ;;
+  *)
+    cat <<'HILFE'
+jarvis status            läuft Jarvis, Adresse, Speicherplatz
+jarvis log               Protokoll live (Strg+C beendet die Anzeige)
+jarvis start | stop | neustart
+jarvis update            aktualisieren und reparieren (sonst macht Jarvis das selbst)
+jarvis passwort          neues Passwort setzen   (jarvis passwort zeigen: anzeigen)
+jarvis adresse           Adressen für App und PC
+jarvis platz             was belegt wie viel
+jarvis befehl <text>     Befehl an Jarvis, wie in der AMP-Konsole (jarvis befehl hilfe)
+jarvis umzug             laufenden Umzug ansehen (jarvis umzug nochmal: weitermachen)
+jarvis umzug-pcs <benutzer>@<alter-server>   simulierte PCs und Handys holen
+jarvis entfernen         Dienst entfernen, Daten bleiben
+HILFE
+    ;;
+esac

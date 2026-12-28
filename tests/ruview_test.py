@@ -301,7 +301,7 @@ async def boards(dev):
         "import sys, json, shutil\nargs = sys.argv[1:]\njson.dump(args, open('esptool-args.json', 'w'))\n"
         "i = args.index('0x9000')\nshutil.copy(args[i + 1], 'nvs-geschrieben.csv')\n"
         "for p in (0, 50, 100):\n    print(f'Writing at 0x00020000... ({p} %)', flush=True)\n")
-    h._esp_esptool_cmd = lambda: [sys.executable, "-m", "fake_esptool"]
+    h._esp_esptool_cmd = lambda port="": [sys.executable, "-m", "fake_esptool"]
     h._esp_usb_ports = lambda: [{"port": "COM7", "beschreibung": "USB JTAG/serial debug unit", "esp": True}, {"port": "COM3", "esp": False}]
     CHIP = {"chip": "ESP32-S3 (QFN56) (revision v0.2)", "flash": "8MB", "mac": "aa:bb:cc:00:11:22"}
     h._esp_usb_info = lambda a: dict(CHIP)

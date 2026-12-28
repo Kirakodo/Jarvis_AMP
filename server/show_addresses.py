@@ -49,7 +49,7 @@ pem = pem[:pem.index("-----END CERTIFICATE-----") + 25]  # nur das erste Zertifi
 fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper()
 
 zeilen: list[tuple[str, str]] = [("Erreichbar unter" if i == 0 else "", u) for i, u in enumerate(urls)]
-zeilen.append(("Port (AMP)", port))
+zeilen.append(("Port" if os.environ.get("JARVIS_BETRIEB") == "debian" else "Port (AMP)", port))
 alt = ""
 if real:
     try:

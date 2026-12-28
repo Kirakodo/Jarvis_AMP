@@ -1,0 +1,1376 @@
+{
+"quelle": "LineageOS-Wiki (github.com/LineageOS/lineage_wiki, _data/devices), Stand 26.12.2026",
+"modelle": {
+"GT-I9100": {
+"name": "Galaxy S II",
+"code": "i9100"
+},
+"GT-I9100M": {
+"name": "Galaxy S II",
+"code": "i9100"
+},
+"GT-I9100P": {
+"name": "Galaxy S II",
+"code": "i9100"
+},
+"GT-I9100T": {
+"name": "Galaxy S II",
+"code": "i9100"
+},
+"GT-I9190": {
+"name": "Galaxy S4 Mini (International 3G)",
+"code": "serrano3gxx"
+},
+"GT-I9192": {
+"name": "Galaxy S4 Mini (International Dual SIM)",
+"code": "serranodsdd"
+},
+"GT-I9195": {
+"name": "Galaxy S4 Mini (International LTE)",
+"code": "serranoltexx"
+},
+"GT-I9295": {
+"name": "Galaxy S4 Active",
+"code": "jactivelte"
+},
+"GT-I9300": {
+"name": "Galaxy S III (International)",
+"code": "i9300"
+},
+"GT-I9300I": {
+"name": "Galaxy S III Neo (Dual SIM)",
+"code": "s3ve3gds"
+},
+"GT-I9300T": {
+"name": "Galaxy S III (International)",
+"code": "i9300"
+},
+"GT-I9301I": {
+"name": "Galaxy S III Neo (Samsung Camera)",
+"code": "s3ve3gjv"
+},
+"GT-I9301Q": {
+"name": "Galaxy S III Neo (Samsung Camera)",
+"code": "s3ve3gjv"
+},
+"GT-I9305": {
+"name": "Galaxy S III (LTE / International)",
+"code": "i9305"
+},
+"GT-I9305N": {
+"name": "Galaxy S III (LTE / International)",
+"code": "i9305"
+},
+"GT-I9305T": {
+"name": "Galaxy S III (LTE / International)",
+"code": "i9305"
+},
+"GT-I9505": {
+"name": "Galaxy S4 (GT-I9505, SGH-I337M, SGH-M919/V)",
+"code": "jfltexx"
+},
+"GT-I9506": {
+"name": "Galaxy S4 LTE-A (GT-I9506)",
+"code": "ks01lte"
+},
+"GT-I9515": {
+"name": "Galaxy S4 Value Edition (GT-I9515/L)",
+"code": "jfvelte"
+},
+"GT-I9515L": {
+"name": "Galaxy S4 Value Edition (GT-I9515/L)",
+"code": "jfvelte"
+},
+"GT-N5100": {
+"name": "Galaxy Note 8.0 (GSM)",
+"code": "n5100"
+},
+"GT-N7105": {
+"name": "Galaxy Note 2 (LTE)",
+"code": "t0lte"
+},
+"SC-02C": {
+"name": "Galaxy S II",
+"code": "i9100"
+},
+"SC-04F": {
+"name": "Galaxy S5 LTE (SC-04F/SCL23)",
+"code": "kltekdi"
+},
+"SCH-I535": {
+"name": "Galaxy S III (Verizon)",
+"code": "d2vzw"
+},
+"SCH-I545": {
+"name": "Galaxy S4 (SCH-I545)",
+"code": "jfltevzw"
+},
+"SCH-R970": {
+"name": "Galaxy S4 (SCH-R970, SPH-L720)",
+"code": "jfltespr"
+},
+"SGH-I257M": {
+"name": "Galaxy S4 Mini (International LTE)",
+"code": "serranoltexx"
+},
+"SGH-I317": {
+"name": "Galaxy Note 2 (LTE)",
+"code": "t0lte"
+},
+"SGH-I337": {
+"name": "Galaxy S4 (SGH-I337)",
+"code": "jflteatt"
+},
+"SGH-I337M": {
+"name": "Galaxy S4 (GT-I9505, SGH-I337M, SGH-M919/V)",
+"code": "jfltexx"
+},
+"SGH-I747": {
+"name": "Galaxy S III (AT&T)",
+"code": "d2att"
+},
+"SGH-I747M": {
+"name": "Galaxy S III (AT&T)",
+"code": "d2att"
+},
+"SGH-M919": {
+"name": "Galaxy S4 (GT-I9505, SGH-I337M, SGH-M919/V)",
+"code": "jfltexx"
+},
+"SGH-M919V": {
+"name": "Galaxy S4 (GT-I9505, SGH-I337M, SGH-M919/V)",
+"code": "jfltexx"
+},
+"SGH-T889": {
+"name": "Galaxy Note 2 (LTE)",
+"code": "t0lte"
+},
+"SGH-T999": {
+"name": "Galaxy S III (T-Mobile)",
+"code": "d2tmo"
+},
+"SHV-E250S": {
+"name": "Galaxy Note 2 (LTE)",
+"code": "t0lte"
+},
+"SHV-E370K": {
+"name": "Galaxy S4 Mini (International LTE)",
+"code": "serranoltexx"
+},
+"SM-A217F": {
+"name": "Galaxy A21s",
+"code": "a21s",
+"art": "a21s",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-A217M": {
+"name": "Galaxy A21s",
+"code": "a21s",
+"art": "a21s",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-A310F": {
+"name": "Galaxy A3 (2016)",
+"code": "a3xelte"
+},
+"SM-A310M": {
+"name": "Galaxy A3 (2016)",
+"code": "a3xelte"
+},
+"SM-A310N0": {
+"name": "Galaxy A3 (2016)",
+"code": "a3xelte"
+},
+"SM-A310Y": {
+"name": "Galaxy A3 (2016)",
+"code": "a3xelte"
+},
+"SM-A5108": {
+"name": "Galaxy A5 (2016)",
+"code": "a5xelte"
+},
+"SM-A510F": {
+"name": "Galaxy A5 (2016)",
+"code": "a5xelte"
+},
+"SM-A510K": {
+"name": "Galaxy A5 (2016)",
+"code": "a5xelte"
+},
+"SM-A510L": {
+"name": "Galaxy A5 (2016)",
+"code": "a5xelte"
+},
+"SM-A510M": {
+"name": "Galaxy A5 (2016)",
+"code": "a5xelte"
+},
+"SM-A510S": {
+"name": "Galaxy A5 (2016)",
+"code": "a5xelte"
+},
+"SM-A510Y": {
+"name": "Galaxy A5 (2016)",
+"code": "a5xelte"
+},
+"SM-A520F": {
+"name": "Galaxy A5 (2017)",
+"code": "a5y17lte"
+},
+"SM-A520K": {
+"name": "Galaxy A5 (2017)",
+"code": "a5y17lte"
+},
+"SM-A520L": {
+"name": "Galaxy A5 (2017)",
+"code": "a5y17lte"
+},
+"SM-A520S": {
+"name": "Galaxy A5 (2017)",
+"code": "a5y17lte"
+},
+"SM-A520W": {
+"name": "Galaxy A5 (2017)",
+"code": "a5y17lte"
+},
+"SM-A525F": {
+"name": "Galaxy A52 4G",
+"code": "a52q",
+"art": "qcom",
+"android": [
+"13",
+"14"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-A525M": {
+"name": "Galaxy A52 4G",
+"code": "a52q",
+"art": "qcom",
+"android": [
+"13",
+"14"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-A528B": {
+"name": "Galaxy A52s 5G",
+"code": "a52sxq",
+"art": "qcom",
+"android": [
+"13",
+"14"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-A528N": {
+"name": "Galaxy A52s 5G",
+"code": "a52sxq",
+"art": "qcom",
+"android": [
+"13",
+"14"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-A5360": {
+"name": "Galaxy A53 5G",
+"code": "a53x",
+"art": "exynos9xxx",
+"android": [
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt.",
+"boot": [
+"A5360ZCSHFYH1",
+"A5360ZHSHFYI1"
+]
+},
+"SM-A536B": {
+"name": "Galaxy A53 5G",
+"code": "a53x",
+"art": "exynos9xxx",
+"android": [
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt.",
+"boot": [
+"A536BXXSHFYI1"
+]
+},
+"SM-A536E": {
+"name": "Galaxy A53 5G",
+"code": "a53x",
+"art": "exynos9xxx",
+"android": [
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt.",
+"boot": [
+"A536EXXSHFYI4"
+]
+},
+"SM-A536N": {
+"name": "Galaxy A53 5G",
+"code": "a53x",
+"art": "exynos9xxx",
+"android": [
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt.",
+"boot": [
+"A536NKSSCFYH1"
+]
+},
+"SM-A556B": {
+"name": "Galaxy A55 5G",
+"code": "a55x",
+"sonder": 1
+},
+"SM-A556E": {
+"name": "Galaxy A55 5G",
+"code": "a55x",
+"sonder": 1
+},
+"SM-A710F": {
+"name": "Galaxy A7 (2016)",
+"code": "a7xelte"
+},
+"SM-A710K": {
+"name": "Galaxy A7 (2016)",
+"code": "a7xelte"
+},
+"SM-A710L": {
+"name": "Galaxy A7 (2016)",
+"code": "a7xelte"
+},
+"SM-A710M": {
+"name": "Galaxy A7 (2016)",
+"code": "a7xelte"
+},
+"SM-A710S": {
+"name": "Galaxy A7 (2016)",
+"code": "a7xelte"
+},
+"SM-A710Y": {
+"name": "Galaxy A7 (2016)",
+"code": "a7xelte"
+},
+"SM-A715F": {
+"name": "Galaxy A71",
+"code": "a71",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-A720F": {
+"name": "Galaxy A7 (2017)",
+"code": "a7y17lte"
+},
+"SM-A720S": {
+"name": "Galaxy A7 (2017)",
+"code": "a7y17lte"
+},
+"SM-A725F": {
+"name": "Galaxy A72",
+"code": "a72q",
+"art": "qcom",
+"android": [
+"13",
+"14"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-A725M": {
+"name": "Galaxy A72",
+"code": "a72q",
+"art": "qcom",
+"android": [
+"13",
+"14"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-A736B": {
+"name": "Galaxy A73 5G",
+"code": "a73xq",
+"art": "qcom",
+"android": [
+"13",
+"14",
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-E625F": {
+"name": "Galaxy F62",
+"code": "f62",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-F946B": {
+"name": "Galaxy Z Fold5",
+"code": "q5q",
+"art": "qcom",
+"android": [
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G7102": {
+"name": "Galaxy Grand 2 Duos",
+"code": "ms013g"
+},
+"SM-G780F": {
+"name": "Galaxy S20 FE (Exynos)",
+"code": "r8s",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G780G": {
+"name": "Galaxy S20 FE (Snapdragon)",
+"code": "r8q",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G7810": {
+"name": "Galaxy S20 FE 5G",
+"code": "r8q",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G781B": {
+"name": "Galaxy S20 FE 5G",
+"code": "r8q",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G781N": {
+"name": "Galaxy S20 FE 5G",
+"code": "r8q",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G860P": {
+"name": "Galaxy S5 Sport",
+"code": "kltesprsports"
+},
+"SM-G870F": {
+"name": "Galaxy S5 Active (G870F)",
+"code": "klteactivexx"
+},
+"SM-G9006V": {
+"name": "Galaxy S5 LTE (G9006V/8V)",
+"code": "kltechn"
+},
+"SM-G9006W": {
+"name": "Galaxy S5 LTE Duos (G9006W/8W)",
+"code": "kltechnduo"
+},
+"SM-G9008V": {
+"name": "Galaxy S5 LTE (G9006V/8V)",
+"code": "kltechn"
+},
+"SM-G9008W": {
+"name": "Galaxy S5 LTE Duos (G9006W/8W)",
+"code": "kltechnduo"
+},
+"SM-G9009W": {
+"name": "Galaxy S5 LTE Duos (G9006W/8W)",
+"code": "kltechnduo"
+},
+"SM-G900AZ": {
+"name": "Galaxy S5 LTE (G900AZ/S902L)",
+"code": "klteaio"
+},
+"SM-G900F": {
+"name": "Galaxy S5 LTE (G900F/M/R4/R7/T/T3/V/W8)",
+"code": "klte"
+},
+"SM-G900FD": {
+"name": "Galaxy S5 LTE Duos (G900FD/MD)",
+"code": "klteduos"
+},
+"SM-G900H": {
+"name": "Galaxy S5 (International 3G)",
+"code": "k3gxx"
+},
+"SM-G900I": {
+"name": "Galaxy S5 LTE (G900I/P)",
+"code": "kltedv"
+},
+"SM-G900K": {
+"name": "Galaxy S5 LTE (G900K/L/S)",
+"code": "kltekor"
+},
+"SM-G900L": {
+"name": "Galaxy S5 LTE (G900K/L/S)",
+"code": "kltekor"
+},
+"SM-G900M": {
+"name": "Galaxy S5 LTE (G900F/M/R4/R7/T/T3/V/W8)",
+"code": "klte"
+},
+"SM-G900MD": {
+"name": "Galaxy S5 LTE Duos (G900FD/MD)",
+"code": "klteduos"
+},
+"SM-G900P": {
+"name": "Galaxy S5 LTE (G900I/P)",
+"code": "kltedv"
+},
+"SM-G900R4": {
+"name": "Galaxy S5 LTE (G900F/M/R4/R7/T/T3/V/W8)",
+"code": "klte"
+},
+"SM-G900R7": {
+"name": "Galaxy S5 LTE (G900F/M/R4/R7/T/T3/V/W8)",
+"code": "klte"
+},
+"SM-G900S": {
+"name": "Galaxy S5 LTE (G900K/L/S)",
+"code": "kltekor"
+},
+"SM-G900T": {
+"name": "Galaxy S5 LTE (G900F/M/R4/R7/T/T3/V/W8)",
+"code": "klte"
+},
+"SM-G900T3": {
+"name": "Galaxy S5 LTE (G900F/M/R4/R7/T/T3/V/W8)",
+"code": "klte"
+},
+"SM-G900V": {
+"name": "Galaxy S5 LTE (G900F/M/R4/R7/T/T3/V/W8)",
+"code": "klte"
+},
+"SM-G900W8": {
+"name": "Galaxy S5 LTE (G900F/M/R4/R7/T/T3/V/W8)",
+"code": "klte"
+},
+"SM-G901F": {
+"name": "Galaxy S5 Plus",
+"code": "kccat6"
+},
+"SM-G903F": {
+"name": "Galaxy S5 Neo",
+"code": "s5neolte"
+},
+"SM-G903M": {
+"name": "Galaxy S5 Neo",
+"code": "s5neolte"
+},
+"SM-G903W": {
+"name": "Galaxy S5 Neo",
+"code": "s5neolte"
+},
+"SM-G906K": {
+"name": "Galaxy S5 LTE-A",
+"code": "lentislte"
+},
+"SM-G906L": {
+"name": "Galaxy S5 LTE-A",
+"code": "lentislte"
+},
+"SM-G906S": {
+"name": "Galaxy S5 LTE-A",
+"code": "lentislte"
+},
+"SM-G920F": {
+"name": "Galaxy S6",
+"code": "zerofltexx"
+},
+"SM-G925F": {
+"name": "Galaxy S6 Edge",
+"code": "zeroltexx"
+},
+"SM-G930F": {
+"name": "Galaxy S7",
+"code": "herolte"
+},
+"SM-G930FD": {
+"name": "Galaxy S7",
+"code": "herolte"
+},
+"SM-G930K": {
+"name": "Galaxy S7",
+"code": "herolte"
+},
+"SM-G930L": {
+"name": "Galaxy S7",
+"code": "herolte"
+},
+"SM-G930S": {
+"name": "Galaxy S7",
+"code": "herolte"
+},
+"SM-G930W8": {
+"name": "Galaxy S7",
+"code": "herolte"
+},
+"SM-G935F": {
+"name": "Galaxy S7 Edge",
+"code": "hero2lte"
+},
+"SM-G935FD": {
+"name": "Galaxy S7 Edge",
+"code": "hero2lte"
+},
+"SM-G935K": {
+"name": "Galaxy S7 Edge",
+"code": "hero2lte"
+},
+"SM-G935L": {
+"name": "Galaxy S7 Edge",
+"code": "hero2lte"
+},
+"SM-G935S": {
+"name": "Galaxy S7 Edge",
+"code": "hero2lte"
+},
+"SM-G935W8": {
+"name": "Galaxy S7 Edge",
+"code": "hero2lte"
+},
+"SM-G960F": {
+"name": "Galaxy S9",
+"code": "starlte"
+},
+"SM-G960N": {
+"name": "Galaxy S9",
+"code": "starlte"
+},
+"SM-G965F": {
+"name": "Galaxy S9+",
+"code": "star2lte"
+},
+"SM-G965N": {
+"name": "Galaxy S9+",
+"code": "star2lte"
+},
+"SM-G970F": {
+"name": "Galaxy S10e",
+"code": "beyond0lte",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Bixby-Taste zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Bixby-Taste + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G970N": {
+"name": "Galaxy S10e",
+"code": "beyond0lte",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Bixby-Taste zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Bixby-Taste + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G973F": {
+"name": "Galaxy S10",
+"code": "beyond1lte",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Bixby-Taste zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Bixby-Taste + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G973N": {
+"name": "Galaxy S10",
+"code": "beyond1lte",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Bixby-Taste zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Bixby-Taste + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G975F": {
+"name": "Galaxy S10+",
+"code": "beyond2lte",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Bixby-Taste zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Bixby-Taste + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G975N": {
+"name": "Galaxy S10+",
+"code": "beyond2lte",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Bixby-Taste zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Bixby-Taste + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G977B": {
+"name": "Galaxy S10 5G",
+"code": "beyondx",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Bixby-Taste zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Bixby-Taste + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G977N": {
+"name": "Galaxy S10 5G",
+"code": "beyondx",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Bixby-Taste zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Bixby-Taste + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G980F": {
+"name": "Galaxy S20 (4G/5G)",
+"code": "x1s",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G981B": {
+"name": "Galaxy S20 (4G/5G)",
+"code": "x1s",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G985F": {
+"name": "Galaxy S20+ (4G/5G)",
+"code": "y2s",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G986B": {
+"name": "Galaxy S20+ (4G/5G)",
+"code": "y2s",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-G988B": {
+"name": "Galaxy S20 Ultra (5G)",
+"code": "z3s",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-J700F": {
+"name": "Galaxy J7 (2015)",
+"code": "j7elte"
+},
+"SM-J700H": {
+"name": "Galaxy J7 (2015)",
+"code": "j7elte"
+},
+"SM-J700M": {
+"name": "Galaxy J7 (2015)",
+"code": "j7elte"
+},
+"SM-M205F": {
+"name": "Galaxy M20",
+"code": "m20lte",
+"art": "universal7904",
+"android": [
+"10"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-M205FN": {
+"name": "Galaxy M20",
+"code": "m20lte",
+"art": "universal7904",
+"android": [
+"10"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-M205G": {
+"name": "Galaxy M20",
+"code": "m20lte",
+"art": "universal7904",
+"android": [
+"10"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-M205M": {
+"name": "Galaxy M20",
+"code": "m20lte",
+"art": "universal7904",
+"android": [
+"10"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-M205N": {
+"name": "Galaxy M20",
+"code": "m20lte",
+"art": "universal7904",
+"android": [
+"10"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-M526B": {
+"name": "Galaxy M52 5G",
+"code": "m52xq",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-M526BR": {
+"name": "Galaxy M52 5G",
+"code": "m52xq",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-M625F": {
+"name": "Galaxy M62",
+"code": "f62",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-N9000": {
+"name": "Galaxy Note 3 (International 3G)",
+"code": "ha3g"
+},
+"SM-N9005": {
+"name": "Galaxy Note 3 LTE (N9005/P)",
+"code": "hlte"
+},
+"SM-N9008V": {
+"name": "Galaxy Note 3 LTE (N9008V)",
+"code": "hltechn"
+},
+"SM-N900K": {
+"name": "Galaxy Note 3 LTE (N900K/L/S)",
+"code": "hltekor"
+},
+"SM-N900L": {
+"name": "Galaxy Note 3 LTE (N900K/L/S)",
+"code": "hltekor"
+},
+"SM-N900P": {
+"name": "Galaxy Note 3 LTE (N9005/P)",
+"code": "hlte"
+},
+"SM-N900S": {
+"name": "Galaxy Note 3 LTE (N900K/L/S)",
+"code": "hltekor"
+},
+"SM-N900T": {
+"name": "Galaxy Note 3 LTE (N900T/V/W8)",
+"code": "hltetmo"
+},
+"SM-N900V": {
+"name": "Galaxy Note 3 LTE (N900T/V/W8)",
+"code": "hltetmo"
+},
+"SM-N900W8": {
+"name": "Galaxy Note 3 LTE (N900T/V/W8)",
+"code": "hltetmo"
+},
+"SM-N960F": {
+"name": "Galaxy Note 9",
+"code": "crownlte"
+},
+"SM-N960N": {
+"name": "Galaxy Note 9",
+"code": "crownlte"
+},
+"SM-N970F": {
+"name": "Galaxy Note10",
+"code": "d1",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-N971N": {
+"name": "Galaxy Note10 5G",
+"code": "d1x",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-N975F": {
+"name": "Galaxy Note10+",
+"code": "d2s",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-N976B": {
+"name": "Galaxy Note10+ 5G",
+"code": "d2x",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-N976N": {
+"name": "Galaxy Note10+ 5G",
+"code": "d2x",
+"art": "exynos9xxx",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-N980F": {
+"name": "Galaxy Note20 (4G/5G)",
+"code": "c1s",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-N981B": {
+"name": "Galaxy Note20 (4G/5G)",
+"code": "c1s",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-N985F": {
+"name": "Galaxy Note20 Ultra (4G/5G)",
+"code": "c2s",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-N986B": {
+"name": "Galaxy Note20 Ultra (4G/5G)",
+"code": "c2s",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-P600": {
+"name": "Galaxy Note 10.1 Wi-Fi (2014)",
+"code": "n1awifi"
+},
+"SM-P610": {
+"name": "Galaxy Tab S6 Lite (Wi-Fi)",
+"code": "gta4xlwifi",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-P615": {
+"name": "Galaxy Tab S6 Lite (LTE)",
+"code": "gta4xl",
+"art": "exynos9xxx",
+"android": [
+"13"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-P620": {
+"name": "Galaxy Tab S6 Lite 2024 (Wi-Fi)",
+"code": "gta4xlswifi",
+"sonder": 1
+},
+"SM-P900": {
+"name": "Galaxy Note Pro 12.2 Wi-Fi",
+"code": "v1awifi"
+},
+"SM-S901B": {
+"name": "Galaxy S22",
+"code": "r0s",
+"art": "exynos9xxx",
+"android": [
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt.",
+"boot": [
+"S901BXXSIFYI3"
+]
+},
+"SM-S902L": {
+"name": "Galaxy S5 LTE (G900AZ/S902L)",
+"code": "klteaio"
+},
+"SM-S906B": {
+"name": "Galaxy S22+",
+"code": "g0s",
+"art": "exynos9xxx",
+"android": [
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt.",
+"boot": [
+"S906BXXSIFYI3"
+]
+},
+"SM-S908B": {
+"name": "Galaxy S22 Ultra",
+"code": "b0s",
+"art": "exynos9xxx",
+"android": [
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt.",
+"boot": [
+"S908BXXSIFYI3"
+]
+},
+"SM-S911B": {
+"name": "Galaxy S23",
+"code": "dm1q",
+"art": "qcom",
+"android": [
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-S918B": {
+"name": "Galaxy S23 Ultra",
+"code": "dm3q",
+"art": "qcom",
+"android": [
+"15"
+],
+"down": "Handy ausschalten. Lauter + Leiser zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T217S": {
+"name": "Galaxy Tab 3 7.0 LTE",
+"code": "lt02ltespr"
+},
+"SM-T290": {
+"name": "Galaxy Tab A 8.0 (2019)",
+"code": "gtowifi",
+"art": "qcom",
+"android": [
+"11"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T377P": {
+"name": "Galaxy Tab E 8.0 LTE (Sprint)",
+"code": "gtesqltespr"
+},
+"SM-T500": {
+"name": "Galaxy Tab A7 10.4 2020 (Wi-Fi)",
+"code": "gta4lwifi",
+"art": "qcom",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T505": {
+"name": "Galaxy Tab A7 10.4 2020 (LTE)",
+"code": "gta4l",
+"art": "qcom",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T505C": {
+"name": "Galaxy Tab A7 10.4 2020 (LTE)",
+"code": "gta4l",
+"art": "qcom",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T505N": {
+"name": "Galaxy Tab A7 10.4 2020 (LTE)",
+"code": "gta4l",
+"art": "qcom",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T507": {
+"name": "Galaxy Tab A7 10.4 2020 (LTE)",
+"code": "gta4l",
+"art": "qcom",
+"android": [
+"12"
+],
+"down": "Handy ausschalten. Leiser + Lauter zusammen gedrückt halten und dabei das USB-Kabel einstecken.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T520": {
+"name": "Galaxy Tab PRO 10.1",
+"code": "n2awifi"
+},
+"SM-T560NU": {
+"name": "Galaxy Tab E 9.6 (WiFi)",
+"code": "gtelwifiue"
+},
+"SM-T700": {
+"name": "Galaxy Tab S 8.4 Wi-Fi",
+"code": "klimtwifi"
+},
+"SM-T713": {
+"name": "Galaxy Tab S2 8.0 Wi-Fi (2016)",
+"code": "gts28vewifi"
+},
+"SM-T720": {
+"name": "Galaxy Tab S5e (Wi-Fi)",
+"code": "gts4lvwifi",
+"art": "qcom",
+"android": [
+"11"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T720N": {
+"name": "Galaxy Tab S5e (Wi-Fi)",
+"code": "gts4lvwifi",
+"art": "qcom",
+"android": [
+"11"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T725": {
+"name": "Galaxy Tab S5e (LTE)",
+"code": "gts4lv",
+"art": "qcom",
+"android": [
+"11"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T725C": {
+"name": "Galaxy Tab S5e (LTE)",
+"code": "gts4lv",
+"art": "qcom",
+"android": [
+"11"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T725N": {
+"name": "Galaxy Tab S5e (LTE)",
+"code": "gts4lv",
+"art": "qcom",
+"android": [
+"11"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T727": {
+"name": "Galaxy Tab S5e (LTE)",
+"code": "gts4lv",
+"art": "qcom",
+"android": [
+"11"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T800": {
+"name": "Galaxy Tab S 10.5 Wi-Fi",
+"code": "chagallwifi"
+},
+"SM-T805": {
+"name": "Galaxy Tab S 10.5 LTE",
+"code": "chagalllte"
+},
+"SM-T810": {
+"name": "Galaxy Tab S2 9.7 (Wi-Fi)",
+"code": "gts210wifi"
+},
+"SM-T813": {
+"name": "Galaxy Tab S2 9.7 Wi-Fi (2016)",
+"code": "gts210vewifi"
+},
+"SM-T815": {
+"name": "Galaxy Tab S2 9.7 (LTE)",
+"code": "gts210ltexx"
+},
+"SM-T870": {
+"name": "Galaxy Tab S7 (Wi-Fi)",
+"code": "gts7lwifi",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T875": {
+"name": "Galaxy Tab S7 (LTE)",
+"code": "gts7l",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T970": {
+"name": "Galaxy Tab S7+ (Wi-Fi)",
+"code": "gts7xlwifi",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T975": {
+"name": "Galaxy Tab S7+ (LTE/5G)",
+"code": "gts7xl",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SM-T976B": {
+"name": "Galaxy Tab S7+ (LTE/5G)",
+"code": "gts7xl",
+"art": "qcom",
+"android": [
+"13"
+],
+"down": "Handy ausschalten, Kabel eingesteckt lassen und Lauter + Leiser + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Ein/Aus zusammen gedrückt halten, das USB-Kabel bleibt eingesteckt."
+},
+"SPH-L710": {
+"name": "Galaxy S III (Sprint)",
+"code": "d2spr"
+},
+"SPH-L720": {
+"name": "Galaxy S4 (SCH-R970, SPH-L720)",
+"code": "jfltespr"
+}
+}
+}

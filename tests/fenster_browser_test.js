@@ -52,6 +52,8 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
       await c("Page.enable"); await c("Page.navigate", { url: url + qs });
       await bis(() => js(() => typeof HUB !== "undefined" && typeof NOSCROLL !== "undefined"), 40000, "HUD geladen");
+      // Das HUD holt echte Wetterwarnungen; bei einer Warnung wechselt es mitten im Test die Akzentfarbe. Der Farbvergleich braucht einen festen Stand.
+      await js(() => { applyAlarms = () => {}; document.body.classList.remove("alarm-gelb", "alarm-orange", "alarm-rot"); document.getElementById("alarm-banner").hidden = true; });
       await warte(1500);
       return { c, js, groesse, zu: () => cdp("Target.disposeBrowserContext", { browserContextId }) };
     }
@@ -104,7 +106,7 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
       }
       if (teil === 0 && !nur) {
         // Server-Seiten: Schrift wirklich geladen, kein zweiter Titel, Sprung mit #… ist dieselbe Funktion
-        for (const u of ["/j/code/fenster", "/j/claude/fenster#x", "/j/crucible/fenster", "/j/geist/fenster", "/j/cluster/fenster", "/j/clianything/fenster", "/j/programme/fenster"]) {
+        for (const u of ["/j/code/fenster", "/j/claude/fenster#x", "/j/crucible/fenster", "/j/geist/fenster", "/j/cluster/fenster", "/j/clianything/fenster", "/j/programme/fenster", "/j/bausteine/fenster", "/j/regeln/fenster"]) {
           await s.js(allesZu); await s.js(u => { SHOW.open({ type: "web", title: "Test", url: u }); }, u); await gleich(`${u} aus Sprache/Chat`);
           const f = await bis(() => s.js(async () => { const d = document.querySelector(".sw iframe").contentDocument; if (!d.getElementById("jarvis-thema")) return null; await d.fonts.load("15px Rajdhani"); await d.fonts.ready;
             const h = d.querySelector(".top h1"); return { rajdhani: [...d.fonts].some(x => x.family.includes("Rajdhani") && x.status === "loaded"), h1: !!h && h.checkVisibility(), h2: getComputedStyle(d.querySelector("h2")).fontFamily }; }), 8000, "Seite " + u);

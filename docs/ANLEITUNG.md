@@ -273,15 +273,15 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 
 | Gruppe | Reiter |
 | --- | --- |
-| Gedächtnis | Gedächtnis · Verlauf · Gehirn |
+| Gedächtnis | Gedächtnis · Verlauf · Gehirn · Regeln · Gedanken |
 | Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Karten-Seite) |
-| Server | AMP · Root-Server · Hacker-Terminal |
-| Geräte | Geräte (ESP) · Cluster · Knoten · Rabbit R1 · Echo Spot · WLAN-Sensor · Netz-Radar · Signale |
+| Server | AMP · Root-Server · Hacker-Terminal · Updates |
+| Geräte | Geräte (ESP) · Cluster · Alte Handys · Knoten · Geräte flashen · Rabbit R1 · Echo Spot · Rundes Display · WLAN-Sensor · Netz-Radar · Signale |
 | Fernwartung | Fernsteuerung · Diagnose |
 | Sicherheit | Sicherheit · Deepfake-Prüfer |
 | Simulieren | Android · Windows · Linux · Standort simulieren · Simulationen |
 | Kamera | Kamera-Fenster · Gesicht & Mimik · Tätigkeiten · Kamera-Analyse |
-| Kommunikation | Mail-Designer (Platz für Neues) |
+| Kommunikation | Postfach · Mail-Designer |
 | **Develop** | Programmieren · Claude-Aufträge · Sicherheitstests · RE-Labor |
 | Labore | Verbund-Geist · Daten-Labor · Acumen · Digitaler Zwilling |
 | Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) · Minecraft-Netzwerk · Discord-Bots |
@@ -521,18 +521,32 @@ Alles liegt in `jarvis/data/clianything/`, jede Steuerung in einer eigenen Umgeb
 Jarvis bedient auch Programme, für die es keine Anbindung gibt: Er liest Knöpfe, Menüs und Felder über die Windows-Bedienungshilfen und klickt
 und tippt wie du. Fenster **Programme lernen** in der Gruppe **KI & Stimme**.
 
-- **Machen lassen:** „Trag in <Programm> den Kunden Müller ein“. Klickst oder tippst du selbst, wartet Jarvis. Was geklappt hat, merkt er sich.
+- **Machen lassen:** „Trag in <Programm> den Kunden Müller ein“. Jarvis arbeitet im Hintergrund: Deine Maus bewegt sich nicht, dein Fenster bleibt vorn.
+  Nur was ein Programm so nicht zulässt (z. B. Kürzel wie Strg+S), macht er kurz vorn, sobald du gerade nichts tippst. Was geklappt hat, merkt er sich.
+  Er nimmt diesen Weg von selbst, wenn es für eine Aufgabe kein eigenes Werkzeug gibt.
+- **Stoppen:** zweimal kurz hintereinander **Esc**.
+- **Sprechen per Taste:** **Strg+Leertaste**, egal welches Programm vorn ist (Jarvis muss offen sein). Ändern oder ausschalten: Fenster **Programme lernen**
+  → **Einstellungen am PC** oder „Stell das Tastenkürzel auf Strg+Alt+J“. In Vollbild-Spielen ist das Kürzel frei.
+- **Sofort-Befehle (ohne KI):** „Scroll runter“, „Nächster Tab“, „Schließ den Tab“, „Drück Strg+S“, „Klick auf Speichern“, „Schreib hier rein: …“. Vom Handy mit
+  „am PC“ dazu.
+- **Zeig mir, wo:** „Zeig mir, wie ich in Excel ein Diagramm einfüge“ oder „Zeig mir hier, wo ich die Schrift ändere“. Ein Zeiger führt dich Schritt für
+  Schritt, klicken tust du selbst.
 - **Vormachen:** „Ich zeige dir, wie ich eine Rechnung ablege“, am PC vormachen, dann „Fertig gezeigt“. Danach genügt die Aufgabe in deinen Worten.
 - **Im Hintergrund lernen (erst ausgeschaltet):** Schalter **Lernen aus / Lernt mit** oben in der Kopfzeile am PC, oder „Schalte das Hintergrund-Lernen
   an“. Was sich mindestens dreimal wiederholt, wird ein Ablauf. Jedes Programm wird für sich betrachtet, dazu Programme, zwischen denen du
   kopierst und einfügst, und die ganze Reihenfolge. Wechselst du zwischendurch woanders hin, stört das nicht.
-- **Rückfragen:** Löschen, Senden, Kaufen, Installieren, Drucken und Ähnliches macht Jarvis nur nach deinem Ja.
-- **Nie gelernt, nie bedient:** Passwortfelder, Bank, Bezahlen, Passwort-Manager, privates Surfen und deine eigene Sperrliste („Lerne nichts in
-  Outlook“). Beim Zuschauen nie gemerkt: was du tippst, Fenstertitel, Inhalte von Listen und Links. Nur beim Vormachen merkt er sich auch Feldinhalte.
+- **Rückfragen:** Löschen, Senden, Kaufen, Installieren, Drucken und Ähnliches macht Jarvis nur nach deinem Ja, im Chat oder mit dem Ja/Nein, das am PC
+  auf dem Bildschirm erscheint. In der Kasse eines Ladens darf er ausfüllen, der Kaufknopf fragt jedes Mal, Kartendaten gibst du selbst ein.
+- **Nie gelernt, nie bedient:** Passwortfelder, Bank, Passwort-Manager, privates Surfen und deine eigene Sperrliste („Lerne nichts in
+  Outlook“). Kassen- und Bezahlseiten werden nie mitgelernt. Beim Zuschauen nie gemerkt: was du tippst, Fenstertitel, Inhalte von Listen und Links. Nur beim Vormachen merkt er sich auch Feldinhalte.
 - **Wo es liegt:** Die Aufzeichnung bleibt 14 Tage auf dem PC (`programme/ereignisse.jsonl` im Datenordner), fertige Abläufe liegen auf deinem Jarvis-Server.
-  „Alles Beobachtete löschen“ löscht wirklich. Beim Bedienen bekommt die KI, die du eingestellt hast, den Text des Fensters zu sehen.
+  „Alles Beobachtete löschen“ löscht wirklich. Beim Bedienen bekommt die KI, die du eingestellt hast, den Text des Fensters zu sehen. Malt ein
+  Programm seine Knöpfe selbst, bekommt sie ein Bild von genau diesem Fenster, nie vom ganzen Bildschirm.
 
-**Geht nicht:** Spiele und Programme, die ihre Knöpfe selbst malen, Fenster mit Admin-Rechten, Mac und Linux.
+**Geht nicht:** Spiele und andere Vollbild-Programme, Fenster mit Admin-Rechten, Mac und Linux.
+
+Vorbild für Hintergrund-Bedienung, Zeiger, Tastenkürzel und Zeigen ist [Freefall](https://github.com/walidboulanouar/freefall) (MIT). Freefall selbst wird
+nicht installiert: Es ist für den Mac gemacht, die Windows-Fassung ist nur eine Vorschau für die Eingabeaufforderung. Der Code in Jarvis ist eigener.
 
 ## Android-Handy (Simulation auf dem Server)
 
@@ -776,6 +790,10 @@ Jarvis arbeitet wie ein Agent: Er zerlegt Aufträge, nutzt Werkzeuge, prüft sei
 - **Erfahrungen:** Ging ein Werkzeug schief oder korrigierst du ihn („Nein, ich meinte …“), zieht er eine kurze Lehre daraus.
   Die steht danach in jedem Gespräch im Prompt, kommt bei Fehlern als Tipp und steht im Gehirn (Art „Erfahrung“).
   „Was hast du gelernt?“, „Merk dir als Lehre: …“, „Schalte Erfahrung 2 ab“ (wird nie gelöscht, nur abgeschaltet).
+- **Dazulernen:** Sagt Jarvis bei einem Auftrag, dass etwas nicht geht, sieht er einmal selbst in seinen Werkzeugen und im Internet nach
+  und macht es dann. Klappt es, merkt er sich den Weg. Geht es wirklich nicht, wird daraus ein Verbesserungsvorschlag
+  („Zeig deine Verbesserungen“, gebaut wird erst nach „Vorschlag 1 annehmen“). Sagst du „das hat nicht geklappt“ oder „die Liste ist leer“,
+  liest er zuerst selbst nach und zieht eine Lehre daraus.
 - **Abläufe:** Werkzeug-Folgen, die geklappt haben, merkt er sich und schlägt sie bei ähnlichen Aufträgen wieder vor.
 - **Ziele:** „Behalte im Auge, ob die RTX 5090 unter 1500 € fällt“ oder „Sag mir Bescheid, sobald die neue Version raus ist“.
   Er prüft selbst regelmäßig (Standard stündlich, mindestens alle 10 Minuten, als Gedanke) und meldet sich per Push
@@ -838,6 +856,27 @@ Bezahl-KI deutlich besser und schneller. Ohne Grafikkarte dauert ein Auftrag ehe
 **Installation und Sicherheit:** kommt mit dem Update (Schritt 12/12, ca. 350 MB, `jarvis/ruflo`), feste Version mit Prüfsummen, ohne Installations-Skripte.
 Ruflo öffnet keinen Port, bekommt keine Schlüssel und kann nur die Werkzeuge nutzen, die Jarvis freigibt (keine Befehle, kein Netz, kein GitHub).
 Dateien ändert allein Jarvis. Aus mit `JARVIS_RUFLO=0`.
+
+### Fachwissen beim Programmieren (ECC)
+
+[ECC](https://github.com/affaan-m/ECC) (MIT) ist eine große Sammlung von Anleitungen für Programmier-KIs: Skills, Fachprüfer und Regeln je Sprache.
+Jarvis nutzt sie von selbst, ohne zusätzliche KI-Anfrage:
+
+- **Entwickler** bekommt zu jedem Auftrag nur das, was zu Sprache, Bibliotheken und Aufgabe passt, stark gekürzt (je nach Modell etwa 1400 bis 4000 Zeichen).
+  Mehr kann er sich bei Bedarf selbst holen.
+- **Prüfer** arbeitet mit der Prüfliste der passenden Sprache, bei heiklen Änderungen zusätzlich mit der für Sicherheit.
+- **Rote Tests oder Bau-Fehler:** einmal je Auftrag kommt die passende Anleitung zur Fehlersuche dazu.
+- **Lernen:** Was bei erfolgreichen Aufträgen dabei war, kommt eher wieder. Behobene Mängel aus der Prüfung werden zu Erfahrungen.
+- **Normale Gespräche:** nur bei einem klaren Treffer (z. B. VLAN oder Pi-hole einrichten), nie bei Licht, Musik oder Wetter.
+- **AgentShield** (vom selben Entwickler) prüft vor und nach jedem Auftrag die KI-Einstellungen im Projekt (z. B. `.claude`, `CLAUDE.md`, `.mcp.json`).
+  Kommt dabei etwas Gefährliches neu hinzu, warnt Jarvis und merged nicht von allein.
+
+**Bedienen:** „ECC Status“, „Aktualisiere ECC“, „Schalte ECC aus/ein“, „Prüfe die KI-Einstellungen von …“, oder Fenster **Programmieren** →
+Einstellungen → **Fachwissen (ECC)**. Dort geht auch zurück zur vorigen Fassung.
+
+**Sicherheit:** Jarvis übernimmt nur die Texte, keine Skripte, Hooks oder Installer. Die erste Fassung ist fest mit Prüfsumme hinterlegt. Vor einem Update
+prüft Jarvis, ob das Paket laut npm aus dem offiziellen Repo stammt und die Prüfsumme stimmt. Dateien mit versteckten Zeichen und Zeilen mit
+gefährlichen Befehlen fallen weg. Aus mit `JARVIS_ECC=0` (nicht installieren) oder dem Schalter (nicht benutzen).
 
 **VS Code / JetBrains / Claude Code (MCP):** Server-Adresse `https://<dein-jarvis>/j/code/mcp` (HTTP), Anmeldung wie das HUD
 (Basic, Benutzer `jarvis`, dein HUD-Passwort). Beispiel VS Code `.vscode/mcp.json`:
@@ -999,6 +1038,19 @@ Würfel, so dass …“. Jarvis' eigenen Kern-Code ändert er nicht, nur seine E
 Ohne Token läuft die Funktion trotzdem, sie liegt dann nur auf dem Server (`data/plugins`, bleibt bei Updates).
 Im Repo liegen Erweiterungen unter `server/hud/plugins/`.
 
+## Regeln
+
+Alle Regeln, die Jarvis befolgt, an einer Stelle: Gruppe **Gedächtnis** → Reiter **Regeln**, oder im Gehirn oben auf das Schild tippen.
+
+- **Gruppen:** Deine Anweisungen · Aus Fehlern gelernt · Gelernte Abläufe · Selbst angepasst · Erst fragen (Freigaben) · Licht · Ruhezeit und Anrufe ·
+  E-Mails · Kameras · Routinen · Discord-Bots · Programmieren · Home Assistant · Fest eingebaut. Leere Gruppen fehlen.
+- **Schalter** rechts schaltet eine Regel aus und wieder ein. Es wird nie etwas gelöscht, Ausgeschaltetes bleibt durchgestrichen stehen.
+- **Deine Anweisungen** lassen sich hier auch ändern und neu anlegen. Darunter steht, ob eine Regel fest erzwungen oder nur nachgeprüft wird.
+- Regeln ohne Schalter stellst du dort ein, wo es in der Gruppe steht. **Fest eingebaut** lässt sich nur im Code ändern.
+- **Per Sprache:** „Welche Regeln befolgst du?“ (ohne Fenster), „Zeig mir alle Regeln“ (mit Fenster), „Antworte ab jetzt immer kurz“ (neue Regel).
+- **Im Gehirn** hängen alle geltenden Regeln grün am Knoten **Regeln**. Eine Kugel antippen → **Alle Regeln**.
+- **Endpunkte:** `GET /j/regeln`, `POST /j/regeln` (`aktion` = an|aus|neu|aendern, `id`, `text`), Fenster `/j/regeln/fenster`, Werkzeug `regeln_zeigen`.
+
 ## Gehirn
 
 (früher „Wissens-Netz“, Knopf **Gehirn** oben bzw. am Handy unter Mehr.) Laufende [Gedanken](#gedanken-aufgaben-aufteilen) erscheinen hier live als leuchtende Rauten: Spalten von links (lesen) nach rechts (zusammenführen), Linien zeigen, wer auf wen wartet, und Signale laufen zum gerade denkenden Gedanken. Oben links steht die Liste der Gedanken; ein Tipp zeigt das Ergebnis. Fertige Aufgaben bleiben 2 Minuten sichtbar.
@@ -1048,6 +1100,11 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
 - Dazu kommen bis zu 6 Einträge, die zur Frage passen (mit Datum, der neuere gilt). Die Schwelle steht in `JARVIS_MEM_CTX_MIN` (Standard 0.3).
 - Fällt Gemini für die Suche nach Bedeutung aus (z. B. Kontingent), sucht Jarvis trotzdem in allen Einträgen, auch in denen, die mit einem anderen Modell gespeichert sind.
 - Passt bei „Was weißt du über …“ nichts aus dem Gedächtnis, antwortet Jarvis normal statt „nichts gespeichert“.
+- Fragen ans Gedächtnis beantwortet das Modell auf deinem Server, die Einträge gehen dafür nicht an eine Internet-KI. Das kann ein paar Minuten dauern. Hast du im Chat fest ein Modell gewählt, antwortet dieses.
+
+### Früher geschickte Bilder wiederfinden
+
+„Ich hatte dir mal ein Bild von … geschickt, zeig es mir" oder „… was war das genau?": Jarvis sucht im Bild, im Text darauf, im Dateinamen und in dem Gespräch, in dem du es geschickt hast. Er zeigt das Bild wieder an und sagt, was er damals dazu gesagt hat. Passt ein Bild nur zeitlich zur alten Antwort, sagt er „vermutlich".
 
 ### Gedächtnis ordnen und zurücksetzen
 
@@ -1071,12 +1128,14 @@ Er kennt alle Geräte mit Raum und Zustand, wählt nach Name **und** Raum, fragt
 und sagt nur „erledigt“, wenn er wirklich geschaltet hat. Feste Befehle schalten nur noch sofort, wenn das Gerät eindeutig ist.
 
 **Svens HA-Wissen** (fest eingebaut, auch im Gehirn unter Quelle „HA-Wissen“): Grundregeln, Räume, Lichter, Rollläden, Modi,
-Dashboards, Labels/Kategorien, Theme Neon und wie man Dashboards baut. Der Helfer liest die Details selbst nach.
+Dashboards, Labels/Kategorien, Theme Neon und wie man Dashboards baut. Dazu seit 26.12.2026: Fehler suchen, Integrationen
+aufräumen, aktualisieren und veröffentlichen, KiraPortal und Lichtvorhang. Der Helfer liest die Details selbst nach.
 - Vor jeder Änderung an Automationen, Skripten, Szenen, Dashboards, Labels oder Helfern sichert Jarvis den alten Stand
   (Ordner `ha_backup`, Datum im Namen). Ohne Sicherung löscht er nichts. „Zeig mir die HA-Sicherungen“ listet sie.
 - Neue Automationen nur mit Entitäten, nicht mit Geräte-IDs (Ausnahme: bthome-Knöpfe).
 - Nachricht ans Handy nimmt die gerade vorhandene Verbindung (Fernzugriff oder Heimnetz).
 - Rückfrage bei: Notfall einschalten, Automation wieder einschalten, HA neu starten, Löschen.
+- Zwischen 19:50 und 20:10 Uhr startet Jarvis Home Assistant nicht neu (Erinnerungen um 20 Uhr).
 
 ## Jarvis in Home Assistant
 
@@ -1165,6 +1224,7 @@ Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD
   (Einstellungen → Zugangsdaten → Home Assistant).
 - Im HUD erscheint Home Assistant als Gerät `homeassistant` (Geräteliste, Konsole).
+- Geräte, die es nicht mehr gibt (neu aufgespielt oder neu angemeldet), zeigt Jarvis nirgends mehr. Von Hand: Gerät offline → **Entfernen**, oder „Nimm den alten Echo aus der Liste“. Meldet es sich wieder, ist es zurück.
 - HACS meldet nur ein Update, wenn sich die Integration selbst ändert: Jede neue Version
   (`custom_components/jarvis/manifest.json`) bekommt automatisch ein eigenes Release `ha-v…`.
   Änderungen an HUD, Server oder App lösen in Home Assistant kein Update aus.
@@ -1184,6 +1244,8 @@ Hinweise:
 - `server/own_cert.py`: eigenes Zertifikat vom Domain-Anbieter (CSR erzeugen, Zertifikat prüfen, nur wenn `JARVIS_CERT_DOMAIN` gesetzt ist)
 - `server/settings.example.env`: alle erweiterten Einstellungen, wird nach `jarvis/data/settings.env` übernommen
 - `server/apply_settings.py`: übernimmt Persönlichkeit, Sprache und Stimme aus den AMP-Einstellungen
+- `debian/`: Installer für einen reinen Debian-Server ohne AMP, Umzug dorthin und der Befehl `jarvis`
+- `server/helfer.py`: läuft nach einem Umzug auf dem alten Server (Weiterleitung, Tunnel, Rechenhelfer)
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
 - `server/weltblick/vite.config.mjs`: startet den Weltblick (God's Eye View) unter `/weltblick/` hinter dem HUD
 - `client/start-jarvis-remote.ps1`: Starter für den PC
@@ -1365,8 +1427,10 @@ In `%USERPROFILE%\.openjarvis\`:
 
 ### HUD-Fenster am PC
 
-- Das HUD öffnet sich immer **maximiert auf dem Hauptbildschirm** und ganz vorne. Liegt es noch auf einem anderen
-  oder abgesteckten Bildschirm, holt der Starter es herüber.
+- Das HUD öffnet sich **wie zuletzt**: gleicher Bildschirm, gleicher Platz, gleiche Größe, maximiert oder Vollbild (F11).
+  Auch die zuletzt offene Funktion mit ihrem Reiter und alle Anzeige-Fenster sind wieder da. Beim allerersten Start
+  öffnet es sich maximiert auf dem Hauptbildschirm.
+- Jarvis merkt sich den Platz je Bildschirm-Anordnung. Ist ein Bildschirm abgesteckt, kommt das HUD auf einen vorhandenen.
 - Es gibt nur **ein** HUD-Fenster. Ein zweiter Klick auf die Verknüpfung (oder Autostart plus Klick) holt das offene HUD
   nach vorne, statt ein neues zu öffnen.
 - Wird das HUD im selben Browser ein zweites Mal geöffnet, zeigt das neue Fenster nur „Jarvis ist schon offen"
@@ -1385,6 +1449,16 @@ In `%USERPROFILE%\.openjarvis\`:
   [Dokument-Fenster](#dokument-fenster) als eigenes Fenster. Der Mini-Modus bleibt dabei an.
 - Die Verknüpfung „Jarvis HUD" holt ein laufendes HUD ebenfalls zurück (auch aus dem Mini-Modus).
 - Technik: `hud/assets/jarvis-mini.ps1` (Windows Forms, keine Installation nötig), Position in `hud/mini.json`.
+
+### Stream Deck (nur am PC)
+
+- Tasten können Jarvis bedienen: Aktion **Webseite**, Adresse eintragen, Haken bei „Im Hintergrund aufrufen“ (kein Browser).
+- `http://127.0.0.1:8765/local/taste?ask=Wie wird das Wetter` stellt eine Frage, `?run=mem` öffnet ein Fenster (Name der Funktion),
+  `?act=` kann `mic` (Sprechen), `still`, `stumm`, `zuhoeren`, `neu` (neuer Chat) und `zu` (alle Fenster schließen).
+- Mit dem Plugin **DevSven Status** (`python extras/streamdeck/bauen.py`, Datei doppelklicken) zeigen Tasten den echten Stand: PC-Ton, Mikrofon,
+  einzelne Programme, Musik und Video, Jarvis und Geräte aus Home Assistant. PC-Ton und Medien gehen auch ohne Jarvis.
+- Das Jarvis-Fenster muss offen sein (auch im Mini-Modus oder verdeckt), sonst zeigt die Taste ein Warndreieck.
+- Es gilt dasselbe wie beim Tippen im HUD, auch die Rückfragen. Webseiten und andere Geräte können die Tasten nicht auslösen.
 
 ### Dokument-Fenster
 
@@ -1413,10 +1487,15 @@ So geht's:
 - **Im normalen HUD** irgendwohin ins Fenster. Unten rechts fragt Jarvis „Soll ich es dir zusammenfassen?“, **Öffnen** zeigt das Fenster.
 - Später wieder öffnen: **Gedächtnis → Dateien und Fotos → Öffnen**.
 
-**Links:** Einen Link in die Unterhaltung schreiben (z. B. „Was steht hier drin? https://…“), aufs HUD oder den Mini-Kreis
+**Links:** Einen Link in die Unterhaltung schreiben, egal mit welchen Worten (auch ganz ohne Text oder nur `www.…`), aufs HUD oder den Mini-Kreis
 ziehen, im Dokument-Fenster **+ Link** oder am Handy aus dem Browser an Jarvis teilen. Jarvis liest die Seite (nur den
 Hauptinhalt, ohne Menüs), beantwortet die Frage bzw. fasst sie zusammen und bietet **Öffnen** und **Ins Gedächtnis** an.
-Datei-Links (PDF, Word, Bilder …) werden wie hochgeladene Dateien gelesen, YouTube-Videos mit Gemini-Schlüssel angesehen.
+Rückfragen („Und was kostet das Parken?“) kennen die Seite noch, Links und angehängte Dateien gehen auch zusammen.
+Seiten, deren Text erst im Browser entsteht (viele Shops und Ticket-Seiten), öffnet der Server unsichtbar in einem eigenen
+Browser (kommt mit Crucible mit, sonst Chrome/Chromium oder `JARVIS_BROWSER`). Klappt auch das nicht, sucht Jarvis im Internet
+nach dem Inhalt und sagt dazu, warum die Seite selbst nicht ging. Roboter-Prüfungen umgeht er nicht.
+Datei-Links (PDF, Word, Bilder …) werden wie hochgeladene Dateien gelesen, YouTube-Videos mit Gemini-Schlüssel angesehen,
+ohne Schlüssel liest Jarvis Beschreibung, Kapitel und Untertitel.
 Freigabe-Links von OneDrive (auch 1drv.ms), SharePoint, Google Drive und Dropbox lädt Jarvis direkt als Datei. Die Freigabe
 muss auf „Jeder mit dem Link“ stehen.
 Seiten, die eine Anmeldung brauchen, und Adressen im Heimnetz kann Jarvis nicht abrufen.
@@ -1438,7 +1517,12 @@ Er liest nur, ändert nichts. Einrichtung unter **Einstellungen → Zugangsdaten
 Danach holt Jarvis jede Stunde neue und geänderte Dateien (je Durchgang bis zu 20, die neuesten zuerst; solange noch
 welche warten, alle 10 Minuten). Sie stehen unter **Dateien** mit „OneDrive“ und im Gedächtnis, samt Ort in OneDrive.
 Gelöschte Dateien vergisst er wieder. Einstellbar: nur bestimmte Ordner, Ordner auslassen, vorhandene Dateien ja/nein,
-Fotos ja/nein, Anzahl und Abstand. Im Gespräch: „Such in meinem OneDrive nach Steuer“, „Lern die Datei …“.
+Fotos ja/nein, Anzahl und Abstand. **Fotos liest** nur die KI auf deinem Server (kostet nichts pro Foto, dauert länger).
+Umstellen auf Internet-KIs wie Claude: in den Einstellungen, in der Karte unter **Gedanken** oder per Sprache („Lies die
+OneDrive-Fotos mit Claude“, „Lies die OneDrive-Fotos lokal“). Schafft deine KI ein Foto nicht, versucht Jarvis es später
+noch einmal, statt es ins Internet zu geben. Wie weit das Einlesen ist, steht fest oben unter **Gedanken** in der Karte **OneDrive
+einlesen** (gelernt, offen, Prozent, Restzeit samt Pausen, nächster Durchgang, **Jetzt weiterlesen**) oder per Sprache:
+„Wie weit bist du mit OneDrive?“. Im Gespräch: „Such in meinem OneDrive nach Steuer“, „Lern die Datei …“.
 
 **Mehrere Dateien auf einmal:** Beliebig viele Dateien gleichzeitig ziehen (am PC auch einen ganzen Ordner auf den Kreis,
 höchstens 100 Dateien), am Handy über **Mehr → Dokument** mehrere auswählen oder aus einer App mehrere teilen. Im Fenster
@@ -1476,6 +1560,13 @@ Antippen zeigt jeden Gedanken mit Ergebnis und die Antwort. Laufende lassen sich
 werden noch fertig, neue starten nicht), **fortsetzen** oder **beenden** (es wird nicht mehr daran gearbeitet),
 fertige löschen (einzeln oder „Fertige entfernen“). Per Sprache: „Pausiere den Gedanken“, „Mach mit dem Gedanken
 weiter“, „Beende den Gedanken“ (mit „alle“ für alle laufenden).
+
+**Fortschritt und Restzeit:** Jeder laufende Gedanke zeigt einen Balken, Prozent und die geschätzte Restzeit mit Uhrzeit.
+Gemessen wird am Tempo (z. B. 6 von 20 Dateien), sonst geschätzt aus früheren gleichen Arbeiten („ca.“). Gibt es noch
+keine Erfahrung, steht dort „Restzeit noch unbekannt“. Per Sprache: „Wie weit bist du mit den Gedanken?“.
+
+**Wartet aufs Einlesen:** Startet der Server mitten im Einlesen neu, liest Jarvis die übrigen Dateien danach von selbst weiter,
+eine nach der anderen. Antippen zeigt Platz in der Reihe und Restzeit, dazu **Jetzt einlesen** und **Nicht einlesen**.
 
 Ohne Dateien: Lange Aufgaben (z. B. mit Aufzählung, „vergleiche …“, „plane …“) oder Nachrichten, die mit „Aufgabe:“
 beginnen, plant die KI in bis zu 8 Schritte, auch mit Websuche und Schritten, die auf andere warten. Lohnt sich das
@@ -1697,6 +1788,59 @@ Haken raus entfernt die Verknüpfung wieder. Nur am PC sichtbar.
   und laden dann von selbst neu. Sie warten damit, solange Jarvis zuhört, spricht, du tippst oder ein Fenster offen ist.
 - Geprüft wird `main`. Anderer Zweig: `JARVIS_REPO_BRANCH` in `jarvis/data/settings.env`.
 
+## Jarvis auf einem reinen Debian-Server (ohne AMP)
+
+Geht mit Debian 12 oder neuer, 64 Bit. Als root auf dem Server:
+
+```
+curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/debian/install-server.sh | bash
+```
+
+Am Ende stehen Adresse und Passwort da. Denselben Befehl noch einmal ausführen repariert und aktualisiert, Daten und Passwort bleiben.
+Jarvis liegt in `/opt/jarvis`, läuft als Dienst `jarvis` mit eigenem Benutzer und startet nach einem Neustart des Servers von selbst.
+
+| Befehl auf dem Server | macht |
+|---|---|
+| `jarvis status`, `jarvis log` | läuft Jarvis, Protokoll live |
+| `jarvis start`, `stop`, `neustart` | Dienst steuern |
+| `jarvis update` | aktualisieren und reparieren (sonst macht Jarvis das selbst) |
+| `jarvis platz` | was belegt wie viel |
+| `jarvis passwort` | neues HUD-Passwort (`jarvis passwort zeigen`: anzeigen) |
+| `jarvis befehl <text>` | Befehle wie in der AMP-Konsole |
+| `jarvis hilfe` | alle Befehle |
+
+Die Felder aus [Einstellungen in AMP](#einstellungen-in-amp) stehen hier in `/etc/jarvis/jarvis.env`, alle übrigen wie bisher in `data/settings.env`.
+Danach `jarvis neustart`.
+
+## Umzug auf einen anderen Server
+
+Jarvis zieht mit allem um: Gedächtnis, Einstellungen, Zugänge, Passwort, Zertifikat. App, PC und Uhr müssen nichts umstellen.
+Der alte Server rechnet danach im [Cluster](#cluster-pc-und-raspberry-pi-rechnen-mit) mit. Andere AMP-Instanzen (Minecraft, Bot-Server …)
+bleiben dort in AMP, Jarvis steuert sie vom neuen Server aus weiter.
+
+1. Alten Jarvis aktualisieren und neu starten.
+2. Auf dem neuen Server Debian 12 oder 13 installieren, sonst nichts.
+3. Im HUD **Server → Umzug** öffnen („Starte den Umzug“). **Platz messen** zeigt, was wie viel belegt und wie viel der neue Server braucht.
+4. HUD-Passwort eingeben, **Befehl holen**, kopieren. Der Befehl gilt 24 Stunden und gibt Zugriff auf alle Daten, also nicht weitergeben.
+5. Auf dem neuen Server per SSH als root anmelden, Befehl einfügen, Enter.
+6. Warten. Jarvis läuft auf dem alten Server weiter und ist nur am Ende ein paar Minuten weg.
+   Bricht die SSH-Verbindung ab, geht der Umzug weiter. Wieder ansehen: `jarvis umzug`.
+
+Klappt etwas nicht, startet der alte Jarvis wieder normal. Auf dem alten Server wird nie etwas gelöscht. Noch einmal versuchen: `jarvis umzug nochmal`,
+das macht dort weiter, wo es aufgehört hat.
+
+**Danach:**
+
+- Die Jarvis-Instanz in AMP bleibt an. Sie leitet die alte Adresse zum neuen Server weiter, rechnet mit und verbindet Jarvis mit dem AMP-Panel.
+- Zeigt eine eigene Domain noch auf den alten Server, steht im Fenster **Umzug**, welcher A-Eintrag auf welche Adresse muss. Bis dahin geht alles über die Weiterleitung.
+  Ein Let's-Encrypt-Zertifikat verlängert sich erst wieder, wenn der Eintrag umgestellt ist.
+- Der Port von Jarvis (TCP) muss auf dem neuen Server in der Firewall offen sein, falls der Anbieter eine hat.
+- **Simulierte PCs und Handys** kommen in einem zweiten Schritt. Den fertigen Befehl (`jarvis umzug-pcs …`) zeigt das Fenster **Umzug**.
+  Er fragt nach dem SSH-Passwort des alten Servers und holt Windows-PCs, Linux-PCs, Android-Handys und den WLAN-Sensor. Auf dem alten Server sind sie danach nur ausgeschaltet.
+- **Zurück:** Auf dem neuen Server `jarvis stop`, dann in der AMP-Konsole des alten `jarvis normal` eingeben. Der alte Jarvis hat dann den Stand vom Umzug.
+
+Per Sprache: „Wie viel Platz braucht Jarvis?“, „Wie weit ist der Umzug?“, „Brich den Umzug ab“.
+
 ## Verbindungen und Zugangsdaten
 
 Schlüssel und Zugänge für alle Dienste gibst du **im HUD** ein, nicht in AMP und nicht in Dateien:
@@ -1712,6 +1856,13 @@ Schlüssel und Zugänge für alle Dienste gibst du **im HUD** ein, nicht in AMP 
 
 Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wird im HUD gekürzt angezeigt.
 
+- **Alle Zugänge (Meine Projekte):** Datenbanken (MySQL/MariaDB), SSH/SFTP, HiDrive/WebDAV, S3, MQTT, Mail-Versand,
+  Google-Dienstkonten, Webhooks, beliebige APIs, App-Signaturen und sonstige Schlüssel. Die Zugänge aus
+  devsven.de › System › Zugänge stehen von selbst dort. Weitere über **Dateien einlesen…** (`deploy.local.json`, `config.php`,
+  `.env`, Dienstkonto-JSON, Keystore) oder **+ Zugang**: Daten eintragen, mit **Eingaben prüfen** testen, dann speichern. **Ändern** geht bei jedem Zugang
+  (devsven.de selbst bleibt dabei unverändert). Strato-Datenbanken gehen automatisch über den SSH-Zugang.
+  Sagen: „Welche Zugänge hast du?“, „Teste alle Zugänge“, „Was steht in der ChallengeMe-Datenbank?“. Lesen geht sofort,
+  vor jeder Änderung fragt Jarvis nach. Die KI bekommt nie ein Passwort zu sehen.
 - **Externe KI:** Google Gemini, OpenRouter, Anthropic Claude, OpenAI oder eine eigene OpenAI-kompatible Adresse.
   Jarvis fragt sie in der eingestellten Reihenfolge (Pfeile), fällt einer aus, nimmt er den nächsten, zuletzt das lokale
   Modell. Das gilt auch für die normale Unterhaltung im Chat. Unter jeder Antwort steht, wer geantwortet hat
@@ -1729,6 +1880,15 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Schalter für Mail-Wächter, Melden, Lernen und Ablage im Ordner „Gesendet“. „Testen“ prüft Empfangen und Senden und findet die Sonderordner.
   Gmail braucht ein App-Passwort (Bestätigung in zwei Schritten). Eine frühere Gmail-Verbindung übernimmt Jarvis beim Start als Konto „Gmail“.
   Passwörter liegen nur auf dem Server (`jarvis/data/secrets.json`), das HUD zeigt sie nie an.
+- **Postfach** (Funktionen → Kommunikation → Postfach, oder Knopf „Postfach“ in der Kachel Mails): alle eingetragenen Konten in einem Fenster,
+  einzeln oder zusammen.
+  - Lesen: alle Ordner, Suche (auch `von:anna`, `an:`, `betreff:`), Filter Ungelesen, Markiert, Mit Anhang. HTML-Mails laufen abgeschottet:
+    keine Skripte, Bilder aus dem Netz erst nach „Bilder laden“ (nur https, nie aus dem Heimnetz).
+  - Bearbeiten: antworten, allen antworten, weiterleiten, neue Mail mit Kopie, Blindkopie und Anhängen, Entwürfe weiter schreiben, Signatur je Konto.
+  - Aufräumen: archivieren, verschieben, Spam, Papierkorb, markieren, gelesen/ungelesen, auch viele auf einmal, mit „Rückgängig“.
+    Ordner anlegen, umbenennen, löschen und leeren. Endgültiges Löschen fragt vorher.
+  - Anhänge landen am PC im Browser-Download, in der Android-App unter `Download/Jarvis` (ab Android 10).
+  - Per Sprache: „Öffne mein Postfach“, „Zeig mir die Entwürfe von …“, „Öffne eine neue Mail“, „Leg einen Mailordner Reisen an“, „Leere den Mail-Papierkorb“ (fragt vorher).
 - **Versandkonto und Mail-Designer** (Funktionen → Mail-Designer, oder in den E-Mail-Konten „Versandkonto (STRATO) & Mail-Designs…“):
   - Reiter *Versand*: ein STRATO-Postfach (z. B. noreply@devsven.de) mit dem Passwort des Postfachs eintragen. Ist es aktiv, gehen **alle**
     Mails von Jarvis über `smtp.strato.de` (465, SSL) raus, aus jedem Konto, auch ganz ohne eigenes Postfach.
@@ -1740,8 +1900,23 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
     Logo (https-Link), Knopf mit Link, live Vorschau (PC/Handy). Im Mailtext: `**fett**`, Listen mit „- “, Links, Zitate mit „> “.
   - Per Sprache: „Nimm das Maildesign Briefpapier“, „Maildesign 3 für devsven“, „Mach das Maildesign grün“, „Welche Maildesigns gibt es?“,
     „Versandkonto testen / an / aus“, „Öffne den Mail-Designer“. Passwörter nur im Fenster.
-- **Google Kalender:** eigener Zugang über die Google Cloud Console (Client-ID und Clientschlüssel, Typ „Desktop-App“), dann
+- **Google Kalender und Google Tasks:** eigener Zugang über die Google Cloud Console (Client-ID und Clientschlüssel, Typ „Desktop-App“), dann
   „Mit Google verbinden…“. Die App in der Console auf „In Produktion“ stellen, sonst endet die Anmeldung nach 7 Tagen.
+  Für Unteraufgaben und neue Listen in Google Tasks zusätzlich die Google Tasks API in der Console aktivieren und danach einmal neu
+  „Mit Google verbinden“ (Haken bei Google Tasks setzen). Ob es geht, steht unter dem Knopf.
+  Meldet Google „Fehler 400: redirect_uri_mismatch“, ist der Client vom Typ „Webanwendung“: Dort bei „Autorisierte Weiterleitungs-URIs“
+  `http://127.0.0.1:53682/` eintragen (steht zum Kopieren in den Zugangsdaten).
+- **Kontakte, YouTube und Google Drive:** dieselbe Anmeldung. In der Console People API, YouTube Data API v3 und Google Drive API aktivieren,
+  danach einmal neu „Mit Google verbinden“ und alle Haken setzen.
+  - *Kontakte:* „Ruf Mama an“ öffnet am Handy die Telefon-App mit der Nummer (am PC kommt sie als Meldung aufs Handy), auf Anrufen drückst du selbst.
+    „Mama ist Petra Müller“ merkt sich Jarvis. „Nummer von Thomas“, „Wer hat bald Geburtstag?“, WhatsApp vorbereiten, Kontakt anlegen und ergänzen.
+    Bei „Schreib Thomas eine Mail“ holt Jarvis die Adresse aus den Kontakten und zeigt sie in der Rückfrage. Löschen kann er Kontakte nicht.
+  - *YouTube:* „Neue Videos von meinen Abos“, Playlists zeigen, Videos suchen und zu Playlists hinzufügen. „Später ansehen“ und den Verlauf gibt Google nicht heraus.
+  - *Google Drive:* suchen und lesen (nur lesend). Dokumente, Tabellen und PDFs lernt Jarvis von selbst, 20 je Durchgang, Fotos und Videos nicht.
+- **Google Maps (Routen und Orte):** eigener Maps-Schlüssel, dafür will Google ein Rechnungskonto. „Wie lange brauche ich nach Potsdam?“, „Wann muss ich los?“
+  (nächster Termin mit Ort), „Wo ist die nächste offene Apotheke?“, „Wie lange hat Rewe offen?“. Vor einem Termin mit Ort erinnert ein Push ans Losfahren.
+  Die Kostenbremse (Standard an) hört bei 95 % der freien Abfragen im Monat auf: 5.000 Routen, 1.000 Orts-Suchen (Stand 12/2026).
+  Alles dazu in *Einstellungen → Alle Geräte → Google-Dienste*.
 - **GitHub:** Zugriffstoken und die Repositories. Für Merge und Aktualisieren per Sprache braucht das Token Schreibrechte
   (Contents und Pull requests: Read and write), sonst reichen Leserechte.
 - **Websites:** eine Adresse pro Zeile.
@@ -1785,6 +1960,32 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Die Liste ist dieselbe wie in der Regalblick-App und auf der Webseite. Der Agent kennt dazu die Werkzeuge
   `regalblick_suche`, `regalblick_liste` und `regalblick_funde` (neue Funde von Produkten der Liste in der Nähe).
   Ohne Fenster: Token einfach in den Chat schicken.
+- **Einkaufsliste (Google Tasks):** Jarvis nimmt die Einkaufsliste aus Google Tasks (über Home Assistant) und findet sie am Namen
+  (Einkaufszettel, Einkaufsliste …). Ist sie nicht eindeutig, fragt er einmal nach und merkt sich die Antwort. Nur ohne Google Tasks in
+  Home Assistant nimmt er `todo.einkaufsliste` aus Grocy (Integration KiraPortal, Seite Bestandsliste): „Setz zwei Milch und Brot auf die Einkaufsliste“, „Was steht auf der Einkaufsliste?“,
+  „Hake Milch auf der Einkaufsliste ab“, „Streich Brot von der Einkaufsliste“. Die Liste von Regalblick erreichst du dann mit
+  „Regalblick“ im Satz, z. B. „Setz Batterien auf die Regalblick-Einkaufsliste“.
+- **Google Notizen und Google Tasks:** Jarvis nutzt die Listen, die Home Assistant aus Google bereitstellt (Integrationen
+  Google Tasks und Google Keep Sync), einzurichten ist in Jarvis nur etwas für Unteraufgaben und neue Listen. „Schreib Schrauben und Dübel in Google Notizen auf die
+  Liste Baumarkt“, „Neue Google-Aufgabe: Müll rausbringen morgen“, „Was steht in meinen Google Notizen?“, „Hake Schrauben in
+  Google Notizen ab“, „Welche Google-Listen habe ich?“. Ist die Liste unklar, fragt Jarvis nach. Fest einstellen: „Nimm für
+  Google Notizen die Liste Ideen“. Einkaufszettel woanders führen: „Nimm für den Einkauf Google Notizen“ oder „… Grocy“ (zurück mit „… Google Tasks“). Aufgaben
+  gleich halten: „Gleiche meine Aufgaben mit Google Tasks ab“. Notizen doppelt ablegen: „Schreib meine Notizen immer auch in
+  Google Notizen“. Alles auch in Einstellungen → Alle Geräte → Home Assistant. Grenzen: Aus Google Notizen gibt Home Assistant
+  nur Notizen mit Kästchen heraus, die in Google Keep Sync unter „Konfigurieren“ angehakt sind. Google Tasks kennt nur ein Datum
+  (Uhrzeit steht in der Beschreibung). Änderungen aus der Google-App sieht Home Assistant mit etwas Verzögerung.
+  - Details: „Details zu KNX: Grundlagen lesen“, „Zeig mir die Details zu KNX“, oder frei: „Füge zu jedem Eintrag der Liste Lernen
+    passende Details und drei Unteraufgaben hinzu“. Vorhandene Einträge bleiben, nichts wird doppelt angelegt.
+  - Unteraufgaben und neue Listen (nur mit direkter Google-Anmeldung, siehe Google Kalender und Google Tasks): „Füge bei KNX die
+    Unteraufgaben Buch kaufen und Kabel kaufen hinzu“, „Leg in Google Tasks die Liste Garten an“.
+  - Umsortieren, ohne etwas zu löschen: „Dreh die Reihenfolge der Liste Basteln um“, „Sortiere die Liste Lernen alphabetisch / nach Datum“,
+    „Schieb DietPi hinter WinMTR“, „Schieb DietPi ganz nach oben“, oder die gewünschte Reihenfolge nennen.
+  - Nach jedem Eintragen und Sortieren liest Jarvis die Liste nach und meldet nur, was wirklich dasteht.
+- **Fenster Notizen & Aufgaben:** alle Listen an einer Stelle: Jarvis-Notizen und -Aufgaben, Einkaufszettel, Google Tasks, Google Notizen und
+  weitere Listen aus Home Assistant. Eintragen, abhaken, ändern, Datum setzen, Unteraufgaben, nach oben oder unten schieben, auf eine andere Liste verschieben, löschen (mit Rückgängig)
+  und in allen Listen suchen. Am Zahnrad einer Liste: als Einkaufszettel oder Standard-Liste nehmen, mit den Jarvis-Aufgaben abgleichen.
+  Zu finden im Menü unter „Mitschreiben & Übersetzen“, über „Öffnen“ in der Kachel oder per Sprache: „Öffne meine Notizen“,
+  „Öffne den Einkaufszettel“, „Öffne Google Tasks“.
 - **Claude (Admin-Key):** Admin-Key aus der Claude Console (platform.claude.com → Settings → Admin keys,
   beginnt mit `sk-ant-admin`), dazu Monats- und Tagesgrenze in US-Dollar. Jarvis prüft stündlich die API-Kosten und
   schickt einen Push bei 80 % und 100 % der Monatsgrenze und wenn ein Tag über der Tagesgrenze liegt (Art
@@ -1824,12 +2025,13 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Home Assistant | „Schalte das Wohnzimmerlicht an“, „Mach die Kaffeemaschine aus“, „Wie warm ist es im Büro?“, „Schließ die Haustür ab“ (mit Rückfrage). Kachel mit den gewählten Geräten zum Antippen. Bei Alarm Orange oder Rot blinkt das gewählte Licht |
 | Notizen und Aufgaben | „Notiere: …“, „Neue Aufgabe: Steuer machen bis Freitag“, „Welche Aufgaben habe ich?“, „Steuer machen ist erledigt“. Aufgaben mit Fälligkeit erinnern zur fälligen Zeit |
 | Mails | Kachel mit dem Posteingang aller Konten (Knöpfe je Konto mit Zahl der ungelesenen), „+ Neu“, Mail öffnen, zusammenfassen, archivieren, verschieben, markieren, Spam, Papierkorb. Antwort in Stichworten diktieren, Jarvis formuliert, „Von“ wählbar (Antworten gehen von der Adresse, an die die Mail ging), Senden erst nach Klick. Per Sprache ohne Fenster: „Lies meine Mails“, „Habe ich neue Mails bei devsven?“, „Such bei support nach Rechnungen“, „Antworte Anna: Donnerstag passt mir“, „Schreib von info@devsven.de an …“, „Verschieb die Mail von Amazon nach Rechnungen“, „Schalte den Mail-Wächter für support aus“. Senden, Weiterleiten und Papierkorb nur nach Rückfrage |
+| Amazon-Lieferungen | „Wann kommt mein Amazon-Paket?“, „Was kommt heute von Amazon?“, „Wo bleibt mein Paket?“, „Wann kommt der Wasserkocher?“. Jarvis liest dafür Amazons Mails (Bestellt, Versendet, In Zustellung, Zugestellt, verspätet, storniert) in allen eingerichteten Postfächern, ohne sie zu verändern. Voraussetzung: das Postfach, an das Amazon schreibt, steht unter Einstellungen → Zugangsdaten → E-Mail-Konten. Von selbst sagt Jarvis ab 8 Uhr an, was heute kommt, und sofort bei Zustellung, Verspätung und Stornierung (auch als Push „Einkauf“). „Sag mir Amazon-Pakete nicht mehr an“, „Sag mir Amazon-Lieferungen um 7:30 Uhr an“ |
 | Google Kalender | Termine erscheinen in der Termin-Kachel. „Trag Zahnarzt am Dienstag um 10 ein“ (mit Rückfrage), „Was steht morgen an?“, „Wann ist mein nächster Termin?“ |
 | Kalender in Home Assistant | Jarvis liest alle HA-Kalender mit. „Trag Zahnarzt am Dienstag um 10 ein“, „… in den Familienkalender“, „Lösch den Termin Zahnarzt“, „Welche Kalender kennst du?“, „Leg dir einen eigenen Kalender an“ (alles mit Rückfrage). Ohne Kalendername landet ein Termin im eingestellten Kalender, sonst im Kalender „Jarvis“, sonst in Google |
 | Home Assistant im Gespräch | Alles, was kein fester Befehl ist, erledigt Jarvis über die externe KI selbst in Home Assistant: suchen, Sensoren und Verlauf lesen, schalten, Dienste aufrufen, Automationen und Skripte anlegen, Integrationen einrichten. Lesen und einfache Schaltungen sofort, Schlösser, Heizung, Automationen, Skripte und Integrationen erst nach „Ja“. Die Antwort zeigt dann „· Home Assistant“, feste Befehle zeigen „· Jarvis“ |
 | Lernen aus verbundenen Diensten | Stündlich: kommende Termine und regelmäßige Termine ins Gedächtnis (abgesagte fliegen wieder raus), aus Home Assistant die Räume mit ihren Geräten und die Personen im Haushalt. Danach versteht Jarvis auch „Deckenlicht in der Küche an“. Neue Kalender oder Aufgabenlisten in HA findet er selbst und schlägt vor, sie zu nutzen |
 | Websites | Prüfung alle 5 Minuten: grün/rot, Antwortzeit, Verfügbarkeit 24 Stunden, Ablauf des Zertifikats. Ausfall = roter Alarm mit Push, Zertifikat unter 14 Tagen = Hinweis |
-| App-Systeme | Kachel mit einer Gruppe je App: Website, Prüfseite der App, AMP-Server (CPU, RAM, laufende Instanzen), HiDrive, Ports. Grün/rot, Teile einzeln, 24 Stunden. Ausfall = roter Alarm mit Push, Ansage wenn es wieder geht. Per Sprache: „Läuft ChallengeMe?“, „Status von HiDrive“, „Sind alle Systeme online?“ |
+| App-Systeme | Kachel mit einer Gruppe je App: Website, Prüfseite der App, AMP-Server (CPU, RAM, laufende Instanzen), HiDrive, Ports. Grün/rot, Teile einzeln, 24 Stunden. Ausfall = roter Alarm mit Push, Ansage wenn es wieder geht. Per Sprache: „Läuft ChallengeMe?“, „Status von HiDrive“, „Sind alle Systeme online?“ Bei Apps mit Play-Store-Paket auch Google Play (Tester, Tage, Versionen, Prüfstand, Stand von devsven.de): „Wie viele Tester hat ChallengeMe?“, „Was macht Google Play?“ Neue Version, Prüfergebnis und neue Tester meldet Jarvis einmal per Ansage und Push (Schalter „Google Play“ bei den Benachrichtigungen). |
 | GitHub | Pull Requests, Prüfungen, letzte Commits. Ansage und Push bei neuem Pull Request, neuem Review und roter Prüfung |
 | Nachrichten | Laufband unten (je Gerät abschaltbar), Kachel mit Themenfilter, „Was gibt es Neues?“ liest eine Kurzfassung vor |
 | Websuche | „Such im Internet nach …“. Bei Fragen nach Aktuellem sucht Jarvis selbst (über die externe KI mit eingebauter Suche) und zeigt die Quellen. Ergebnisse merkt er sich auf dem Server |
@@ -1871,6 +2073,8 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
 - Registry und Einstellungen werden vorher gesichert, Reiter **Sicherungen** macht es rückgängig.
 - **Admin-Helfer einrichten** (einmal): danach laufen die festen Reparaturen als Administrator ohne neue Rückfrage.
 - Muss der PC neu starten, macht Jarvis danach an derselben Stelle weiter.
+- **Abbrechen** beendet eine laufende Reparatur im Fenster. Antwortet der Admin-Helfer nicht mehr, merkt Jarvis das nach etwa 1 bis 2 Minuten,
+  startet ihn einmal neu und zeigt sonst den Grund, statt weiter zu warten.
 - BIOS/UEFI-Updates nur über offizielle Wege (Windows Update, Hersteller-Tools, fwupd, rpi-eeprom), mit Prüfung von Strom und BitLocker.
   Für alte Geräte ohne Support sucht Jarvis inoffizielle Versionen nur heraus und zeigt sie mit Quelle und Warnung.
 - **Windows-Start (UEFI-Startmenü):** Bleibt der PC im Startmenü hängen und du musst Windows von Hand auswählen, sucht Jarvis die Ursache:
@@ -1916,6 +2120,17 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
 - **Einrichtung vom PC:** Im Punkt **Einrichtung vom PC (WLAN, Server)** übernimmt **WLAN vom PC übernehmen** das WLAN des PCs
   (das Passwort geht nur über das USB-Kabel), **Jarvis-App einrichten** installiert die App und trägt Server-Adresse, Port und
   Fingerabdruck ein. Danach am Gerät nur noch mit dem Jarvis-Passwort anmelden.
+
+**Was bremst das Gerät?** Die Diagnose prüft auch, warum ein Gerät ruckelt oder langsam ist, bei Jarvis und bei fremden Programmen:
+
+- **Grafikkarte:** Last, Speicher, Temperatur und ob sie sich selbst bremst. Unter Windows auch, welche Programme sie belegen.
+- **Speicherlecks:** Programme, deren Verbrauch seit einer früheren Prüfung stark gewachsen ist, und unter Windows auch Treiber. Dafür mindestens zweimal
+  im Abstand von 10 Minuten prüfen. Belegter Speicher ist nach dem Beenden des Programms wieder ganz frei.
+- **Prozessor:** Last je Programm und Drosselung.
+- **Jarvis-KI:** übrig gebliebene KI-Prozesse.
+
+Jeder Punkt hat passende Knöpfe (Programm beenden, Jarvis von der Grafikkarte nehmen, Energiesparplan umstellen). Per Sprache: „Mein PC ruckelt“,
+„Was bremst meinen PC?“, „Such nach Speicherlecks“, danach „Behebe Punkt 2“.
 
 ## Fernsteuerung (wie TeamViewer)
 
@@ -2129,6 +2344,32 @@ Was der Knoten kann:
   `PI_PASSWORT=…` in `jarvis.txt` (Benutzer `jarvis`).
 - Fehlersuche: Protokolle auf dem Pi unter `/home/jarvis/.openjarvis/launcher/knoten.log` und `/var/lib/jarvis-knoten/setup.log`.
 
+### Geräte vom Handy aus flashen (ohne PC)
+
+1. Gerät per USB an den Raspberry Pi stecken.
+2. In der App: **Geräte → Geräte flashen** (oder „Welche Geräte kann ich flashen?“).
+3. Jarvis zeigt, was wo steckt, und bietet den besten Weg an: Heimnetz, dann Raspberry Pi, dann PC.
+
+| Gerät | Ohne PC |
+|---|---|
+| Echo Spot, Rabbit R1, rundes Display, ESP/ThinkKira, SD-Karte | komplett am Raspberry Pi (64 Bit, volle Version) |
+| Echo Spot mit TECHO5, schon im WLAN | Einrichten ganz ohne Kabel, über Home Assistant |
+
+- Zum Flashen muss das Gerät immer per Kabel an einem Raspberry Pi oder PC hängen. Tasten am Gerät drückst du weiter selbst.
+- Die leichte Version (Pi 1, 2, Zero, 3 A+) kann nicht flashen.
+- Sicherungen brauchen Platz auf der SD-Karte des Pi: Echo Spot etwa 13 GB, Rabbit R1 etwa 16 GB. Nimm eine Karte ab 32 GB.
+- Während ein Gerät beschrieben wird, startet der Raspberry Pi nicht neu und aktualisiert sich nicht.
+
+## Geräteschutz beim Umflashen
+
+Jarvis fasst beim Umflashen, Einrichten und Zurücksetzen nur das eine richtige Gerät an. WLAN-Debugging am Handy darf an bleiben.
+
+- **Nur am Kabel:** Es zählen nur Geräte, die laut Betriebssystem per USB an diesem PC oder Raspberry Pi hängen. Geräte über WLAN bekommen dabei keinen Befehl.
+- **Nur sicher erkannt:** R1 und Echo müssen sich eindeutig ausweisen. Handys sind gesperrt, auch solche mit demselben Chip wie der R1.
+- **Unklar:** Jarvis fragt im Fenster „Ist das der Rabbit R1?“ mit Seriennummer. Bis zu deinem Ja passiert nichts. Unklare Geräte mit SIM-Karte oder Jarvis-App bleiben auch nach Ja gesperrt.
+- **Mehrere passende Geräte:** Jarvis bricht ab. Nur das eine anstecken, dann nochmal starten.
+- Was Jarvis sieht, aber nicht anfasst, steht im Fenster unter „Wird nicht angefasst“.
+
 ## Rabbit R1 als Jarvis-Gerät
 
 Jarvis macht aus einem Rabbit R1 ein eigenes Jarvis-Gerät: Android mit der Jarvis-App als Startbildschirm und Sprachassistent.
@@ -2207,6 +2448,7 @@ ausgeschaltet.
 | „… ohne Sicherung“ | Umflashen ohne Sicherung |
 | „Wie weit ist der Echo Spot?“ | Fortschritt und was du gerade tun sollst |
 | „Setz den Echo Spot auf Alexa zurück“ | gesicherten Stand zurückschreiben (sonst frisches Fire OS) |
+| „Richte den Echo ohne PC ein“ | Echo, der schon TECHO5 hat: Add-on, Uhr und Sprache übers Heimnetz (Home Assistant oder Handy), ohne PC und Kabel |
 | „Richte Jarvis auf dem Echo Spot neu ein“ | nur App, Startbildschirm, WLAN, Anmeldung (löscht nichts) |
 
 ### Echo Spot mit TECHO5 (ohne Android)
@@ -2291,6 +2533,40 @@ Pop, Flex, Input, Studio, Link, Sub, Show 1./2. Gen., Show 5 (3. Gen.), Show 8 (
 - Tasten: Lauter, Leiser und Mute je kurz, lang und doppelt. Möglich sind Lauter, Leiser, Ton aus/an, Mit Jarvis sprechen, Uhr ↔ Jarvis, Chat zeigen, Termine, Wetter, Nichts oder ein eigener Befehl (z. B. „Mach das Licht im Wohnzimmer an“).
 - Per Sprache: „Zeig auf dem Echo Spot die Uhr analog“, „Termine auf dem Spot aus“, „Leiser lang am Spot soll das Licht ausmachen“.
 - Meldet der Spot die Mute-Taste als Ein/Aus-Taste, schaltet kurz immer den Bildschirm aus. Lang geht trotzdem.
+## Rundes Display als Jarvis-Gerät
+
+Waveshare **ESP32-S3-Touch-AMOLED-1.75** (rund, 466 × 466 Punkte, Mikrofon, Lautsprecher). Eigene Firmware in `rund-firmware/`,
+gebaut auf GitHub (Release `rund-display`). Der Server malt die Seiten, das Display zeigt sie: Uhr, Wetter, Heute, Zuhause und
+Schnellmenü. Entsperren ist nicht nötig, zurück zum Original geht immer.
+
+So geht es:
+
+1. Display mit einem USB-C-**Daten**kabel an den PC stecken (Jarvis muss dort offen sein). Ein Raspberry Pi mit Jarvis geht auch.
+2. In Jarvis **Werkzeuge → Geräte → Rundes Display** öffnen.
+3. Unter „WLAN, Server und Name“ nur etwas eintragen, wenn es anders sein soll als gemerkt. Das Display kann nur 2,4 GHz.
+4. **„Jarvis aufspielen“** drücken. Jarvis prüft erst, was da steckt, und fragt dann nach.
+5. Kabel stecken lassen, bis „Verbindung prüfen“ fertig ist. Danach reicht jedes USB-Netzteil.
+
+| Am Display | Was passiert |
+|---|---|
+| Tippen oder „Jarvis“ sagen | mit Jarvis sprechen |
+| Links/rechts wischen | nächste Seite |
+| Von oben wischen oder lange drücken | Schnellmenü (Lautstärke, Helligkeit, Mikrofon, Nicht stören) |
+
+| Sprache | Was passiert |
+|---|---|
+| „Flash das runde Display“ | prüfen, sichern, aufspielen, verbinden (Jarvis fragt vorher nach) |
+| „Mach das runde Display leiser“ | Lautstärke, genauso Helligkeit, Mikrofon, Nicht stören, Drehung |
+| „Zeig auf dem runden Display die Uhr analog“ | Aussehen ändern, auch Vorlagen |
+| „Sag auf dem runden Display: Essen ist fertig“ | Durchsage |
+| „Setz das runde Display aufs Original zurück“ | Software vom Hersteller oder die eigene Sicherung |
+
+- **Aussehen:** Knopf „Aussehen“ oder Designer → Rundes Display. Die Vorschau ist genau das Bild, das das Display bekommt.
+- **Neues WLAN oder neue Server-Adresse:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
+- **Updates** kommen danach über WLAN (Knopf „Aktualisieren“).
+- **Display wird nicht gefunden:** BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen, dann „Neu prüfen“.
+- **Sicherungen** liegen auf dem PC in `~/.openjarvis/rund/`.
+
 ## ESP-Geräte und ThinkKira
 
 Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Meshtastic und die eigene Firmware ThinkKira (M5, SX, GAT).
@@ -2308,9 +2584,10 @@ Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Mesht
   - ThinkKira per USB: ESP32 mit esptool, GAT per UF2-Laufwerk (am Jarvis-Knoten hängt Jarvis das Laufwerk selbst ein). Firmware kommt aus dem neuesten GitHub-Release.
   - Vor dem Schreiben per USB prüft Jarvis USB-Chip und Chip-Nummer. Steckt am Anschluss ein anderes Gerät, wird nichts geschrieben. Ein neues Gerät am selben Anschluss einfach neu eintragen.
   - Ohne „Gerät komplett löschen“ bleiben die gemerkten Werte im Gerät (Bluetooth-Kopplung, Design beim SX).
-  - ThinkKira per WLAN: Befehl `upd` (ab Firmware mit Fern-Update; ältere Geräte einmal per USB oder Menü aktualisieren).
+  - ThinkKira per WLAN: Befehl `upd` (ab Firmware mit Fern-Update; ältere Geräte einmal per USB oder Menü aktualisieren). Jarvis verfolgt das Gerät, bis die neue Version läuft, und sagt Bescheid, auch wenn es nicht geklappt hat (z. B. Akku unter 30 %, WLAN weg).
+  - **Mehrere gleichzeitig:** in der Übersicht **Alle aktualisieren** oder Geräte ankreuzen und **Ausgewählte aktualisieren**. Jedes Gerät hat seinen eigenen Balken. GATs am USB kommen nacheinander dran, weil ihr Update-Laufwerk nicht verrät, zu welchem Gerät es gehört.
   - Tasmota/WLED/ESPEasy per OTA, ESPHome über Home Assistant (`update.install`).
-- **Sprache (ohne Fenster):** „Wie geht es meinen ESP-Geräten?“, „Suche ESP-Geräte“, „Update ThinkKira per USB“, „Starte Wohnzimmer LED neu“, „Schalte Flur Tasmota an“, „Status von ThinkKira M5“, „Öffne den ThinkKira Loader“.
+- **Sprache (ohne Fenster):** „Wie geht es meinen ESP-Geräten?“, „Suche ESP-Geräte“, „Update ThinkKira per USB“, „Aktualisiere alle ThinkKira“, „Update M5Nr1 und SXNr2“, „Starte Wohnzimmer LED neu“, „Schalte Flur Tasmota an“, „Status von ThinkKira M5“, „Öffne den ThinkKira Loader“.
 - **Werkzeuge:** Gruppe „ESP & ThinkKira“ (`geraete_*`, `geraet_*`). Update und Entfernen fragen nach.
 - **Endpunkte:** `/j/esp` (GET Liste, POST `aktion=…`), `/j/tk/<m5|sx|gat>/<seite>` und `/j/tk/<modell>/fw`, ThinkKira-Programm `/j/tk/app/` (Schnittstelle `/j/tk/app/api/…`).
 
@@ -2505,7 +2782,29 @@ Jarvis zerlegt Dateien, um zu verstehen, wie sie gebaut sind, und um passende ei
 - **Gehirn:** Methode, jede Datei (Art, Befunde), jede Antwort und jede Notiz werden als Fakt gelernt.
 - **Werkzeuge:** Gruppe „RE-Labor“ (`re_methode`, `re_liste`, `re_laden`, `re_analysieren`, `re_strings`, `re_verweise`, `re_code`, `re_protokoll`, `re_3d_nachbau`, `re_frage`, `re_untersuchen`, `re_notiz`, `re_dekompilieren`, `re_werkzeuge_installieren`, `re_zeigen`).
 - **Ablage:** `data/relabor/<id>/` (datei.bin, bericht.json, meta.json; jadx-Ausgabe in `jadx/`). Der Disassembler kommt mit dem AMP-Update (`capstone` 6, sonst 5 ohne Xtensa).
+- **REA, Ghidra und jadx (Reiter „REA“ und „Quellcode“):** siehe unten „Lesbarer Quellcode“.
 - **Endpunkte:** `/j/re` (GET Liste, POST `aktion=url|loeschen|umbenennen|neu_analysieren|code|verweise|hex|protokoll|nachbau|frage|auto|notiz|notiz_loeschen|werkzeuge|dekompilieren|quelltext`), `/j/re/{id}` (Bericht, `?q=` / `?kat=` für Strings), `/j/re/upload`, `/j/re/{id}/scad`.
+
+### Lesbarer Quellcode (REA, Ghidra, jadx)
+
+[REA](https://github.com/morluto/rea) prüft Dateien, Ghidra macht aus Maschinencode C-Pseudocode, jadx aus Android-Apps Java. Alles kostenlos und auf deinem Server, nichts geht nach draußen, Programme werden nie gestartet.
+
+- **Einrichten:** macht Jarvis selbst, etwa 4 Minuten nach dem Start. Server: REA, Ghidra, Java, jadx (etwa 1,6 GB in `tools/rea`). Windows-PC: nur REA (etwa 450 MB in `data/rea`). Feste Versionen mit Prüfsumme. Reiter „REA“ zeigt den Stand, dort auch „Einrichten“ und „Reparieren“. Abschalten: `JARVIS_REA=0`.
+- **Prüfung (Reiter „REA“):** Schutzfunktionen, benutzte Windows-Funktionen, Signatur, Programmiersprache, .NET-Klassen, Adressen in Electron- und Web-Apps. Einzelheiten als Tabellen im Reiter „Struktur“.
+
+| Datei | Quellcode |
+|---|---|
+| EXE, DLL, ELF, Mach-O, ESP32- und Cortex-M-Firmware | C-Pseudocode je Funktion (Ghidra) |
+| .NET (EXE, DLL) | alle Klassen und Methoden mit Originalnamen (IL) |
+| APK, DEX, JAR, CLASS | Java (jadx), dazu Web-Seiten aus dem Paket |
+| Electron (`app.asar`), ZIP | JavaScript/HTML, lesbar umgebrochen |
+
+- **Quellcode:** läuft als Gedanke weiter, wenn das Fenster zu ist. „Anhalten“ behält Fertiges, „Weitermachen“ setzt dort fort. Suchen nach Name, Adresse oder Text, „Lesbar erklären“ (die KI beschreibt und benennt die Stelle, der Name steht danach überall), „Umbenennen“, Download als ZIP. Ghidra braucht etwa 1,8 GB freien Arbeitsspeicher und 64-Bit-Linux auf Intel/AMD. Ergebnis ist zurückgewonnener Code, nicht der Original-Quelltext.
+- **Programm vom PC:** Reiter „REA“ → „Installierte Programme zeigen“ → Datei wählen → „Ins RE-Labor holen“ oder „Nur ansehen“ (REA prüft dann am PC). Der PC gibt nur Programmdateien heraus, keine Dokumente.
+- **Pakete:** Dateien aus APK/ZIP (z. B. `.so`) einzeln zerlegen.
+- **Sprache:** „Zerlege Notepad++ vom PC“, „Zeig mir den Quellcode von lampe.bin“, „Was macht die Funktion 0x42001234 in lampe.bin?“, „Suche im Quellcode von lampe.bin nach mqtt“, „Wie weit ist Ghidra?“, „Richte REA ein“.
+- **Fragen und „Selbst untersuchen“** nutzen Prüfung und Quellcode automatisch. Ergebnisse gehen ins Gehirn.
+- **Technik:** `assets/jarvis_rea.py`, Werkzeuge `re_rea_status`, `re_rea_einrichten`, `re_rea_analyse`, `re_quellcode`, `re_funktion_erklaeren`, `re_pc_programm`, Endpunkte `/j/re-rea` und `/j/re-rea/{id}/quellcode.zip`, Ablage `data/relabor/<id>/rea/`.
 
 ### Gerät anschließen und zerlegen (Reiter „Geräte“)
 
@@ -2747,11 +3046,46 @@ rechnen nicht mit. Es ist nichts einzustellen: Das Gerät meldet sich von selbst
 **Deine Programme gehen vor.** Jarvis rechnet mit niedrigster Priorität und höchstens auf der Hälfte der Kerne (Pi: 75 %, änderbar). Brauchen
 andere Programme den Rechner, hört er nach spätestens 3 Sekunden auf und macht erst nach 10 Sekunden Ruhe weiter. Bei Spiel/Vollbild, Akku,
 knappem Arbeitsspeicher oder zu warmem Pi sofort. Angefangene Arbeit geht an den Server zurück, es geht nichts verloren.
+Spiele und 3D-Programme erkennt Jarvis auch im Fenster (Minecraft, Blender). Liegt das Spiel länger als
+eine Minute im Hintergrund, rechnet er wieder mit und hört sofort auf, wenn du zurück ins Spiel gehst. Die Kopfzeile am PC zeigt den Grund,
+z. B. „Pause: Spiel läuft“. Auf Grafikkarten unter 8 GB rechnet er nur Antworten, auf die du
+wartest, solange du am PC sitzt. Ist ein anderes Programm vorne, zeichnet das Jarvis-Fenster sparsamer.
+
+**Schutz für die Hardware (PC, Pi und Server):** Diese Grenzen sind fest eingebaut und gelten auch, wenn der Anteil auf 100 % steht.
+
+| Was | Jarvis macht Pause | weiter |
+|---|---|---|
+| CPU | ab 85 °C (Pi 80 °C), früher, wenn der Hersteller weniger erlaubt | 10 °C kühler |
+| Grafikkarte | ab 80 °C | 10 °C kühler |
+| Arbeitsspeicher | wenn weniger als 3 % (mindestens 1,5 GB) frei sind. Qwen 4 geht schon früher raus | sobald Platz ist |
+| Grafikspeicher | über 95 % voll: Qwen 4 wird beendet | nach 10 Minuten mit mehr Reserve |
+
+Lässt sich die CPU-Temperatur nicht lesen (oft unter Windows), nimmt Jarvis höchstens die halbe CPU. Ist die der Grafikkarte nicht lesbar, macht er
+nach 10 Minuten Rechnen 2 Minuten Pause. Am Server wartet zuerst die Hintergrund-Arbeit, deine Antworten erst bei weiteren 8 °C mehr. Kein Programm
+kann einen Defekt ganz ausschließen (Alter, Staub, Netzteil), Überlastung durch Jarvis verhindern diese Grenzen.
+
+**Speicher wird immer frei:** Jarvis beendet seine KI-Programme samt Unterprozessen, räumt nach einem Absturz übrig gebliebene weg und startet
+einen Teil neu, der immer mehr Speicher braucht. Was er behoben hat, steht im Fenster Cluster.
 
 **Grafikkarte:** Einmal im Fenster Cluster auf „KI auf diesem PC einrichten“ drücken (oder „Richte die KI auf meinem PC ein“). Jarvis lädt
 Ollama (rund 2 GB, mit Prüfsumme) und dieselben Modelle wie der Server nach `.openjarvis/hud/data/ollama`. NVIDIA rechnet über CUDA, AMD über
 ROCm oder Vulkan, Intel über Vulkan, ohne passende Karte die CPU. Läuft auf dem PC schon ein eigenes Ollama mit demselben Modell, nimmt
 Jarvis dieses. „KI entfernen“ löscht alles wieder.
+
+**Qwen 4 (35B):** das Hauptmodell. Am PC läuft es in llama.cpp statt in Ollama, mit `--moe-cache-fit`: Die gerade gebrauchten Teile des Modells
+liegen auf der Grafikkarte, der Rest im Arbeitsspeicher. So läuft es auch, wenn es nicht ganz auf die Karte passt.
+
+- **Nötig:** NVIDIA oder AMD ab 6 GB Grafikspeicher, 32 GB RAM (kleinere Fassung) oder besser 64 GB RAM (gute Fassung), 45 GB freie Festplatte.
+  Jarvis erkennt Karte, Treiber und Speicher selbst und sagt im Fenster Cluster, wenn es nicht passt.
+- **Einrichten:** einmal von selbst auf dem stärksten passenden PC, oder „Richte Qwen 4 auf meinem PC ein“, oder Knopf „Qwen 4 einrichten“. Es lädt
+  rund 34 GB, danach die Fassung ohne Filter (rund 35 GB), wenn noch Platz ist. Nach einem Neustart geht der Download weiter. Alles hat eine
+  feste Prüfsumme.
+- **Wer antwortet:** Ist der PC an und frei und schneller als der Server (oder schnell genug für Gespräche), antwortet Qwen 4 dort, bei
+  „ohne Filter“ die unzensierte Fassung (der Wechsel dauert kurz). Bilder sieht Qwen 4 am PC auch an (lädt einmal 600 MB nach). Höchstens zwei
+  Antworten gleichzeitig, ein Platz bleibt für dich frei. Das Tempo misst Jarvis alle 6 Stunden neu.
+- **Deine Programme gehen vor:** Startet ein Spiel oder braucht ein Programm die Grafikkarte, ist Qwen 4 sofort weg. Bei knappem Arbeitsspeicher auch.
+- **Server:** Ab etwa 40 GB RAM lädt der Server Qwen 4 einmal selbst, testet es und macht es zum Hauptmodell. Das alte Modell bleibt installiert.
+- Abschalten der Selbst-Einrichtung: `JARVIS_TURBO_AUTO=0` (PC) und `JARVIS_QWEN4_AUTO=0` (Server), beides am Server eintragen.
 
 | Wird schneller | Wird nicht schneller |
 | --- | --- |
@@ -2766,6 +3100,30 @@ Jarvis dieses. „KI entfernen“ löscht alles wieder.
 - **Sprache:** „Welche Geräte rechnen mit?“, „Mein PC soll nicht mitrechnen“, „Cluster an/aus“, „Nimm höchstens 30 Prozent vom PC“.
 - Passt zu „Lokal zuerst“: Schreibt das lokale Modell auf dem PC schnell genug, springt seltener eine Bezahl-KI ein.
 - Ganz abschalten: `JARVIS_CLUSTER=0` (Server oder Gerät).
+
+### Alte Handys rechnen mit
+
+Ein altes Handy gibt nur noch seine Rechenleistung an den Cluster und zeigt auf dem Bildschirm eine Konsole. Es hilft bei Texterkennung und beim
+Abschreiben langer Aufnahmen. Chat-Antworten macht es kaum schneller.
+
+1. Handy per USB-Datenkabel an einen PC oder Raspberry Pi mit Jarvis stecken.
+2. Am Handy: Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen.
+3. Einstellungen → Entwickleroptionen → „USB-Debugging“ einschalten und die Frage am Handy bestätigen.
+4. Werkzeuge → Geräte → Alte Handys: Jarvis zeigt das Modell von selbst. „Für den Cluster einrichten“ drücken.
+5. PIN am Handy ausschalten, dann rechnet es nach einem Neustart von selbst weiter.
+
+| | Einrichten (empfohlen) | Umflashen |
+| --- | --- | --- |
+| Was passiert | Helfer-App kommt aufs vorhandene Android | LineageOS ersetzt Samsungs System, danach die Helfer-App |
+| Löscht etwas | nein | **alles**, Garantie und Knox sind für immer weg |
+| Geht mit | jedem Android ab 7 | manchen Samsung-Modellen, Jarvis sagt es dazu |
+| Dauer | etwa 2 Minuten | etwa eine Stunde, zwischendurch Tasten am Handy drücken |
+
+- **Dein eigenes Handy ist geschützt:** Jarvis nimmt nur Handys, die wirklich am USB-Kabel stecken, nie über WLAN-Debugging. Handys mit SIM-Karte oder mit
+  deiner normalen Jarvis-App fasst es nicht an. Vor jedem Start bestätigst du genau dieses eine Modell, beim kleinsten Zweifel bricht Jarvis ab.
+- **Akku:** Rechnet nur am Ladegerät, Pause ab 40 °C. Kühl hinlegen. Wölbt sich der Akku, das Handy nicht mehr benutzen.
+- **Konsole:** auf dem Handy, im Fenster „Alte Handys“ und im Fenster „Cluster“.
+- **Sprache:** „Richte mein altes Handy für den Cluster ein“, „Was machen meine alten Handys?“, „Mein altes Handy soll nicht mehr mitrechnen“.
 
 ## Design
 
@@ -2819,6 +3177,16 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 | **Beste Antwort** | Die KI mit der besten Note antwortet, meist eine Internet-KI. Hintergrund-Arbeit und kurze Zwischenschritte bleiben lokal. |
 
 Unter **KI je Aufgabe** steht für jede Aufgabe (Gespräch, Programmieren, Bilder …), wer gerade antwortet und wer einspringt. Dort kannst du eine KI fest wählen oder **Internet erlaubt** ausschalten. Die Zahl oben zeigt, wie viel dein Server in den letzten 7 Tagen selbst beantwortet hat. Per Sprache: „Nur lokal“, „Lokal zuerst“, „Nimm Claude fürs Programmieren“, „Bilder nie ins Internet“, „Wie viel macht die lokale KI?“. Nur für eine Frage: „Frag Claude, …“ oder „Antworte lokal: …“. Ab 48 GB RAM bleibt das Modell 24 Stunden geladen, damit auch die erste Frage schnell geht (alter Wert: `JARVIS_KEEPALIVE_KEEP=1` in `jarvis/data/settings.env`).
+
+**Modell je Chat wählen:** Unter dem Eingabefeld im Chat steht **Automatisch**. Tippe darauf und wähle ein Modell.
+
+- Jarvis merkt sich die Wahl für genau diesen Chat und nimmt dort nur noch dieses Modell, auch wenn du den Chat später unter **Unterhaltungen** wieder öffnest. Ein neuer Chat beginnt mit **Automatisch**.
+- Klappt das Modell nicht (Server aus, Guthaben leer), sagt Jarvis das. Er nimmt nicht heimlich ein anderes.
+- Die Liste zeigt nur, was gerade geht: Modelle, die auf dem Server geladen sind (oder die ein PC gerade rechnet), und Internet-KIs mit funktionierendem Zugang. Was fehlt und warum, steht unter **Einstellungen → Alle Geräte → KI → Modell je Chat und Ort**. Bei **Nur lokal** fehlen die Internet-KIs.
+- Bilder liest ein Bild-Modell vor, wenn das gewählte Modell keine Bilder versteht.
+- Dieselbe Auswahl gibt es bei den Fragefeldern von Weltblick, Gedächtnis, Android, Windows, Linux, Daten-Labor und RE-Labor.
+- Für Home Assistant, SMS, Telefon, Discord und das runde Display stellst du es unter **Einstellungen → Alle Geräte → KI → Modell je Chat und Ort** ein.
+- Per Sprache: „Nimm für diesen Chat Opus“, „Stell den Chat wieder auf automatisch“, „Welches Modell nutzt dieser Chat?“.
 
 Der Port wird in AMP unter **Configuration → Network** eingestellt.
 
@@ -2938,6 +3306,8 @@ die übrigen Python-Pakete, Node (neueste Version der Reihe 24, fest mit `JARVIS
 laufen, steht im HUD unter **Einstellungen → Updates → Bausteine**, oder per Sprache: „Welche Versionen laufen auf dem Server?“.
 Bewusst fest bleiben: lego v4 (v5 hat eine andere Befehlszeile), scrcpy (muss zum HUD passen), der Weltblick-Stand
 (`JARVIS_WELTBLICK_REF`) und TripoSR mit `transformers<4.50`.
+Große Teile, die nur einmal geladen werden (COLMAP, Crucible, PrusaSlicer, ADB, PyTorch), erneuert das Update nicht von
+selbst. Das geht im Fenster **Updates**.
 
 Alles einmal neu laden (z. B. wenn etwas kaputt ist):
 
@@ -2945,6 +3315,25 @@ Alles einmal neu laden (z. B. wenn etwas kaputt ist):
 2. Zeile `JARVIS_ALLES_NEU=1` einfügen, speichern.
 3. **Stop**, **Update**, **Start**.
 4. Danach die Zeile wieder auf `JARVIS_ALLES_NEU=0` setzen.
+
+## Updates: alles prüfen und aktualisieren
+
+Menü **Server → Updates** oder **Einstellungen → Server und Updates → Bausteine**. Dort steht jeder fremde Baustein mit
+installierter und neuester Version.
+
+1. **Alles prüfen** tippen. Einmal am Tag prüft Jarvis auch von selbst (er installiert dabei nichts).
+2. Bei einem Baustein **Aktualisieren** tippen, oder oben **Alle … aktualisieren**.
+3. Steht dort „mit Neustart“, noch einmal auf **Ja, mit Neustart** tippen. Jarvis ist dann kurz weg und meldet danach,
+   was geklappt hat.
+
+Der Fortschritt läuft im Fenster mit, auch wenn du es schließt. Schlägt ein Download fehl, bleibt die alte Version.
+**PC und App aktualisieren** startet das bekannte „Alles aktualisieren“ für PC und Handy.
+
+Per Sprache, ohne Fenster: „Prüfe alle Bausteine auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Crucible“,
+„Wie weit ist das Update der Bausteine?“.
+
+„fest“ heißt: Jarvis bleibt absichtlich bei dieser Version, der Grund steht daneben. Gibt es dort eine neuere, zeigt das
+Fenster sie an. Erneuert wird sie erst mit einem Jarvis-Update, nach einem Test.
 
 ## Cyber-Protokoll
 

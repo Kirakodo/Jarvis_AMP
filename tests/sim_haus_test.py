@@ -225,7 +225,9 @@ async def main():
     check(P["vertrauen"] >= 40 and not frei_von_ueberlappung(s), f"Vertrauen gewachsen, nichts ineinander: {frei_von_ueberlappung(s)}")
     check(any("zum ersten Mal" in e.get("text", "") for e in h.sim_log_read(s["id"])) or h._kv_get("sim_ph_wissen", {}), "Jarvis erklärt, was er tut, und merkt sich Gelerntes")
     aktionen = [e for e in h.sim_log_read(s["id"]) if e.get("typ") == "aktion"]
-    schlaf = sum(e["dauer"] for e in aktionen if e["aktion"] == "schlafen")
+    # Wirklich geschlafen: „dauer“ ist nur geplant. Weckt sie etwas, zählt die Zeit bis zur nächsten Aktion (sonst zählt derselbe Schlaf doppelt)
+    danach = [e["t"] for e in aktionen[1:]] + [s["t"]]
+    schlaf = sum(min(e["dauer"], n - e["t"]) for e, n in zip(aktionen, danach) if e["aktion"] == "schlafen")
     check(3 * 300 <= schlaf <= 3 * 720, f"Sie schläft nachts: {schlaf / 60 / 3:.1f} Std. je Tag")
     check(s["pflege"]["hunger"] < 95, f"Sie hungert nicht: {P['hunger']:.0f}")
     t = h.sim_summary(s)["text"]

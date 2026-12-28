@@ -1,0 +1,1276 @@
+"""Jarvis auf dem runden AMOLED-Display (Waveshare ESP32-S3-Touch-AMOLED-1.75, Firmware in rund-firmware/).
+
+Der Server malt jede Seite fertig als Bild (466 x 466), das Gerät zeigt sie nur an. So ändert sich das Aussehen
+sofort, ohne neu zu flashen, und die Vorschau in Jarvis ist genau das Bild vom Gerät. Am Gerät selbst laufen nur
+Lichtring, Sekundenzeiger, Rand-Lauf, Lautstärke und das Wachwort.
+
+Haken, die hud_server.py setzt:
+  DATEN()                    -> async dict: wetter, termine, aufgaben, ha, meldung
+  ANSICHT()                  -> dict der Einstellungen (RUND_SCHEMA in hud_server.py)
+  HA_SCHALTEN(eid)           -> async, schaltet eine HA-Entität um
+  FRAGE(pcm, geraet)         -> async dict: frage, text, sag, weiter (Sprachrunde)
+  STIMME(text)               -> async bytes: PCM 16 Bit, 16 kHz, mono
+  LADEN() / SPEICHERN(d)     -> gemerkte Geräte
+  FIRMWARE()                 -> async dict: version, sha, laenge (oder leer)
+  LOG(text), GEAENDERT()     -> Protokoll, Fenster in Jarvis auffrischen
+"""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import hashlib
+import math
+import secrets
+import time
+import zlib
+from collections import OrderedDict
+from functools import lru_cache
+from pathlib import Path
+
+DATEN = ANSICHT = HA_SCHALTEN = FRAGE = STIMME = LADEN = SPEICHERN = FIRMWARE = None
+LOG = print
+
+
+def GEAENDERT():  # noqa: N802
+    pass
+
+
+_TZ: list = [None]
+
+
+def zeitzone(tz):
+    """Zeitzone des Nutzers (der Server im Container läuft oft in UTC)."""
+    _TZ[0] = tz
+
+
+def jetzt() -> dt.datetime:
+    return dt.datetime.now(_TZ[0]) if _TZ[0] else dt.datetime.now().astimezone()
+
+
+N = 466
+S = 2                      # doppelt so groß malen, dann verkleinern: glatte Ränder
+TAKT_WARTE = 25.0
+HIER = Path(__file__).resolve().parent
+TAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+MONATE = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember")
+STD_FARBE = "#22d3ee"
+SCHALTBAR = ("light", "switch", "fan", "input_boolean", "automation", "script", "scene", "cover", "media_player")
+SEITEN = ("uhr", "wetter", "heute", "zuhause", "menue")
+SEITEN_NAMEN = {"uhr": "Uhr", "wetter": "Wetter", "heute": "Heute", "zuhause": "Zuhause", "menue": "Schnellmenü"}
+ICONS = ("mic", "mute", "speaker", "sun", "bell", "cal", "home", "chat", "cloud", "bulb", "plug", "power", "clock", "gear", "mond",
+         "w_sonne", "w_heiter", "w_wolke", "w_nebel", "w_regen", "w_schnee", "w_gewitter", "w_wind")  # Reihenfolge aus rund-firmware/tools/icons.js
+RING_STILE = ("jarvis", "alexa", "segmente", "welle", "punkte")
+RAND = ("aus", "sekunden", "minuten", "stunden", "leuchten")
+
+# ---------------------------------------------------------------- Farben, Schriften, Symbole
+
+
+def rgb(h: str | None, std: str = STD_FARBE) -> tuple[int, int, int]:
+    h = (h or std).strip().lstrip("#")
+    try:
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except ValueError:
+        return rgb(std)
+
+
+def _hex(c) -> str:
+    return "#%02x%02x%02x" % tuple(int(x) for x in c[:3])
+
+
+def _mix(a, b, t: float):
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+@lru_cache(maxsize=256)
+def _font(art: str, px: int):
+    """art: duenn|normal|fett|mono|segment|serif. Fehlt eine Schrift, nimmt Pillow seine eigene."""
+    from PIL import ImageFont  # noqa: PLC0415
+    datei, gewicht = {"duenn": ("rajdhani-400", 0), "normal": ("rajdhani-500", 0), "fett": ("rajdhani-600", 0), "mono": ("jetbrains-mono", 500),
+                      "segment": ("orbitron", 500), "serif": ("serif", 0)}.get(art, ("rajdhani-500", 0))
+    px = max(6, int(px))
+    if datei == "serif":
+        for p in ("DejaVuSerif.ttf", "LiberationSerif-Regular.ttf", "georgia.ttf", "times.ttf"):
+            try:
+                return ImageFont.truetype(p, px)
+            except OSError:
+                pass
+        datei = "rajdhani-500"
+    try:
+        f = ImageFont.truetype(str(HIER / "fonts" / f"{datei}.woff2"), px)
+        if gewicht:
+            f.set_variation_by_axes([gewicht])
+        return f
+    except Exception:  # noqa: BLE001
+        return ImageFont.load_default(px)
+
+
+@lru_cache(maxsize=64)
+def _icon_alpha(name: str, px: int):
+    from PIL import Image  # noqa: PLC0415
+    streifen = Image.open(HIER / "rund" / "icons.png").convert("RGBA").getchannel("A")
+    i = ICONS.index(name)
+    return streifen.crop((i * 128, 0, i * 128 + 128, 128)).resize((px, px), Image.LANCZOS)
+
+
+def wetter_symbol(icon: str) -> str:
+    """Wetterzeichen (Emoji aus Open-Meteo bzw. WeatherNow) auf unsere Symbole."""
+    i = (icon or "").replace("\ufe0f", "")
+    for z, n in (("⛈", "gewitter"), ("🌩", "gewitter"), ("🌨", "schnee"), ("❄", "schnee"), ("🌧", "regen"), ("🌦", "regen"), ("🌫", "nebel"), ("💨", "wind"),
+                 ("🌬", "wind"), ("🌤", "heiter"), ("⛅", "heiter"), ("🌥", "heiter"), ("☁", "wolke"), ("🌙", "mond"), ("☀", "sonne")):
+        if z in i:
+            return "mond" if n == "mond" else "w_" + n
+    return "w_wolke"
+
+
+# ---------------------------------------------------------------- Leinwand
+
+
+class Blatt:
+    """Ein Bild in doppelter Größe. Alle Maße in Geräte-Pixeln (0..466)."""
+
+    def __init__(self, a: dict, jetzt: dt.datetime, nacht: bool = False):
+        from PIL import Image, ImageDraw  # noqa: PLC0415
+        self.a, self.jetzt, self.nacht = a, jetzt, nacht
+        self.b = Image.new("RGB", (N * S, N * S), (0, 0, 0))
+        self.d = ImageDraw.Draw(self.b, "RGBA")
+        self.flaechen: list[list] = []
+        ak = tagesfarbe(jetzt) if a.get("tageszeit_farbe") else a.get("farbe") or STD_FARBE
+        if nacht:
+            n = {"rot": "#ff3b30", "gedimmt": "#9aa4ad", "blau": "#5b8cff", "bernstein": "#ffb000"}.get(a.get("nacht_farbe"), "#ff3b30")
+            self.akzent = self.text = self.matt = rgb(n)
+            self.matt = _mix(self.text, (0, 0, 0), 0.35)
+        else:
+            self.akzent = rgb(ak)
+            self.text = rgb(a.get("text_farbe"), "#e8f6ff")
+            self.matt = self.text if a.get("kontrast") else _mix(self.text, (40, 70, 90), 0.42)
+        self.skala = (a.get("schrift_groesse") or 100) / 100
+
+    def art(self, fett: bool = False) -> str:
+        s = self.a.get("schrift")
+        if s in ("mono", "serif"):
+            return s
+        return "fett" if fett or self.a.get("schrift_dicke") == "fett" else "duenn" if self.a.get("schrift_dicke") == "duenn" else "normal"
+
+    def breite(self, t: str, px: float, art: str) -> float:
+        return _font(art, px * S).getlength(t) / S
+
+    def schreib(self, x: float, y: float, t: str, px: float, farbe=None, art: str | None = None, anker: str = "mm", alpha: int = 255):
+        self.d.text((x * S, y * S), t, font=_font(art or self.art(), px * S), fill=(*(farbe or self.text)[:3], alpha), anchor=anker)
+
+    def icon(self, name: str, x: float, y: float, px: float, farbe=None, alpha: int = 255):
+        n = int(px * S)
+        m = _icon_alpha(name, n)
+        if alpha < 255:
+            m = m.point(lambda v: v * alpha // 255)
+        self.b.paste(tuple(farbe or self.text)[:3], (int(x * S - n / 2), int(y * S - n / 2)), m)
+
+    def kreis(self, x, y, r, farbe, alpha=255, rand=None, dicke=0.0):
+        k = ((x - r) * S, (y - r) * S, (x + r) * S, (y + r) * S)
+        self.d.ellipse(k, fill=(*farbe[:3], alpha) if farbe else None, outline=(*rand[:3], 255) if rand else None, width=max(1, int(dicke * S)) if rand else 0)
+
+    def kasten(self, x, y, w, h, r, farbe, alpha=255):
+        self.d.rounded_rectangle((x * S, y * S, (x + w) * S, (y + h) * S), r * S, fill=(*farbe[:3], alpha))
+
+    def linie(self, x0, y0, x1, y1, dicke, farbe, alpha=255):
+        """Linie mit runden Enden."""
+        self.d.line((x0 * S, y0 * S, x1 * S, y1 * S), fill=(*farbe[:3], alpha), width=max(1, round(dicke * S)))
+        r = dicke * S / 2
+        for x, y in ((x0, y0), (x1, y1)):
+            self.d.ellipse((x * S - r, y * S - r, x * S + r, y * S + r), fill=(*farbe[:3], alpha))
+
+    def tipp(self, x, y, w, h, was: str):
+        self.flaechen.append([int(x), int(y), int(w), int(h), was[:47]])
+
+    def fertig(self):
+        from PIL import Image  # noqa: PLC0415
+        return self.b.resize((N, N), Image.LANCZOS)
+
+
+def sehne(y: float, rand: float = 14) -> float:
+    """So breit ist das runde Display auf Höhe y (mit etwas Abstand zum Rand)."""
+    r, d = N / 2 - rand, abs(y - N / 2)
+    return 2 * math.sqrt(max(0.0, r * r - d * d))
+
+
+def kuerzen(b: Blatt, t: str, px: float, breite: float, art: str) -> str:
+    t = " ".join(str(t or "").split())
+    if b.breite(t, px, art) <= breite:
+        return t
+    while t and b.breite(t + "…", px, art) > breite:
+        t = t[:-1]
+    return t.rstrip() + "…"
+
+
+def umbruch(b: Blatt, t: str, px: float, breite, art: str, zeilen: int) -> list[str]:
+    """Text in Zeilen. breite = Zahl oder Funktion(Zeilennummer)."""
+    br = breite if callable(breite) else (lambda _i: breite)
+    out, zeile, rest = [], "", str(t or "").split()
+    while rest:
+        w = rest.pop(0)
+        neu = f"{zeile} {w}".strip()
+        if b.breite(neu, px, art) <= br(len(out)):
+            zeile = neu
+            continue
+        if not zeile:  # ein einzelnes Wort ist zu lang
+            zeile = kuerzen(b, w, px, br(len(out)), art)
+        else:
+            rest.insert(0, w)
+        out.append(zeile)
+        zeile = ""
+        if len(out) == zeilen:
+            if rest:
+                out[-1] = kuerzen(b, out[-1] + " …", px, br(zeilen - 1), art) if not out[-1].endswith("…") else out[-1]
+            return out
+    if zeile:
+        out.append(zeile)
+    return out
+
+
+# ---------------------------------------------------------------- Zeit und Texte
+
+
+def _min(hm: str) -> int:
+    h, m = (str(hm or "0:0").split(":") + ["0"])[:2]
+    return int(h) * 60 + int(m)
+
+
+def ist_nacht(a: dict, t: dt.datetime) -> bool:
+    if not a.get("nacht"):
+        return False
+    n, v = t.hour * 60 + t.minute, _min(a.get("nacht_von"))
+    b = _min(a.get("nacht_wochenende_bis") if t.weekday() >= 5 and a.get("nacht_wochenende_bis") else a.get("nacht_bis"))
+    return v <= n < b if v <= b else n >= v or n < b
+
+
+def tagesfarbe(t: dt.datetime) -> str:
+    h = t.hour
+    return "#5b6cff" if h < 6 else "#ffb347" if h < 10 else "#22d3ee" if h < 17 else "#ff7e5f" if h < 21 else "#9b59ff"
+
+
+def datum_text(a: dict, t: dt.datetime) -> str:
+    f = a.get("datum_format") or "lang"
+    s = {"zahl": f"{t:%d.%m.%Y}", "wochentag": TAGE[t.weekday()], "kurz": f"{TAGE[t.weekday()][:2]}, {t:%d.%m.}"}.get(
+        f, f"{TAGE[t.weekday()]}, {t.day}. {MONATE[t.month - 1]}")
+    return s + (f" · KW {t.isocalendar()[1]}" if a.get("kw") else "")
+
+
+def gruss_text(a: dict, t: dt.datetime) -> str:
+    h = t.hour
+    g = "Gute Nacht" if h < 5 or h >= 22 else "Guten Morgen" if h < 11 else "Mahlzeit" if h < 14 else "Guten Tag" if h < 18 else "Guten Abend"
+    return g + (f", {a['gruss_name']}" if a.get("gruss_name") else "")
+
+
+def wort_uhr(t: dt.datetime) -> str:
+    z = ("zwölf", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf")
+    m, h = round(t.minute / 5) * 5, t.hour
+    if m == 60:
+        m, h = 0, h + 1
+    if m >= 25:
+        h += 1
+    s = z[h % 12]
+    return "Es ist " + {0: f"{'ein' if s == 'eins' else s} Uhr", 5: f"fünf nach {s}", 10: f"zehn nach {s}", 15: f"Viertel nach {s}", 20: f"zwanzig nach {s}",
+                        25: f"fünf vor halb {s}", 30: f"halb {s}", 35: f"fünf nach halb {s}", 40: f"zwanzig vor {s}", 45: f"Viertel vor {s}",
+                        50: f"zehn vor {s}", 55: f"fünf vor {s}"}[m]
+
+
+def countdown_text(a: dict, t: dt.datetime) -> str:
+    try:
+        n = (dt.date.fromisoformat(a.get("countdown_datum") or "") - t.date()).days
+    except ValueError:
+        return ""
+    w = a.get("countdown_name") or "zum Ziel"
+    return f"Noch {n} Tage bis {w}" if n > 1 else f"Morgen: {w}" if n == 1 else f"Heute: {w}" if n == 0 else ""
+
+
+def grad(v, a: dict) -> str:
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return "–"
+    return f"{round(v * 9 / 5 + 32) if a.get('wetter_einheit') == 'f' else round(v)}°"
+
+
+def _start(e: dict, t: dt.datetime):
+    try:
+        s = dt.datetime.fromisoformat(str(e.get("start")).replace("Z", "+00:00"))
+        return s.astimezone(t.tzinfo) if s.tzinfo and t.tzinfo else s.replace(tzinfo=t.tzinfo)
+    except ValueError:
+        return None
+
+
+def termin_zeit(e: dict, t: dt.datetime, a: dict) -> str:
+    s = _start(e, t)
+    if not s:
+        return ""
+    if e.get("allday"):
+        return "heute" if s.date() <= t.date() else "morgen" if s.date() == t.date() + dt.timedelta(1) else f"{TAGE[s.weekday()][:2]}"
+    m = (s - t).total_seconds() / 60
+    if a.get("termine_countdown", True):
+        if m < 0:
+            return "läuft"
+        if m < 120:
+            return "jetzt" if m < 1 else f"in {round(m)} Min"
+    return f"{s:%H:%M}" if s.date() == t.date() else f"{TAGE[s.weekday()][:2]} {s:%H:%M}"
+
+
+def mond_phase(t: dt.datetime) -> tuple[float, str]:
+    f = ((t.replace(tzinfo=None) - dt.datetime(2000, 1, 6, 18, 14)).total_seconds() / 86400 / 29.530588853) % 1
+    return f, ("Neumond", "zunehmend", "erstes Viertel", "zunehmend", "Vollmond", "abnehmend", "letztes Viertel", "abnehmend")[round(f * 8) % 8]
+
+
+# ---------------------------------------------------------------- Hintergrund
+
+
+@lru_cache(maxsize=12)
+def _hintergrund(art: str, akzent: tuple, eigen: tuple):
+    from PIL import Image, ImageDraw, ImageFilter  # noqa: PLC0415
+    k = N  # einfache Größe reicht, wird weich hochgezogen
+    if art == "farbe":
+        return Image.new("RGB", (N * S, N * S), eigen)
+    b = Image.new("RGB", (k, k), (0, 0, 0))
+    d = ImageDraw.Draw(b)
+    if art == "verlauf":
+        for r in range(k // 2, 0, -2):
+            t = r / (k / 2)
+            d.ellipse((k / 2 - r, k / 2 - r - 20, k / 2 + r, k / 2 + r - 20), fill=_mix(_mix((4, 10, 18), akzent, 0.16), (0, 0, 0), min(1, t * 1.05)))
+    elif art in ("sonnenuntergang", "ozean"):
+        st = (((20, 14, 50), 0), ((120, 34, 84), 0.45), ((226, 96, 60), 0.72), ((60, 20, 50), 1)) if art == "sonnenuntergang" else \
+             (((2, 16, 34), 0), ((3, 52, 84), 0.5), ((6, 104, 126), 0.8), ((2, 30, 50), 1))
+        for y in range(k):
+            t = y / k
+            for (c0, t0), (c1, t1) in zip(st, st[1:]):
+                if t0 <= t <= t1:
+                    d.line((0, y, k, y), fill=_mix((0, 0, 0), _mix(c0, c1, (t - t0) / (t1 - t0)), 0.62))
+    elif art == "aurora":
+        e = Image.new("RGB", (k, k), (0, 0, 0))
+        ed = ImageDraw.Draw(e)
+        for i, c in enumerate(((20, 150, 110), (30, 90, 170), (110, 50, 170))):
+            pts = [(x, k * (0.24 + 0.13 * i) + 34 * math.sin(x / 62 + i * 1.8)) for x in range(-20, k + 21, 10)]
+            ed.line(pts, fill=c, width=54, joint="curve")
+        b = e.filter(ImageFilter.GaussianBlur(34))
+    elif art == "sterne":
+        import random  # noqa: PLC0415
+        z = random.Random(7)
+        for _ in range(190):
+            x, y, h = z.random() * k, z.random() * k, z.randint(50, 210)
+            r = 0.6 if h < 170 else 1.2
+            d.ellipse((x - r, y - r, x + r, y + r), fill=(h, h, min(255, h + 25)))
+    elif art == "ringe":
+        for r in range(40, k // 2, 32):
+            d.ellipse((k / 2 - r, k / 2 - r, k / 2 + r, k / 2 + r), outline=_mix((0, 0, 0), akzent, 0.2), width=1)
+    elif art == "raster":
+        for p in range(k // 2 % 30, k, 30):
+            d.line((p, 0, p, k), fill=_mix((0, 0, 0), akzent, 0.17))
+            d.line((0, p, k, p), fill=_mix((0, 0, 0), akzent, 0.17))
+    return b.resize((N * S, N * S), Image.BICUBIC)
+
+
+# ---------------------------------------------------------------- Seite Uhr
+
+
+def _uhr_schrift(a: dict) -> str:
+    st = a.get("uhr_stil") or "duenn"
+    if st == "segment":
+        return "segment"
+    if a.get("schrift") in ("mono", "serif"):
+        return a["schrift"]
+    return "fett" if st in ("fett", "neon") else "duenn" if st == "duenn" else "normal"
+
+
+def _bloecke(b: Blatt, d: dict) -> list[tuple[float, object]]:
+    """Alle eingeschalteten Bausteine in Reihenfolge: (Höhe, Malfunktion(y Mitte, breite))."""
+    a, t, out = b.a, b.jetzt, []
+    sk = b.skala
+
+    def farbe(k, std):
+        return rgb(a[k]) if a.get(k) else std
+
+    def gr(k):
+        return sk * (a.get(k) or 100) / 100
+
+    def zeile(txt, px, f, art=None):
+        ar = art or b.art()
+        out.append((px * 1.22, lambda y, br: b.schreib(N / 2, y, kuerzen(b, txt, px, br, ar), px, f, ar)))
+
+    for was in a.get("reihenfolge") or ():
+        if was == "gruss" and a.get("gruss"):
+            zeile(gruss_text(a, t), 27 * gr("gruss_groesse"), farbe("gruss_farbe", b.akzent))
+        elif was == "uhr" and a.get("uhr") == "digital":
+            g = 128 * (a.get("uhr_groesse") or 100) / 100
+            out.append((g * 0.80, lambda y, br, g=g: _digital(b, y, g, br)))
+        elif was == "uhr" and a.get("uhr") == "wort":
+            g = 40 * (a.get("uhr_groesse") or 100) / 100
+            z = umbruch(b, wort_uhr(t), g, 340, b.art(True), 3)
+            f = farbe("uhr_farbe", b.text)
+
+            def wort(y, br, z=z, g=g, f=f):
+                for i, s in enumerate(z):
+                    b.schreib(N / 2, y + (i - (len(z) - 1) / 2) * g * 1.1, s, g, f, b.art(True))
+            out.append((g * 1.1 * len(z), wort))
+        elif was == "zone" and a.get("zone"):
+            try:
+                from zoneinfo import ZoneInfo  # noqa: PLC0415
+                zt = (t if t.tzinfo else t.astimezone()).astimezone(ZoneInfo(a["zone"]))
+                zeile(f"{a.get('zone_name') or a['zone'].split('/')[-1].replace('_', ' ')} {zt:%H:%M}", 24 * sk, farbe("zone_farbe", b.matt))
+            except Exception:  # noqa: BLE001
+                pass
+        elif was == "datum" and a.get("datum"):
+            zeile(datum_text(a, t), 28 * gr("datum_groesse"), farbe("datum_farbe", b.matt))
+        elif was == "woche" and a.get("woche"):
+            f = farbe("woche_farbe", b.akzent)
+
+            def woche(y, br, f=f):
+                for i, n in enumerate(("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")):
+                    x = N / 2 + (i - 3) * 38
+                    an = i == t.weekday()
+                    if an:
+                        b.kreis(x, y, 16, f, 70)
+                    b.schreib(x, y, n, 20 * sk, f if an else b.matt, b.art(an))
+            out.append((34, woche))
+        elif was == "countdown" and countdown_text(a, t):
+            zeile(countdown_text(a, t), 25 * gr("countdown_groesse"), farbe("countdown_farbe", b.akzent))
+        elif was == "wetter" and a.get("wetter") and (d.get("wetter") or {}).get("temp") is not None:
+            w, px, f = d["wetter"], 27 * gr("wetter_groesse"), farbe("wetter_farbe", b.text)
+            txt = grad(w["temp"], a)
+            if a.get("wetter_details") != "kurz" and w.get("desc"):
+                txt += f"  {w['desc']}"
+            sym = px * 1.35 * (a.get("wetter_symbol_groesse") or 100) / 100
+
+            def wetter(y, br, px=px, f=f, txt=txt, sym=sym, w=w):
+                s = kuerzen(b, txt, px, br - sym - 10, b.art())
+                x = N / 2 - (b.breite(s, px, b.art()) + sym + 8) / 2
+                b.icon(wetter_symbol(w.get("icon")), x + sym / 2, y, sym, b.akzent if not b.nacht else b.text)
+                b.schreib(x + sym + 8, y, s, px, f, anker="lm")
+            out.append((max(px * 1.2, sym * 0.95), wetter))
+            zusatz = []
+            if a.get("wetter_details") == "voll":
+                zusatz = [f"{grad(w['min'], a)} bis {grad(w['max'], a)}" if w.get("max") is not None and w.get("min") is not None else "",
+                          f"Regen {w['rain']} %" if w.get("rain") is not None else "", f"Wind {w['wind']} km/h" if w.get("wind") is not None else ""]
+            if a.get("wetter_feuchte") and w.get("hum") is not None:
+                zusatz.append(f"Feuchte {w['hum']} %")
+            if a.get("wetter_ort") and w.get("place"):
+                zusatz.append(str(w["place"]))
+            if any(zusatz):
+                zeile(" · ".join(x for x in zusatz if x), 20 * gr("wetter_groesse"), b.matt)
+        elif was == "mond" and a.get("mond"):
+            ph, name = mond_phase(t)
+            f = farbe("mond_farbe", b.text)
+
+            def mond(y, br, ph=ph, name=name, f=f):
+                x = N / 2 - (b.breite(name, 22 * sk, b.art()) + 34) / 2 + 12
+                b.kreis(x, y, 12, _mix((0, 0, 0), f, 0.25))
+                for i in range(-11, 12):  # beleuchteter Teil, Zeile für Zeile
+                    h = math.sqrt(144 - i * i)
+                    k = math.cos(2 * math.pi * ph) * h
+                    x0, x1 = (k, h) if ph < 0.5 else (-h, -k)
+                    b.d.line(((x + x0) * S, (y + i) * S, (x + x1) * S, (y + i) * S), fill=f, width=S + 1)
+                b.schreib(x + 22, y, name, 22 * sk, b.matt, anker="lm")
+            out.append((30, mond))
+        elif was == "ha" and a.get("ha") and d.get("ha"):
+            px, f = 23 * gr("ha_groesse"), farbe("ha_farbe", b.text)
+            for i in range(0, min(6, len(d["ha"])), 2):
+                paar = d["ha"][i:i + 2]
+                zeile("   ".join((f"{x['name']} " if a.get("ha_namen", True) else "") + str(x["wert"]) for x in paar), px, f)
+        elif was == "termine" and a.get("termine"):
+            px, f = 23 * gr("termine_groesse"), farbe("termine_farbe", b.text)
+            for e in (d.get("termine") or [])[:a.get("termine_anzahl") or 3]:
+                if e.get("allday") and not a.get("termine_ganztags", True):
+                    continue
+
+                def termin(y, br, e=e, px=px, f=f):
+                    z, titel = termin_zeit(e, t, a), str(e.get("title") or "")[:a.get("termine_zeichen") or 40]
+                    zb = b.breite(z + "  ", px, b.art(True))
+                    ti = kuerzen(b, titel, px, br - zb, b.art())
+                    x = N / 2 - (zb + b.breite(ti, px, b.art())) / 2
+                    b.schreib(x, y, z, px, b.akzent, b.art(True), "lm")
+                    b.schreib(x + zb, y, ti, px, f, anker="lm")
+                out.append((px * 1.2, termin))
+        elif was == "aufgaben" and a.get("aufgaben"):
+            px, f = 23 * gr("aufgaben_groesse"), farbe("aufgaben_farbe", b.text)
+            for s in (d.get("aufgaben") or [])[:a.get("aufgaben_anzahl") or 3]:
+                zeile("·  " + str(s), px, f)
+        elif was == "text" and a.get("text"):
+            zeile(a["text"], 25 * gr("text_groesse"), farbe("text_baustein_farbe", b.text))
+        elif was == "jahr" and a.get("jahr"):
+            tag, ganz = t.timetuple().tm_yday, 366 if (t.year % 4 == 0 and t.year % 100) or t.year % 400 == 0 else 365
+            f = farbe("jahr_farbe", b.akzent)
+
+            def jahr(y, br, p=tag / ganz, f=f):
+                b.schreib(N / 2, y - 8, f"Tag {tag} von {ganz}", 20 * sk, b.matt)
+                b.kasten(N / 2 - 100, y + 9, 200, 5, 2.5, b.matt, 60)
+                b.kasten(N / 2 - 100, y + 9, max(5, 200 * p), 5, 2.5, f)
+            out.append((36, jahr))
+        elif was == "meldung" and a.get("meldungen") and d.get("meldung"):
+            px, f = 22 * sk, farbe("meldung_farbe", b.akzent)
+            for s in umbruch(b, d["meldung"], px, 330, b.art(), a.get("meldung_zeilen") or 2):
+                zeile(s, px, f)
+        elif was == "kreis" and a.get("kreis"):
+            g = 26 * (a.get("kreis_groesse") or 100) / 100
+            out.append((g * 2 + 8, lambda y, br, g=g: _kreis(b, N / 2, y, g)))
+    return out
+
+
+def _kreis(b: Blatt, x: float, y: float, r: float):
+    """Der Jarvis-Kreis. Antippen = sprechen."""
+    f = rgb(b.a["kreis_farbe"]) if b.a.get("kreis_farbe") and not b.nacht else b.akzent
+    stil = b.a.get("kreis_stil") or "punkt"
+    if b.a.get("kreis_leuchten", True):
+        for i in range(8):
+            b.kreis(x, y, r * (1.0 - i * 0.05), f, 10)
+    if stil == "ring":
+        b.kreis(x, y, r * 0.8, None, rand=f, dicke=3)
+    elif stil == "welle":
+        for i, h in enumerate((0.35, 0.7, 1.0, 0.6, 0.9, 0.45)):
+            xx = x + (i - 2.5) * r * 0.3
+            b.linie(xx, y - r * 0.6 * h, xx, y + r * 0.6 * h, max(2, r * 0.13), f)
+    else:
+        kern = 0.62 if stil == "kern" else 0.36
+        b.kreis(x, y, r * 0.82, None, rand=_mix((0, 0, 0), f, 0.55), dicke=1.6)
+        b.kreis(x, y, r * kern, f)
+        b.kreis(x, y, r * kern * 0.5, (255, 255, 255), 150)
+    b.tipp(x - max(r, 34), y - max(r, 34), max(r, 34) * 2, max(r, 34) * 2, "sprechen")
+
+
+def _digital(b: Blatt, y: float, g: float, br: float):
+    a, t = b.a, b.jetzt
+    h = t.hour % 12 or 12 if a.get("uhr_12h") else t.hour
+    txt = f"{h:02d}:{t.minute:02d}" if a.get("uhr_fuehrende_null", True) and not a.get("uhr_12h") else f"{h}:{t.minute:02d}"
+    art, f = _uhr_schrift(a), rgb(a["uhr_farbe"]) if a.get("uhr_farbe") and not b.nacht else b.text
+    if art == "segment":
+        g *= 0.72
+    elif art in ("mono", "serif"):
+        g *= 0.8
+    ab = (a.get("uhr_abstand") or 0) / 100 * g
+    ziffer = max(b.breite(c, g, art) for c in "0123456789")  # gleich breite Ziffern: die Uhr springt nicht
+    weit = [ziffer if c.isdigit() else b.breite(c, g, art) for c in txt]
+    breit = sum(weit) + ab * (len(txt) - 1)
+    platz = min(br + 24, sehne(y) + 10)
+    if breit > platz:
+        k = platz / breit
+        g, ab, weit, breit = g * k, ab * k, [w * k for w in weit], platz
+    # Mitte der Ziffernhöhe auf y legen
+    box = _font(art, g * S).getbbox("0", anchor="ls")
+    grund = y - (box[1] + box[3]) / 2 / S
+    neon, umriss = a.get("uhr_stil") == "neon" or a.get("uhr_schatten"), a.get("uhr_stil") == "umriss"
+    if neon and not b.nacht:
+        from PIL import Image, ImageDraw, ImageFilter  # noqa: PLC0415
+        gl = Image.new("L", b.b.size, 0)
+        gd, x = ImageDraw.Draw(gl), N / 2 - breit / 2
+        for c, w in zip(txt, weit):
+            gd.text(((x + w / 2) * S, grund * S), c, font=_font(art, g * S), fill=210, anchor="ms")
+            x += w + ab
+        b.b.paste(b.akzent, (0, 0), gl.filter(ImageFilter.GaussianBlur(11 * S)))
+    x = N / 2 - breit / 2
+    for i, (c, w) in enumerate(zip(txt, weit)):
+        fc = _mix(f, b.akzent, i / (len(txt) - 1)) if a.get("uhr_verlauf") and not b.nacht else f
+        if umriss:
+            b.d.text(((x + w / 2) * S, grund * S), c, font=_font(art, g * S), fill=(0, 0, 0, 0), anchor="ms", stroke_width=int(1.6 * S), stroke_fill=fc)
+            b.d.text(((x + w / 2) * S, grund * S), c, font=_font(art, g * S), fill=(0, 0, 0, 255), anchor="ms")
+        else:
+            b.schreib(x + w / 2, grund, c, g, fc, art, "ms")
+        x += w + ab
+
+
+def _analog(b: Blatt, d: dict):
+    a, t, m = b.a, b.jetzt, N / 2
+    zf = rgb(a["analog_ziffern_farbe"]) if a.get("analog_ziffern_farbe") and not b.nacht else b.text
+    stil, r = a.get("analog_stil") or "striche", 214.0
+    if a.get("analog_rahmen"):
+        b.kreis(m, m, r + 5, None, rand=b.matt, dicke=1.5)
+
+    def pol(w, rr):
+        return m + math.sin(math.radians(w)) * rr, m - math.cos(math.radians(w)) * rr
+    if stil == "striche":
+        for i in range(60):
+            gross = i % 5 == 0
+            b.linie(*pol(i * 6, r - (22 if i % 15 == 0 else 15 if gross else 6)), *pol(i * 6, r - 2), 4 if gross else 1.6, zf if gross else b.matt)
+    elif stil in ("zahlen", "roemisch"):
+        rom = ("XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI")
+        for i in range(12):
+            b.schreib(*pol(i * 30, r - 24), rom[i] if stil == "roemisch" else str(i or 12), 38 if stil == "zahlen" else 30, zf, b.art(True))
+    elif stil == "punkte":
+        for i in range(12):
+            b.kreis(*pol(i * 30, r - 10), 7 if i % 3 == 0 else 4, zf)
+    if not (b.nacht and a.get("nacht_nur_uhr")):  # Datum oben, Wetter unten im Zifferblatt
+        if a.get("datum"):
+            b.schreib(m, m - 82, datum_text({**a, "datum_format": "kurz" if a.get("datum_format") == "lang" else a.get("datum_format")}, t), 24 * b.skala, b.matt)
+        w = d.get("wetter") or {}
+        if a.get("wetter") and w.get("temp") is not None:
+            b.icon(wetter_symbol(w.get("icon")), m - 26, m + 84, 34, b.akzent)
+            b.schreib(m + 16, m + 84, grad(w["temp"], a), 28 * b.skala, b.text)
+        if a.get("kreis"):
+            _kreis(b, m, m + 134, 17 * (a.get("kreis_groesse") or 100) / 100)
+    if a.get("analog_datum"):
+        b.kasten(m + 88, m - 18, 44, 36, 7, b.matt, 60)
+        b.schreib(m + 110, m, str(t.day), 25, zf, b.art(True))
+    f = rgb(a["zeiger_farbe"]) if a.get("zeiger_farbe") and not b.nacht else b.text
+    k = {"schmal": 0.6, "breit": 1.7}.get(a.get("zeiger_stil"), 1.0)
+    b.linie(*pol((t.hour % 12) * 30 + t.minute / 2 + 180, 14), *pol((t.hour % 12) * 30 + t.minute / 2, 112), 11 * k, f)
+    b.linie(*pol(t.minute * 6 + 180, 16), *pol(t.minute * 6, 170), 7 * k, f)
+    b.kreis(m, m, 10 * math.sqrt(k), f)
+    b.kreis(m, m, 4, b.akzent)
+
+
+def seite_uhr(a: dict, d: dict, t: dt.datetime) -> Blatt:
+    nacht = ist_nacht(a, t)
+    if nacht:
+        a = {**a, "uhr_groesse": a.get("nacht_uhr_groesse") or a.get("uhr_groesse")}
+    b = Blatt(a, t, nacht)
+    if nacht and a.get("nacht_schwarz"):
+        return b
+    if not nacht:
+        art = a.get("hintergrund") or "verlauf"
+        if art not in ("schwarz", "bild"):
+            b.b.paste(_hintergrund(art, b.akzent, rgb(a.get("hintergrund_farbe"), "#061018")))
+    if a.get("uhr") == "analog":
+        _analog(b, d)
+        return b
+    if nacht and a.get("nacht_nur_uhr"):
+        b.a = a = {**a, "reihenfolge": ["uhr"], "uhr": "digital" if a.get("uhr") == "aus" else a.get("uhr")}
+    bl = _bloecke(b, d)
+    luft = 9 * (a.get("abstand") if a.get("abstand") is not None else 100) / 100
+    while len(bl) > 1 and sum(h for h, _ in bl) + luft * (len(bl) - 1) > 408:
+        if luft > 3:
+            luft = 3
+        else:
+            bl.pop(-2 if a.get("kreis") and len(bl) > 2 else -1)  # was nicht passt, fällt unten weg (der Kreis bleibt)
+    hoehe = sum(h for h, _ in bl) + luft * (len(bl) - 1)
+    y = N / 2 - hoehe / 2
+    for h, malen in bl:
+        mitte = y + h / 2
+        br = min(sehne(y, 20), sehne(y + h, 20)) * (a.get("breite") or 76) / 80
+        malen(mitte, max(90, br))
+        y += h + luft
+    return b
+
+
+# ---------------------------------------------------------------- die anderen Seiten
+
+
+def _kopf(b: Blatt, titel: str, seite: str, seiten: list[str]):
+    b.b.paste(_hintergrund("verlauf", b.akzent, (0, 0, 0)))
+    b.schreib(N / 2, 40, titel, 26, b.akzent, b.art(True))
+    n = len(seiten)
+    for i, s in enumerate(seiten):  # Punkte unten: wo bin ich
+        b.kreis(N / 2 + (i - (n - 1) / 2) * 15, 447, 4 if s == seite else 2.6, b.akzent if s == seite else b.matt)
+
+
+def seite_wetter(a: dict, d: dict, t: dt.datetime, seiten: list[str]) -> Blatt:
+    b, w, m = Blatt(a, t), d.get("wetter") or {}, N / 2
+    _kopf(b, w.get("place") or "Wetter", "wetter", seiten)
+    if w.get("temp") is None:
+        b.schreib(m, m - 14, "Kein Wetter da.", 30)
+        b.schreib(m, m + 24, "Ort in Jarvis einstellen", 24, b.matt)
+        return b
+    b.icon(wetter_symbol(w.get("icon")), m - 82, 146, 116, b.akzent)
+    b.schreib(m + 62, 144, grad(w["temp"], a), 112, art="normal")
+    b.schreib(m, 228, kuerzen(b, w.get("desc") or "", 32, 380, b.art(True)), 32, art=b.art(True))
+    felder = [("Gefühlt", grad(w.get("feel"), a) if w.get("feel") is not None else ""),
+              ("Heute", f"{grad(w['min'], a)} / {grad(w['max'], a)}" if w.get("max") is not None and w.get("min") is not None else ""),
+              ("Regen", f"{w['rain']} %" if w.get("rain") is not None else ""), ("Wind", f"{w['wind']} km/h" if w.get("wind") is not None else ""),
+              ("Feuchte", f"{w['hum']} %" if w.get("hum") is not None else "")]
+    felder = [f for f in felder if f[1]][:4]
+    for i, (n, v) in enumerate(felder):
+        x, y = m + (-88 if i % 2 == 0 else 88), 296 + (i // 2) * 72
+        if i == len(felder) - 1 and i % 2 == 0:
+            x = m
+        b.kasten(x - 80, y - 31, 160, 62, 16, b.akzent, 24)
+        b.schreib(x, y - 13, n, 19, b.matt)
+        b.schreib(x, y + 11, v, 27, art=b.art(True))
+    b.tipp(60, 80, 346, 340, "sag:wetter")
+    return b
+
+
+def seite_heute(a: dict, d: dict, t: dt.datetime, seiten: list[str]) -> Blatt:
+    b, m = Blatt(a, t), N / 2
+    _kopf(b, f"{TAGE[t.weekday()]}, {t.day}. {MONATE[t.month - 1]}", "heute", seiten)
+    y = 88.0
+    ter, auf = (d.get("termine") or [])[:5], (d.get("aufgaben") or [])
+    platz_auf = min(3, len(auf))
+    ter = ter[:5 if not platz_auf else max(2, 6 - platz_auf - 1)]
+
+    def ueber(s):
+        nonlocal y
+        b.schreib(m, y, s, 20, b.matt, b.art(True))
+        y += 30
+    ueber("TERMINE")
+    if not ter:
+        b.schreib(m, y, "Nichts geplant", 26, b.text)
+        y += 36
+    for e in ter:
+        br = sehne(y + 14, 26)
+        x = m - min(br, 384) / 2
+        z = termin_zeit(e, t, a)
+        b.schreib(x, y, z, 24, b.akzent, b.art(True), "lm")
+        zb = max(88.0, b.breite(z, 24, b.art(True)) + 14)
+        b.schreib(x + zb, y, kuerzen(b, e.get("title") or "", 25, min(br, 384) - zb, b.art()), 25, anker="lm")
+        y += 37
+    if auf:
+        y += 8
+        ueber(f"AUFGABEN ({len(auf)})")
+        for s in auf[:platz_auf]:
+            if y > 415:
+                break
+            br = min(sehne(y + 14, 26), 384)
+            x = m - br / 2
+            b.kreis(x + 8, y, 5.5, None, rand=b.akzent, dicke=1.8)
+            b.schreib(x + 24, y, kuerzen(b, s, 25, br - 24, b.art()), 25, anker="lm")
+            y += 37
+    b.tipp(50, 70, 366, 350, "sag:ueberblick")
+    return b
+
+
+def ha_an(x: dict) -> bool:
+    return str(x.get("roh") or x.get("wert") or "").split(" ")[0] in ("on", "open", "playing", "home", "opening")
+
+
+def seite_zuhause(a: dict, d: dict, t: dt.datetime, seiten: list[str]) -> Blatt:
+    b, m = Blatt(a, t), N / 2
+    _kopf(b, "Zuhause", "zuhause", seiten)
+    werte = (d.get("ha") or [])[:6]
+    if not werte:
+        for i, s in enumerate(umbruch(b, "In Jarvis unter Geräte, Rundes Display, Aussehen die HA-Werte wählen", 25, 330, b.art(), 4)):
+            b.schreib(m, 190 + i * 32, s, 25, b.matt)
+        return b
+    reihen = [werte[i:i + 2] for i in range(0, len(werte), 2)]
+    y0 = m + 10 - (len(reihen) - 1) * 56
+    for r, reihe in enumerate(reihen):
+        y = y0 + r * 112
+        w = min(172, (min(sehne(y - 50, 12), sehne(y + 50, 12)) - 12) / 2)
+        for i, x in enumerate(reihe):
+            cx = m if len(reihe) == 1 else m + (i * 2 - 1) * (w / 2 + 6)
+            dom, an = str(x.get("id")).split(".")[0], ha_an(x)
+            schalt = dom in SCHALTBAR
+            b.kasten(cx - w / 2, y - 50, w, 100, 22, b.akzent, 80 if schalt and an else 24)
+            ic = {"light": "bulb", "switch": "plug", "media_player": "speaker"}.get(dom, "power" if schalt else "gear")
+            if schalt:
+                b.icon(ic, cx, y - 24, 32, b.text if an else b.matt)
+                b.schreib(cx, y + 8, kuerzen(b, x.get("name"), 21, w - 16, b.art()), 21)
+                b.schreib(cx, y + 32, "An" if an else "Aus" if str(x.get("roh") or x.get("wert")) in ("off", "closed", "idle", "paused") else str(x.get("wert")), 19,
+                          b.akzent if an else b.matt, b.art(True))
+                b.tipp(cx - w / 2, y - 50, w, 100, "ha:" + str(x["id"]))
+            else:
+                b.schreib(cx, y - 14, kuerzen(b, x.get("wert"), 32, w - 12, b.art(True)), 32, art=b.art(True))
+                b.schreib(cx, y + 22, kuerzen(b, x.get("name"), 20, w - 16, b.art()), 20, b.matt)
+    return b
+
+
+def seite_menue(a: dict, d: dict, t: dt.datetime, z: dict) -> Blatt:
+    b, m = Blatt(a, t), N / 2
+    b.b.paste(_hintergrund("verlauf", b.akzent, (0, 0, 0)))
+
+    def knopf(x, y, ic, name, was, an=False, farbe=None):
+        f = farbe or b.akzent
+        b.kreis(x, y, 41, f, 230 if an else 34)
+        b.icon(ic, x, y, 40, (4, 12, 20) if an else b.text)
+        b.schreib(x, y + 55, name, 19, b.matt)
+        b.tipp(x - 48, y - 45, 96, 112, was)
+    rot = rgb("#ff5a4f")
+    knopf(m - 104, 86, "mic", "Mikro aus" if z.get("mikro_aus") else "Mikro an", "mikro", bool(z.get("mikro_aus")), rot)
+    if z.get("mikro_aus"):
+        b.linie(m - 119, 71, m - 89, 101, 3.5, (4, 12, 20))
+    knopf(m, 72, "chat", "Sprechen", "sprechen")
+    knopf(m + 104, 86, "mond", "Nicht stören", "dnd", bool(z.get("dnd")))
+    knopf(m - 104, 212, "cal", "Heute", "seite:heute")
+    knopf(m, 200, "cloud", "Wetter", "seite:wetter")
+    knopf(m + 104, 212, "home", "Zuhause", "seite:zuhause" if d.get("ha") else "sag:ueberblick")
+
+    def regler(y, w, ic, wert, was, schritt):
+        x = m - w / 2
+        b.kasten(x, y - 27, w, 54, 27, b.text, 26)
+        b.kasten(x, y - 27, max(54, w * wert / 100), 54, 27, b.akzent, 90)
+        b.schreib(x + 27, y - 2, "–", 38, art="fett")
+        b.schreib(x + w - 27, y - 2, "+", 36, art="fett")
+        b.icon(ic, m - 26, y, 30)
+        b.schreib(m + 20, y, f"{wert}", 26, art=b.art(True))
+        b.tipp(x - 14, y - 32, w / 2 + 14, 64, f"{was}:-{schritt}")
+        b.tipp(m, y - 32, w / 2 + 14, 64, f"{was}:+{schritt}")
+    regler(326, 340, "speaker", int(z.get("laut", 50)), "laut", 10)
+    regler(394, 250, "sun", int(z.get("hell", 80)), "hell", 10)
+    return b
+
+
+def seite_antwort(a: dict, t: dt.datetime, frage: str, text: str) -> Blatt:
+    b, m = Blatt(a, t), N / 2
+    b.b.paste(_hintergrund("verlauf", b.akzent, (0, 0, 0)))
+    if frage:
+        b.schreib(m, 62, kuerzen(b, "„" + frage + "“", 22, 270, b.art()), 22, b.matt)
+    for px in (38, 34, 30, 27, 24, 21):  # so groß wie möglich
+        lh = px * 1.18
+        maxz = int(320 / lh)
+        for n in range(1, maxz + 1):
+            y0 = m + 14 - (n - 1) * lh / 2
+            z = umbruch(b, text, px, lambda i, y0=y0, lh=lh: min(sehne(y0 + i * lh - lh / 2, 30), sehne(y0 + i * lh + lh / 2, 30)), b.art(), n)
+            if z and not z[-1].endswith("…"):
+                break
+        else:
+            continue
+        break
+    for i, s in enumerate(z):
+        b.schreib(m, y0 + i * lh, s, px)
+    return b
+
+
+def malen(seite: str, a: dict, d: dict, t: dt.datetime, z: dict | None = None, extra: dict | None = None) -> tuple[object, list]:
+    """Eine Seite als Bild (466 x 466) + Tippflächen."""
+    z, seiten = z or {}, seiten_liste(a)
+    b = (seite_wetter(a, d, t, seiten) if seite == "wetter" else seite_heute(a, d, t, seiten) if seite == "heute" else seite_zuhause(a, d, t, seiten)
+         if seite == "zuhause" else seite_menue(a, d, t, z) if seite == "menue" else seite_antwort(a, t, (extra or {}).get("frage", ""), (extra or {}).get("text", ""))
+         if seite.startswith("antwort") else seite_uhr(a, d, t))
+    return b.fertig(), b.flaechen
+
+
+def seiten_liste(a: dict) -> list[str]:
+    return ["uhr", "wetter", "heute"] + (["zuhause"] if a.get("ha") else [])
+
+
+# ---------------------------------------------------------------- Bilder für das Gerät: RGB565, gepackt
+BILDER: "OrderedDict[str, bytes]" = OrderedDict()
+
+
+def packen(bild, drehung: int = 0) -> str:
+    """Bild ins Geräte-Format bringen und ablegen. Gibt den Namen (Prüfsumme) zurück."""
+    if drehung:
+        bild = bild.rotate(-drehung)
+    roh = rgb565(bild)
+    v = hashlib.sha1(roh).hexdigest()[:14]
+    if v not in BILDER:
+        BILDER[v] = zlib.compress(roh, 5)
+        while len(BILDER) > 80:
+            BILDER.popitem(last=False)
+    BILDER.move_to_end(v)
+    return v
+
+
+def rgb565(bild) -> bytes:
+    try:
+        import numpy as np  # noqa: PLC0415
+        p = np.asarray(bild.convert("RGB"), dtype=np.uint16)
+        return (((p[..., 0] >> 3) << 11) | ((p[..., 1] >> 2) << 5) | (p[..., 2] >> 3)).astype("<u2").tobytes()
+    except ImportError:
+        r = bild.convert("RGB").tobytes()
+        aus = bytearray(len(r) // 3 * 2)
+        for i in range(0, len(r), 3):
+            w = ((r[i] >> 3) << 11) | ((r[i + 1] >> 2) << 5) | (r[i + 2] >> 3)
+            aus[i // 3 * 2], aus[i // 3 * 2 + 1] = w & 255, w >> 8
+        return bytes(aus)
+
+
+# ---------------------------------------------------------------- Geräte
+STD_ZUSTAND = {"laut": 60, "hell": 80, "mikro_aus": False, "dnd": False, "wachwort": True, "drehung": 0}
+GERAETE: dict[str, "Geraet"] = {}
+_geladen = [False]
+_daten_cache: dict = {"t": 0.0, "d": {}}
+
+
+async def daten(frisch: bool = False) -> dict:
+    if frisch or time.time() - _daten_cache["t"] > 40:
+        try:
+            _daten_cache.update(d=await DATEN() if DATEN else {}, t=time.time())
+        except Exception as exc:  # noqa: BLE001
+            LOG(f"Rundes Display: Daten fehlen ({exc})")
+            _daten_cache["t"] = time.time() - 30
+    return _daten_cache["d"]
+
+
+def ansicht() -> dict:
+    return ANSICHT() if ANSICHT else {}
+
+
+class Geraet:
+    def __init__(self, gid: str, gemerkt: dict):
+        self.id = gid
+        self.g = gemerkt                     # name, token (Prüfsumme), seit, zustand
+        self.z = {**STD_ZUSTAND, **(gemerkt.get("zustand") or {})}
+        self.n = int(time.time()) % 1_000_000 * 100  # nach Server-Neustart höher als vorher
+        self.nr = self.n
+        self.neu = asyncio.Event()
+        self.seiten: list[dict] = []
+        self.auftraege: list[dict] = []
+        self.gesehen = 0.0
+        self.info: dict = {}
+        self.jobs: "OrderedDict[str, dict]" = OrderedDict()
+        self.toene: "OrderedDict[str, object]" = OrderedDict()
+        self.antwort: dict | None = None
+        self.verlauf: list = []
+        self.gemalt = 0.0
+        self.schloss = asyncio.Lock()
+        self.update_ab = 0.0
+
+    @property
+    def name(self) -> str:
+        return self.g.get("name") or "Rundes Display"
+
+    def online(self) -> bool:
+        return time.time() - self.gesehen < 75
+
+    def merken(self):
+        self.g["zustand"] = {k: self.z[k] for k in STD_ZUSTAND}
+        sichern()
+
+    def wecken(self):
+        self.n += 1
+        self.neu.set()
+
+    def auftrag(self, was: str, **k):
+        self.nr += 1
+        self.auftraege = [x for x in self.auftraege if time.time() - x["t"] < 60][-10:] + [{"nr": self.nr, "was": was, "t": time.time(), **k}]
+        self.wecken()
+
+    async def zeichnen(self, frisch: bool = False):
+        """Alle Seiten neu malen. Die Uhr gleich auch für die nächste Minute, dann springt sie pünktlich um."""
+        async with self.schloss:
+            a, d = ansicht(), await daten(frisch)
+            t = jetzt()
+            t0 = t.replace(second=0, microsecond=0)
+            z, dreh = dict(self.z), int(self.z.get("drehung") or 0)
+            antwort = self.antwort if self.antwort and time.time() - self.antwort["t"] < 180 else None
+
+            def alle():
+                out = []
+                liste = seiten_liste(a)
+                for s in [*liste, "menue"]:
+                    bild, fl = malen(s, a, d, t0, z)
+                    e = {"id": s, "v": packen(bild, dreh), "f": fl, "hoch": "uhr", "runter": "menue"}
+                    if s in liste:
+                        i = liste.index(s)
+                        e["links"], e["rechts"] = liste[(i + 1) % len(liste)], liste[i - 1]
+                    if s == "uhr":
+                        e.pop("hoch")
+                        n = t0 + dt.timedelta(minutes=1)
+                        e["v2"], e["ab2"], e["bis"] = packen(malen(s, a, d, n, z)[0], dreh), int(n.timestamp()), int(n.timestamp()) + 90
+                    elif s == "menue":
+                        e.pop("runter")
+                    out.append(e)
+                if antwort:
+                    bild, fl = malen(antwort["id"], a, d, t0, z, antwort)
+                    out.append({"id": antwort["id"], "v": packen(bild, dreh), "f": fl, "hoch": "uhr", "links": "uhr", "rechts": "uhr", "runter": "menue"})
+                return out
+            neu = await asyncio.to_thread(alle)
+            self.gemalt = time.time()
+            if neu != self.seiten:
+                self.seiten = neu
+                self.wecken()
+
+    def vorgaben(self) -> dict:
+        a, t = ansicht(), jetzt()
+        nacht = ist_nacht(a, t)
+        ak = tagesfarbe(t) if a.get("tageszeit_farbe") else a.get("farbe") or STD_FARBE
+        hell = self.z["hell"] * ((a.get("nacht_helligkeit") if nacht else a.get("helligkeit")) or 100) / 100
+
+        def f(k, std):
+            return a.get(k) or std
+        tipp = {"sprechen": "sprechen", "jarvis": "sprechen", "seite": "seite:wetter", "menue": "seite:menue"}
+        return {"hell": max(2, round(hell)), "laut": self.z["laut"], "zurueck": a.get("zurueck_sek", 30), "drehung": self.z["drehung"],
+                "mikro_aus": self.z["mikro_aus"], "wachwort": self.z["wachwort"] and not self.z["dnd"], "schutz": bool(a.get("pixel_schutz", True)),
+                "rand": 0 if nacht and not a.get("nacht_rand") else RAND.index(a.get("rand") or "aus"), "rand_dicke": a.get("rand_dicke", 4),
+                "rand_farbe": f("rand_farbe", ak),
+                "sekunden_zeiger": bool(a.get("uhr") == "analog" and a.get("sekunden") and (not nacht or a.get("nacht_sekunden"))),
+                "zeiger_farbe": f("sekunden_farbe", "#ff5a4f"), "tippen": tipp.get(a.get("tippen"), ""), "doppelt": tipp.get(a.get("doppeltippen"), ""),
+                "lang": tipp.get(a.get("lange_druecken"), ""),
+                "ring": {"an": bool(a.get("ring", True)), "ruhe": int(a.get("ring_ruhe") not in (None, "aus") and not nacht), "stil": RING_STILE.index(a.get("ring_stil") or "jarvis"),
+                         "breite": a.get("ring_breite", 100), "hell": a.get("ring_hell", 100),
+                         "tempo": a.get("ring_tempo", 100), "glanz": bool(a.get("ring_glanz", True)), "animation": bool(a.get("ring_animation", True)),
+                         "ruhe_farbe": _hex(_mix((0, 0, 0), rgb(f("ring_farbe_ruhe", ak)), 0.5 if a.get("ring_ruhe") == "dezent" else 1)), "hoert": f("ring_farbe_hoert", ak), "denkt": f("ring_farbe_denkt", "#a78bfa"), "spricht": f("ring_farbe_spricht", ak),
+                         "meldung": f("ring_farbe_meldung", "#ffc531"), "fehler": "#ef4444", "lautstaerke": f("ring_farbe_lautstaerke", ak), "laden": ak,
+                         "mikro": f("ring_farbe_mikro", "#ff3b3b")}}
+
+    async def takt(self, seit: int, ab_auftrag: int, info: dict) -> dict:
+        war = self.online()
+        self.gesehen = time.time()
+        self.info = {**self.info, **info}
+        if not war:
+            self.g.update(version=info.get("fw") or "", ip=info.get("ip") or "", gesehen=int(self.gesehen))  # fürs Fenster, wenn es später aus ist
+            sichern()
+            GEAENDERT()
+        if not self.seiten or time.time() - self.gemalt > 70:
+            await self.zeichnen()
+        if seit == self.n and not any(x["nr"] > ab_auftrag for x in self.auftraege):
+            self.neu.clear()
+            try:
+                await asyncio.wait_for(self.neu.wait(), TAKT_WARTE)
+            except asyncio.TimeoutError:
+                pass
+        t = jetzt()
+        aus: dict = {"n": self.n, "versatz": int(t.utcoffset().total_seconds()), "auftrag_ab": 0}
+        self.gesehen = time.time()
+        if seit != self.n:
+            aus.update(vor=self.vorgaben(), seiten=self.seiten)
+        frisch = [x for x in self.auftraege if x["nr"] > ab_auftrag and time.time() - x["t"] < 60]
+        if ab_auftrag == 0:  # Gerät hat neu gestartet: Altes nicht wiederholen, nur ganz Frisches
+            aus["auftrag_ab"] = max([x["nr"] for x in self.auftraege if time.time() - x["t"] >= 8 or x["was"] in ("neustart", "update")] or [0])
+            frisch = [x for x in frisch if x["nr"] > aus["auftrag_ab"]]
+        aus["auftraege"] = [{k: w for k, w in x.items() if k != "t"} for x in frisch]
+        aus["zeit"] = round(time.time(), 3)
+        return aus
+
+    # -- Bedienung am Gerät
+
+    async def ereignis(self, ev: str, was: str, wert: int):
+        self.gesehen = time.time()
+        if ev in ("laut", "hell"):
+            self.z[ev] = max(0 if ev == "laut" else 5, min(100, int(wert)))
+        elif ev == "mikro":
+            self.z["mikro_aus"] = bool(wert)
+        elif ev == "stopp":
+            j = self.jobs.get(was)
+            if j and j.get("task"):
+                j["task"].cancel()
+            return
+        elif ev == "update":
+            LOG(f"Rundes Display {self.name}: Update hat nicht geklappt")
+            self.info["update"] = "Das letzte Update hat nicht geklappt. Das Display läuft mit der alten Firmware weiter."
+            self.update_ab = 0
+            GEAENDERT()
+            return
+        elif ev == "tippen":
+            if was == "dnd":
+                self.z["dnd"] = not self.z["dnd"]
+            elif was.startswith("sag:"):
+                d = await daten()
+                a, t = ansicht(), jetzt()
+                await self.sagen(wetter_text(d, a) if was == "sag:wetter" else ueberblick_text(d, a, t), zeigen=False)
+                return
+            elif was.startswith("ha:") and HA_SCHALTEN:
+                eid = was[3:]
+                if eid in (ansicht().get("ha") or []) and eid.split(".")[0] in SCHALTBAR:
+                    try:
+                        await HA_SCHALTEN(eid)
+                    except Exception as exc:  # noqa: BLE001
+                        LOG(f"Rundes Display: {eid} nicht geschaltet ({exc})")
+                        self.auftrag("meldung")
+                    await asyncio.sleep(0.6)  # HA braucht einen Moment, bis der neue Zustand da ist
+                    await self.zeichnen(frisch=True)
+                return
+            else:
+                return
+        else:
+            return
+        self.merken()
+        self.wecken()
+        GEAENDERT()
+        await self.zeichnen()
+
+    async def einstellen(self, neu: dict):
+        for k, v in neu.items():
+            if k in ("laut", "hell"):
+                self.z[k] = max(0 if k == "laut" else 5, min(100, int(v)))
+            elif k in ("mikro_aus", "dnd", "wachwort"):
+                self.z[k] = bool(v)
+            elif k == "drehung" and int(v) in (0, 90, 180, 270):
+                self.z[k] = int(v)
+            elif k == "name" and str(v).strip():
+                self.g["name"] = " ".join(str(v).split())[:30]
+        self.merken()
+        self.wecken()
+        GEAENDERT()
+        if self.online():
+            await self.zeichnen()
+
+    # -- Sprechen
+
+    def ton_ablegen(self, pcm) -> str:
+        """pcm = bytes oder Task, der sie liefert."""
+        k = secrets.token_hex(6)
+        self.toene[k] = pcm
+        while len(self.toene) > 6:
+            self.toene.popitem(last=False)
+        return k
+
+    async def ton(self, k: str) -> bytes:
+        p = self.toene.get(k)
+        if isinstance(p, (bytes, bytearray)):
+            return bytes(p)
+        if p is None:
+            return b""
+        try:
+            return await p
+        except Exception as exc:  # noqa: BLE001
+            LOG(f"Rundes Display: keine Stimme ({exc})")
+            return b""
+
+    async def antwort_zeigen(self, frage: str, text: str) -> str:
+        sid = "antwort" + str(int(time.time() * 10) % 100000)  # jede Antwort eine eigene Seite, nie kurz die alte zeigen
+        self.antwort = {"id": sid, "frage": frage, "text": text, "t": time.time()}
+        await self.zeichnen()
+        return sid
+
+    async def sagen(self, text: str, zeigen: bool = True) -> None:
+        """Jarvis spricht von sich aus auf dem Display."""
+        text = " ".join(str(text or "").split())[:900]
+        if not text:
+            return
+        ton = asyncio.create_task(STIMME(text))
+        sid = await self.antwort_zeigen("", text)
+        self.auftrag("zeige", seite=sid)
+        if self.z["dnd"] and zeigen:
+            ton.cancel()
+            return
+        self.auftrag("ton", id=self.ton_ablegen(ton))
+
+    def sprich(self, pcm: bytes) -> str:
+        k = secrets.token_hex(6)
+        j = {"fertig": asyncio.Event(), "aus": {}, "task": None}
+        self.jobs[k] = j
+        while len(self.jobs) > 5:
+            self.jobs.popitem(last=False)
+        j["task"] = asyncio.create_task(self._runde(j, pcm))
+        return k
+
+    async def _runde(self, j: dict, pcm: bytes):
+        aus = {"fertig": True, "weiter": False, "seite": "", "ton": ""}
+        try:
+            r = await FRAGE(pcm, self)
+            text = (r.get("text") or "").strip()
+            if text:
+                sag = (r.get("sag") or text).strip()
+                ton = asyncio.create_task(STIMME(sag))
+                aus["seite"] = await self.antwort_zeigen(r.get("frage") or "", text)
+                aus["ton"] = self.ton_ablegen(ton)
+                aus["weiter"] = bool(r.get("weiter"))
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:  # noqa: BLE001
+            LOG(f"Rundes Display {self.name}: Sprachrunde fehlgeschlagen ({exc})")
+            try:
+                aus["seite"] = await self.antwort_zeigen("", "Das hat gerade nicht geklappt. Bitte noch einmal.")
+            except Exception:  # noqa: BLE001
+                pass
+        j["aus"] = aus
+        j["fertig"].set()
+
+    async def job(self, k: str) -> dict:
+        j = self.jobs.get(k)
+        if not j:
+            return {"fertig": True}
+        try:
+            await asyncio.wait_for(j["fertig"].wait(), TAKT_WARTE)
+        except asyncio.TimeoutError:
+            return {"fertig": False}
+        return j["aus"]
+
+    def bericht(self) -> dict:
+        i = self.info
+        return {"id": self.id, "name": self.name, "online": self.online(), "gesehen": int(self.gesehen or self.g.get("gesehen") or 0),
+                "version": i.get("fw") or self.g.get("version") or "", "ip": i.get("ip") or self.g.get("ip") or "", "rssi": i.get("rssi"),
+                "laeuft": i.get("an"), "sr": i.get("sr"), "mikro": i.get("mikro"), "codec": i.get("codec"), "heap": i.get("heap"), "psram": i.get("psram"),
+                "seit": self.g.get("seit"), "zustand": self.z, "update": i.get("update") or "",
+                "aktualisiert": bool(self.update_ab and time.time() - self.update_ab < 240)}
+
+
+def wetter_text(d: dict, a: dict) -> str:
+    w = d.get("wetter") or {}
+    if w.get("temp") is None:
+        return "Ich habe gerade kein Wetter."
+    s = f"Draußen sind es {grad(w['temp'], a)[:-1]} Grad"
+    if w.get("desc"):
+        s += f", {w['desc']}"
+    if w.get("max") is not None and w.get("min") is not None:
+        s += f". Heute zwischen {grad(w['min'], a)[:-1]} und {grad(w['max'], a)[:-1]} Grad"
+    if w.get("rain") is not None:
+        s += f", Regen {round(float(w['rain']))} Prozent"
+    return s + "."
+
+
+def ueberblick_text(d: dict, a: dict, t: dt.datetime) -> str:
+    s = [f"Es ist {t.hour} Uhr {t.minute or ''}".strip() + "."]
+    if (d.get("wetter") or {}).get("temp") is not None:
+        s.append(wetter_text(d, a))
+    heute = [e for e in d.get("termine") or [] if (_start(e, t) or t).date() <= t.date()]
+    if heute:
+        s.append(f"{'Ein Termin' if len(heute) == 1 else str(len(heute)) + ' Termine'} heute: " + ", ".join(
+            ("" if e.get("allday") else f"{_start(e, t):%H:%M} Uhr " if _start(e, t) else "") + str(e.get("title") or "") for e in heute[:4]) + ".")
+    else:
+        s.append("Heute steht nichts im Kalender.")
+    auf = d.get("aufgaben") or []
+    if auf:
+        s.append(f"{'Eine offene Aufgabe' if len(auf) == 1 else str(len(auf)) + ' offene Aufgaben'}, zuerst: {auf[0]}.")
+    return " ".join(s)
+
+
+# ---------------------------------------------------------------- Verwaltung
+
+
+def laden():
+    if not _geladen[0]:
+        _geladen[0] = True
+        for gid, g in (LADEN() if LADEN else {}).items():
+            if isinstance(g, dict):
+                GERAETE[gid] = Geraet(gid, g)
+
+
+def sichern():
+    if SPEICHERN:
+        SPEICHERN({k: g.g for k, g in GERAETE.items()})
+
+
+def _sha(t: str) -> str:
+    return hashlib.sha256(t.encode()).hexdigest()
+
+
+def anmelden(gid: str, name: str = "") -> str:
+    """Neuer Schlüssel für ein Display, wird genau einmal zurückgegeben (gespeichert ist nur die Prüfsumme). Der alte gilt weiter,
+    bis das Display den neuen zum ersten Mal benutzt: So sperrt ein abgebrochenes Einrichten kein laufendes Display aus."""
+    laden()
+    tok = secrets.token_urlsafe(32)
+    alt = GERAETE.get(gid)
+    g = alt.g if alt else {"seit": int(time.time())}
+    g["token_neu"] = _sha(tok)
+    if name.strip():
+        g["name"] = " ".join(name.split())[:30]
+    if not alt:
+        GERAETE[gid] = Geraet(gid, g)
+    sichern()
+    GEAENDERT()
+    return tok
+
+
+def entfernen(gid: str) -> bool:
+    laden()
+    g = GERAETE.pop(gid, None)
+    if g:
+        g.wecken()
+        sichern()
+        GEAENDERT()
+    return bool(g)
+
+
+def pruefen(kopf: str, geraet: str) -> Geraet | None:
+    """Zugang eines Displays: eigener Schlüssel, passend zum Gerät."""
+    laden()
+    gid = (geraet or "").removeprefix("rund-")
+    g = GERAETE.get(gid)
+    if not g or not kopf:
+        return None
+    h = _sha(kopf)
+    if g.g.get("token_neu") and secrets.compare_digest(h, g.g["token_neu"]):
+        g.g["token"] = g.g.pop("token_neu")
+        sichern()
+        return g
+    return g if g.g.get("token") and secrets.compare_digest(h, g.g["token"]) else None
+
+
+async def alle_zeichnen(frisch: bool = False):
+    laden()
+    if frisch:
+        _daten_cache["t"] = 0
+    for g in list(GERAETE.values()):
+        if g.online():
+            g.wecken()
+            try:
+                await g.zeichnen()
+            except Exception as exc:  # noqa: BLE001
+                LOG(f"Rundes Display {g.name}: nicht gemalt ({exc})")
+
+
+async def minuten():
+    """Kurz vor jeder vollen Minute neu malen (gibt nur Arbeit, wenn ein Display verbunden ist)."""
+    while True:
+        s = time.time() % 60
+        await asyncio.sleep((3 - s) if s < 3 else 63 - s)
+        for g in list(GERAETE.values()):
+            if g.online():
+                try:
+                    await g.zeichnen()
+                except Exception as exc:  # noqa: BLE001
+                    LOG(f"Rundes Display {g.name}: nicht gemalt ({exc})")

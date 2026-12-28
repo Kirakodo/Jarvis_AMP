@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 11
+VERSION = 13
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -75,11 +75,45 @@ def _prog(text: str, p: int) -> None:
             pass
 
 
+def _kill_baum(pr) -> None:
+    """Prozess samt Kindern beenden: „net start“ startet z. B. net1.exe, das sonst weiterläuft und die Ausgabe offen hält."""
+    if IS_WIN:
+        try:
+            subprocess.run(["taskkill", "/PID", str(pr.pid), "/T", "/F"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,  # noqa: S603,S607
+                           stderr=subprocess.DEVNULL, timeout=15, creationflags=NOWIN)
+        except Exception:  # noqa: BLE001
+            pass
+    elif psutil:
+        try:
+            for k in psutil.Process(pr.pid).children(recursive=True):
+                k.kill()
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        try:
+            subprocess.run(["pkill", "-KILL", "-P", str(pr.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)  # noqa: S603,S607
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        pr.kill()
+    except OSError:
+        pass
+
+
 def _run(cmd, timeout: float = 30, shell: bool = False, inp: str | None = None) -> tuple[int, str]:
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout, shell=shell, input=inp.encode() if inp else None,
-                           creationflags=NOWIN)
-        out = (r.stdout or b"") + (b"\n" + r.stderr if r.stderr else b"")
+        r = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.PIPE if inp else None,  # noqa: S603
+                             shell=shell, creationflags=NOWIN)
+        try:
+            o, e = r.communicate(inp.encode() if inp else None, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_baum(r)
+            try:  # nie unbegrenzt auf die Ausgabe warten (subprocess.run tut das unter Windows)
+                r.communicate(timeout=5)
+            except Exception:  # noqa: BLE001
+                pass
+            return 124, "Zeitüberschreitung"
+        out = (o or b"") + (b"\n" + e if e else b"")
         for enc in ("utf-8", "cp850", "cp1252"):
             try:
                 return r.returncode, out.decode(enc).strip()
@@ -88,8 +122,6 @@ def _run(cmd, timeout: float = 30, shell: bool = False, inp: str | None = None) 
         return r.returncode, out.decode("utf-8", "replace").strip()
     except FileNotFoundError:
         return 127, "nicht installiert"
-    except subprocess.TimeoutExpired:
-        return 124, "Zeitüberschreitung"
     except Exception as exc:  # noqa: BLE001
         return 1, str(exc)
 
@@ -546,7 +578,11 @@ def _run_pct(cmd, timeout: float, on_pct) -> tuple[int, str]:
     except FileNotFoundError:
         return 127, "nicht installiert"
     buf = bytearray()
-    t0, last = time.time(), -1.0
+    last = -1.0
+    zu_lang = threading.Event()
+    uhr = threading.Timer(timeout, lambda: (zu_lang.set(), _kill_baum(pr)))  # greift auch, wenn gar keine Ausgabe mehr kommt
+    uhr.daemon = True
+    uhr.start()
     try:
         while True:
             ch = pr.stdout.read1(4096) if hasattr(pr.stdout, "read1") else pr.stdout.read(4096)
@@ -560,12 +596,13 @@ def _run_pct(cmd, timeout: float, on_pct) -> tuple[int, str]:
                 if v != last:
                     last = v
                     on_pct(v)
-            if time.time() - t0 > timeout:
-                pr.kill()
-                break
         pr.wait(30)
     except Exception as exc:  # noqa: BLE001
         return 1, str(exc)
+    finally:
+        uhr.cancel()
+    if zu_lang.is_set():
+        return 124, "Zeitüberschreitung"
     for enc in ("utf-8", "cp850", "cp1252"):
         try:
             return pr.returncode or 0, bytes(buf).decode(enc).strip()
@@ -937,6 +974,7 @@ def _setup_admin_elevated(user: str, entfernen: bool = False) -> dict:
 </Task>"""
     xf = Path(tempfile.gettempdir()) / "jarvis-diag-task.xml"
     xf.write_text(xml, encoding="utf-16")
+    _run(["schtasks", "/end", "/tn", ADMIN_TASK], 30)  # hängenden alten Helfer beenden, sonst blockiert er alle neuen Aufträge
     code, out = _run(["schtasks", "/create", "/tn", ADMIN_TASK, "/xml", str(xf), "/f"], 30)
     xf.unlink(missing_ok=True)
     try:
@@ -949,6 +987,12 @@ def _setup_admin_elevated(user: str, entfernen: bool = False) -> dict:
 def _run_job_dir(folder: Path) -> None:
     """Im Admin-Kontext: alle Aufträge im Ordner abarbeiten (nur ADMIN_OK)."""
     global PROGRESS
+    for alt in folder.glob("*.lebt"):  # Reste eines abgestürzten Helfers (es läuft immer nur einer)
+        try:
+            if time.time() - alt.stat().st_mtime > 120:
+                alt.unlink()
+        except OSError:
+            pass
     for f in sorted(folder.glob("*.auftrag.json")):
         try:
             job = json.loads(f.read_text(encoding="utf-8"))
@@ -964,12 +1008,101 @@ def _run_job_dir(folder: Path) -> None:
             except OSError:
                 pass
         PROGRESS = _fw
+        lebt, ende = folder / f"{jid}.lebt", threading.Event()
+
+        def _puls(lebt=lebt, ende=ende):  # Lebenszeichen: bleibt es aus, wartet Jarvis nicht weiter
+            n = 0
+            while not ende.is_set():
+                n += 1
+                try:
+                    lebt.write_text(str(n), encoding="utf-8")
+                except OSError:
+                    pass
+                ende.wait(2)
+        th = threading.Thread(target=_puls, daemon=True)
+        th.start()
         try:
-            res = _admin_exec(str(job.get("aktion", "")), job.get("args") if isinstance(job.get("args"), dict) else {})
+            try:
+                res = _admin_exec(str(job.get("aktion", "")), job.get("args") if isinstance(job.get("args"), dict) else {})
+            finally:
+                PROGRESS = None
+                pf.unlink(missing_ok=True)
+            (folder / f"{jid}.ergebnis.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
         finally:
-            PROGRESS = None
-            pf.unlink(missing_ok=True)
-        (folder / f"{jid}.ergebnis.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+            ende.set()
+            th.join(5)
+            lebt.unlink(missing_ok=True)
+
+
+ADMIN_TAKT = 1.0     # Sekunden zwischen zwei Blicken in den Auftragsordner
+ADMIN_START_S = 45   # so lange darf der Helfer brauchen, bis er einen Auftrag annimmt
+ADMIN_UAC_S = 150    # nach der Windows-Abfrage (richtet den Helfer evtl. erst neu ein)
+ADMIN_STILL_S = 60   # so lange darf das Lebenszeichen ausbleiben
+
+
+def _schritt(text: str) -> None:
+    j = getattr(_tl, "job", None)
+    if j is not None:
+        j["schritt"] = text
+
+
+def _admin_warten(folder: Path, jid: str, timeout: float, start_s: float, neustart=None) -> dict:
+    """Auf das Ergebnis des Admin-Helfers warten. Merkt, wenn er nicht anfängt oder mittendrin verschwindet, statt stundenlang zu warten.
+    Gezählt wird in Takten, nicht nach der Uhr: Standby und Uhr-Sprünge (Uhrzeit-Abgleich!) lösen so keinen Fehlalarm aus."""
+    auf_f, res_f, prog_f = (folder / f"{jid}.{x}.json" for x in ("auftrag", "ergebnis", "fortschritt"))
+    j = getattr(_tl, "job", None)
+    name = (j or {}).get("schritt") or ""
+    puls: dict[str, tuple[str, float]] = {}   # Datei -> (letzter Stand, wann zuletzt geändert)
+    t, start_t, angenommen = 0.0, 0.0, False
+
+    def zurueckziehen():  # sonst führt der Helfer den alten Auftrag später noch aus
+        try:
+            auf_f.unlink()
+        except OSError:
+            pass
+    while t < timeout:
+        if j is not None and j.get("stopp"):
+            zurueckziehen()
+            raise Abgebrochen("Abgebrochen. Ein schon begonnener Schritt läuft am Gerät evtl. noch zu Ende.")
+        try:
+            pr = json.loads(prog_f.read_text(encoding="utf-8")) if prog_f.exists() else None
+            if pr:
+                _prog(str(pr.get("schritt") or ""), int(pr.get("p") or 0))
+        except (OSError, ValueError):
+            pass
+        if res_f.exists():
+            time.sleep(0.2)
+            try:
+                r = json.loads(res_f.read_text(encoding="utf-8"))
+                res_f.unlink()
+                return r
+            except Exception:  # noqa: BLE001
+                pass
+        for f in folder.glob("*.lebt"):
+            try:
+                stand = f.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if stand and stand != (puls.get(f.name) or ("",))[0]:
+                puls[f.name] = (stand, t)
+        if not angenommen and (f"{jid}.lebt" in puls or not auf_f.exists()):
+            angenommen, start_t = True, t
+            _schritt(name)
+        if angenommen:
+            if t - max(start_t, puls.get(f"{jid}.lebt", ("", 0.0))[1]) > ADMIN_STILL_S:
+                return {"fehler": "Der Admin-Helfer hat mittendrin aufgehört und kein Ergebnis geliefert. Bitte noch einmal versuchen. Klappt es wieder nicht: PC neu starten."}
+        elif any(t - w <= ADMIN_STILL_S and w > 0 for _, w in puls.values()):
+            start_t = t   # Helfer arbeitet noch an einer anderen Reparatur: anstellen
+            _schritt("Wartet, bis eine andere Reparatur fertig ist")
+        elif t - start_t > start_s:
+            if neustart is None or not neustart():
+                zurueckziehen()
+                return {"fehler": "Der Admin-Helfer hat nicht angefangen, es wurde nichts geändert. Bitte den PC neu starten und noch einmal versuchen."}
+            neustart, start_t = None, t
+        time.sleep(ADMIN_TAKT)
+        t += ADMIN_TAKT
+    zurueckziehen()
+    return {"fehler": "Die Admin-Aktion hat nicht rechtzeitig geantwortet."}
 
 
 def admin_call(action: str, args: dict, timeout: float = 4 * 3600) -> dict:
@@ -987,36 +1120,29 @@ def admin_call(action: str, args: dict, timeout: float = 4 * 3600) -> dict:
         (folder / f"{jid}.auftrag.json").write_text(json.dumps({"id": jid, "aktion": action, "args": args}), encoding="utf-8")
         code, out = _run(["schtasks", "/run", "/tn", ADMIN_TASK], 30)
         if code:
+            (folder / f"{jid}.auftrag.json").unlink(missing_ok=True)
             return {"fehler": "Admin-Helfer ließ sich nicht starten: " + out[-200:]}
+        start_s = ADMIN_START_S
+
+        def neustart() -> bool:  # hängt noch ein alter Helfer, stellt Windows neue Starts nur an: alten beenden, neu starten
+            _run(["schtasks", "/end", "/tn", ADMIN_TASK], 30)
+            return _run(["schtasks", "/run", "/tn", ADMIN_TASK], 30)[0] == 0
     else:
         folder = Path(tempfile.mkdtemp(prefix="jarvis-diag-"))
         (folder / f"{jid}.auftrag.json").write_text(json.dumps({"id": jid, "aktion": action, "args": args}), encoding="utf-8")
         # Helfer war schon eingerichtet, ist aber veraltet: dieselbe eine Windows-Abfrage erneuert ihn gleich mit,
         # danach fragt Windows wieder nicht mehr.
         pre = ["--setup-admin", os.environ.get("USERNAME", "")] if st["helfer"] else []
+        name = (getattr(_tl, "job", None) or {}).get("schritt") or ""
+        _schritt("Am PC die Windows-Abfrage mit „Ja“ bestätigen")
         rc = _uac_run([_py_exe(), os.path.abspath(__file__), *pre, "--admin-job", str(folder)], False)
+        _schritt(name)
+        start_s, neustart = ADMIN_UAC_S, None
+        if rc and rc != 1223:
+            return {"fehler": f"Windows konnte den Admin-Schritt nicht starten (Code {rc})."}
         if rc == 1223:
             return {"fehler": "Die Windows-Abfrage wurde abgelehnt. Tipp: einmal „Admin-Helfer einrichten“, dann fragt Windows nicht mehr."}
-    res_f = folder / f"{jid}.ergebnis.json"
-    prog_f = folder / f"{jid}.fortschritt.json"
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        try:
-            pr = json.loads(prog_f.read_text(encoding="utf-8")) if prog_f.exists() else None
-            if pr:
-                _prog(str(pr.get("schritt") or ""), int(pr.get("p") or 0))
-        except (OSError, ValueError):
-            pass
-        if res_f.exists():
-            time.sleep(0.2)
-            try:
-                r = json.loads(res_f.read_text(encoding="utf-8"))
-                res_f.unlink()
-                return r
-            except Exception:  # noqa: BLE001
-                pass
-        time.sleep(1)
-    return {"fehler": "Die Admin-Aktion hat nicht rechtzeitig geantwortet."}
+    return _admin_warten(folder, jid, timeout, start_s, neustart)
 
 
 # ====================================================================== Windows: Daten sammeln
@@ -2126,6 +2252,9 @@ def _do_fix(pt: dict, fx: dict, opts: dict, raw: dict) -> dict:
     more = _do_ev(key, pt, fx, opts, raw)
     if more is not None:
         return more
+    more = _do_bremsen(key, pt, fx)
+    if more is not None:
+        return more
     more = _do_bsod(key, pt, fx, opts, raw)
     if more is not None:
         return more
@@ -2363,7 +2492,7 @@ def _do_fix_lx(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -
 
 
 # ====================================================================== Mehr Aktionen: zu jedem Problem etwas, das Jarvis selbst tun kann
-_MULTI = ("space", "ev", "bsod", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb", "start", "shell", "geraete")
+_MULTI = ("gpu", "leck", "bremse", "kireste", "space", "ev", "bsod", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb", "start", "shell", "geraete")
 _CACHE_DIRS = {".cache", ".npm", ".nuget", ".gradle", ".m2", ".yarn", ".pnpm-store", ".cargo", ".rustup", ".conda", ".p2", ".vscode-server",
                "npm-cache", "pip", "cache", "caches", "temp", "tmp", "crashdumps", "code cache", "gpucache"}
 # Bekannte Windows-Ordner, die sich sauber auf ein anderes Laufwerk umziehen lassen (Wert in „User Shell Folders“)
@@ -2703,7 +2832,7 @@ def _do_more(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -> 
                    pid=x["pid"], prog=x["name"]) for x in procs]
         det = [f"{x['name']} (PID {x['pid']}): " + (f"{x['v']:.0f} % CPU" if by == "cpu" else _gb(x["v"])) for x in procs]
         return {"ok": True, "meldung": "Diese Programme brauchen gerade am meisten:", "details": det, "punkt": _set_dyn(pt["id"], fixes)}
-    if key in ("ram.kill", "temp.kill"):
+    if key in ("ram.kill", "temp.kill", "gpu.kill", "leck.kill", "bremse.kill"):
         pid, name = int(fx.get("pid") or 0), str(fx.get("prog") or "")
         cur = ""
         if psutil:
@@ -2971,7 +3100,7 @@ def _start_point(b: dict, adm: dict | None) -> dict:
                     "Keins. Klappt es nicht, fehlt die Datei Winre.wim: dann hilft ein Windows-Update oder ein Installations-USB-Stick.", "", admin=True))
     if uhr:
         fx.append(F("zeit", "Uhrzeit jetzt abgleichen", "gering", "Gleicht die PC-Uhr sofort mit dem Internet ab. Das behebt nicht die Ursache (Batterie), sondern nur die falsche Zeit.",
-                    "Keins.", "", admin=True))
+                    "Keins.", "", admin=True, dauer="10–60 Sekunden"))
     if kp:
         fx.append(F("memtest", "Speichertest beim nächsten Neustart", "mittel", "Plant die Windows-Speicherdiagnose: defekter RAM ist eine häufige Ursache für plötzliches Aus.",
                     "Offene Programme werden geschlossen, Ungespeichertes geht verloren. Der Test dauert 15–30 Minuten.", "", admin=True, neustart=True, dauer="15–30 Minuten"))
@@ -3224,9 +3353,13 @@ def _adm_re_on(a):
 
 
 def _adm_zeit(a):
-    _run(["net", "start", "w32time"], 60)
-    code, out = _run(["w32tm", "/resync", "/force"], 120)
-    return {"ok": code == 0, "meldung": "Uhrzeit abgeglichen." if code == 0 else "Abgleich ging nicht: " + out[-200:]}
+    _, start = _run(["net", "start", "w32time"], 30)
+    if "1058" in start:
+        return {"fehler": "Der Windows-Zeitdienst ist ausgeschaltet. Bitte in den Windows-Einstellungen unter „Datum und Uhrzeit“ die Uhrzeit automatisch festlegen lassen und „Jetzt synchronisieren“ klicken."}
+    code, out = _run(["w32tm", "/resync", "/force"], 60)
+    if code == 124:
+        return {"fehler": "Der Zeitserver hat nicht geantwortet. Bitte die Internet-Verbindung prüfen und noch einmal versuchen."}
+    return {"ok": True, "meldung": "Uhrzeit abgeglichen."} if code == 0 else {"fehler": "Abgleich ging nicht: " + out[-200:]}
 
 
 def _boot_admin_info(admin: bool) -> dict | None:
@@ -3266,7 +3399,7 @@ def _do_start_shell(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict
     if key == "start.reon":
         return _need(admin_call("re_on", {}))
     if key == "start.zeit":
-        return _need(admin_call("zeit", {}))
+        return _need(admin_call("zeit", {}, 300))
     if key == "start.memtest":
         return {**_memtest_planen(), "neustart": True}
     if key == "start.uefi":
@@ -3784,9 +3917,15 @@ def _su(serial: str, cmd: str, timeout: float = 30) -> str:
     return out
 
 
+def _echo_oder_r1(serial: str) -> bool:
+    k = _sh(serial, "getprop ro.product.vendor.manufacturer; getprop ro.product.manufacturer; getprop ro.product.vendor.brand; "
+                    "getprop ro.product.brand; getprop ro.product.device; getprop ro.product.vendor.device", 15).lower().split()
+    return bool({"amazon", "rabbit", "rook", "gsi_r1"} & set(k)) and "samsung" not in k
+
+
 def _bl_daten(serial: str) -> dict:
     d = {"root": "uid=0" in _su(serial, "id")}
-    if not d["root"]:
+    if not d["root"] and _echo_oder_r1(serial):  # nie am Handy: das hier ändert Entwickler-Einstellungen und startet adb neu
         # Echo-LineageOS-Image: Root für ADB ist ab Werk aus und hat keine Entwickler-Optionen im Menü (Sven 19.12.).
         # echo_service gibt es frei; sonst Root-für-ADB per Einstellung (LineageOS: persist.sys.root_access 2 = nur ADB).
         _sh(serial, "echo_service adb root on 2>/dev/null; settings put global development_settings_enabled 1; "
@@ -4288,8 +4427,14 @@ def _kernel_start(serial: str, zurueck: bool) -> dict:
         return {"fehler": "Läuft schon: " + str(st.get("schritt", ""))}
     if not ("uid=0" in _su(serial, "id")):
         return {"fehler": "Braucht Root über USB. Bitte zuerst „Beleuchtung direkt im Treiber auf Maximum“ drücken (schaltet Root ein), dann nochmal."}
-    if "rook" not in _sh(serial, "getprop ro.product.device"):
+    if _sh(serial, "getprop ro.product.device").strip().lower() not in ("rook", "lineage_rook", "twrp_rook", "omni_rook"):
         return {"fehler": "Dieser Kernel ist nur für den Echo Spot (1. Gen., rook)."}
+    if not SCHUTZ:
+        return {"fehler": "Das geht nur am Jarvis-PC, an dem der Echo Spot per USB hängt (Geräteschutz fehlt)."}
+    try:
+        SCHUTZ(serial)
+    except Exception as e:  # noqa: BLE001 - ohne bestandene Prüfung wird nichts geschrieben
+        return {"fehler": str(e)[:300]}
     _kstand(serial, status="laeuft", schritt="Startet", prozent=1, meldung="")
     threading.Thread(target=_kernel_lauf, args=(serial, zurueck), daemon=True).start()
     return {"ok": True, "meldung": ("Alter Kernel wird zurückgespielt" if zurueck else "Kernel mit 60 Hz wird eingespielt")
@@ -4317,6 +4462,7 @@ _ADB_FX = {
 }
 
 
+SCHUTZ = None         # setzt hud_server: wirft einen Fehler, wenn das Gerät nicht der Echo Spot am USB-Kabel ist
 ECHO_BERICHT = None   # setzt der Jarvis-PC (hud_server): Absturz-/Neustart-Bericht für Echo/R1 per USB
 
 
@@ -5338,6 +5484,283 @@ def _safe(fn):
         return None
 
 
+# ====================================================================== Was bremst das Gerät? (Sven, 26.12.: Lags, Speicherlecks, Schutz)
+HELFER = None                          # vom HUD gesetzt: Rechenhelfer (Cluster) auf diesem Gerät
+SPEICHER_FILE = BASE / "speicher.json"   # Speicherverbrauch je Programm bei den letzten Prüfungen (findet Speicherlecks)
+_clu_c: list = [None]
+_SYSTEM = {"system", "registry", "memory compression", "memcompression", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "smss.exe",
+           "svchost.exe", "dwm.exe", "explorer.exe", "fontdrvhost.exe", "msmpeng.exe", "systemd", "init", "sshd", "dockerd", "containerd"}
+
+
+def _clu():
+    """jarvis_cluster.py (Messwerte der Grafikkarte, Schutz-Grenzen), liegt daneben. None = fehlt (z. B. auf einem Pi ohne HUD)."""
+    if _clu_c[0] is None:
+        import importlib.util as iu  # noqa: PLC0415
+        try:
+            sp = iu.spec_from_file_location("jarvis_cluster_diag", Path(__file__).with_name("jarvis_cluster.py"))
+            m = iu.module_from_spec(sp)
+            sp.loader.exec_module(m)
+            _clu_c[0] = m
+        except Exception:  # noqa: BLE001
+            _clu_c[0] = False
+    return _clu_c[0] or None
+
+
+def _helfer():
+    return HELFER() if HELFER else None
+
+
+def _kill_fix(pid: int, name: str, was: str) -> dict:
+    return F(f"kill:{pid}", f"„{name[:40]}“ beenden", "mittel", f"Beendet das Programm {name} (PID {pid}). {was}".strip(),
+             "Ungespeicherte Arbeit in diesem Programm geht verloren. Gehört es zu einem Dienst, startet es evtl. von selbst neu.", "", pid=pid, prog=name)
+
+
+def _fremd(pid: int, name: str) -> bool:
+    """Programm, das der Nutzer beenden darf (nicht Windows, nicht Jarvis)."""
+    n = name.lower()
+    return pid not in (0, 1, 4, os.getpid(), os.getppid()) and n not in _SYSTEM and "jarvis" not in n and not n.startswith(("python", "llama-server", "ollama"))
+
+
+def _gpu_werte() -> dict:
+    """Messwerte der Grafikkarte: last, vram, gesamt (GB), grad, bremse, programme [(PID, Name, 3D-%, MB)], jarvis (%)."""
+    c = _clu()
+    karten = c.grafikkarten() if c else []
+    if not karten:
+        return {}
+    k = max(karten, key=lambda g: g["vram_gb"])
+    w = {"name": k["name"], "gesamt": k["vram_gb"], "last": None, "vram": None, "grad": None, "bremse": [], "programme": [], "jarvis": None}
+    if IS_WIN:
+        h = _helfer()
+        eigene = h._eigene_pids() if h else set()
+        p = c._Pdh()
+        time.sleep(1.5)
+        w["last"], w["jarvis"], w["vram"] = p.lesen(eigene)
+        for pid, (last, mb) in sorted(p.je_pid.items(), key=lambda x: -x[1][1]):
+            try:
+                n = psutil.Process(pid).name() if psutil else ""
+            except psutil.Error:
+                continue
+            if mb >= 50 or last >= 3:
+                w["programme"].append((pid, n, last, mb))
+    if k["hersteller"] == "NVIDIA":
+        try:
+            n = c._Nvml()
+            d = n.lesen()
+            w.update(grad=d["grad"], bremse=n.bremse(), vram=max(w["vram"] or 0, d["vram"] or 0), last=max(w["last"] or 0, d["last"] or 0))
+        except Exception:  # noqa: BLE001 - kein Treiber
+            pass
+    return w
+
+
+def _gpu_punkt(w: dict | None = None) -> dict | None:
+    w = _gpu_werte() if w is None else w
+    if not w:
+        return None
+    voll = w["vram"] / w["gesamt"] if w["vram"] and w["gesamt"] else 0
+    text, st = [], "ok"
+    if (w["grad"] or 0) >= 90 or "Netzteil liefert zu wenig" in w["bremse"]:
+        st = "fehler"
+    elif voll >= 0.9 or (w["last"] or 0) >= 85 or (w["grad"] or 0) >= 83 or "zu warm" in w["bremse"]:
+        st = "warn"
+    if voll >= 0.9:
+        text.append("Der Grafikspeicher ist fast voll. Dann lagert das System in den Arbeitsspeicher aus, und Spiele und Fenster ruckeln.")
+    if (w["last"] or 0) >= 85:
+        text.append("Die Grafikkarte ist fast ausgelastet.")
+    if (w["grad"] or 0) >= 83 or "zu warm" in w["bremse"]:
+        text.append("Die Karte ist sehr warm und wird langsamer.")
+    if "Netzteil liefert zu wenig" in w["bremse"]:
+        text.append("Die Karte bekommt zu wenig Strom.")
+    werte = [f"{w['last']:.0f} % Last" if w["last"] is not None else "", f"{w['vram']:.1f} von {w['gesamt']:.0f} GB belegt" if w["vram"] and w["gesamt"] else "",
+             f"{w['grad']:.0f} °C" if w["grad"] is not None else "Temperatur nicht lesbar", "bremst: " + ", ".join(w["bremse"]) if w["bremse"] else ""]
+    det = [f"{n} (PID {pid}): {mb:.0f} MB Grafikspeicher, {last:.0f} % 3D" for pid, n, last, mb in w["programme"][:10]]
+    if w["jarvis"] is not None:
+        det.insert(0, f"Davon rechnet Jarvis: {w['jarvis']:.0f} %")
+    fx, h = [], _helfer()
+    if h and h.einst.get("an") and (h.turbo.laeuft() or (w["jarvis"] or 0) >= 5):
+        fx.append(F("jarvis", "Jarvis von der Grafikkarte nehmen", "gering", "Schaltet das Mitrechnen auf diesem Gerät aus. Grafik- und Arbeitsspeicher der KI werden sofort frei.",
+                    "Antworten kommen dann vom Server und dauern evtl. länger.", "Jederzeit wieder an mit ⏻ in der Kopfzeile."))
+    fx += [_kill_fix(pid, n, f"Es belegt {mb:.0f} MB Grafikspeicher.") for pid, n, last, mb in w["programme"] if _fremd(pid, n) and (mb >= 200 or last >= 20)][:5]
+    if (w["grad"] or 0) >= 83 or "zu warm" in w["bremse"]:
+        fx.append(selbst("staub", "Grafikkarte reinigen", "kabel", ["PC ausschalten und den Netzstecker ziehen.", "Seitenwand öffnen, Lüfter der Grafikkarte festhalten und mit Druckluft ausblasen.",
+                                                                    "Prüfen, ob sich alle Lüfter drehen, dann wieder schließen."], "im PC-Gehäuse, die Karte im obersten langen Steckplatz"))
+    if "Netzteil liefert zu wenig" in w["bremse"]:
+        fx.append(selbst("strom", "Stromstecker der Grafikkarte prüfen", "strom", ["PC ausschalten und den Netzstecker ziehen.", "Alle Stromstecker an der Grafikkarte abziehen und fest wieder einstecken.",
+                                                                                "Bleibt es so: Netzteil prüfen lassen oder ersetzen."], "an der Oberkante der Grafikkarte"))
+    return P("gpu", "hardware", f"Grafikkarte: {w['name']}", st, " · ".join(x for x in werte if x), " ".join(text), det, fx)
+
+
+def _speicher_liste() -> list[tuple]:
+    """[(PID, Startzeit, Name, eigener Speicher in GB)]"""
+    out = []
+    for p in psutil.process_iter(["name", "create_time", "memory_info"]):
+        m = p.info["memory_info"]
+        if m and p.info["create_time"]:
+            gb = (getattr(m, "private", None) or max(0, m.rss - getattr(m, "shared", 0))) / 1024 ** 3
+            if gb >= 0.3:
+                out.append((p.pid, int(p.info["create_time"]), p.info["name"] or "?", gb))
+    return out
+
+
+def _win_speicher() -> dict:
+    """Zugesagter Speicher (RAM + Auslagerung) und Treiber-Speicher in GB. Wächst der Treiber-Speicher, hat ein Treiber ein Leck."""
+    import ctypes  # noqa: PLC0415
+    z = ctypes.c_size_t
+
+    class Info(ctypes.Structure):
+        _fields_ = [("cb", ctypes.c_uint)] + [(n, z) for n in ("commit", "grenze", "spitze", "ram", "frei", "cache", "kern", "kern_seiten", "treiber", "seite")] \
+            + [("griffe", ctypes.c_uint), ("prozesse", ctypes.c_uint), ("threads", ctypes.c_uint)]
+    i = Info()
+    i.cb = ctypes.sizeof(Info)
+    if not ctypes.WinDLL("psapi").GetPerformanceInfo(ctypes.byref(i), i.cb):
+        return {}
+    f = i.seite / 1024 ** 3
+    return {"commit": i.commit * f, "grenze": i.grenze * f, "treiber": i.treiber * f}
+
+
+def _leck_punkt(jetzt: float | None = None, liste: list | None = None, win: dict | None = None) -> dict | None:
+    """Speicherlecks: Programme, die seit einer früheren Prüfung (mindestens 10 Minuten alt) stark gewachsen sind."""
+    if not psutil:
+        return None
+    jetzt, liste = jetzt or time.time(), _speicher_liste() if liste is None else liste
+    win = (_win_speicher() if IS_WIN else {}) if win is None else win
+    alt = _load(SPEICHER_FILE) or {}
+    neu, lecks = {}, []
+    for pid, start, name, gb in liste:
+        k = f"{pid}-{start}"
+        v = [x for x in alt.get(k) or [] if jetzt - x[0] < 7 * 86400]
+        frueher = [x for x in v if jetzt - x[0] >= 600]
+        if frueher:
+            t0, g0 = min(frueher, key=lambda x: x[1])
+            if gb - g0 >= 1.0 and gb >= g0 * 1.5:
+                lecks.append((pid, name, g0, gb, (jetzt - t0) / 3600))
+        neu[k] = [*v[-19:], [round(jetzt), round(gb, 2)]]
+    BASE.mkdir(parents=True, exist_ok=True)
+    _save(SPEICHER_FILE, neu)
+    lecks.sort(key=lambda x: x[2] - x[3])
+    vm = psutil.virtual_memory()
+    frei = vm.available / 1024 ** 3
+    commit = win["commit"] / win["grenze"] if win.get("grenze") else 0
+    st, text = "ok", []
+    if lecks:
+        st = "warn"
+        text.append("Diese Programme brauchen immer mehr Arbeitsspeicher. Beenden oder neu starten gibt ihn sofort und vollständig frei, der RAM nimmt keinen Schaden.")
+    if win.get("treiber", 0) >= 4:
+        st = "warn"
+        text.append(f"Treiber belegen {win['treiber']:.1f} GB. Das ist ungewöhnlich viel und deutet auf ein Speicherleck in einem Treiber hin. Ein Neustart gibt es frei, danach Treiber aktualisieren.")
+    if commit >= 0.9 or vm.percent >= 92:
+        st = "fehler" if commit >= 0.95 else "warn"
+        text.append("Der Speicher ist fast voll. Programme können abstürzen, und alles wird langsam.")
+    groesste = sorted(liste, key=lambda x: -x[3])[:6]
+    det = [f"{n} (PID {pid}): von {a:.1f} auf {b:.1f} GB in {f'{h:.0f} Stunden' if h >= 2 else f'{h * 60:.0f} Minuten'}" for pid, n, a, b, h in lecks[:6]]
+    det += [f"{n} (PID {pid}): {gb:.1f} GB" for pid, _s, n, gb in groesste]
+    if win.get("grenze"):
+        det.append(f"Zugesagt: {win['commit']:.0f} von {win['grenze']:.0f} GB (RAM + Auslagerung) · Treiber {win['treiber']:.1f} GB")
+    h = _helfer()
+    det += [f"Von Jarvis selbst behoben {time.strftime('%d.%m. %H:%M', time.localtime(t))}: {x}" for t, x in (h.geheilt if h else [])]
+    if not any(jetzt - x[0] >= 600 for v in alt.values() for x in v):
+        det.append("Für Lecks vergleicht Jarvis mit früheren Prüfungen. Prüfe in 10 Minuten oder später noch einmal.")
+    wen = [(pid, n, f"Es ist von {a:.1f} auf {b:.1f} GB gewachsen.") for pid, n, a, b, _h in lecks]
+    if vm.percent >= 85 or commit >= 0.9:
+        wen += [(pid, n, f"Es belegt {gb:.1f} GB.") for pid, _s, n, gb in groesste if gb >= 1]
+    fx, da = [], set()
+    for pid, n, was in wen:
+        if _fremd(pid, n) and pid not in da:
+            da.add(pid)
+            fx.append(_kill_fix(pid, n, was))
+    return P("leck", "system", "Speicherlecks", st, (f"{len(lecks)} {'Programm wächst' if len(lecks) == 1 else 'Programme wachsen'} ständig" if lecks else "Kein Programm wächst auffällig")
+             + f" · {frei:.1f} GB frei", " ".join(text), det, fx[:6])
+
+
+def _bremse_werte() -> dict:
+    """CPU-Last, Takt-Grenze durch Wärme/Strom (100 = keine) und die Programme mit der meisten Last (in % der ganzen CPU)."""
+    procs, kerne = [], psutil.cpu_count() or 1
+    for p in psutil.process_iter(["name"]):
+        try:
+            p.cpu_percent(None)
+            procs.append(p)
+        except psutil.Error:
+            continue
+    grenze, c, z = 100.0, _clu(), None
+    if IS_WIN and c:
+        try:
+            z = c._Pdh()
+            z.takt = z._neu(r"\Processor Information(_Total)\% Performance Limit")
+        except Exception:  # noqa: BLE001
+            z = None
+    psutil.cpu_percent(None)
+    time.sleep(1.5)
+    last, prog = psutil.cpu_percent(None), []
+    for p in procs:
+        try:
+            v = p.cpu_percent(None) / kerne
+            if v >= 3:
+                prog.append((p.pid, p.info["name"] or "?", v))
+        except psutil.Error:
+            continue
+    if z:
+        z.dll.PdhCollectQueryData(z.q)
+        grenze = min((v for _n, v in z._werte(z.takt) if v > 0), default=100.0)
+    grad = c.cpu_temperatur(psutil)[0] if c else None
+    return {"last": last, "takt": grenze, "grad": grad, "programme": sorted(prog, key=lambda x: -x[2])[:8]}
+
+
+def _bremse_punkt(w: dict | None = None) -> dict | None:
+    if w is None:
+        if not psutil:
+            return None
+        w = _bremse_werte()
+    st, text = "ok", []
+    if w["last"] >= 85:
+        st = "warn"
+        text.append("Der Prozessor ist fast ausgelastet.")
+    if w["takt"] < 80:
+        st = "warn"
+        text.append(f"Der Prozessor läuft gebremst (höchstens {w['takt']:.0f} % seiner Leistung). Ursache ist meist Wärme, der Energiesparplan oder der Akkubetrieb.")
+    if (w["grad"] or 0) >= 85:
+        st = "fehler" if w["grad"] >= 95 else "warn"
+        text.append(f"Der Prozessor ist mit {w['grad']:.0f} °C sehr warm.")
+    fx = [_kill_fix(pid, n, f"Es braucht gerade {v:.0f} % des Prozessors.") for pid, n, v in w["programme"] if _fremd(pid, n) and v >= 10][:5]
+    if IS_WIN and w["takt"] < 80:
+        fx.append(F("plan", "Energiesparplan „Ausbalanciert“ einschalten", "gering", "Stellt den Windows-Energiesparplan auf „Ausbalanciert“.", "Etwas mehr Stromverbrauch als im Energiesparmodus.",
+                    "Der alte Plan steht danach in der Meldung und lässt sich in den Windows-Energieoptionen wieder wählen."))
+    if (w["grad"] or 0) >= 85 or w["takt"] < 80:
+        fx.append(selbst("staub", "Prozessor-Kühler reinigen", "kabel", ["Gerät ausschalten und den Netzstecker ziehen.", "Gehäuse öffnen und Kühler und Lüfter mit Druckluft ausblasen (Lüfter dabei festhalten).",
+                                                                       "Prüfen, ob sich alle Lüfter drehen. Hilft das nicht: Wärmeleitpaste erneuern."], "Kühler auf der Hauptplatine"))
+    return P("bremse", "system", "Prozessor-Last und Drosselung", st, f"{w['last']:.0f} % Last" + (f" · gebremst auf {w['takt']:.0f} %" if w["takt"] < 80 else " · nicht gebremst" if IS_WIN else "")
+             + (f" · {w['grad']:.0f} °C" if w["grad"] else ""), " ".join(text), [f"{n} (PID {pid}): {v:.0f} %" for pid, n, v in w["programme"]], fx)
+
+
+def _kireste_punkt() -> dict | None:
+    h, c = _helfer(), _clu()
+    if not h or not c:
+        return None
+    n = len(c.aufraeumen(psutil, h.daten, nur_zeigen=True))
+    s = h.schutz.status()
+    det = [f"{t}: {'nicht lesbar' if s[k]['grad'] is None else str(s[k]['grad']) + ' °C'}, Pause ab {s[k]['grenze']} °C" for k, t in (("cpu", "Prozessor"), ("gpu", "Grafikkarte"))]
+    return P("kireste", "system", "Jarvis-KI auf diesem Gerät", "warn" if n else "ok", f"{n} übrig gebliebene KI-Prozesse" if n else f"Keine übrig gebliebenen KI-Prozesse · {h.grund or 'läuft normal'}",
+             "Diese Prozesse gehören zu keinem laufenden Jarvis mehr und belegen nur Speicher." if n else "", det,
+             [F("weg", "Übrig gebliebene KI-Prozesse beenden", "gering", "Beendet nur KI-Programme aus dem Jarvis-Ordner, die zu keinem laufenden Jarvis mehr gehören.", "Keins.", "")] if n else [])
+
+
+def _do_bremsen(key: str, pt: dict, fx: dict) -> dict | None:
+    if key == "gpu.jarvis":
+        h = _helfer()
+        if not h:
+            raise RuntimeError("Auf diesem Gerät rechnet Jarvis nicht mit.")
+        h.setzen(an=False)
+        return {"ok": True, "meldung": "Jarvis rechnet auf diesem Gerät nicht mehr mit, die Grafikkarte ist frei. Wieder an mit ⏻ in der Kopfzeile.", "punkt": _drop_dyn(pt["id"], fx["id"])}
+    if key == "kireste.weg":
+        n = len(_clu().aufraeumen(psutil, _helfer().daten))
+        return {"ok": True, "meldung": f"{n} KI-Prozesse beendet, der Speicher ist wieder frei.", "punkt": _mark_done(pt["id"], f"{n} beendet")}
+    if key == "bremse.plan" and IS_WIN:
+        alt = re.search(r"\((.+)\)", _run(["powercfg", "/getactivescheme"], 15)[1])
+        code, out = _run(["powercfg", "/setactive", "SCHEME_BALANCED"], 15)
+        if code:
+            raise RuntimeError(f"Energiesparplan ließ sich nicht umstellen: {out[-200:]}")
+        return {"ok": True, "meldung": "Energiesparplan steht auf „Ausbalanciert“." + (f" Vorher: {alt[1]}." if alt else ""), "punkt": _drop_dyn(pt["id"], fx["id"])}
+    return None
+
+
 def scan(tief: bool = False) -> dict:
     t0 = time.time()
     _prog("Starte Prüfung…", 3)
@@ -5350,6 +5773,15 @@ def scan(tief: bool = False) -> dict:
         pts.append(_geraete_point(gl))
     except Exception as exc:  # noqa: BLE001
         print(f"[diag] Geräte: {exc}", flush=True)
+    _prog("Suche, was das Gerät ausbremst…", 95)
+    for f in (_gpu_punkt, _leck_punkt, _bremse_punkt, _kireste_punkt):
+        try:
+            if p := f():
+                pts.append(p)
+        except Abgebrochen:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[diag] {f.__name__}: {exc}", flush=True)
     try:
         _more_fixes(pts, d.get("_raw") or {})
     except Exception as exc:  # noqa: BLE001 - Zusatz-Aktionen dürfen die Prüfung nie kaputt machen
@@ -5591,6 +6023,8 @@ def plan_run(opts: dict | None = None, auto: bool = False) -> dict:
                 s["status"], s["ergebnis"] = "fehler", (r.get("fehler") or r.get("meldung") or "Fehler")[:300]
                 _plan_save(plan)
                 msgs.append(f"{s['name']}: {s['ergebnis']}")
+                if (getattr(_tl, "job", None) or {}).get("stopp"):  # „Abbrechen“ gilt für den ganzen Plan, der Rest bleibt offen
+                    return {"plan": plan, "fehler": "Plan abgebrochen. Offene Schritte kannst du später fortsetzen."}
                 continue
             if r.get("neustart"):
                 s["boot"] = _boot_time()
@@ -5703,8 +6137,8 @@ def _bg(fn, wait: float = 20.0, art: str = "", was: str = "", **extra) -> dict:
         _tl.job = j
         try:
             j["ergebnis"] = fn()
-        except Abgebrochen:
-            j["ergebnis"] = {"fehler": "Abgebrochen.", "abgebrochen": True}
+        except Abgebrochen as exc:
+            j["ergebnis"] = {"fehler": str(exc) or "Abgebrochen.", "abgebrochen": True}
         except Exception as exc:  # noqa: BLE001
             j["ergebnis"] = {"fehler": str(exc)[:300]}
         j["fertig"], j["ende"] = True, time.time()

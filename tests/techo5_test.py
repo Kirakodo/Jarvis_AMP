@@ -202,8 +202,8 @@ ok('if a in ("techo5", "android")' in srv and 'action == "spot_android"' in srv,
 import ast as _ast
 baum = _ast.parse(srv)
 teile = [n for n in baum.body if (isinstance(n, _ast.FunctionDef) and n.name == "_spot_android")
-         or (isinstance(n, _ast.Assign) and any(getattr(t, "id", "") == "_T5_KONSOLE" for t in n.targets))]
-ok(len(teile) == 2, "_spot_android und _T5_KONSOLE vorhanden")
+         or (isinstance(n, _ast.Assign) and any(getattr(t, "id", "") in ("_T5_KONSOLE", "_T5_FASTBOOT") for t in n.targets))]
+ok(len(teile) == 3, "_spot_android und _T5_KONSOLE vorhanden")
 schritte = []
 def _rueck(zustand, lineage=""):
     schritte.clear()
@@ -213,10 +213,12 @@ def _rueck(zustand, lineage=""):
         _spot_tools=lambda *a: schritte.append("werkzeuge"),
         _spot_image=lambda *a: (schritte.append("image"), Path("/x/lineage.zip"))[1],
         _spot_state=lambda: {"zustand": zustand, "geraet": "G0"},
+        _ziel_binden=lambda art, st: st,
         _r1_sh=lambda c, t=0: lineage,
         _t5_werkzeuge=lambda log: Path("/tmp/t5"),
         _spot_dir=lambda: Path("/nicht/da"),
-        _r1_run=lambda cmd, t=0: (schritte.append("konsole:" + cmd[-1]), (0, "SERIAL=G0\nOK"))[1],
+        _r1_run=lambda cmd, t=0, env=None: (schritte.append("konsole:" + cmd[-1]), (0, "SERIAL=G0\nOK"))[1],
+        _spot_env=lambda: {},
         _spot_twrp=lambda *a: schritte.append("twrp"),
         _spot_lineage=lambda job, log, img, p0, p1, daten_neu=True: schritte.append(f"lineage:{img.name}:{daten_neu}"),
         _spot_img_merken=lambda *a: schritte.append("merken"),
@@ -235,6 +237,43 @@ try:
     _rueck("adb", "18.1"); ok(False, "Rückweg bei laufendem Android bricht ab")
 except RuntimeError as e:
     ok("Nur Jarvis einrichten" in str(e) and "lineage:lineage.zip:True" not in schritte, "Rückweg bei laufendem Android: nichts gelöscht, Hinweis")
+# Sven (27.12.): „KEINE-ANTWORT“ -> nicht ewig auf firebreak warten, keine Tasten (dunkel = Boot-ROM), klare Meldung
+_alt_run = None
+def _rueck_still():
+    schritte.clear()
+    ns = {"os": __import__("os"), "_sys": sys, "Path": Path, "RuntimeError": RuntimeError}
+    ns.update(_r1_step=lambda j, log, name, *a: schritte.append("schritt:" + name), _spot_tools=lambda *a: None,
+              _spot_image=lambda *a: Path("/x/lineage.zip"), _spot_state=lambda: {"zustand": "keins"}, _ziel_binden=lambda a, s: s,
+              _r1_sh=lambda c, t=0: "", _t5_werkzeuge=lambda log: Path("/tmp/t5"), _spot_dir=lambda: Path("/nicht/da"), _spot_env=lambda: {},
+              _r1_run=lambda cmd, t=0, env=None: (0, "SERIAL=G0\nKEINE-ANTWORT"),
+              _spot_twrp=lambda *a: schritte.append("twrp"), _spot_lineage=lambda *a, **k: schritte.append("lineage"),
+              _spot_img_merken=lambda *a: None, _r1_einrichten=lambda *a, **k: "")
+    exec(compile(_ast.Module(body=teile, type_ignores=[]), "srv", "exec"), ns)
+    ns["_spot_android"]({}, lambda *a: None, {"serial": "G0"})
+try:
+    _rueck_still(); ok(False, "Konsole still: Abbruch erwartet")
+except RuntimeError as e:
+    ok("nichts verändert" in str(e) and "Keine Tasten" in str(e) and "twrp" not in schritte, "Konsole still: klare Meldung, kein Warten auf firebreak, keine Tasten")
+_k = [x for x in teile if isinstance(x, _ast.Assign) and any(getattr(t, "id", "") == "_T5_KONSOLE" for t in x.targets)][0]
+_lib5 = Path("/tmp/claude-0/ext/techo5-spot/tools")
+if (_lib5 / "techo5lib.py").is_file():
+    import subprocess as _sp5, tempfile as _tf5, os as _os5
+    with _tf5.TemporaryDirectory() as _d5:
+        _d5 = Path(_d5)
+        (_d5 / "k.py").write_text(_ast.literal_eval(_k.value), encoding="utf-8")
+        (_d5 / "sim.py").write_text("""import sys, os
+c = sys.argv[2]; n = sys.argv[0] + ".n"
+k = int(open(n).read()) if os.path.exists(n) else 0
+open(n, "w").write(str(k + 1))
+if "UNIT-OK" in c and k >= 2: print("UNIT-OK")
+elif "rebootto recovery" in c: open(sys.argv[0] + ".rb", "w").write(c)
+""", encoding="utf-8")
+        _r5 = _sp5.run([sys.executable, str(_d5 / "k.py"), str(_lib5), "G070"], capture_output=True, text=True, timeout=120,
+                       env={**_os5.environ, "TECHO5_CONSOLE_SIM": str(_d5 / "sim.py")})
+        _rb = (_d5 / "sim.py.rb").read_text() if (_d5 / "sim.py.rb").exists() else ""
+        ok("OK" in _r5.stdout.split() and "&" in _rb, f"Konsole antwortet erst beim 3. Mal: wartet, dann TWRP-Neustart im Hintergrund ({_r5.stdout.strip()[-80:]})")
+else:
+    print("--   Konsolen-Probe übersprungen (techo5-spot fehlt)")
 # Sven (24.12.): WLAN per USB auf den Spot mit TECHO5 (wie tools/show-wifi.py), ohne Echo mit nachgebauter Konsole
 import hashlib as _hl, os as _os, subprocess as _sp, tempfile as _tf
 _n = [x for x in baum.body if isinstance(x, _ast.Assign) and any(getattr(t, "id", "") == "_T5_WLAN" for t in x.targets)]
@@ -265,7 +304,7 @@ else:
 ok('aktion: "t5_wlan"' in html and 'data-act="spot-t5-wlan"' in html, "Fenster: WLAN über USB eintragen")
 ok('if a == "t5_wlan"' in srv and 'action == "spot_t5_wlan"' in srv, "Server: Aktion WLAN über USB")
 _um2 = srv[srv.index("def _spot_techo5(job"):srv.index("def _spot_techo5(job") + 6000]
-ok("nur_pruefen=True" in _um2, "Nach dem Umbau prüft Jarvis das WLAN und trägt es sonst ein")
+ok("_t5_wlan_sicher(" in _um2 and "nur_pruefen=True" in srv[srv.index("def _t5_wlan_sicher("):][:1500], "Nach dem Umbau prüft Jarvis das WLAN und trägt es sonst ein")
 ad = json.loads((ROOT / "techo5-addon" / "addon.json").read_text(encoding="utf-8"))
 ok(ad["root"] is False and ad["id"] == "jarvis" and "screen.face" in ad["capabilities"], "addon.json: ohne root, Gesicht")
 go = (ROOT / "techo5-addon" / "main.go").read_text(encoding="utf-8")

@@ -1,0 +1,234 @@
+"""Bausteine: alles Fremde in Jarvis (Programme, Pakete, Modelle) mit installierter und neuester Version. Nur Standardbibliothek.
+
+Hier steht nur, WAS es gibt, WO die neueste Version steht und welche Version auf der Platte liegt. Prüfen, Aktualisieren, Fenster und
+Sprache macht hud_server.py (Abschnitt „Bausteine“). Installiert wird immer mit den vorhandenen Wegen (server/install.sh und die
+Einrichtungen der einzelnen Funktionen), hier wird nichts heruntergeladen außer Versionsnummern.
+
+Wege (weg):
+  live   install.sh nur für diesen Baustein, Jarvis läuft weiter
+  start  install.sh nur für diesen Baustein, die Dienste müssen dafür kurz aus sein (wie beim Selbst-Update)
+  hud    eigene Einrichtung im HUD (Funktion update)
+  fest   bewusst feste Version, kommt geprüft mit einem Jarvis-Update (fest = Grund in einem Satz)
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+CPU = "https://download.pytorch.org/whl/cpu"
+# Python-Pakete je Umgebung, wie in server/install.sh (tests/bausteine_test.py vergleicht beide Listen)
+ZUSATZ = ["pypdf", "pillow", "pillow-heif", "extract-msg", "imageio-ffmpeg", "edge-tts", "segno", "meshtastic", "zeroconf", "asyncssh",
+          "discord.py[voice]>=2.7", "davey", "PyNaCl", "trimesh", "scipy", "networkx", "manifold3d", "fast-simplification", "mapbox_earcut",
+          "shapely", "lxml", "svg.path", "pandas", "numpy", "openpyxl", "pyarrow"]
+SCAN3D = ["transformers>=4.35,<4.50", "omegaconf", "einops", "huggingface-hub", "rembg", "onnxruntime", "pymcubes", "trimesh", "pillow",
+          "pillow-heif", "imageio"]
+TTS_PY, OJ_PY, S3_PY = "tts/.venv/bin/python", "openjarvis/.venv/bin/python", "scan3d/.venv/bin/python"
+
+# install.sh kennt diese Kennungen (will/erneuern)
+LISTE: list[dict] = [
+    dict(id="openjarvis", name="OpenJarvis", gruppe="Grundlage", weg="start", quelle={"art": "commit", "repo": "open-jarvis/OpenJarvis", "zweig": "main"},
+         info="Kern des Servers mit Gedächtnis und Agent"),
+    dict(id="ollama", name="Ollama", gruppe="Grundlage", weg="start", quelle={"art": "github", "repo": "ollama/ollama"}, info="lässt die lokalen KI-Modelle laufen"),
+    dict(id="uv", name="uv", gruppe="Grundlage", weg="live", quelle={"art": "github", "repo": "astral-sh/uv"}, info="lädt Python-Pakete"),
+    dict(id="node", name="Node", gruppe="Grundlage", weg="start", quelle={"art": "node", "reihe": 24}, info="für Weltblick, Crucible und Ruflo, Langzeit-Reihe 24"),
+    dict(id="pakete", name="Python-Pakete", gruppe="Grundlage", weg="start", quelle={"art": "uv", "py": OJ_PY, "laeufe": [[ZUSATZ, ""], [["capstone>=6.0.0a5"], "vorab"]]},
+         info="Dokumente, Daten-Labor, 3D, ThinkKira, Discord, RE-Labor"),
+    dict(id="piper", name="Piper", gruppe="Stimme", weg="start", quelle={"art": "uv", "py": TTS_PY, "laeufe": [[["piper-tts"], ""]]}, info="schnelle Sprachausgabe"),
+    dict(id="pocket", name="Pocket TTS", gruppe="Stimme", weg="start", quelle={"art": "uv", "py": TTS_PY, "laeufe": [[["pocket-tts", "tokenizers<1"], ""]]},
+         info="natürliche Stimme"),
+    dict(id="whisper", name="faster-whisper", gruppe="Stimme", weg="fest", quelle={"art": "pypi", "paket": "faster-whisper"},
+         fest="Kommt passend mit OpenJarvis mit.", info="Spracherkennung"),
+    dict(id="scan3d", name="3D-Scan (TripoSR)", gruppe="3D", weg="live", quelle={"art": "uv", "py": S3_PY, "laeufe": [[["torch"], "cpu"], [SCAN3D, ""]]},
+         info="PyTorch und Pakete für ein 3D-Modell aus einem Foto"),
+    dict(id="colmap", name="COLMAP + OpenMVS", gruppe="3D", weg="live", quelle={"art": "conda", "paket": "colmap", "unter": 5}, info="3D-Modell aus vielen Fotos"),
+    dict(id="slicer", name="PrusaSlicer", gruppe="3D", weg="live", quelle={"art": "apt", "paket": "prusa-slicer"}, info="Druckdateien für den 3D-Drucker"),
+    dict(id="crucible", name="Crucible", gruppe="3D", weg="live", quelle={"art": "npm", "paket": "@codepawlhq/crucible"}, info="3D-Szenen und Videos"),
+    dict(id="adb", name="ADB", gruppe="Geräte", weg="live", quelle={"art": "android", "paket": "platform-tools"}, info="Verbindung zu Android-Geräten"),
+    dict(id="scrcpy", name="scrcpy", gruppe="Geräte", weg="fest", quelle={"art": "github", "repo": "Genymobile/scrcpy"},
+         fest="Das HUD spricht genau diese Version.", info="Live-Bild vom Android-Handy"),
+    dict(id="firebreak", name="firebreak", gruppe="Geräte", weg="fest", quelle={"art": "pypi", "paket": "firebreak"},
+         fest="Beschreibt den Echo Spot. Neue Versionen erst nach einem Test am echten Gerät.", info="Echo Spot umflashen"),
+    dict(id="lego", name="lego", gruppe="Grundlage", weg="fest", quelle={"art": "github", "repo": "go-acme/lego"},
+         fest="Version 5 hat andere Befehle, das Zertifikat käme nicht mehr.", info="Zertifikate von Let's Encrypt"),
+    dict(id="weltblick", name="Weltblick", gruppe="Anzeige", weg="fest", quelle={"art": "commit", "repo": "bilawalsidhu/gods-eye-view", "zweig": "main"},
+         fest="Fester geprüfter Stand, damit die Seite nicht plötzlich anders ist.", info="Globus mit Live-Daten"),
+    dict(id="mediapipe", name="MediaPipe", gruppe="Anzeige", weg="fest", quelle={"art": "npm", "paket": "@mediapipe/tasks-vision"},
+         fest="Läuft im Browser, wird vorher mit Testbildern geprüft.", info="Handgesten und Mimik"),
+    dict(id="llamacpp", name="llama.cpp", gruppe="KI", weg="fest", quelle={"art": "github", "repo": "ggml-org/llama.cpp"},
+         fest="Jede Datei hat eine feste Prüfsumme, alle Cluster-Geräte brauchen dieselbe Version.", info="KI-Cluster"),
+    dict(id="ruflo", name="Ruflo", gruppe="KI", weg="fest", quelle={"art": "npm", "paket": "@claude-flow/cli"},
+         fest="Alle Pakete haben feste Prüfsummen.", info="KI-Team der Programmier-KI"),
+    dict(id="rea", name="REA", gruppe="RE-Labor", weg="fest", quelle={"art": "npm", "paket": "rea-agents"}, fest="Alle Pakete haben feste Prüfsummen.",
+         info="Programme untersuchen"),
+    dict(id="ghidra", name="Ghidra", gruppe="RE-Labor", weg="fest", quelle={"art": "github", "repo": "NationalSecurityAgency/ghidra"},
+         fest="Feste Prüfsumme, die Auswertung ist auf diese Version abgestimmt.", info="Maschinencode lesbar machen"),
+]
+
+
+# ---------------- Versionen vergleichen ----------------
+def nummer(v: str) -> tuple:
+    """„v1.10.0rc1“ -> ((1,10,0), 0); fertige Versionen zählen mehr als Vorabversionen derselben Nummer."""
+    s = str(v or "").strip()
+    m = re.search(r"\d+(?:[._]\d+)*", s)
+    if not m:
+        return (), 0
+    z = [int(x) for x in re.split(r"[._]", m.group(0))]
+    while len(z) > 1 and z[-1] == 0:
+        z.pop()
+    return tuple(z), 0 if re.match(r"[-_.]?(?:a|b|c|rc|alpha|beta|pre|dev)\.?\d*", s[m.end():], re.I) else 1
+
+
+def neuer(neu: str, alt: str, art: str = "") -> bool:
+    if not neu or not alt:
+        return False
+    if art == "commit":
+        n = min(len(neu), len(alt))
+        return n >= 7 and neu[:n].lower() != alt[:n].lower()
+    return bool(nummer(neu)[0]) and bool(nummer(alt)[0]) and nummer(neu) > nummer(alt)
+
+
+# ---------------- Neueste Version nachsehen ----------------
+def hole(url: str, method: str = "GET", accept: str = "", grenze: int = 12_000_000) -> tuple[str, bytes]:
+    """(Adresse nach Weiterleitungen, Inhalt). In den Tests ersetzt."""
+    r = urllib.request.Request(url, headers={"User-Agent": "jarvis", **({"Accept": accept} if accept else {})}, method=method)
+    with urllib.request.urlopen(r, timeout=20) as a:
+        return a.geturl(), a.read(grenze) if method == "GET" else b""
+
+
+def _paketname(p: str) -> str:
+    return re.sub(r"[-_.]+", "-", re.split(r"[\[<>=!~; ]", p, maxsplit=1)[0]).lower()
+
+
+def neueste(q: dict) -> str:
+    """Neueste Version laut Quelle. Fehler gehen als Exception raus, "" = die Quelle nennt keine Version."""
+    art = q.get("art")
+    if art == "github":  # Weiterleitung statt API: kein Anfrage-Limit
+        ziel = hole(f"https://github.com/{q['repo']}/releases/latest", "HEAD")[0].rstrip("/")
+        if "/releases/tag/" not in ziel:
+            return ""
+        tag = ziel.rsplit("/", 1)[-1]
+        m = re.search(r"v?\d+(?:[._]\d+)+[\w.+-]*", tag)
+        return (m.group(0) if m else tag).lstrip("v").removesuffix("_build")
+    if art == "commit":
+        sha = hole(f"https://api.github.com/repos/{q['repo']}/commits/{q.get('zweig') or 'main'}", accept="application/vnd.github.sha")[1].decode().strip()
+        return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else ""
+    if art == "pypi":
+        return str(json.loads(hole(f"https://pypi.org/pypi/{q['paket']}/json")[1])["info"]["version"])
+    if art == "npm":
+        return str(json.loads(hole(f"https://registry.npmjs.org/{q['paket'].replace('/', '%2F')}/latest")[1])["version"])
+    if art == "node":
+        d = json.loads(hole("https://nodejs.org/dist/index.json")[1])
+        return next((x["version"].lstrip("v") for x in d if x["version"].startswith(f"v{q['reihe']}.")), "")
+    if art == "conda":
+        d = json.loads(hole(f"https://api.anaconda.org/package/conda-forge/{q['paket']}")[1])
+        best = ""
+        for v in [str(x) for x in d.get("versions") or [d.get("latest_version") or ""]]:
+            if re.fullmatch(r"\d+(\.\d+)*", v) and int(v.split(".")[0]) < q.get("unter", 10 ** 6) and (not best or neuer(v, best)):
+                best = v
+        return best
+    if art == "android":
+        return android_version(hole("https://dl.google.com/android/repository/repository2-3.xml")[1], q["paket"])
+    if art == "apt":
+        r = subprocess.run(["apt-cache", "policy", q["paket"]], capture_output=True, text=True, timeout=30, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+        m = re.search(r"Candidate:\s*(?:\d+:)?(\d[\w.]*)", r.stdout or "")
+        return m.group(1) if m else ""
+    return ""
+
+
+def android_version(xml: bytes, paket: str) -> str:
+    """Fertige Version eines Pakets aus der Google-Liste (channel-0 = stabil)."""
+    for p in ET.fromstring(xml).iter("remotePackage"):
+        ch = p.find("channelRef")
+        if p.get("path") == paket and (ch is None or ch.get("ref") == "channel-0"):
+            return ".".join(x.text or "0" for x in (p.find(f"revision/{t}") for t in ("major", "minor", "micro")) if x is not None)
+    return ""
+
+
+def uv_neu(uv: str, wurzel: Path, q: dict) -> list[dict]:
+    """Welche der genannten Pakete würde uv wirklich erneuern? Berücksichtigt alle Grenzen (z. B. transformers<4.50), lädt nichts."""
+    out: list[dict] = []
+    for pakete, wie in q["laeufe"]:
+        cmd = [uv, "pip", "install", "--python", str(wurzel / q["py"]), "--dry-run", "--upgrade", "--color", "never"]
+        cmd += {"cpu": ["--index-url", CPU], "vorab": ["--prerelease=allow"]}.get(wie, [])
+        r = subprocess.run([*cmd, *pakete], capture_output=True, text=True, timeout=240, cwd=str(wurzel))
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout or "uv-Fehler").strip().splitlines()[-1][:200])
+        out += uv_lesen(r.stderr + "\n" + r.stdout, pakete)
+    return out
+
+
+def uv_lesen(text: str, pakete: list[str]) -> list[dict]:
+    namen = {_paketname(p) for p in pakete}
+    alt = {_paketname(m[0]): m[1] for m in re.findall(r"^ *- ([\w.-]+)==(\S+)", text, re.M)}
+    return [{"name": n, "alt": alt[_paketname(n)], "neu": v} for n, v in re.findall(r"^ *\+ ([\w.-]+)==(\S+)", text, re.M)
+            if _paketname(n) in namen and alt.get(_paketname(n)) and neuer(v, alt[_paketname(n)])]
+
+
+# ---------------- Installierte Version ----------------
+def paket_version(py: Path, name: str) -> str:
+    """Version eines Pakets in einer Python-Umgebung, ohne sie zu starten."""
+    venv = py.parent.parent
+    for ordner in [*venv.glob("lib/python*/site-packages"), venv / "Lib" / "site-packages"]:
+        if ordner.is_dir():
+            for d in ordner.glob("*.dist-info"):
+                n, _, v = d.name[:-10].rpartition("-")
+                if _paketname(n) == _paketname(name):
+                    return v
+    return ""
+
+
+def lies(p: Path) -> str:
+    try:
+        return p.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def installiert(bid: str, r: Path) -> str:
+    """Version auf dem Jarvis-Server (r = Ordner jarvis/), "" = nicht installiert."""
+    if bid == "openjarvis":
+        return lies(r / "openjarvis/.jarvis-ref")
+    if bid == "ollama":
+        return lies(r / "tools/ollama/.jarvis-version").lstrip("v")
+    if bid == "uv":
+        f = r / "tools/bin/uv"
+        if not f.is_file():
+            return ""
+        t = subprocess.run([str(f), "--version"], capture_output=True, text=True, timeout=20).stdout.split()
+        return t[1] if len(t) > 1 else ""
+    if bid == "node":
+        return lies(r / "tools/node/version").lstrip("v")
+    if bid == "pakete":
+        n = sum(1 for p in [*ZUSATZ, "capstone"] if paket_version(r / OJ_PY, _paketname(p)))
+        return f"{n} Pakete" if n else ""
+    if bid in ("piper", "pocket", "whisper", "scan3d"):
+        py, name = {"piper": (TTS_PY, "piper-tts"), "pocket": (TTS_PY, "pocket-tts"), "whisper": (OJ_PY, "faster-whisper"), "scan3d": (S3_PY, "torch")}[bid]
+        v = paket_version(r / py, name)
+        return f"PyTorch {v.split('+')[0]}" if v and bid == "scan3d" else v
+    if bid == "colmap":
+        for f in (r / "scan3d/pgm/conda-meta").glob("colmap-*.json") if (r / "scan3d/pgm/ready").is_file() else []:
+            return f.name.split("-")[1]
+        return ""
+    if bid == "slicer":
+        try:
+            rows = json.loads(lies(r / "data/bausteine.json") or "{}").get("bausteine") or []
+        except ValueError:
+            rows = []
+        v = next((str(x.get("version") or "") for x in rows if x.get("name") == "PrusaSlicer"), "")
+        return (v or "installiert") if (r / "slicer/ready").is_file() else ""
+    if bid in ("crucible", "ruflo"):
+        return lies(r / bid / "version") if (r / bid / "ready").is_file() else ""
+    if bid == "adb":
+        m = re.search(r"Pkg\.Revision\s*=\s*([\d.]+)", lies(r / "tools/platform-tools/source.properties"))
+        return m.group(1) if m else ""
+    if bid == "scrcpy":
+        return max((f.name.rsplit("-v", 1)[-1] for f in (r / "tools").glob("scrcpy-server-v*") if not f.name.endswith(".part")), key=nummer, default="")
+    if bid == "lego":
+        return lies(r / "tools/lego/version").lstrip("v")
+    if bid == "weltblick":
+        return lies(r / "weltblick/ref")
+    return ""
