@@ -420,7 +420,7 @@ h._r1_preloader_port, h._r1_com_fastboot = _pp, _cf
 check(j.get("ok") is True and _com == ["COM7"], f"FASTBOOT über den COM-Anschluss des R1-Start-Modus (nur 20FF): {_com} {j.get('meldung')}")
 check("(COM7): FASTBOOT gesendet" in (j.get("log") or ""), "Protokoll nennt den COM-Anschluss")
 _w = h.R1_WIN_WINUSB
-check("$ohne = $__OHNE20FF__" in _w and "notmatch 'PID_20FF'" in _w, "Entwicklermodus-Weg: WinUSB-Paket ohne 20FF möglich")
+check("$ohne = $__OHNE20FF__" in _w and "notmatch 'USB_Install, USB\\\\VID_0E8D'" in _w and "0BB4" not in _w, "Entwicklermodus-Weg: WinUSB nur für Fastboot, nie 0BB4:0C01 (traf den Echo)")
 
 LOG.unlink()
 STATE.unlink()

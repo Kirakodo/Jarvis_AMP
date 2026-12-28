@@ -78560,7 +78560,12 @@ def _r1_winusb_ok(ohne_20ff: bool = False) -> bool:
             continue
         # 20FF = Preloader-Kennung des Rabbit R1 (ältere Jarvis-INF hatte nur 2000) -> fehlt sie, richtet Jarvis WinUSB neu ein
         # ohne_20ff (Entwicklermodus-Weg): der Start-Modus des R1 bleibt beim Windows-eigenen usbser (COM), nur Fastboot bekommt WinUSB
-        if "vid_0e8d&pid_2000" in t and ("vid_0e8d&pid_20ff" in t) != ohne_20ff and "vid_18d1&pid_4ee0" in t and "winusb" in t:
+        # 0BB4:0C01 (ältere Pakete) traf am 28.12. auch Svens Echo Spot -> solche Pakete gelten als veraltet und werden ersetzt
+        if "vid_0bb4&pid_0c01" in t or "vid_18d1&pid_4ee0" not in t or "winusb" not in t:
+            continue
+        if ohne_20ff and "jarvis_r1_winusb" in t and "vid_0e8d&pid_20ff" not in t and "vid_0e8d&pid_2000" not in t:
+            return _r1_ase_ok()
+        if not ohne_20ff and "vid_0e8d&pid_2000" in t and "vid_0e8d&pid_20ff" in t:
             return _r1_ase_ok()
     return False
 
@@ -78618,7 +78623,7 @@ if (Get-Service UsbDk -ErrorAction SilentlyContinue) {
   $f = @((Get-ItemProperty $k -ErrorAction SilentlyContinue).UpperFilters | Where-Object { $_ -and $_ -ne 'UsbDk' })
   if ($f.Count) { Set-ItemProperty $k UpperFilters $f -Type MultiString } else { Remove-ItemProperty $k UpperFilters -ErrorAction SilentlyContinue }
   & sc.exe delete UsbDk 2>&1 | ForEach-Object { "$_" } | Add-Content $log; Add-Content $log "UsbDk entfernt" }
-Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','VID_0E8D&PID_20FF','usb2ser' -Quiet) } | ForEach-Object {
+Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','VID_0E8D&PID_20FF','usb2ser','jarvis_r1_winusb' -Quiet) } | ForEach-Object {
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Out-Null; Add-Content $log "alter Treiber entfernt: $($_.Name)" }
 Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_(0003|2000|2001|201D|20FF|3000)' | ForEach-Object {
   $sv = [string]($_ | Get-PnpDeviceProperty DEVPKEY_Device_Service -ErrorAction SilentlyContinue).Data
@@ -78652,7 +78657,6 @@ DriverVer   = 12/20/2026,1.0.0.0
 %NameFb% = Fb_Install, USB\VID_18D1&PID_4EE0
 %NameFb% = Fb_Install, USB\VID_18D1&PID_D00D
 %NameFb% = Fb_Install, USB\VID_0E8D&PID_201C
-%NameFb% = Fb_Install, USB\VID_0BB4&PID_0C01
 %Name% = USB_Install, USB\VID_0E8D&PID_0003
 %Name% = USB_Install, USB\VID_0E8D&PID_2000
 %Name% = USB_Install, USB\VID_0E8D&PID_2001
@@ -78664,7 +78668,6 @@ DriverVer   = 12/20/2026,1.0.0.0
 %NameFb% = Fb_Install, USB\VID_18D1&PID_4EE0
 %NameFb% = Fb_Install, USB\VID_18D1&PID_D00D
 %NameFb% = Fb_Install, USB\VID_0E8D&PID_201C
-%NameFb% = Fb_Install, USB\VID_0BB4&PID_0C01
 %Name% = USB_Install, USB\VID_0E8D&PID_0003
 %Name% = USB_Install, USB\VID_0E8D&PID_2000
 %Name% = USB_Install, USB\VID_0E8D&PID_2001
@@ -78706,7 +78709,8 @@ Anbieter = "Jarvis"
 Name     = "MediaTek PreLoader (Jarvis WinUSB)"
 NameFb   = "Rabbit R1 Fastboot (Jarvis WinUSB)"
 '@
-if ($ohne) { $inf = ($inf -split "`n" | Where-Object { $_ -notmatch 'PID_20FF' }) -join "`n"; Add-Content $log "ohne 20FF (Start-Modus bleibt bei usbser)" }
+# Entwicklermodus-Weg: nur Fastboot bekommt WinUSB, kein MediaTek-Start-Modus (R1 20FF -> usbser/COM, 2000 = auch Echo -> unberührt)
+if ($ohne) { $inf = ($inf -split "`n" | Where-Object { $_ -notmatch 'USB_Install, USB\\VID_0E8D' }) -join "`n"; Add-Content $log "nur Fastboot (Start-Modus bleibt bei Windows)" }
 Set-Content -Path (Join-Path $t 'jarvis_r1_winusb.inf') -Value $inf -Encoding ASCII
 $os = '2:6.1,2:6.2,2:6.3,2:10.0'
 $cdf = "[CatalogHeader]`r`nName=jarvis_r1_winusb.cat`r`nResultDir=$t`r`nPublicVersion=0x0000001`r`nEncodingType=0x00010001`r`nCATATTR1=0x10010001:OSAttr:$os`r`n`r`n[CatalogFiles]`r`n<hash>jarvis_r1_winusb.inf=$t\jarvis_r1_winusb.inf`r`n<hash>jarvis_r1_winusb.infATTR1=0x10010001:OSAttr:$os`r`n"
@@ -79460,6 +79464,32 @@ def _r1_flash_mtk(job: dict, log, d: Path, backup: bool, an: str) -> Path | None
     return bdir
 
 
+def _r1_mtk_usb_ids() -> set[str]:
+    """Gerade vorhandene MediaTek-USB-Geräte (VID 0E8D) laut Betriebssystem, z. B. „0E8D:20FF“. Nur zum Protokollieren."""
+    out: set[str] = set()
+    try:
+        if os.name == "nt":
+            import ctypes  # noqa: PLC0415
+            cm = ctypes.WinDLL("cfgmgr32")
+            n = ctypes.c_ulong(0)
+            if cm.CM_Get_Device_ID_List_SizeW(ctypes.byref(n), "USB", 0x101) == 0:
+                buf = ctypes.create_unicode_buffer(n.value + 1)
+                if cm.CM_Get_Device_ID_ListW("USB", buf, n.value, 0x101) == 0:
+                    for i in buf[:n.value].split("\0"):
+                        if m := _re.match(r"USB\\VID_0E8D&PID_([0-9A-F]{4})(?![&\\]MI_)", i, _re.I):
+                            out.add("0E8D:" + m.group(1).upper())
+        elif Path("/sys/bus/usb/devices").is_dir():
+            for d in Path("/sys/bus/usb/devices").iterdir():
+                try:
+                    if (d / "idVendor").read_text().strip().lower() == "0e8d":
+                        out.add("0E8D:" + (d / "idProduct").read_text().strip().upper())
+                except OSError:
+                    continue
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 R1_DEV_HINWEIS = ("R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen, bis der Bildschirm dunkel ist, wieder einstecken. "
                   "Jarvis schaltet ihn dann selbst in den Fastboot-Modus. Zeigt er nur die Lade-Animation: nochmal abziehen und einstecken.")
 R1_PRELOADER_PID = 0x20FF  # Start-Modus des Rabbit R1 (Echo/andere MediaTek-Geräte: 2000) -> nur an diese Kennung FASTBOOT senden
@@ -79469,6 +79499,7 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
     """Entwicklermodus-Weg: R1 per adb in den Bootloader (fastboot) schicken oder warten, bis er dort ist (Rabbit Flash Tool)."""
     t0, gesagt, gesendet, versuche, z, m = time.time(), "", 0.0, 0, _ziel("r1"), _geraeteschutz()
     fehler_pl, n_pl = "", 0
+    mtk_gesehen: set[str] = set()
     job["hinweis"] = R1_DEV_HINWEIS
     log("Warte auf den R1. Jarvis fängt ihn beim Einstecken im Start-Modus ab und schaltet ihn selbst in den Fastboot-Modus "
         "(wie das Rabbit Flash Tool, nur aus Jarvis). Läuft rabbitOS mit USB-Debugging, geht es auch per adb.")
@@ -79478,6 +79509,9 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
         # ~2 s lang alle 0,03 s nach dem Start-Modus des R1 schauen (er zeigt ihn nur kurz), dann einmal adb/fastboot fragen
         t1 = time.time()
         while time.time() - t1 < 2:
+            if neu := _r1_mtk_usb_ids() - mtk_gesehen:  # Diagnose: was meldet Windows beim Einstecken (Start-Modus = 0E8D:20FF)?
+                mtk_gesehen |= neu
+                log("USB neu: " + ", ".join(sorted(neu)) + (" (Start-Modus des R1)" if "0E8D:20FF" in neu else " (nicht der R1-Start-Modus, wird nicht angefasst)"))
             port = _r1_preloader_port(("20FF",))
             if port:
                 n_pl += 1
