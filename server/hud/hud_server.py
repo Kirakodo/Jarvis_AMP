@@ -15100,7 +15100,8 @@ async def dsv_check(request: Request):
 async def _dsv_copy_zugaenge(x: dict) -> dict:
     j = await _dsv_call(x, "zugaenge", timeout=60)
     s = _secrets_load()
-    s["dsv_zugaenge"] = {"ts": time.time(), "eintraege": j.get("eintraege") or [], "app_einstellungen": j.get("app_einstellungen") or []}
+    s["dsv_zugaenge"] = {"ts": time.time(), "eintraege": j.get("eintraege") or [], "app_einstellungen": j.get("app_einstellungen") or [],
+                         "system": j["system"] if isinstance(j.get("system"), list) else []}
     _secrets_save(s)
     return s["dsv_zugaenge"]
 
@@ -41538,7 +41539,7 @@ async def _rs_connect(x: dict, password: str = ""):
     try:
         conn, _ = await asyncio.wait_for(asyncssh.create_connection(
             _C, x["host"], port=int(x.get("port") or 22), username=x.get("user") or "root", known_hosts=([], [], []),
-            client_keys=[rs_key()], password=(password or x.get("password") or None), agent_path=None,
+            client_keys=[*(x.get("_keys") or []), rs_key()], password=(password or x.get("password") or None), agent_path=None,
             keepalive_interval=20, login_timeout=20), 30)
         return conn
     except AmpError:
@@ -135036,6 +135037,1051 @@ load();setInterval(()=>{const a=document.activeElement;if(!document.hidden&&!edi
 @app.get("/j/regeln/fenster")
 async def j_regeln_fenster():
     return HTMLResponse(_RGS_HTML)
+
+
+# =====================================================================
+# Alle Zugänge (Sven 28.12.: „alle Zugänge aus den anderen Projekten in Jarvis, egal was für Zugänge es sind“)
+# Zwei Quellen: eigene Einträge (secrets.json „zugaenge“, von Hand oder aus Dateien eingelesen) und die Kopie aus
+# devsven.de › System › Zugänge (dsv_zugaenge), die Jarvis selbst in benutzbare Zugänge sortiert.
+# Werte verlassen den Server nie: Anzeige gekürzt, die KI sieht nur Namen, Antworten werden von Geheimnissen gesäubert.
+# =====================================================================
+import posixpath as _posixpath  # noqa: E402
+
+
+class ZgError(Exception):
+    pass
+
+
+# Art -> (Name, [(Feld, Beschriftung, geheim)], Pflichtfelder, was Jarvis damit kann)
+ZG_ARTEN: dict[str, tuple] = {
+    "api": ("API / Webdienst", [("url", "Adresse", 0), ("anmeldung", "Anmeldung (bearer, basic, bot, kopf, abfrage, ohne)", 0), ("kopf", "Name von Kopfzeile oder Parameter", 0),
+                                ("benutzer", "Benutzer (nur basic)", 0), ("token", "Schlüssel / Token / Passwort", 1), ("pruefpfad", "Pfad zum Testen", 0)],
+            ("url",), "abrufen, senden"),
+    "datenbank": ("Datenbank (MySQL/MariaDB)", [("host", "Server", 0), ("port", "Port", 0), ("name", "Datenbank", 0), ("benutzer", "Benutzer", 0), ("passwort", "Passwort", 1),
+                                               ("ueber", "Über SSH-Zugang (Name, leer = automatisch)", 0)], ("host", "name", "benutzer", "passwort"), "Tabellen lesen, ändern"),
+    "ssh": ("SSH / SFTP", [("host", "Server", 0), ("port", "Port", 0), ("benutzer", "Benutzer", 0), ("passwort", "Passwort", 1), ("schluessel", "Privater Schlüssel (statt Passwort)", 1)],
+            ("host", "benutzer"), "Ordner und Dateien lesen, Befehle"),
+    "webdav": ("WebDAV / HiDrive", [("url", "Adresse", 0), ("benutzer", "Benutzer", 0), ("passwort", "Passwort", 1)], ("url", "benutzer", "passwort"), "Ordner und Dateien lesen"),
+    "s3": ("S3-Speicher", [("url", "Endpunkt", 0), ("region", "Region", 0), ("bucket", "Bucket", 0), ("schluessel_id", "Access Key", 0), ("geheim", "Secret Key", 1)],
+           ("url", "bucket", "schluessel_id", "geheim"), "Dateien lesen"),
+    "mqtt": ("MQTT", [("host", "Server", 0), ("port", "Port (8883 = verschlüsselt)", 0), ("benutzer", "Benutzer", 0), ("passwort", "Passwort", 1)], ("host",), "Themen lesen, senden"),
+    "mail": ("Mail-Versand (SMTP)", [("host", "Server", 0), ("port", "Port", 0), ("benutzer", "Benutzer", 0), ("passwort", "Passwort", 1), ("absender", "Absender", 0)],
+             ("host", "benutzer", "passwort"), "Mails senden"),
+    "imap": ("E-Mail-Postfach (IMAP)", [("host", "Server", 0), ("port", "Port", 0), ("benutzer", "Benutzer", 0), ("passwort", "Passwort", 1)],
+             ("host", "benutzer", "passwort"), "neueste Mails auflisten"),
+    "amp": ("AMP-Panel", [("url", "Adresse", 0), ("benutzer", "Benutzer", 0), ("passwort", "Passwort", 1)], ("url", "benutzer", "passwort"), "Anmeldung prüfen"),
+    "google": ("Google-Dienstkonto", [("json", "JSON-Datei des Dienstkontos", 1), ("bereich", "Bereich (Scope)", 0)], ("json",), "Google-APIs abrufen, senden"),
+    "oauth": ("Login-App (OAuth, Google/Discord)", [("client_id", "Client-ID", 0), ("client_secret", "Client-Secret", 1), ("refresh", "Refresh-Token", 1)], ("client_id",), "mit Refresh-Token: Google-APIs abrufen, senden"),
+    "webhook": ("Webhook (Discord u. a.)", [("url", "Webhook-Adresse", 1)], ("url",), "Nachricht senden"),
+    "signatur": ("App-Signatur (Keystore)", [("keystore", "Keystore (Base64)", 1), ("passwort", "Keystore-Passwort", 1), ("alias", "Alias", 0), ("schluessel_passwort", "Schlüssel-Passwort", 1)],
+                 ("keystore",), "nur aufbewahren und prüfen"),
+    "webpush": ("Web-Push (VAPID)", [("public", "Öffentlicher Schlüssel", 0), ("private", "Privater Schlüssel", 1), ("subject", "Kontakt", 0)], ("private",), "nur aufbewahren"),
+    "wlan": ("WLAN", [("ssid", "Name (SSID)", 0), ("passwort", "Passwort", 1)], ("ssid",), "nur aufbewahren"),
+    "appschalter": ("Werbung und Login der App", [("Werbung an", "Werbung an", 0), ("Google-Login an", "Google-Login an", 0), ("AdMob-Banner", "AdMob-Banner", 0), ("AdMob-Native", "AdMob-Native", 0),
+                                                 ("AdSense-Publisher", "AdSense-Publisher", 0), ("AdSense-Block", "AdSense-Block", 0), ("Google Client-ID", "Google Client-ID", 0),
+                                                 ("Client-Secret", "Client-Secret", 0)], (), "ansehen, umschalten auf devsven.de"),
+    "sonstiges": ("Sonstiger Schlüssel", [("wert", "Wert", 1)], ("wert",), "nur aufbewahren"),
+}
+ZG_MAX = 300
+ZG_NUR_ANSEHEN = {"appschalter"}   # der echte Schalter steht in der Datenbank der App, eine Kopie in Jarvis zu ändern würde nichts bewirken
+_ZG_G_BEREICH = "https://www.googleapis.com/auth/androidpublisher"
+# Schlüssel am Aussehen erkennen: (Muster, Name, Felder)
+_ZG_MUSTER = [(_re.compile(m), n, f) for m, n, f in (
+    (r"sk-ant-[\w-]{20,}", "Anthropic Claude", {"url": "https://api.anthropic.com/v1", "anmeldung": "kopf", "kopf": "x-api-key", "pruefpfad": "models"}),
+    (r"sk-or-[\w-]{20,}", "OpenRouter", {"url": "https://openrouter.ai/api/v1", "anmeldung": "bearer", "pruefpfad": "key"}),
+    (r"sk-(?:proj-)?[\w-]{30,}", "OpenAI", {"url": "https://api.openai.com/v1", "anmeldung": "bearer", "pruefpfad": "models"}),
+    (r"AIza[\w-]{35}", "Google API-Schlüssel", {"url": "https://generativelanguage.googleapis.com/v1beta", "anmeldung": "kopf", "kopf": "x-goog-api-key", "pruefpfad": "models"}),
+    (r"(?:gh[pousr]_|github_pat_)\w{20,}", "GitHub", {"url": "https://api.github.com", "anmeldung": "bearer", "pruefpfad": "rate_limit"}),
+    (r"[sr]k_(?:live|test)_\w{16,}", "Stripe", {"url": "https://api.stripe.com/v1", "anmeldung": "bearer", "pruefpfad": "balance"}),
+    (r"[MNO][\w-]{23,27}\.[\w-]{6}\.[\w-]{27,}", "Discord-Bot", {"url": "https://discord.com/api/v10", "anmeldung": "bot", "pruefpfad": "users/@me"}),
+)]
+_ZG_WEBHOOK = _re.compile(r"https://(?:\w+\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+")
+_ZG_GEHEIM_NAME = _re.compile(r"PASS|KENNWORT|TOKEN|SECRET|GEHEIM|SCHLUESSEL|(?:^|_)(?:\w*KEY|PIN|PSK|PW)(?:_|$)")
+_ZG_GRUPPEN = [(a, _re.compile(r"(?:^|_)(?:" + m + r")(?=_|$)")) for a, m in (
+    ("webpush", "VAPID"), ("datenbank", "DB|DATABASE|DATENBANK|MYSQL|MARIADB"), ("webdav", "WEBDAV|HIDRIVE"), ("ssh", "SSH|SFTP"), ("s3", "S3|R2"),
+    ("mqtt", "MQTT"), ("mail", "SMTP|MAIL|EMAIL|E_MAIL"), ("wlan", "WLAN|WIFI"), ("oauth", "GOOGLE|OAUTH"), ("ha", "HA|HASS|HOME_?ASSISTANT"))]
+_ZG_PW, _ZG_USER, _ZG_HOST = "PASS|PASSWORD|PASSWORT|PASSWD|KENNWORT|PW", "USER|USERNAME|BENUTZER|BENUTZERNAME|LOGIN", "HOST|HOSTNAME|SERVER"
+_ZG_FELD = {a: [(f, _re.compile(r"(?:^|_)(?:" + m + r")$")) for f, m in x] for a, x in {
+    "webpush": [("public", "PUBLIC(?:_KEY)?"), ("private", "PRIVATE(?:_KEY)?"), ("subject", "SUBJECT")],
+    "datenbank": [("passwort", _ZG_PW), ("benutzer", _ZG_USER), ("host", _ZG_HOST), ("port", "PORT"), ("name", "NAME|DATABASE|DB")],
+    "webdav": [("passwort", _ZG_PW), ("benutzer", _ZG_USER), ("url", "URL|ADRESSE|" + _ZG_HOST)],
+    "ssh": [("schluessel", "KEY|PRIVATE_KEY|SCHLUESSEL"), ("passwort", _ZG_PW), ("benutzer", _ZG_USER), ("host", _ZG_HOST + "|ADRESSE"), ("port", "PORT")],
+    "s3": [("url", "ENDPOINT|URL|ENDPUNKT"), ("region", "REGION"), ("bucket", "BUCKET"), ("schluessel_id", "ACCESS_KEY|ACCESS_KEY_ID|KEY_ID"), ("geheim", "SECRET|SECRET_KEY|SECRET_ACCESS_KEY")],
+    "mqtt": [("passwort", _ZG_PW), ("benutzer", _ZG_USER), ("host", _ZG_HOST + "|ADRESSE"), ("port", "PORT")],
+    "mail": [("passwort", _ZG_PW), ("benutzer", _ZG_USER), ("host", _ZG_HOST), ("port", "PORT"), ("absender", "FROM|ABSENDER")],
+    "wlan": [("ssid", "SSID|NAME"), ("passwort", _ZG_PW + "|PSK")],
+    "oauth": [("client_id", "CLIENT_?ID"), ("client_secret", "CLIENT_?SECRET"), ("refresh", "REFRESH(?:_TOKEN)?")],
+    "ha": [("url", "URL"), ("token", "TOKEN")]}.items()}
+
+
+def _zg_norm(n: str) -> str:
+    n = _re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(n or ""))
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        n = n.replace(a, b).replace(a.upper(), b)
+    return _re.sub(r"[^A-Z0-9]+", "_", n.upper()).strip("_")
+
+
+def _zg_rolle(name: str) -> tuple[str, str, str] | None:
+    """Name eines Werts -> (Art, Feld, Vorsatz). „WN_GALAXY_KEY_ALIAS“ -> signatur, alias, WN_GALAXY"""
+    n = _zg_norm(name)
+    for feld, m in (("passwort", r"KEY_?STORE_(?:\w+_)?(?:" + _ZG_PW + ")"), ("keystore", r"(?:ANDROID_)?KEY_?STORE(?:_(?:B64|BASE64|DATEI|JKS)(?:_\w+)?)?"),
+                    ("alias", r"(?:KEY_?STORE_|KEY_|SCHLUESSEL_)?ALIAS"), ("schluessel_passwort", r"KEY_(?:" + _ZG_PW + ")")):
+        x = _re.fullmatch(r"(?:(\w+?)_)??" + m, n)
+        if x and (feld != "alias" or "KEY" in n or n == "ALIAS"):
+            v = x.group(1) or ""
+            return "signatur", feld, "" if v == "ANDROID" else v
+    for art, g in _ZG_GRUPPEN:
+        x = g.search(n)
+        if not x:
+            continue
+        rest = n[x.end():].strip("_")
+        for feld, r in _ZG_FELD[art]:
+            if r.search(rest) or (not rest and art == "datenbank" and feld == "name"):
+                return art, feld, n[:x.start()].strip("_")
+    return None
+
+
+def _zg_flach(d, pfad: str = "") -> list[tuple[str, str]]:
+    if isinstance(d, dict):
+        return [y for k, v in d.items() for y in _zg_flach(v, f"{pfad}_{k}" if pfad else str(k))]
+    if isinstance(d, list):
+        return [y for i, v in enumerate(d[:50]) for y in _zg_flach(v, f"{pfad}_{i + 1}")]
+    return [] if d is None or isinstance(d, bool) else [(pfad, str(d))]
+
+
+_ZG_PHP = _re.compile(r"""//[^\n]*|\#[^\n]*|/\*.*?\*/|(['"])((?:\\.|(?!\1).)*)\1|=>|\[|\]|\barray\s*\(|\(|\)|,|;|[\w.\-]+|\$|=""", _re.S)
+
+
+def _zg_php(text: str) -> list[tuple[str, str]]:
+    """PHP-Konfiguration ('db' => ['host' => …], define('X', '…')) ohne sie auszuführen."""
+    out, pfad, key, wert, offen = [], [], None, None, []
+
+    def fertig():
+        nonlocal key, wert
+        if key is not None and wert is not None:
+            out.append(("_".join([p for p in pfad if p] + [key]), wert))
+        key = wert = None
+    for m in _ZG_PHP.finditer(text):
+        t = m.group(0)
+        if t.startswith(("//", "#", "/*")):
+            continue
+        if m.group(1):
+            wert = _re.sub(r"\\([\\'\"])", r"\1", m.group(2))
+        elif t == "=>":
+            key, wert = wert, None
+        elif t == "[" or t.startswith("array"):
+            pfad.append(key or "")
+            offen.append("]" if t == "[" else ")")
+            key = wert = None
+        elif t in "])" and offen and offen[-1] == t:
+            fertig()
+            pfad.pop()
+            offen.pop()
+        elif t in ",;":
+            fertig()
+        elif _re.fullmatch(r"\d+", t) and key is not None:
+            wert = t
+    for m in _re.finditer(r"""(?:define\(\s*['"](\w+)['"]\s*,|\$(\w+)\s*=)\s*(['"])((?:\\.|(?!\3).)*)\3""", text):
+        out.append((m.group(1) or m.group(2), m.group(4)))
+    return out
+
+
+def _zg_paare(text: str) -> list[tuple[str, str]]:
+    """Text einer Datei in (Name, Wert) zerlegen: JSON, PHP oder Zeilen NAME=Wert / Name: Wert."""
+    text = str(text or "").lstrip("\ufeff").strip()
+    if text[:1] in "{[":
+        try:
+            d = _json.loads(text)
+            if isinstance(d, dict) and (d.get("type") == "service_account" or "project_info" in d):
+                return [("Google-Dienstkonto" if d.get("type") else "google-services.json (Firebase)", text)]
+            return _zg_flach(d)
+        except ValueError:
+            pass
+    if "<?php" in text[:200]:
+        return _zg_php(text)
+    if "PRIVATE KEY-----" in text[:80]:
+        return [("Privater Schlüssel", text)]
+    out, bereich = [], ""
+    for z in text.splitlines():
+        m = _re.match(r"\s*\[([\w .-]+)\]\s*$", z)
+        if m:
+            bereich = m.group(1) + "_"
+            continue
+        m = _re.match(r"""\s*(?:export\s+|set\s+)?["']?([A-Za-zÄÖÜäöüß][\w .\-/()ÄÖÜäöüß]{0,80}?)["']?\s*(?:=|:(?!//))\s*(.+?)\s*,?\s*$""", z)
+        if m and not z.lstrip().startswith(("#", "//")):
+            w = m.group(2)
+            out.append((bereich + m.group(1), w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w))
+    return out
+
+
+def _zg_vollstaendig(e: dict) -> bool:
+    return all(str(e["felder"].get(k) or "").strip() for k in ZG_ARTEN[e["art"]][2])
+
+
+def zg_erkennen(paare: list[tuple], projekt: str, quelle: str, alles: bool = False, _tief: int = 0) -> list[dict]:
+    """(Name, Wert, Hinweis) -> benutzbare Zugänge. Zusammengehörige Werte (Host + Benutzer + Passwort) werden ein Eintrag.
+    alles=True: auch behalten, was nicht nach Zugang aussieht (Svens eigene Liste auf devsven.de)."""
+    out, gruppen = [], {}
+
+    def neu(art, name, felder, hinweis=""):
+        out.append({"id": "", "art": art, "name": name[:80], "projekt": projekt, "felder": felder, "hinweis": hinweis, "quelle": quelle})
+
+    def einzeln(name, wert, hinweis):
+        muster = next(((n, f) for r, n, f in _ZG_MUSTER if r.fullmatch(wert)), None)
+        if muster:
+            return neu("api", muster[0] if not alles else name, {**muster[1], "token": wert}, hinweis)
+        if _ZG_WEBHOOK.fullmatch(wert):
+            return neu("webhook", name, {"url": wert}, hinweis)
+        if alles or (_ZG_GEHEIM_NAME.search(_zg_norm(name)) and len(wert) >= 4):
+            neu("sonstiges", name, {"wert": wert}, hinweis)
+
+    for p in paare:
+        name, wert, hinweis = str(p[0]), str(p[1]).strip(), str(p[2]) if len(p) > 2 else ""
+        if not wert or wert in ("PASSWORT", "BENUTZER", "DATENBANKNAME"):
+            continue
+        if wert[:1] in "{<" and _tief < 2:
+            sub = _zg_paare(wert)
+            if len(sub) == 1 and sub[0][0] == "Google-Dienstkonto":
+                neu("google", name if alles else "Google-Dienstkonto", {"json": wert, "bereich": _ZG_G_BEREICH}, hinweis)
+                continue
+            gefunden = zg_erkennen(sub, projekt, quelle, False, _tief + 1) if sub and sub[0][1] != wert else []
+            if gefunden:
+                out += gefunden
+                continue
+        r = _zg_rolle(name)
+        if not r:
+            einzeln(name, wert, hinweis)
+            continue
+        gruppen.setdefault((r[0], r[2]), []).append((r[1], name, wert, hinweis))
+    for (art, vor), werte in gruppen.items():
+        felder: dict = {}
+        for feld, _n, wert, _h in werte:
+            felder.setdefault(feld, wert)
+        if art == "ha":
+            art, titel, felder = "api", "Home Assistant", {**felder, "anmeldung": "bearer", "pruefpfad": "api/"}
+        else:
+            titel = ZG_ARTEN[art][0]
+        e = {"art": art, "felder": felder}
+        if _zg_vollstaendig(e) and (len(felder) > 1 or art == "signatur"):
+            neu(art, titel + (f" {vor}" if vor and _zg_norm(projekt) != vor else ""), felder, next((h for *_x, h in werte if h), ""))
+        else:   # Teile fehlen: einzeln behalten, nichts verschlucken
+            for _f, name, wert, hinweis in werte:
+                einzeln(name, wert, hinweis)
+    da, eindeutig = set(), []
+    for e in out:   # derselbe Zugang steht oft doppelt (einzeln und in DEPLOY_CONFIG)
+        k = _zg_kern(e)
+        if k not in da:
+            da.add(k)
+            eindeutig.append(e)
+    return eindeutig
+
+
+def _zg_kern(e: dict) -> tuple:
+    f = e["felder"]
+    return (e["projekt"].lower(), e["art"], e["name"] if e["art"] == "sonstiges" else "",
+            *(str(f.get(k) or "") for k in ("host", "url", "name", "benutzer", "passwort", "token", "wert", "client_id", "keystore", "geheim", "private", "json", "ssid")))
+
+
+_zg_cache: dict = {"k": None, "v": []}
+
+
+def zg_eintraege() -> list[dict]:
+    """Alle Zugänge: eigene zuerst, dann die aus devsven.de (dort gepflegt, hier nur benutzt)."""
+    s = _secrets_load()
+    eigene = [e for e in s.get("zugaenge") or [] if isinstance(e, dict) and e.get("art") in ZG_ARTEN and isinstance(e.get("felder"), dict)]
+    dsv = s.get("dsv_zugaenge") or {}
+    schalter = [{"name": "Werbung und Login", "art": "appschalter", "felder": a["werte"], "projekt": a.get("name")}
+                for a in dsv.get("app_einstellungen") or [] if isinstance(a, dict) and a.get("ok") and isinstance(a.get("werte"), dict)]
+    roh, karten = dsv.get("eintraege") or [], (dsv.get("system") or []) + schalter   # system = die übrigen Karten der Seite System › Zugänge
+    k = hashlib.sha256(_json.dumps([roh, karten], sort_keys=True, default=str).encode()).hexdigest()
+    if _zg_cache["k"] != k:
+        je: dict = {}
+        for x in roh:
+            if isinstance(x, dict) and x.get("wert"):
+                je.setdefault(str(x.get("projekt") or "Allgemein"), []).append((x.get("gh_secret") or x.get("name") or "Zugang", x["wert"], x.get("hinweis") or ""))
+        v = [e for p, paare in je.items() for e in zg_erkennen(paare, p, "devsven.de", alles=True)]
+        for x in karten:
+            if isinstance(x, dict) and x.get("art") in ZG_ARTEN and isinstance(x.get("felder"), dict):
+                erlaubt = {a for a, _b, _c in ZG_ARTEN[x["art"]][1]}
+                v.append({"id": "", "art": x["art"], "name": str(x.get("name") or "Zugang")[:80], "projekt": str(x.get("projekt") or "devsven.de")[:60], "hinweis": str(x.get("hinweis") or "")[:300],
+                          "felder": {a: str(b) for a, b in x["felder"].items() if a in erlaubt and b}, "quelle": "devsven.de"})
+        n: dict = {}
+        for e in v:
+            basis = f"{e['projekt']}|{e['art']}|{e['name']}"
+            n[basis] = n.get(basis, 0) + 1
+            e["id"] = "d" + hashlib.sha256(f"{basis}|{n[basis]}".encode()).hexdigest()[:11]
+        _zg_cache.update(k=k, v=v)
+    da, ersetzt = {_zg_kern(e) for e in eigene}, {e.get("ersetzt") for e in eigene}   # in Jarvis geändert: eigener Stand gilt
+    return eigene + [e for e in _zg_cache["v"] if _zg_kern(e) not in da and e["id"] not in ersetzt]
+
+
+def _zg_geheim(e: dict) -> list[str]:
+    g = [k for k, _l, x in ZG_ARTEN[e["art"]][1] if x]
+    w = [str(e["felder"].get(k) or "") for k in g]
+    if e["art"] == "google":
+        try:
+            w.append(_json.loads(e["felder"]["json"]).get("private_key") or "")
+        except (ValueError, KeyError, AttributeError):
+            pass
+    return [x for x in w if len(x) >= 6]
+
+
+def _zg_sauber(text: str) -> str:
+    """Kein Geheimnis in Antworten, Protokoll oder KI: bekannte Werte und alles, was wie ein Schlüssel aussieht, wird ersetzt."""
+    text = str(text)
+    for w in sorted({w for e in zg_eintraege() for w in _zg_geheim(e)}, key=len, reverse=True):
+        text = text.replace(w, "•••").replace(_json.dumps(w)[1:-1], "•••")
+    for r, _n, _f in _ZG_MUSTER:
+        text = r.sub("•••", text)
+    text = _ZG_WEBHOOK.sub("•••", text)
+    return _re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", "•••", text, flags=_re.S)
+
+
+def _zg_rein(x):
+    """_zg_sauber für ganze Ergebnisse."""
+    if isinstance(x, dict):
+        return {k: _zg_rein(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_zg_rein(v) for v in x]
+    return _zg_sauber(x) if isinstance(x, str) else x
+
+
+def _zg_public(e: dict) -> dict:
+    st = (_kv_get("zg_status", {}) or {}).get(e["id"]) or {}
+    geheim = {k for k, _l, x in ZG_ARTEN[e["art"]][1] if x}
+    return {"id": e["id"], "art": e["art"], "art_name": ZG_ARTEN[e["art"]][0], "name": e["name"], "projekt": e["projekt"], "quelle": e.get("quelle") or "",
+            "hinweis": _zg_sauber(e.get("hinweis") or ""), "kann": ZG_ARTEN[e["art"]][3], "eigen": not e["id"].startswith("d"), "fest": e["art"] in ZG_NUR_ANSEHEN, "ersetzt": bool(e.get("ersetzt")),
+            "felder": {k: (_mask(v)[:40] if k in geheim else f"{k}: {_zg_sauber(v)}" if e["art"] in ZG_NUR_ANSEHEN else _zg_sauber(v)) for k, v in e["felder"].items() if v}, "status": st}
+
+
+def _zg_merken() -> None:
+    """Ins Gehirn, wozu Jarvis Zugang hat (nur Namen und Arten, nie Werte)."""
+    try:
+        je: dict = {}
+        for e in zg_eintraege():
+            je.setdefault(e["projekt"], []).append(e["name"])
+        for p, n in je.items():
+            fact_add(f"Jarvis hat Zugänge für {p}: {', '.join(sorted(set(n)))}.", "projekt", source="zugaenge", ref=f"zg:{p.lower()}", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Zugänge merken: {exc}", flush=True)
+
+
+def _zg_finden(name: str) -> dict:
+    alle = zg_eintraege()
+    w = str(name or "").strip().lower()
+    for e in alle:
+        if w in (e["id"], f"{e['projekt']} {e['name']}".lower(), f"{e['projekt']}: {e['name']}".lower()):
+            return e
+    teile = [t for t in _re.findall(r"[a-z0-9äöüß]+", w) if t not in ("zugang", "zu", "der", "die", "das", "von", "für")]
+    hit = [e for e in alle if teile and all(t in f"{e['projekt']} {e['name']} {ZG_ARTEN[e['art']][0]} {e['art']}".lower() for t in teile)]
+    nutzbar = [e for e in hit if e["art"] not in ("sonstiges", "signatur", "webpush", "wlan")]
+    if len(hit) == 1 or len(nutzbar) == 1:
+        return (nutzbar or hit)[0]
+    raise ZgError(("Welcher Zugang? " + ", ".join(f"{e['projekt']}: {e['name']}" for e in hit[:12])) if hit
+                  else f"Keinen Zugang „{name}“ gefunden. Ich habe: " + (", ".join(sorted({e['projekt'] for e in alle})) or "noch keinen") + ".")
+
+
+# --- Benutzen, je Art ---
+async def _zg_http(e: dict, methode: str, pfad: str = "", daten=None) -> httpx.Response:
+    f, kopf, params, auth = e["felder"], {"User-Agent": "Jarvis"}, {}, None
+    if e["art"] in ("google", "oauth"):
+        url = pfad if "://" in pfad else "https://" + pfad.lstrip("/")
+        u = _urlparse(url)
+        if u.scheme != "https" or not str(u.hostname or "").endswith(".googleapis.com") or u.username:
+            raise ZgError("Hier gehen nur Google-Adressen, z. B. https://androidpublisher.googleapis.com/…")
+        kopf["Authorization"] = "Bearer " + await _zg_google_token(e)
+    else:
+        basis = _sys_http_url(str(f.get("url") or ""))
+        url = pfad if "://" in pfad else basis.rstrip("/") + ("/" + pfad.lstrip("/") if pfad else "")
+        a, b = _urlparse(basis), _urlparse(url)
+        if (a.scheme, a.hostname, a.port) != (b.scheme, b.hostname, b.port) or b.username:   # Schlüssel nie an fremde Server
+            raise ZgError(f"Dieser Zugang gilt nur für {a.hostname}.")
+        art, tok = str(f.get("anmeldung") or "bearer").lower(), str(f.get("token") or f.get("passwort") or "")
+        if e["art"] == "webdav" or art == "basic":
+            auth = (str(f.get("benutzer") or ""), tok)
+        elif tok and art in ("bearer", "bot"):
+            kopf["Authorization"] = f"{art.capitalize()} {tok}"
+        elif tok and art == "kopf":
+            kopf[str(f.get("kopf") or "X-Api-Key")] = tok
+        elif tok and art == "abfrage":
+            params[str(f.get("kopf") or "key")] = tok
+        if a.hostname == "api.anthropic.com":
+            kopf["anthropic-version"] = "2023-06-01"
+    if params:   # httpx ersetzt sonst die Abfrage in der Adresse
+        url += ("&" if "?" in url else "?") + _urlencode(params)
+    if methode == "PROPFIND":
+        kopf |= {"Depth": "1", "Content-Type": "application/xml"}
+    inhalt = {"json": daten} if isinstance(daten, (dict, list)) else {"content": daten} if daten else {}
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as c:
+        return await c.request(methode, url, headers=kopf, auth=auth, **inhalt)
+
+
+async def _zg_google_token(e: dict) -> str:
+    f = e["felder"]
+    if e["art"] == "oauth":
+        if not f.get("refresh") or not f.get("client_secret"):
+            raise ZgError("Für Abrufe fehlt hier das Refresh-Token. Client-ID und Secret allein sind nur für den Login der App da.")
+        daten = {"grant_type": "refresh_token", "client_id": f["client_id"], "client_secret": f["client_secret"], "refresh_token": f["refresh"]}
+    else:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding
+        try:
+            k = _json.loads(f["json"])
+            key = serialization.load_pem_private_key(k["private_key"].encode(), None)
+        except Exception:  # noqa: BLE001
+            raise ZgError("Die JSON-Datei des Dienstkontos ist unvollständig oder beschädigt.") from None
+        b = lambda x: base64.urlsafe_b64encode(x).rstrip(b"=")  # noqa: E731
+        t = int(time.time())
+        roh = b(b'{"alg":"RS256","typ":"JWT"}') + b"." + b(_json.dumps({
+            "iss": k.get("client_email"), "scope": f.get("bereich") or _ZG_G_BEREICH, "aud": "https://oauth2.googleapis.com/token", "iat": t, "exp": t + 3000}).encode())
+        daten = {"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                 "assertion": (roh + b"." + b(key.sign(roh, padding.PKCS1v15(), hashes.SHA256()))).decode()}
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.post("https://oauth2.googleapis.com/token", data=daten)   # immer Google, nie die Adresse aus der Datei
+    tok = r.json().get("access_token") if r.status_code == 200 else None
+    if not tok:
+        raise ZgError(f"Google lehnt den Zugang ab (HTTP {r.status_code}).")
+    return tok
+
+
+def _zg_ssh_x(e: dict) -> dict:
+    f = e["felder"]
+    x = {"id": "zg-" + e["id"], "name": f"{e['projekt']} {e['name']}", "host": f["host"], "port": int(f.get("port") or 22), "user": f["benutzer"], "password": f.get("passwort") or ""}
+    if f.get("schluessel"):
+        try:
+            import asyncssh
+            x["_keys"] = [asyncssh.import_private_key(f["schluessel"])]
+        except Exception:  # noqa: BLE001
+            raise ZgError("Der private Schlüssel ist nicht lesbar (mit Passwort geschützt?).") from None
+    return x
+
+
+def _zg_db_ueber(e: dict) -> dict | None:
+    """Datenbanken bei Strato sind nur von Strato aus erreichbar: dann über den passenden SSH-Zugang."""
+    f, ssh = e["felder"], [x for x in zg_eintraege() if x["art"] == "ssh"]
+    if f.get("ueber"):
+        x = _zg_finden(f["ueber"])
+        if x["art"] != "ssh":
+            raise ZgError(f"„{f['ueber']}“ ist kein SSH-Zugang.")
+        return x
+    if "strato" not in f["host"].lower():
+        return None
+    ssh = [x for x in ssh if "strato" in x["felder"]["host"].lower()]
+    ssh.sort(key=lambda x: x["projekt"] != e["projekt"])
+    if not ssh:
+        raise ZgError("Die Strato-Datenbank geht nur von Strato aus. Trag dafür den SSH-Zugang (ssh.strato.de) ein.")
+    return ssh[0]
+
+
+_R_SQL_LESEN = _re.compile(r"^\s*(select|show|describe|desc|explain|with)\b", _re.I)
+
+
+def _zg_sql_pruefen(sql: str, lesen: bool) -> str:
+    sql = str(sql or "").strip().rstrip(";").strip()
+    ohne = _re.sub(r"'(?:\\.|''|[^'\\])*'|\"(?:\\.|\"\"|[^\"\\])*\"|`[^`]*`", "''", sql)
+    if not sql or ";" in ohne or "/*!" in ohne or "\\" in ohne:
+        raise ZgError("Bitte genau einen SQL-Befehl.")
+    if lesen and (not _R_SQL_LESEN.match(sql) or _re.search(r"\binto\s+(out|dump)file\b|\bload_file\s*\(|\binto\s+@", ohne, _re.I)):
+        raise ZgError("Zum Lesen gehen nur SELECT, SHOW, DESCRIBE und EXPLAIN. Ändern geht mit zugang_aendern.")
+    if not lesen and _re.match(r"\s*(update|delete)\b", ohne, _re.I) and not _re.search(r"\bwhere\b", ohne, _re.I):
+        raise ZgError("UPDATE oder DELETE ohne WHERE würde alles treffen, das mache ich nicht.")
+    return sql
+
+
+def _zg_zeilen_maske(spalten: list, zeilen: list) -> list[dict]:
+    out = []
+    for z in zeilen:
+        d = {str(k): (None if v is None else str(v)[:300]) for k, v in zip(spalten, z)}
+        nm = _zg_norm(d.get("name") or d.get("Variable_name") or "")
+        for k in d:
+            if d[k] and (_ZG_GEHEIM_NAME.search(_zg_norm(k)) or (k.lower() in ("value", "wert") and _re.search(r"REFRESH|" + _ZG_GEHEIM_NAME.pattern, nm))):
+                d[k] = "•••"
+        out.append(d)
+    return out
+
+
+async def _zg_sql(e: dict, sql: str, lesen: bool = True) -> dict:
+    sql, f, ueber = _zg_sql_pruefen(sql, lesen), e["felder"], _zg_db_ueber(e)
+    port = int(f.get("port") or 3306)
+    if ueber:
+        vor = "SET SESSION TRANSACTION READ ONLY; " if lesen else ""
+        nach = "" if lesen else "; SELECT ROW_COUNT() AS geaendert"
+        cmd = ("read -r MYSQL_PWD; export MYSQL_PWD; mysql --batch --connect-timeout=10 --default-character-set=utf8mb4 "   # Passwort nur über die Eingabe, nie in der Prozessliste
+               f"-h {_shq(f['host'])} -P {port} -u {_shq(f['benutzer'])} {_shq(f['name'])} -e {_shq(vor + sql + nach)}" + (" | head -n 101" if lesen else ""))
+        r = await rs_run(_zg_ssh_x(ueber), "bash -c " + _shq("set -o pipefail; " + cmd), 60, stdin=f["passwort"] + "\n")
+        if r["code"] not in (0, 141):   # 141: head hat nach 100 Zeilen zugemacht
+            txt = r["fehler"] or "Fehler ohne Text"
+            raise ZgError("Datenbank: " + _zg_sauber(txt[max(txt.find("ERROR "), 0):]).strip()[:300])
+        z = [[None if v == "NULL" else v for v in x.split("\t")] for x in r["ausgabe"].split("\n") if x]
+        spalten, zeilen = (z[0], z[1:]) if z else ([], [])
+    else:
+        try:
+            import pymysql
+        except ImportError:
+            raise ZgError("Das Datenbank-Paket fehlt noch. Einmal in AMP „Update“ drücken.") from None
+
+        def tun():
+            c = pymysql.connect(host=f["host"], port=port, user=f["benutzer"], password=f["passwort"], database=f["name"], connect_timeout=10, read_timeout=60, charset="utf8mb4")
+            try:
+                with c.cursor() as cur:
+                    if lesen:
+                        cur.execute("SET SESSION TRANSACTION READ ONLY")
+                    n = cur.execute(sql)
+                    sp, ze = ([d[0] for d in cur.description], list(cur.fetchmany(100))) if cur.description else (["geaendert"], [[n]])
+                    if not lesen:
+                        c.commit()
+                    return sp, ze
+            finally:
+                c.close()
+        try:
+            spalten, zeilen = await asyncio.to_thread(tun)
+        except pymysql.err.MySQLError as exc:
+            raise ZgError(f"Datenbank: {_zg_sauber(str(exc.args[-1]))[:300]}") from None
+    return {"spalten": spalten, "zeilen": _zg_zeilen_maske(spalten, zeilen), "hinweis": "höchstens 100 Zeilen" if len(zeilen) >= 100 else ""}
+
+
+async def _zg_s3(e: dict, key: str = "", abfrage: dict | None = None) -> httpx.Response:
+    """GET bei S3 mit Signatur Version 4 (Hetzner, IONOS, Cloudflare R2, AWS)."""
+    f = e["felder"]
+    basis = _urlparse(_sys_http_url(f["url"]))
+    region = f.get("region") or (basis.hostname or "").split(".")[0 if "your-objectstorage" in f["url"] else 1] or "auto"
+    pfad = "/" + _urlquote(f["bucket"], safe="") + ("/" + _urlquote(key, safe="/~") if key else "")
+    q = "&".join(f"{_urlquote(k, safe='~')}={_urlquote(str(v), safe='~')}" for k, v in sorted((abfrage or {}).items()))
+    t = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    leer = hashlib.sha256(b"").hexdigest()
+    kopf = {"host": basis.netloc, "x-amz-content-sha256": leer, "x-amz-date": t}
+    namen = ";".join(kopf)
+    kanon = "\n".join(["GET", pfad, q, *(f"{k}:{v}" for k, v in kopf.items()), "", namen, leer])
+    ber = f"{t[:8]}/{region}/s3/aws4_request"
+    k = ("AWS4" + f["geheim"]).encode()
+    for teil in ber.split("/"):
+        k = hmac.new(k, teil.encode(), hashlib.sha256).digest()
+    sig = hmac.new(k, "\n".join(["AWS4-HMAC-SHA256", t, ber, hashlib.sha256(kanon.encode()).hexdigest()]).encode(), hashlib.sha256).hexdigest()
+    async with httpx.AsyncClient(timeout=30.0) as c:
+        return await c.get(f"{basis.scheme}://{basis.netloc}{pfad}" + ("?" + q if q else ""), headers={
+            **kopf, "Authorization": f"AWS4-HMAC-SHA256 Credential={f['schluessel_id']}/{ber}, SignedHeaders={namen}, Signature={sig}"})
+
+
+async def _zg_mqtt(e: dict, thema: str = "", senden: str | None = None, sekunden: float = 4.0, behalten: bool = False) -> list[dict]:
+    """Kleiner MQTT-3.1.1-Client (QoS 0): anmelden, senden oder kurz mitlesen."""
+    f = e["felder"]
+    port = int(f.get("port") or 1883)
+    s = lambda x: len(x.encode()).to_bytes(2, "big") + x.encode()  # noqa: E731
+
+    def paket(art: int, inhalt: bytes) -> bytes:
+        n, laenge = len(inhalt), b""
+        while True:
+            n, r = divmod(n, 128)
+            laenge += bytes([r | (128 if n else 0)])
+            if not n:
+                return bytes([art]) + laenge + inhalt
+
+    async def lesen(rd) -> tuple[int, bytes]:
+        art, n, i = (await rd.readexactly(1))[0], 0, 0
+        while True:
+            b = (await rd.readexactly(1))[0]
+            n |= (b & 127) << (7 * i)
+            i += 1
+            if not b & 128:
+                break
+            if i > 3:
+                raise ZgError("Der Server spricht kein MQTT.")
+        if n > 1_000_000:
+            raise ZgError("MQTT-Nachricht zu groß.")
+        return art, await rd.readexactly(n)
+    rd, wr = await asyncio.wait_for(asyncio.open_connection(f["host"], port, ssl=port == 8883 or None), 10)
+    out = []
+    try:
+        u, p = f.get("benutzer") or "", f.get("passwort") or ""
+        wr.write(paket(0x10, s("MQTT") + bytes([4, 2 | (128 if u else 0) | (64 if u and p else 0)]) + b"\0\x3c" + s("jarvis-" + _secrets.token_hex(4)) + (s(u) if u else b"") + (s(p) if u and p else b"")))
+        art, b = await asyncio.wait_for(lesen(rd), 10)
+        if art != 0x20 or len(b) < 2 or b[1]:
+            raise ZgError("MQTT: Anmeldung abgelehnt (Benutzer oder Passwort falsch).")
+        if senden is not None:
+            wr.write(paket(0x31 if behalten else 0x30, s(thema) + senden.encode()))
+            await wr.drain()
+        elif thema:
+            wr.write(paket(0x82, b"\0\x01" + s(thema) + b"\0"))
+            ende = time.monotonic() + sekunden
+            while len(out) < 60 and (rest := ende - time.monotonic()) > 0:
+                try:
+                    art, b = await asyncio.wait_for(lesen(rd), rest)
+                except (asyncio.TimeoutError, asyncio.IncompleteReadError):
+                    break
+                if art >> 4 == 3:
+                    n = int.from_bytes(b[:2], "big")
+                    out.append({"thema": b[2:2 + n].decode("utf-8", "replace"), "wert": b[2 + n + (2 if art & 6 else 0):].decode("utf-8", "replace")[:500]})
+        wr.write(b"\xe0\0")
+        await wr.drain()
+    except asyncio.IncompleteReadError:
+        raise ZgError("MQTT: Der Server hat die Verbindung beendet.") from None
+    finally:
+        wr.close()
+    return out
+
+
+def _zg_smtp(e: dict, an: str = "", betreff: str = "", text: str = "") -> None:
+    import smtplib
+    import ssl as _s
+    from email.message import EmailMessage
+    f, ctx = e["felder"], _s.create_default_context()
+    port = int(f.get("port") or 465)
+    m = smtplib.SMTP_SSL(f["host"], port, timeout=20, context=ctx) if port == 465 else smtplib.SMTP(f["host"], port, timeout=20)
+    with m:
+        if port != 465:
+            m.starttls(context=ctx)   # ohne Verschlüsselung kein Passwort
+        m.login(f["benutzer"], f["passwort"])
+        if an:
+            msg = EmailMessage()
+            msg["From"], msg["To"], msg["Subject"] = f.get("absender") or f["benutzer"], an, betreff or "Nachricht von Jarvis"
+            msg.set_content(text)
+            m.send_message(msg)
+
+
+def _zg_imap(e: dict, anzahl: int = 0) -> list[dict]:
+    """Anmelden, auf Wunsch die neuesten Mails (Absender, Betreff, Datum). Nur lesend, nichts wird als gelesen markiert."""
+    import ssl as _s
+    from email.header import decode_header, make_header
+    f, out = e["felder"], []
+    m = _imaplib.IMAP4_SSL(f["host"], int(f.get("port") or 993), ssl_context=_s.create_default_context(), timeout=20)
+    try:
+        try:
+            m.login(f["benutzer"], f["passwort"])
+        except _imaplib.IMAP4.error:
+            raise ZgError("Anmeldung abgelehnt (Benutzer oder Passwort falsch).") from None
+        if anzahl:
+            _typ, d = m.select("INBOX", readonly=True)
+            letzte = int(d[0] or 0)
+            for i in range(letzte, max(0, letzte - anzahl), -1):
+                _typ, x = m.fetch(str(i), "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+                k = _email.message_from_bytes(x[0][1])
+                out.append({a: str(make_header(decode_header(k.get(b) or "")))[:200] for a, b in (("von", "From"), ("betreff", "Subject"), ("datum", "Date"))})
+    finally:
+        try:
+            m.logout()
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+async def _zg_amp(e: dict) -> None:
+    f = e["felder"]
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.post(_sys_http_url(f["url"]).rstrip("/") + "/API/Core/Login", headers={"Accept": "application/json"},
+                         json={"username": f["benutzer"], "password": f["passwort"], "token": "", "rememberMe": False})
+    if r.status_code != 200:
+        raise ZgError(f"AMP antwortet mit HTTP {r.status_code}.")
+    if not (r.json() or {}).get("success"):
+        raise ZgError("AMP lehnt die Anmeldung ab (Benutzer oder Passwort falsch).")
+
+
+async def _zg_discord_app(e: dict) -> None:
+    f = e["felder"]
+    async with httpx.AsyncClient(timeout=15.0) as c:
+        r = await c.post("https://discord.com/api/v10/oauth2/token", auth=(f["client_id"], f["client_secret"]), data={"grant_type": "client_credentials", "scope": "identify"})
+    if r.status_code != 200:
+        raise ZgError("Discord lehnt Client-ID oder Secret ab." if r.status_code in (400, 401) else f"Discord antwortet mit HTTP {r.status_code}.")
+
+
+_ZG_DATEI_GEHEIM = _re.compile(r"(^|/)(\.env[^/]*|config(\.local)?\.php|wp-config\.php|[^/]*\.(key|pem|token|jks|keystore|p12|pfx)|id_[a-z0-9]+|zugaenge[^/]*|secrets?[^/]*|token\.php|deploy\.local\.json|\.my\.cnf|\.netrc)$|(^|/)(\.ssh|_config|_sicherungen)(/|$)", _re.I)
+
+
+def _zg_datei_ok(pfad: str) -> str:
+    pfad = _posixpath.normpath(str(pfad or ".").replace("\\", "/"))
+    if _ZG_DATEI_GEHEIM.search(pfad):
+        raise ZgError("In dieser Datei stehen Zugangsdaten, die lese ich nicht aus.")
+    return pfad
+
+
+def _zg_text(b: bytes, n: int = 12000) -> str:
+    if b"\0" in b[:2000]:
+        return f"Keine Textdatei ({len(b)} Bytes)."
+    return _zg_sauber(b.decode("utf-8", "replace"))[:n]
+
+
+async def _zg_ssh_lesen(e: dict, pfad: str) -> dict:
+    pfad = _zg_datei_ok(pfad)
+    conn = await _rs_connect(_zg_ssh_x(e))
+    try:
+        async with conn.start_sftp_client() as sftp:
+            _zg_datei_ok(await sftp.realpath(pfad))   # auch über Verknüpfungen nicht an Geheimes
+            if await sftp.isdir(pfad):
+                return {"ordner": pfad, "inhalt": sorted(n for n in await sftp.listdir(pfad) if n not in (".", ".."))[:300]}
+            async with sftp.open(pfad, "rb") as fh:
+                return {"datei": pfad, "text": _zg_text(await fh.read(200_000))}
+    finally:
+        conn.close()
+
+
+async def _zg_dav_lesen(e: dict, pfad: str) -> dict:
+    pfad = _zg_datei_ok(pfad or "/")
+    r = await _zg_http(e, "PROPFIND", _urlquote(pfad, safe="/"), _DAV_BODY)
+    if r.status_code != 207:
+        raise ZgError("Anmeldung abgelehnt." if r.status_code == 401 else f"HTTP {r.status_code}")
+    teile = _ET.fromstring(r.content).findall("{DAV:}response")
+    pfade = [_urlunquote(_urlparse(x.findtext("{DAV:}href") or "").path) for x in teile]
+    if len(pfade) == 1 and not pfade[0].endswith("/"):
+        g = await _zg_http(e, "GET", _urlquote(pfad, safe="/"))
+        return {"datei": pfad, "text": _zg_text(g.content[:200_000])}
+    return {"ordner": pfad, "inhalt": [p.rstrip("/").rsplit("/", 1)[-1] + ("/" if p.endswith("/") else "") for p in pfade[1:301]]}
+
+
+async def _zg_s3_lesen(e: dict, pfad: str) -> dict:
+    pfad = str(pfad or "").lstrip("/")
+    if pfad and not pfad.endswith("/"):
+        r = await _zg_s3(e, _zg_datei_ok(pfad))
+        if r.status_code == 200:
+            return {"datei": pfad, "text": _zg_text(r.content[:200_000])}
+    r = await _zg_s3(e, abfrage={"list-type": "2", "prefix": pfad, "delimiter": "/", "max-keys": "200"})
+    if r.status_code != 200:
+        raise ZgError("Zugang abgelehnt." if r.status_code in (401, 403) else f"HTTP {r.status_code}")
+    x = _ET.fromstring(r.content)
+    ns = x.tag.partition("}")[0] + "}" if "}" in x.tag else ""
+    return {"ordner": pfad or "/", "inhalt": [n.text for t in (f"{ns}CommonPrefixes/{ns}Prefix", f"{ns}Contents/{ns}Key") for n in x.findall(t)]}
+
+
+async def zg_testen(e: dict) -> dict:
+    """{"ok": True/False/None, "msg": …}; None = gibt es nichts zu prüfen."""
+    f, ok, msg = e["felder"], True, "Anmeldung klappt."
+    try:
+        fehlt = [lb for k, lb, _g in ZG_ARTEN[e["art"]][1] if k in ZG_ARTEN[e["art"]][2] and not f.get(k)]
+        if fehlt:
+            raise ZgError("Es fehlt: " + ", ".join(fehlt) + ".")
+        if e["art"] == "api":
+            r = await _zg_http(e, "GET", str(f.get("pruefpfad") or ""))
+            if r.status_code in (401, 403) or (r.status_code == 400 and "googleapis" in f["url"]):
+                raise ZgError(f"Schlüssel abgelehnt (HTTP {r.status_code}).")
+            if r.status_code >= 500:
+                raise ZgError(f"Der Dienst hat gerade eine Störung (HTTP {r.status_code}).")
+            if not f.get("pruefpfad"):
+                ok, msg = None, "Adresse antwortet. Ob der Schlüssel gilt, zeigt erst ein „Pfad zum Testen“."
+            elif r.status_code >= 300:
+                raise ZgError(f"HTTP {r.status_code}")
+        elif e["art"] == "datenbank":
+            msg = f"Verbunden, {len((await _zg_sql(e, 'SHOW TABLES'))['zeilen'])} Tabellen (höchstens 100 gezählt)."
+        elif e["art"] == "ssh":
+            (await _rs_connect(_zg_ssh_x(e))).close()
+        elif e["art"] == "webdav":
+            await _zg_dav_lesen(e, "/")
+        elif e["art"] == "s3":
+            await _zg_s3_lesen(e, "")
+        elif e["art"] == "mqtt":
+            await _zg_mqtt(e)
+        elif e["art"] == "mail":
+            await asyncio.to_thread(_zg_smtp, e)
+        elif e["art"] == "imap":
+            await asyncio.to_thread(_zg_imap, e)
+        elif e["art"] == "amp":
+            await _zg_amp(e)
+        elif e["art"] == "oauth" and f.get("client_secret") and _re.fullmatch(r"\d{15,22}", f["client_id"]):
+            await _zg_discord_app(e)
+        elif e["art"] == "google" or (e["art"] == "oauth" and f.get("refresh")):
+            await _zg_google_token(e)
+        elif e["art"] == "webhook" and _ZG_WEBHOOK.fullmatch(f["url"]):
+            async with httpx.AsyncClient(timeout=15.0) as c:   # Discord zeigt beim Abrufen nur den Webhook, es wird nichts gesendet
+                if (await c.get(f["url"])).status_code != 200:
+                    raise ZgError("Den Webhook gibt es nicht mehr.")
+        elif e["art"] == "signatur" and f.get("passwort"):
+            roh = base64.b64decode(_re.sub(r"\s", "", f["keystore"]), validate=True)
+            if roh[:4] == b"\xfe\xed\xfe\xed":
+                ok, msg = None, "Altes Keystore-Format (JKS), gespeichert, aber hier nicht prüfbar."
+            else:
+                from cryptography.hazmat.primitives.serialization import pkcs12
+                try:
+                    pkcs12.load_key_and_certificates(roh, f["passwort"].encode())
+                    msg = "Keystore und Passwort passen zusammen."
+                except ValueError:
+                    raise ZgError("Keystore und Passwort passen nicht zusammen.") from None
+        elif e["art"] in ZG_NUR_ANSEHEN:
+            ok, msg = None, "Stand von devsven.de. Dafür gibt es keinen Test."
+        else:
+            ok, msg = None, "Gespeichert. Dafür gibt es keinen Test."
+    except (ZgError, AmpError) as exc:
+        ok, msg = False, "Anmeldung abgelehnt (Benutzer, Passwort oder Schlüssel falsch)." if "Anmeldung abgelehnt" in str(exc) and e["art"] == "ssh" else str(exc)
+        if e["art"] == "datenbank" and "Access denied" in msg:
+            msg = "Anmeldung abgelehnt (Benutzer, Passwort oder Datenbankname falsch)."
+    except Exception as exc:  # noqa: BLE001
+        t = type(exc).__name__
+        ok, msg = False, "Anmeldung abgelehnt." if t == "SMTPAuthenticationError" else "Die Daten sind beschädigt." if isinstance(exc, ValueError) else _err_name(exc)
+    r = {"ok": ok, "msg": _zg_sauber(msg)[:300], "ts": time.time()}
+    st = _kv_get("zg_status", {}) or {}
+    st[e["id"]] = r
+    da = {x["id"] for x in zg_eintraege()}
+    _kv_set("zg_status", {k: v for k, v in st.items() if k in da})
+    return r
+
+
+async def zg_alle_testen() -> dict:
+    # höchstens vier gleichzeitig: viele Anmeldungen auf einmal sperrt mancher Anbieter
+    sem = asyncio.Semaphore(4)
+
+    async def einer(e):
+        async with sem:
+            try:
+                return e, await asyncio.wait_for(zg_testen(e), 45)
+            except asyncio.TimeoutError:
+                return e, {"ok": False, "msg": "Zeitüberschreitung"}
+    res = await asyncio.gather(*(einer(e) for e in zg_eintraege()))
+    gut, schlecht = sum(1 for _e, r in res if r["ok"]), [(e, r) for e, r in res if r["ok"] is False]
+    return {"ok": True, "gut": gut, "ohne_test": sum(1 for _e, r in res if r["ok"] is None),
+            "gestoert": [f"{e['projekt']}, {e['name']}: {r['msg']}" for e, r in schlecht],
+            "msg": f"{gut} Zugänge funktionieren" + (f", {len(schlecht)} nicht" if schlecht else "") + "."}
+
+
+def _zg_speichern(neue: list[dict], ersetzen: str = "") -> int:
+    s = _secrets_load()
+    alt = [e for e in s.get("zugaenge") or [] if isinstance(e, dict)]
+    da = {_zg_kern(e) for e in alt if e.get("id") != ersetzen}
+    neue = [e for e in neue if ersetzen or _zg_kern(e) not in da]
+    if len(alt) + len(neue) > ZG_MAX:
+        raise ZgError(f"Mehr als {ZG_MAX} Zugänge gehen nicht.")
+    for e in neue:
+        e["id"] = ersetzen or "z" + _secrets.token_hex(5)
+        e["am"] = time.time()
+    s["zugaenge"] = [next((n for n in neue if n["id"] == e["id"]), e) for e in alt] + [n for n in neue if n["id"] not in {e.get("id") for e in alt}]
+    _secrets_save(s)
+    _zg_merken()
+    return len(neue)
+
+
+def _zg_resp(fn):
+    @_functools.wraps(fn)
+    async def wrap(request: Request):
+        try:
+            d = await request.json()
+            if not isinstance(d, dict):
+                raise ZgError("Ungültige Anfrage.")
+            r = await fn(d)
+        except (ZgError, AmpError) as exc:
+            r = {"ok": False, "msg": str(exc)}
+        except ValueError:
+            r = {"ok": False, "msg": "Ungültige Anfrage."}
+        return JSONResponse(r, headers={"Cache-Control": "no-store"})
+    wrap.__signature__ = _inspect.Signature([_inspect.Parameter("request", _inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=Request)])
+    return wrap
+
+
+@app.get("/j/zg")
+async def j_zg():
+    x, loc = _dsv_sys(), _secrets_load().get("dsv_zugaenge") or {}
+    if x and time.time() - float(loc.get("ts") or 0) > 3600:   # Kopie höchstens eine Stunde alt, devsven weg = alte Kopie
+        try:
+            await asyncio.wait_for(_dsv_copy_zugaenge(x), 15)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Zugänge von devsven.de: {_err_name(exc)}", flush=True)
+    await asyncio.to_thread(_zg_merken)
+    return JSONResponse({"arten": {k: {"name": v[0], "felder": [{"key": a, "name": b, "geheim": bool(c)} for a, b, c in v[1]], "pflicht": v[2]} for k, v in ZG_ARTEN.items() if k not in ZG_NUR_ANSEHEN},
+                         "eintraege": [_zg_public(e) for e in zg_eintraege()], "devsven": bool(x)}, headers={"Cache-Control": "no-store"})
+
+
+def _zg_formular(d: dict) -> tuple[dict, dict | None]:
+    """Eingaben aus dem Fenster -> (Zugang, bisheriger Stand). Leere Geheimnisse behalten den gespeicherten Wert."""
+    art, zid = str(d.get("art") or ""), str(d.get("id") or "")
+    if art in ZG_NUR_ANSEHEN:
+        raise ZgError("Diese Schalter änderst du auf devsven.de (System › Zugänge › Apps steuern).")
+    if art not in ZG_ARTEN:
+        raise ZgError("Unbekannte Art.")
+    alt = next((e for e in zg_eintraege() if e["id"] == zid), None) if zid else None
+    if zid and not alt:
+        raise ZgError("Diesen Zugang gibt es nicht mehr.")
+    ein, felder = d.get("felder") if isinstance(d.get("felder"), dict) else {}, {}
+    for k, _l, geheim in ZG_ARTEN[art][1]:
+        v = str(ein.get(k) or "").strip()[:60000]
+        if geheim and not v and alt and alt["art"] == art:
+            v = alt["felder"].get(k) or ""
+        if v:
+            felder[k] = v
+    if "port" in felder and not (felder["port"].isdigit() and 0 < int(felder["port"]) < 65536):
+        raise ZgError("Der Port muss eine Zahl zwischen 1 und 65535 sein.")
+    e = {"id": "", "art": art, "name": str(d.get("name") or "").strip()[:80] or ZG_ARTEN[art][0], "projekt": str(d.get("projekt") or "").strip()[:60] or "Allgemein",
+         "felder": felder, "hinweis": str(d.get("hinweis") or (alt or {}).get("hinweis") or "").strip()[:300], "quelle": (alt or {}).get("quelle") or "von Hand"}
+    if not _zg_vollstaendig(e):
+        raise ZgError("Bitte ausfüllen: " + ", ".join(lb for k, lb, _g in ZG_ARTEN[art][1] if k in ZG_ARTEN[art][2] and not felder.get(k)) + ".")
+    return e, alt
+
+
+@app.post("/j/zg")
+@_zg_resp
+async def j_zg_save(d: dict):
+    e, alt = _zg_formular(d)
+    zid = alt["id"] if alt else ""
+    if zid.startswith("d"):   # von devsven.de übernommen: Jarvis merkt sich seinen eigenen Stand, devsven.de bleibt unverändert
+        e.update(ersetzt=zid, quelle="devsven.de, in Jarvis geändert")
+        zid = ""
+    elif alt and alt.get("ersetzt"):
+        e["ersetzt"] = alt["ersetzt"]
+    if not _zg_speichern([e], zid):
+        raise ZgError("Diesen Zugang gibt es schon.")
+    r = await zg_testen(e)
+    return {"ok": True, "id": e["id"], "msg": "Gespeichert. " + r["msg"], "test": r}
+
+
+@app.post("/j/zg/del")
+@_zg_resp
+async def j_zg_del(d: dict):
+    s = _secrets_load()
+    alt = s.get("zugaenge") or []
+    weg = next((e for e in alt if e.get("id") == d.get("id")), {})
+    s["zugaenge"] = [e for e in alt if e.get("id") != d.get("id")]
+    if len(alt) == len(s["zugaenge"]):
+        raise ZgError("Diesen Zugang pflegst du auf devsven.de oder es gibt ihn nicht mehr.")
+    _secrets_save(s)
+    return {"ok": True, "msg": "Zurückgesetzt, es gilt wieder der Stand von devsven.de." if weg.get("ersetzt") else "Gelöscht."}
+
+
+@app.post("/j/zg/test")
+@_zg_resp
+async def j_zg_test(d: dict):
+    if d.get("alle"):
+        return await zg_alle_testen()
+    if isinstance(d.get("eintrag"), dict):   # Eingaben prüfen, ohne zu speichern
+        return {**await zg_testen(_zg_formular(d["eintrag"])[0]), "getestet": True}
+    r = await zg_testen(_zg_finden(str(d.get("id") or "")))
+    return {**r, "getestet": True}
+
+
+@app.post("/j/zg/einlesen")
+@_zg_resp
+async def j_zg_einlesen(d: dict):
+    """Dateien (deploy.local.json, config.php, .env, Dienstkonto-JSON, Keystore) oder eingefügten Text in Zugänge verwandeln."""
+    projekt, neue, leer = str(d.get("projekt") or "").strip()[:60] or "Allgemein", [], []
+    for x in (d.get("dateien") if isinstance(d.get("dateien"), list) else [])[:20]:
+        name = str(x.get("name") or "Text")[:120]
+        try:
+            roh = base64.b64decode(str(x.get("b64") or ""), validate=True)
+        except ValueError:
+            raise ZgError(f"„{name}“ ist nicht lesbar.") from None
+        if len(roh) > 2_000_000:
+            raise ZgError(f"„{name}“ ist zu groß für eine Zugangsdatei.")
+        if name.lower().endswith((".jks", ".keystore", ".p12", ".pfx")):
+            g = [{"id": "", "art": "signatur", "name": f"App-Signatur {name}", "projekt": projekt, "felder": {"keystore": base64.b64encode(roh).decode()}, "hinweis": "", "quelle": name}]
+        else:
+            t = roh.decode("utf-16" if roh[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace")
+            paare = _zg_paare(t)
+            g = zg_erkennen(paare, projekt, name)
+        neue += g
+        if not g:
+            leer.append(name)
+    if not neue:
+        raise ZgError("Darin habe ich keine Zugänge gefunden.")
+    da = {_zg_kern(e) for e in zg_eintraege()}
+    frisch = list({_zg_kern(e): e for e in neue if _zg_kern(e) not in da}.values())
+    n = _zg_speichern(frisch) if frisch else 0
+    return {"ok": True, "neu": [_zg_public(e) for e in frisch], "msg": (f"{n} Zugänge eingetragen" if n != 1 else "1 Zugang eingetragen") + (f", {len(neue) - n} gab es schon" if len(neue) > n else "")
+            + (f". Nichts gefunden in: {', '.join(leer)}" if leer else "") + "."}
+
+
+# --- KI-Werkzeuge ---
+@_tool("zugaenge_liste", "Welche Zugänge (Datenbanken, SSH, APIs, Speicher, MQTT, Google …) Jarvis für Svens Projekte hat. Nur Namen, nie Passwörter.",
+       {"projekt": ("text", False, "nur dieses Projekt, z. B. ChallengeMe")}, "lesen", group="Zugänge")
+async def _t_zg_liste(a, ctx):
+    p = str(a.get("projekt") or "").lower()
+    return {"zugaenge": [{"projekt": e["projekt"], "name": e["name"], "art": e["art"], "kann": ZG_ARTEN[e["art"]][3]} for e in zg_eintraege() if p in e["projekt"].lower()][:150]}
+
+
+@_tool("zugang_testen", "Zugang prüfen (Anmeldung klappt?), ohne Namen alle", {"zugang": ("text", False, "Projekt und Name, leer = alle")}, "lesen", group="Zugänge")
+async def _t_zg_testen(a, ctx):
+    return await zg_testen(_zg_finden(a["zugang"])) if a.get("zugang") else await zg_alle_testen()
+
+
+@_tool("zugang_lesen", "Mit einem gespeicherten Zugang etwas abrufen, ändert nichts. Datenbank: SQL (SELECT/SHOW). SSH, WebDAV, S3: Pfad von Ordner oder Datei. "
+       "API: Pfad (GET). Google: https-Adresse (GET). MQTT: Thema, z. B. haus/#",
+       {"zugang": ("text", True, "Projekt und Name aus zugaenge_liste"), "was": ("text", False, "SQL, Pfad, Adresse oder Thema")}, "lesen", group="Zugänge")
+async def _t_zg_lesen(a, ctx):
+    e, was = _zg_finden(a["zugang"]), a.get("was") or ""
+    if e["art"] in ZG_NUR_ANSEHEN:
+        r = dict(e["felder"])
+    elif e["art"] == "datenbank":
+        r = await _zg_sql(e, was or "SHOW TABLES")
+    elif e["art"] == "ssh":
+        r = await _zg_ssh_lesen(e, was)
+    elif e["art"] == "webdav":
+        r = await _zg_dav_lesen(e, was)
+    elif e["art"] == "s3":
+        r = await _zg_s3_lesen(e, was)
+    elif e["art"] == "imap":
+        r = {"mails": await asyncio.to_thread(_zg_imap, e, 10)}
+    elif e["art"] == "mqtt":
+        r = {"nachrichten": await _zg_mqtt(e, was or "#")}
+    elif e["art"] in ("api", "google", "oauth"):
+        x = await _zg_http(e, "GET", was)
+        r = {"status": x.status_code, "antwort": _zg_text(x.content)}
+    else:
+        raise ZgError(f"„{e['name']}“ ist {ZG_ARTEN[e['art']][0]}: {ZG_ARTEN[e['art']][3]}.")
+    return _zg_rein(r)
+
+
+@_tool("zugang_aendern", "Mit einem gespeicherten Zugang etwas senden oder ändern. Datenbank: SQL (INSERT/UPDATE/DELETE). SSH: Befehl. API/Google: Pfad + methode + daten. "
+       "MQTT: Thema + text. Mail: Empfänger + betreff + text. Webhook: text",
+       {"zugang": ("text", True, "Projekt und Name aus zugaenge_liste"), "was": ("text", False, "SQL, Befehl, Pfad, Thema oder Empfänger"),
+        "text": ("text", False, "Nachricht"), "betreff": ("text", False, "nur Mail"), "methode": ("text", False, "POST, PUT, PATCH oder DELETE"), "daten": ("objekt", False, "JSON für die API")},
+       "kritisch", group="Zugänge")
+async def _t_zg_aendern(a, ctx):
+    e, was, text = _zg_finden(a["zugang"]), a.get("was") or "", a.get("text") or ""
+    if e["art"] == "datenbank":
+        r = await _zg_sql(e, was, lesen=False)
+    elif e["art"] == "ssh":
+        if not was:
+            raise ZgError("Welcher Befehl?")
+        r = await rs_run(_zg_ssh_x(e), was, 120)
+        if r["code"]:
+            r["fehler"] = r["fehler"] or f"Der Befehl endete mit Code {r['code']}."
+        else:
+            r["meldungen"] = r.pop("fehler")
+    elif e["art"] in ("api", "google", "oauth"):
+        m = str(a.get("methode") or "POST").upper()
+        if m not in ("POST", "PUT", "PATCH", "DELETE"):
+            raise ZgError("Methode muss POST, PUT, PATCH oder DELETE sein.")
+        x = await _zg_http(e, m, was, a.get("daten") or text)
+        r = {"status": x.status_code, "antwort": _zg_text(x.content), **({"fehler": f"HTTP {x.status_code}: {_zg_text(x.content, 200)}"} if x.status_code >= 300 else {})}
+    elif e["art"] == "mqtt":
+        if not was or "#" in was or "+" in was:
+            raise ZgError("Bitte ein genaues Thema ohne # und +.")
+        await _zg_mqtt(e, was, text)
+        r = {"ok": True, "meldung": f"An {was} gesendet."}
+    elif e["art"] == "mail":
+        if not _re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", was):
+            raise ZgError("Bitte genau eine Empfänger-Adresse.")
+        await asyncio.to_thread(_zg_smtp, e, was, _re.sub(r"\s+", " ", a.get("betreff") or ""), text)
+        r = {"ok": True, "meldung": f"Mail an {was} gesendet."}
+    elif e["art"] == "webhook":
+        async with httpx.AsyncClient(timeout=15.0) as c:
+            x = await c.post(e["felder"]["url"], json={"content": text[:1900]})
+        if x.status_code >= 300:
+            raise ZgError(f"Webhook abgelehnt (HTTP {x.status_code}).")
+        r = {"ok": True, "meldung": "Gesendet."}
+    else:
+        raise ZgError(f"„{e['name']}“ ist {ZG_ARTEN[e['art']][0]}: {ZG_ARTEN[e['art']][3]}.")
+    return _zg_rein(r)
+
+
+TOOL_BEREICHE.append(("zugaenge", "Zugänge", ("zugaenge_", "zugang_"), ("zugang", "zugänge", "zugaenge", "datenbank", "sql", "tabelle", "mqtt", "sftp", "hidrive", "webdav", "bucket", "webhook", "dienstkonto"),
+                      "Gespeicherte Zugänge von Svens Projekten benutzen: Datenbanken, SSH/SFTP, APIs, HiDrive, S3, MQTT, Mail, Google, Webhooks"))
+_TB_NAME["zugaenge"] = "Zugänge"
+_R_ZG_LISTE = _re.compile(r"^(?:jarvis[\s,]*)?(?:(?:welche|was\s+für)\s+zug(?:ä|ae)nge\s+(?:hast|kennst)\s+du|(?:zeig\w*|nenn\w*)\s+(?:mir\s+)?(?:alle\s+)?(?:deine\s+|meine\s+)?zug(?:ä|ae)nge)(?:\s+(?:für|zu|von)\s+(?P<p>[\w .+-]+?))?\s*[.!?]*$", _re.I)
+_R_ZG_TEST = _re.compile(r"^(?:jarvis[\s,]*)?(?:bitte\s+)?(?:teste?|prüfe?|pruefe?)\s+(?:bitte\s+)?(?:alle\s+|meine\s+|deine\s+|die\s+)*zug(?:ä|ae)nge\s*[.!?]*$|^(?:funktionieren|gehen)\s+(?:alle\s+|meine\s+|deine\s+|die\s+)*zug(?:ä|ae)nge(?:\s+noch)?\s*[.!?]*$", _re.I)
+_zg_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - „Welche Zugänge hast du?“, „Teste alle Zugänge“
+    t = (text or "").strip()
+    if not PREFS_UPSTREAM and not _listen_active(dev):
+        m = _R_ZG_LISTE.match(t)
+        if m:
+            je: dict = {}
+            for e in zg_eintraege():
+                if not m.group("p") or m.group("p").lower() in e["projekt"].lower():
+                    je.setdefault(e["projekt"], []).append(e["name"])
+            if not je:
+                return {"handled": True, "say": f"Dafür habe ich noch keine Zugänge, {USER_TITLE}. Du kannst sie unter Einstellungen, Zugangsdaten, Alle Zugänge einlesen."}
+            return {"handled": True, "say": f"Ich habe {sum(map(len, je.values()))} Zugänge für {len(je)} Projekte, {USER_TITLE}: {', '.join(je)}.",
+                    "display": "\n".join(f"**{p}:** {', '.join(n)}" for p, n in je.items())}
+        if _R_ZG_TEST.match(t):
+            if not zg_eintraege():
+                return {"handled": True, "say": f"Ich habe noch keine Zugänge gespeichert, {USER_TITLE}."}
+            r = await zg_alle_testen()
+            return {"handled": True, "say": r["msg"], "display": r["msg"] + "".join(f"\n- {x}" for x in r["gestoert"])}
+    return await _zg_prev_phase2(text, dev)
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

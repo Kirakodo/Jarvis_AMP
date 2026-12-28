@@ -1856,6 +1856,13 @@ Schlüssel und Zugänge für alle Dienste gibst du **im HUD** ein, nicht in AMP 
 
 Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wird im HUD gekürzt angezeigt.
 
+- **Alle Zugänge (Meine Projekte):** Datenbanken (MySQL/MariaDB), SSH/SFTP, HiDrive/WebDAV, S3, MQTT, Mail-Versand,
+  Google-Dienstkonten, Webhooks, beliebige APIs, App-Signaturen und sonstige Schlüssel. Die Zugänge aus
+  devsven.de › System › Zugänge stehen von selbst dort. Weitere über **Dateien einlesen…** (`deploy.local.json`, `config.php`,
+  `.env`, Dienstkonto-JSON, Keystore) oder **+ Zugang**: Daten eintragen, mit **Eingaben prüfen** testen, dann speichern. **Ändern** geht bei jedem Zugang
+  (devsven.de selbst bleibt dabei unverändert). Strato-Datenbanken gehen automatisch über den SSH-Zugang.
+  Sagen: „Welche Zugänge hast du?“, „Teste alle Zugänge“, „Was steht in der ChallengeMe-Datenbank?“. Lesen geht sofort,
+  vor jeder Änderung fragt Jarvis nach. Die KI bekommt nie ein Passwort zu sehen.
 - **Externe KI:** Google Gemini, OpenRouter, Anthropic Claude, OpenAI oder eine eigene OpenAI-kompatible Adresse.
   Jarvis fragt sie in der eingestellten Reihenfolge (Pfeile), fällt einer aus, nimmt er den nächsten, zuletzt das lokale
   Modell. Das gilt auch für die normale Unterhaltung im Chat. Unter jeder Antwort steht, wer geantwortet hat

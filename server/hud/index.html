@@ -1482,10 +1482,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .dsv-zg-w { font: 12px var(--mono); overflow-wrap: anywhere; max-height: 7em; overflow: auto; }
   .dsv-zg-b { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
   @media (max-width: 640px) { .dsv-zg-row { grid-template-columns: 1fr; } .dsv-zg-b { justify-content: flex-start; } }
-  .jd:has(.dsv-form) { width: min(760px, 95vw); max-height: 92vh; overflow-y: auto; }
+  .jd:has(.dsv-form) { width: min(760px, 100%); box-sizing: border-box; max-height: 92vh; overflow-y: auto; }
   .dsv-form { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); text-align: left; }
   .dsv-form label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
-  .dsv-form input[type=text], .dsv-form select, .dsv-form textarea { width: 100%; box-sizing: border-box; background: rgba(0,0,0,.35); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; color: var(--text); font: 500 14px var(--sans); outline: none; }
+  .dsv-form input[type=text], .dsv-form input[type=password], .dsv-form select, .dsv-form textarea { width: 100%; box-sizing: border-box; background: rgba(0,0,0,.35); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; color: var(--text); font: 500 14px var(--sans); outline: none; }
   .dsv-form textarea { font: 13px var(--mono); resize: vertical; }
   .dsv-form :is(input, select, textarea):focus { border-color: var(--accent); }
   .dsv-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px 12px; }
@@ -4225,6 +4225,19 @@ body.mobile #holo .ho-tag span{display:none}
   <div class="drawer-head"><h2>Zugangsdaten</h2><button class="icon-btn" data-act="conn-close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-body">
     <p class="hint">Nur Adressen, Schlüssel, Tokens und Passwörter. Was ein Dienst tun soll, stellst du unter Einstellungen → Alle Geräte ein. Alles wird nur auf dem Jarvis-Server gespeichert (<code>jarvis/data/secrets.json</code>) und hier nur gekürzt gezeigt. Ein leeres Feld lässt den gespeicherten Wert unverändert, „löschen“ entfernt ihn.</p>
+    <h3>Alle Zugänge</h3>
+    <p class="hint set-intro">Datenbanken, Server, APIs, Speicher, MQTT und alles andere aus deinen Projekten.</p>
+    <div class="conn-sec" id="zg-sec">
+      <div class="conn-actions"><button class="small-btn" data-act="zg-neu">+ Zugang</button><button class="small-btn" data-act="zg-datei">Dateien einlesen…</button><button class="small-btn" data-act="zg-text">Text einfügen…</button><button class="small-btn" data-act="zg-alle">Alle prüfen</button><span class="st" id="zg-st"></span></div>
+      <input type="file" id="zg-file" multiple hidden>
+      <input type="search" id="zg-q" placeholder="Zugang suchen …" autocomplete="off" aria-label="Zugang suchen" style="margin-top:6px">
+      <div id="zg-list" class="dsv-zg"><span class="hint">Lade…</span></div>
+      <details><summary>Was kann ich einlesen?</summary><ol>
+        <li>Zugänge aus devsven.de (System › Zugänge) stehen von selbst hier, sobald devsven.de verbunden ist. Änderst du hier einen, gilt in Jarvis dein neuer Stand, devsven.de bleibt unverändert. „Zurücksetzen“ holt den alten zurück.</li>
+        <li>Dateien mit Zugangsdaten: <code>deploy.local.json</code>, <code>config.php</code>, <code>.env</code>, JSON eines Google-Dienstkontos, Keystore (<code>.jks</code>). Host, Benutzer und Passwort werden zu einem Zugang zusammengefasst.</li>
+        <li>GitHub-Secrets kann niemand auslesen, auch Jarvis nicht. Dafür die Datei von deinem PC nehmen.</li>
+        <li>Sagen: „Welche Zugänge hast du?“, „Teste alle Zugänge“, „Wie viele Nutzer stehen in der ChallengeMe-Datenbank?“. Bevor Jarvis damit etwas ändert, fragt es nach.</li></ol></details>
+    </div>
     <h3>Externe KI</h3>
     <p class="hint">Hier trägst du nur die Schlüssel ein. Wann eine Internet-KI gefragt wird und welche zuerst, stellst du unter Einstellungen → Alle Geräte → KI ein.</p>
     <div id="prov-list"></div>
@@ -12738,6 +12751,77 @@ const DSV = {
 };
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-act^="dsv-"]'); if (b) { e.preventDefault(); DSV.click(b); } });
 document.addEventListener("input", e => { if (e.target.id === "dsv-zg-q") DSV.renderZg(); });
+/* ---------- Alle Zugänge (egal welche Art) ---------- */
+const ZG = {
+  arten: {}, list: [],
+  async load() {
+    const box = $("#zg-list"); if (!box) return;
+    let j; try { const r = await fetch("/j/zg", { cache: "no-store" }); if (!r.ok) throw 0; j = await r.json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    this.arten = j.arten; this.list = j.eintraege; this.dsv = j.devsven; this.render();
+  },
+  render() {
+    const box = $("#zg-list"), E = escapeHtml, q = ($("#zg-q").value || "").toLowerCase().trim(), g = {};
+    const offen = new Set([...box.querySelectorAll("details[open]")].map(d => d.dataset.p));
+    this.list.filter(e => !q || [e.projekt, e.name, e.art_name, e.hinweis].join(" ").toLowerCase().includes(q)).forEach(e => (g[e.projekt] = g[e.projekt] || []).push(e));
+    const punkt = s => s.ts == null ? "" : s.ok ? "ok" : s.ok === false ? "bad" : "pending";
+    box.innerHTML = Object.keys(g).sort((a, b) => a.localeCompare(b, "de")).map(p => `<details class="dsv-proj" data-p="${E(p)}" ${q || offen.has(p) ? "open" : ""}><summary>${E(p)} <small>${g[p].length}${g[p].some(e => e.status.ok === false) ? " · gestört" : ""}</small></summary>` + g[p].map(e => `<div class="dsv-zg-row" data-zgid="${E(e.id)}">
+      <div class="dsv-zg-n"><b><span class="dot ${punkt(e.status)}"></span> ${E(e.name)}</b><small>${E(e.art_name)} · ${E(e.kann)}</small>${e.status.msg ? `<small>${E(e.status.msg)}</small>` : ""}<small>Quelle: ${E(e.quelle)}</small></div>
+      <code class="dsv-zg-w">${Object.values(e.felder).map(E).join("<br>")}</code>
+      <span class="dsv-zg-b">${e.fest ? "" : '<button class="small-btn" data-act="zg-test">Prüfen</button><button class="small-btn" data-act="zg-edit">Ändern</button>'}${e.eigen ? `<button class="small-btn" data-act="zg-del">${e.ersetzt ? "Zurücksetzen" : "Löschen"}</button>` : ""}</span></div>`).join("") + "</details>").join("")
+      || `<span class="hint">${q ? "Nichts gefunden." : "Noch keine Zugänge. " + (this.dsv ? "" : "Verbinde devsven.de oder lies eine Datei ein.")}</span>`;
+  },
+  form(e) {
+    const E = escapeHtml, felder = art => this.arten[art].felder.map(f => `<div><label>${E(f.name)}${this.arten[art].pflicht.includes(f.key) ? " *" : ""}</label>` + (["json", "keystore", "schluessel"].includes(f.key)
+      ? `<textarea data-zf="${f.key}" rows="3" spellcheck="false" placeholder="${e.id && f.geheim ? "leer = unverändert" : ""}"></textarea>`
+      : `<input type="${f.geheim ? "password" : "text"}" data-zf="${f.key}" autocomplete="${f.geheim ? "new-password" : "off"}" value="${f.geheim ? "" : E((e.art === art && e.felder || {})[f.key] || "")}" placeholder="${e.id && f.geheim ? "leer = unverändert" : ""}">`) + "</div>").join("");
+    const art = e.art || "api", lesen = r => { const o = { id: e.id || "", felder: {} }; r.querySelectorAll("[data-z]").forEach(i => o[i.dataset.z] = i.value); r.querySelectorAll("[data-zf]").forEach(i => o.felder[i.dataset.zf] = i.value); return o; };
+    return jDialog({ title: e.id ? "Zugang ändern" : "Neuer Zugang", ok: "Speichern",
+      html: `<div class="conn-grid dsv-form"><div><label>Art</label><select data-z="art" ${e.id ? "disabled" : ""}>${Object.entries(this.arten).map(([k, a]) => `<option value="${k}" ${k === art ? "selected" : ""}>${E(a.name)}</option>`).join("")}</select></div>
+        <div><label>Projekt / App</label><input type="text" data-z="projekt" value="${E(e.projekt || "")}" list="zg-proj"></div><div><label>Name</label><input type="text" data-z="name" value="${E(e.name || "")}"></div></div>
+        <div class="conn-grid dsv-form" data-zg-felder>${felder(art)}</div><div class="conn-actions" style="margin-top:10px"><button type="button" class="small-btn" data-zg-pruefen>Eingaben prüfen</button><span class="st" data-zg-st></span></div><datalist id="zg-proj">${[...new Set(this.list.map(x => x.projekt))].map(p => `<option value="${E(p)}">`).join("")}</datalist>`,
+      mount: r => {
+        const st = r.querySelector("[data-zg-st]"), b = r.querySelector("[data-zg-pruefen]");
+        r.querySelector('[data-z="art"]').addEventListener("change", ev => { r.querySelector("[data-zg-felder]").innerHTML = felder(ev.target.value); st.textContent = ""; });
+        b.addEventListener("click", async () => {
+          b.disabled = true; st.className = "st"; st.textContent = "Prüfe…";
+          let j; try { j = await (await jpost("/j/zg/test", { eintrag: lesen(r) })).json(); } catch { j = { ok: false, msg: "Server nicht erreichbar." }; }
+          st.className = "st " + (j.ok ? "ok" : j.ok === false ? "bad" : ""); st.textContent = (j.msg || "Fehler").replace(/^Gespeichert\. /, ""); b.disabled = false; SFX.play(j.ok === false ? "error" : "confirm");
+        });
+      },
+      read: lesen });
+  },
+  async post(url, body, warte) {
+    const st = $("#zg-st"); st.className = "st"; st.textContent = warte;
+    let r; try { r = await (await jpost(url, body)).json(); } catch { r = { ok: false, msg: "Server nicht erreichbar." }; }
+    st.className = "st " + (r.ok ? "ok" : r.ok === false ? "bad" : ""); st.textContent = r.msg || "Fehler"; SFX.play(r.ok === false ? "error" : "confirm");
+    await this.load(); return r;
+  },
+  async einlesen(dateien) {
+    const projekt = await jDialog({ title: "Zu welchem Projekt gehört das?", text: "Zum Beispiel ChallengeMe, Regalblick oder WeatherNow.", input: "", ok: "Einlesen" });
+    if (projekt === null) return;
+    this.post("/j/zg/einlesen", { projekt, dateien }, "Lese ein…");
+  },
+  b64: blob => new Promise((ok, nein) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = nein; r.readAsDataURL(blob); }),
+  async click(b) {
+    const act = b.dataset.act, row = b.closest("[data-zgid]"), id = row && row.dataset.zgid, e = this.list.find(x => x.id === id) || {};
+    if (act === "zg-neu" || act === "zg-edit") { if (!this.arten.api) return; const v = await this.form(act === "zg-neu" ? {} : e); if (v && typeof v === "object") this.post("/j/zg", v, "Speichere und teste…"); }
+    else if (act === "zg-datei") $("#zg-file").click();
+    else if (act === "zg-text") {
+      const v = await jDialog({ title: "Zugangsdaten einfügen", ok: "Weiter", html: '<label>Zeilen wie NAME=Wert, JSON oder PHP</label><textarea rows="8" spellcheck="false" style="width:100%"></textarea>', read: r => r.querySelector("textarea").value });
+      if (v && v.trim()) this.einlesen([{ name: "eingefügter Text", b64: await this.b64(new Blob([v])) }]);
+    }
+    else if (act === "zg-alle") { b.disabled = true; await this.post("/j/zg/test", { alle: true }, "Teste alle, das kann eine Minute dauern…"); b.disabled = false; }
+    else if (act === "zg-test") { b.disabled = true; this.post("/j/zg/test", { id }, "Teste…"); }
+    else if (act === "zg-del" && await jConfirm(e.ersetzt ? `Bei „${e.name}“ (${e.projekt}) wieder den Stand von devsven.de nehmen?` : `Zugang „${e.name}“ (${e.projekt}) aus Jarvis löschen?`, { ok: e.ersetzt ? "Zurücksetzen" : "Löschen", danger: true })) this.post("/j/zg/del", { id }, "Lösche…");
+  },
+};
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('#zg-sec [data-act^="zg-"]'); if (b) { e.preventDefault(); ZG.click(b); } });
+document.addEventListener("input", e => { if (e.target.id === "zg-q") ZG.render(); });
+document.addEventListener("change", async e => {
+  if (e.target.id !== "zg-file") return;
+  const f = [...e.target.files]; e.target.value = ""; if (!f.length) return;
+  try { ZG.einlesen(await Promise.all(f.map(async x => ({ name: x.name, b64: await ZG.b64(x) })))); } catch { toast("Datei nicht lesbar."); }
+});
 
 /* ---------- GitHub ---------- */
 const REV = { APPROVED: "✓ freigegeben", CHANGES_REQUESTED: "± Änderungen", COMMENTED: "💬", DISMISSED: "verworfen" };
@@ -13186,7 +13270,7 @@ const STR = {
 };
 $("#st-file")?.addEventListener("change", e => { const f = e.target.files && e.target.files[0]; if (f) STR.upload(f); });
 const _connLoad = CONN.load.bind(CONN);
-CONN.load = async function (quiet) { await _connLoad(quiet); if (!CONN.data) return; await CONN2.load(); SYSED.load(); DSV.load(); OD.load(); SP.load(); STR.load(); };
+CONN.load = async function (quiet) { await _connLoad(quiet); if (!CONN.data) return; await CONN2.load(); SYSED.load(); DSV.load(); ZG.load(); OD.load(); SP.load(); STR.load(); };
 
 async function loadStatus() {
   try { P2.status = await (await fetch("/j/status", { cache: "no-store" })).json(); autoShowPanels(P2.status); } catch {}
@@ -31014,6 +31098,7 @@ const SETX = (() => {
   const slug = t => norm(t).replace(/\(.*?\)/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
   /* Verbindungen: Abschnitte nach Themen sortieren */
   const CONN_GROUPS = [
+    ["Meine Projekte", ["alle zugaenge"]],
     ["KI", ["externe ki", "claude"]],
     ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon", "discord"]],
     ["Mail und Kalender", ["e-mail-konten", "google", "ical-kalender"]],
