@@ -47,8 +47,23 @@ jobs:
     name: Knoten-Test
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      bauen: ${{ steps.bauen.outputs.bauen }}
     steps:
       - uses: actions/checkout@v6
+      - name: Image nötig?
+        id: bauen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # Pull Request: Image nur bauen, wenn sich am Bau selbst etwas ändert. Ändert sich nur das HUD (hud_server.py …),
+          # reicht der Knoten-Test; das Image baut danach main.
+          b=ja
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] \
+            && gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --paginate --jq '.[] | .filename, (.previous_filename // empty)' > dateien.txt \
+            && ! grep -qE '^(pi/|client/|server/hud/assets/pi-schonen\.sh|tests/pi_image_probe\.py|\.github/workflows/pi-image\.yml)' dateien.txt; then b=nein; fi
+          echo "bauen=$b" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -68,6 +83,7 @@ jobs:
   image:
     name: Image bauen (${{ matrix.bit }} Bit)
     needs: test
+    if: needs.test.outputs.bauen == 'ja'
     runs-on: ${{ matrix.auf }}
     timeout-minutes: 90
     strategy:
@@ -119,10 +135,12 @@ jobs:
     needs: image
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 8  # das Auschecken hing am 28.12.2026 17 Min.
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          filter: blob:none  # nur die Commits für die Versionsnummer, nicht alle alten Dateien
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -136,4 +154,5 @@ jobs:
           Von Hand: Raspberry Pi Imager, \"Eigenes Image verwenden\", Einstellungen anpassen: Nein. Danach auf dem Laufwerk bootfs die Datei jarvis.txt ausfüllen.
           Ohne PC: jarvis.txt leer lassen, mit dem WLAN \"Jarvis-Setup\" (Passwort jarvis-setup) verbinden, http://10.42.0.1 öffnen.
           Updates kommen danach automatisch, höchstens einmal am Tag (schont die Karte)."
-          gh release edit raspberry-pi --notes "$NOTE" --prerelease
+          for i in 1 2 3; do timeout 60 gh release edit raspberry-pi --notes "$NOTE" --prerelease && exit 0; sleep 5; done
+          exit 1
