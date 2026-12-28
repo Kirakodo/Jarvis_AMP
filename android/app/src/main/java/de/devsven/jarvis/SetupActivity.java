@@ -80,6 +80,13 @@ public class SetupActivity extends Activity {
         if (hasFocus) immersive();
     }
 
+    /** Zurück schließt zuerst einen offenen Rechtstext, erst dann die Seite. */
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript("!!window.rechtZu && window.rechtZu()", zu -> { if (!"true".equals(zu)) super.onBackPressed(); });
+    }
+
     private void reply(JSONObject o) {
         ui.post(() -> web.evaluateJavascript("window.onProbe(" + JSONObject.quote(o.toString()) + ")", null));
     }

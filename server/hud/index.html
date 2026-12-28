@@ -3129,6 +3129,13 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="row"><label for="opt-chlog-auto">Nach einem Update beim ersten Start einmal „Was ist neu“ zeigen</label><input type="checkbox" class="switch" id="opt-chlog-auto"></div>
     </section>
 
+    <section class="set-sec" data-scope="dev" data-sec="recht">
+    <h3>Rechtliches</h3>
+    <button class="wide-btn" type="button" data-recht="impressum">Impressum</button>
+    <button class="wide-btn" type="button" data-recht="datenschutz">Datenschutz</button>
+    <button class="wide-btn" type="button" data-recht="nutzungsbedingungen">Nutzungsbedingungen</button>
+    </section>
+
     <!-- ======== Alle Geräte (Server) ======== -->
     <h4 class="set-grp" data-scope="all">KI und Gedächtnis</h4>
     <section class="set-sec" data-scope="all" data-sec="ki">
@@ -38988,8 +38995,43 @@ const CHLOG = (() => {
 /* per Sprache: „Zeig mir den Changelog“ (fester Satz) oder Werkzeug changelog aktion=fenster */
 { const _cl = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl(c); if (c && c.changelog) CHLOG.open(String(c.changelog)); }; }
 { const _ti = tryIntent; tryIntent = async function (text, full) { const j = await _ti(text, true); if (j && j.changelog) CHLOG.open(String(j.changelog)); return full ? j : (j ? (j.say || "Erledigt.") : null); }; }
+
+/* ===== Rechtliches: Impressum, Datenschutz, Nutzungsbedingungen als Fenster in Jarvis (Texte: /assets/recht.js) =====
+   Knöpfe mit data-recht="<Seite>" öffnen es, im Fenster wechseln sie die Seite. */
+const RECHT = (() => {
+  let lade = null;
+  const texte = () => window.JARVIS_RECHT ? Promise.resolve(window.JARVIS_RECHT) : (lade ||= new Promise((ok, nein) => {
+    const x = document.createElement("script"); x.src = "/assets/recht.js?v=" + Date.now();
+    x.onload = () => ok(window.JARVIS_RECHT); x.onerror = () => { lade = null; x.remove(); nein(new Error("Text gerade nicht ladbar. Bitte nochmal versuchen.")); };
+    document.head.append(x);
+  }));
+  function win(W, body, d) {
+    body.innerHTML = '<div class="recht"><div class="recht-tabs"></div><div class="recht-body" tabindex="0"><p class="hint">Lädt …</p></div></div>';
+    const tabs = body.querySelector(".recht-tabs"), box = body.querySelector(".recht-body");
+    const zeig = T => { tabs.innerHTML = T.reiter(d.seite); box.innerHTML = `<h2>${T.seite(d.seite).titel}</h2>` + T.html(d.seite); box.scrollTop = 0; };
+    const start = () => texte().then(zeig, e => { box.innerHTML = `<div class="sw-empty">${escapeHtml(e.message)}</div>`; });
+    body.querySelector(".recht").addEventListener("click", e => { const b = e.target.closest("[data-recht]"); if (!b) return; e.stopPropagation(); d.seite = b.dataset.recht; SHOW.save(); start(); });
+    start();
+  }
+  SHOW.addType("recht", win, "i-note");
+  function open(seite) {
+    SHOW.list().filter(W => W.data.type === "recht").forEach(W => SHOW.close(W.id, true));
+    const { w, h } = SHOW.area(), ww = Math.min(680, w - 20), hh = Math.min(720, h - 40);
+    SHOW.open({ type: "recht", title: "Rechtliches", seite }, { g: { x: Math.round((w - ww) / 2), y: 20, w: ww, h: hh } });
+  }
+  document.addEventListener("click", e => { const b = e.target.closest("[data-recht]"); if (b) { e.preventDefault(); open(b.dataset.recht); } });
+  return { open };
+})();
 </script>
 <style>
+  .recht { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .recht-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px; }
+  .recht-tab { font: 500 13px var(--mono); padding: 6px 10px; color: var(--muted); background: transparent; border: 1px solid var(--line, rgba(79, 209, 255, .25)); border-radius: 6px; white-space: nowrap; cursor: pointer; }
+  .recht-tab[aria-pressed="true"] { color: var(--accent, #4fd1ff); border-color: currentColor; }
+  .recht-body { flex: 1; min-height: 0; overflow: auto; padding: 2px 16px 18px; font-size: 14.5px; line-height: 1.55; overflow-wrap: anywhere; }
+  .recht-body h2 { font-size: 19px; margin: 6px 0 8px; } .recht-body h3 { font-size: 15px; margin: 18px 0 4px; color: var(--accent, #4fd1ff); }
+  .recht-body p { margin: 6px 0; } .recht-body ul { margin: 6px 0; padding-left: 20px; } .recht-body li { margin: 3px 0; }
+  .recht-link { font: inherit; padding: 0; border: 0; background: none; color: var(--accent, #4fd1ff); text-decoration: underline; cursor: pointer; }
   .chl { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .chl .sw-tools select { flex: 1; min-width: 0; }
   .chl .sw-tools .small-btn { padding: 3px 9px; }

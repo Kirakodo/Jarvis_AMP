@@ -37,6 +37,7 @@ TESTS: list[dict] = [
     dict(name="Umzug auf einen anderen Server (Daten, Abbruch, Weiterleitung, Tunnel, Rechenhelfer)", on="linux", cmd=[["py", "tests/umzug_test.py"]], s=60),
     dict(name="Auto-Update mit Rollback (kaputtes und gutes Update)", cmd=[["py", "tests/update_rollback_test.py"]], s=114),
     dict(name="Changelog „Was ist neu“ (Versionen, neu seit, Sprache)", cmd=[["py", "tests/changelog_test.py"]], s=73),
+    dict(name="Rechtstexte direkt in Jarvis (HUD + App-Einrichtung)", cmd=[["py", "tests/recht_test.py"]], s=2),
     dict(name="Updates je Gerät getrennt (Server/PC/Knoten nur bei eigenen Dateien, sonst nur Nummer)", cmd=[["py", "tests/update_teile_test.py"]], s=52),
     dict(name="Versionsnummern (X.Y.N statt Commit-Kürzel)", cmd=[["py", "tests/versionen_test.py"]], s=55, optional=True),
     dict(name="Gerätediagnose (Scan, Risiko-Hinweise, Papierkorb)", cmd=[["py", "tests/diag_test.py"]], s=29),
