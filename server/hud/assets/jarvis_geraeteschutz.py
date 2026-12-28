@@ -148,12 +148,21 @@ def erkenne(p: dict[str, str]) -> tuple[str, str, str]:
     fremd = {marke(v) for (t, k), v in werte.items() if k in ("brand", "manufacturer") and not (t not in ("vendor.", "odm.") and marke(v) == "google")}
     fremd |= {marke(f.split("/")[0]) for f in fps[1:]} | ({marke(fps[0].split("/")[0])} - {"google"})
     name = " ".join(x for x in (werte[("", "manufacturer")] or werte[("", "brand")], werte[("", "model")] or werte[("", "device")]) if x) or "Android-Gerät"
-    if fremd & HANDY_MARKEN:
-        return "fremd", "", name
+    echo = ""
     for (t, k), v in werte.items():
         if k in _KENN and (m := ECHO(v)):
             if re.fullmatch(rf"(?:lineage_|omni_|twrp_|full_|aosp_)?{m}(?:_puffin)?|aeo[a-z]{{2}}", v, re.I):
-                return "echo", m, name
+                echo = m
+                break
+    # Sven (28.12.): Das Echo-LineageOS meldet als Marke „google“ (auch vendor/odm), Hersteller aber „Amzn“. Der Echo galt deshalb
+    # als fremdes Handy und Jarvis wartete ewig. Echo-Codename + Amazon als Hersteller ist eindeutig ein Echo; ein Pixel bleibt fremd.
+    herst = {marke(v) for (t, k), v in werte.items() if k == "manufacturer" and v}
+    if echo and herst and herst <= {"amzn", "amazon"}:
+        return "echo", echo, name
+    if fremd & HANDY_MARKEN:
+        return "fremd", "", name
+    if echo:
+        return "echo", echo, name
     chip = " ".join(p.get(k, "") for k in ("ro.board.platform", "ro.vendor.mediatek.platform", "ro.hardware", "ro.boot.hardware")).lower()
     gsi = any("gsi_r1" in x.lower() for x in (*kenn, *fps))
     rabbit = "rabbit" in fremd or any("rabbit" in x.lower() for x in (*kenn, *fps, *werte.values()))
