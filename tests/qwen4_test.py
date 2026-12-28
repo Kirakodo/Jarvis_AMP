@@ -172,6 +172,7 @@ os.environ.update(HF_HUB_OFFLINE="1", JARVIS_OLLAMA=o_url, JARVIS_CLUSTER_OLLAMA
 os.chdir(tmp)
 sys.path.insert(0, str(tmp))
 import hud_server as h  # noqa: E402
+import httpx  # noqa: E402
 import uvicorn  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("jarvis_cluster", ROOT / "server" / "hud" / "assets" / "jarvis_cluster.py")
@@ -429,6 +430,55 @@ bis(lambda: not h._clu_turbo(h._clu_helfer[hid]), 15)
 check(frag()["text"].startswith("S0"), "und der Server antwortet")
 Path(str(MERK) + ".kaputt").unlink()
 tu.pause = 0
+
+# ---- Neuere llama.cpp-Version (Fenster Updates): erst probieren, dann tauschen, sonst zurück ----
+NEU = "b99999"
+endung = {"win": "zip", "linux": "tar.gz"}
+namen = [f"llama-{NEU}-bin-{'win' if s == 'win' else 'ubuntu'}-{w}-x64.{e}" for s, e in endung.items() for w in ("cuda-13.9", "cuda-13.10", "cuda-12.8", "vulkan")]
+namen += [f"cudart-llama-bin-win-cuda-{v}-x64.zip" for v in ("13.10", "12.8")] + [f"cudart-llama-{NEU}-bin-ubuntu-cuda-{v}-x64.tar.gz" for v in ("13.10", "12.8")]
+assets = [{"name": n, "digest": "sha256:" + summe(arch)} for n in namen]
+d, fehlt = jc.llama_dateien(NEU, assets)
+check(not fehlt and len(d) == 6 and "13.10" in d["win/cuda13"][0][0] and len(d["linux/cuda12"]) == 2, "alle Fassungen einer neuen Version gefunden, höchstes CUDA zuerst")
+check(jc.llama_dateien(NEU, [a for a in assets if "ubuntu-vulkan" not in a["name"]])[1] == ["linux vulkan"]
+      and jc.llama_dateien(NEU, [{**a, "digest": None} for a in assets])[0] == {}, "fehlt eine Fassung oder Prüfsumme, fällt es auf")
+gut = {"version": NEU, "dateien": d, "t": 5}
+check(jc.llama_gueltig(gut) == gut and not any(jc.llama_gueltig(x) for x in (None, {}, {**gut, "version": "b1"}, {**gut, "version": "../b99999"}, {**gut, "dateien": {}},
+      {**gut, "dateien": {**d, "win/vulkan": [["../../x.zip", "0" * 64]]}}, {**gut, "dateien": {**d, "win/vulkan": [["llama-x.zip", "kurz"]]}})), "nur echte, neuere Angaben vom Server zählen")
+for _n in namen:
+    dateien[f"/{NEU}/{_n}"] = dateien["/" + arch]
+jc._LL_BASIS = s_url + "/"
+tu.pflege = lambda: None   # Selbstpflege aus, hier geht es Schritt für Schritt
+bis(lambda: not hp.setup["laeuft"] and not tu.aktiv, 30)
+alt_ver = tu.programm()
+echt_probe, probe = jc.llama_probe, {"grund": f"llama.cpp {NEU} kennt --fit-target nicht mehr."}
+jc.llama_probe = lambda exe, ver: probe["grund"] if ver == NEU else ""
+tu.neuer = jc.llama_gueltig(gut)
+with httpx.Client(timeout=20, trust_env=False) as c:
+    tu._programm_laden(c)
+    check(tu.programm() == alt_ver == jc.LL_VER and tu.exe.exists() and "--fit-target" in tu.merken()["programm_fehler"]["text"] and tu.soll()["version"] == jc.LL_VER,
+          "Probe schlägt fehl: die alte Version bleibt und die neue wird nicht nochmal geladen")
+    probe["grund"] = ""
+    tu.neuer = jc.llama_gueltig({**gut, "t": 6})
+    tu._programm_laden(c)
+    check(tu.programm() == NEU and tu.merken()["programm_alt"] == alt_ver and (tu.ordner / "programm.alt").exists(), "neuer Auftrag, Probe gut: getauscht, die alte bleibt vorerst")
+jc._start = lambda cmd, **kw: echt_start([sys.executable, "-c", "import sys; sys.exit(3)"], **kw) if tu.programm() == NEU else ersatz_start(cmd, **kw)
+tu.sicher(jc.QWEN4)
+tu.fertig()
+check(tu.programm() == alt_ver and tu.laeuft() and tu.merken()["programm_fehler"]["auftrag"] == 6 and not (tu.ordner / "programm.alt").exists(),
+      "neue Version startet nicht: die alte läuft sofort weiter")
+h._bst_eigen_set("llamacpp", {**gut, "t": 6})
+del tu.pflege
+hp.weck.set()
+check(bis(lambda: not h._bst_eigen("llamacpp"), 30) and h._bst_passt("llamacpp")["version"] == NEU, "der Server erfährt es und nimmt überall die alte Version")
+jc.llama_probe, jc._start = echt_probe, ersatz_start
+_o = tmp / "probe"
+_o.mkdir()
+if os.name != "nt":
+    def _llama(hilfe):
+        (_o / "llama-server").write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && echo 'version: 1.2.0 (build 99999, x)' >&2 || echo '{hilfe}'\n")
+        (_o / "llama-server").chmod(0o755)
+        return jc.llama_probe(_o / "llama-server", NEU)
+    check(_llama(" ".join(jc._LL_SCHALTER)) == "" and "--kv-unified nicht" in _llama(" ".join(x for x in jc._LL_SCHALTER if x != "--kv-unified")), "Probe merkt, wenn ein Schalter fehlt")
 
 # ---- Fenster, Entfernen ----
 g = h.clu_uebersicht()["geraete"][1]

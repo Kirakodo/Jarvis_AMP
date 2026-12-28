@@ -855,7 +855,7 @@ Das Team arbeitet nacheinander, nicht gleichzeitig: der Server rechnet immer nur
 **Grenzen:** Lokale Modelle schaffen kleine, klar beschriebene Änderungen gut. Bei großen Umbauten, sehr großen Dateien und kniffligen Fehlern ist eine
 Bezahl-KI deutlich besser und schneller. Ohne Grafikkarte dauert ein Auftrag eher Minuten bis Stunden als Sekunden.
 
-**Installation und Sicherheit:** kommt mit dem Update (Schritt 12/12, ca. 350 MB, `jarvis/ruflo`), feste Version mit Prüfsummen, ohne Installations-Skripte.
+**Installation und Sicherheit:** kommt mit dem Update (Schritt 12/12, ca. 350 MB, `jarvis/ruflo`), geprüfte Version mit Prüfsummen (neuere im Fenster **Updates**), ohne Installations-Skripte.
 Ruflo öffnet keinen Port, bekommt keine Schlüssel und kann nur die Werkzeuge nutzen, die Jarvis freigibt (keine Befehle, kein Netz, kein GitHub).
 Dateien ändert allein Jarvis. Aus mit `JARVIS_RUFLO=0`.
 
@@ -2519,10 +2519,12 @@ wie du an die USB-Buchse kommst und wie der Start-Modus geht. Per Sprache: „Wi
 | Echo Dot (2. Gen., RS03QR) | alles automatisch, ohne Bildschirm als Sprach-Lautsprecher (ungetestet) | Micro-USB hinten (= Strombuchse) | Kabel ab, Punkt-Taste halten, Kabel an, los bei grünem Ring |
 | Echo Dot (3. Gen., nur D9N29T) | automatisch, aber **USB-Kabel anlöten** | keine Buchse, Testpunkte auf der Platine | Kabel an, 1–2 s später Aktionstaste bis Ring grün |
 | Echo Show 5 (1. Gen.), Show 8 (1. und 2. Gen.) | einmal selbst entsperren (XDA-Paket), ab TWRP macht Jarvis den Rest | Micro-USB hinten | siehe Fenster |
+| Echo Input (2018) | nur entsperren/Root, kein Image → keine Jarvis-App (ungetestet) | Micro-USB | Kabel ab, Aktionstaste halten, Kabel an, weiter halten bis Licht grün |
+| Echo Link (2018) | nur entsperren/Root, kein Image → keine Jarvis-App (ungetestet) | Micro-USB innen auf der Platine, Gehäuse öffnen | siehe Fenster |
 | Echo (2. Gen.) | nur entsperren/Root, kein Image → keine Jarvis-App | siehe Fenster | Punkt-Taste wie Dot 2 |
 
 Nicht möglich (kein Entsperren oder kein Image): Echo 1./3./4. Gen., Echo Plus, Dot 3 ab 2019 (C78MP8), Dot mit Uhr, Dot 4/5,
-Pop, Flex, Input, Studio, Link, Sub, Show 1./2. Gen., Show 5 (3. Gen.), Show 8 (3./4. Gen.), Show 10/11/15/21, Spot (2. Gen., 2024), Hub.
+Pop, Flex, Studio, Link Amp, Sub, Show 1./2. Gen., Show 5 (3. Gen.), Show 8 (3./4. Gen.), Show 10/11/15/21, Spot (2. Gen., 2024), Hub.
 
 **Sicherung:** liegt auf dem Gerät, an dem der Spot beim Umflashen steckte, im Ordner `~/.openjarvis/spot/sicherung/`.
 
@@ -3310,11 +3312,24 @@ die übrigen Python-Pakete, Node (neueste Version der Reihe 24, fest mit `JARVIS
 laufen, steht im HUD unter **Einstellungen → Updates → Bausteine**, oder per Sprache: „Welche Versionen laufen auf dem Server?“.
 lego, scrcpy und Weltblick kommen mindestens in der getesteten Version mit, die neueste holst du im Fenster **Updates**. Vorher läuft
 eine Probe, und bei lego und scrcpy bleibt die vorherige Version als Ersatz liegen. Ganz festhalten geht mit `JARVIS_LEGO_VERSION` und
-`JARVIS_WELTBLICK_REF`. Bewusst fest bleiben firebreak (Echo Spot), llama.cpp, Ruflo, REA, Ghidra und TripoSR mit `transformers<4.50`.
+`JARVIS_WELTBLICK_REF`. Nur TripoSR bleibt bei `transformers<4.50`, mit neueren läuft es nicht.
+
+Auch firebreak (Echo), llama.cpp (KI-Cluster), Ruflo, faster-whisper, REA, Ghidra und jadx erneuerst du im Fenster **Updates**. Jarvis bringt
+eine geprüfte Version mit, die neuere muss erst eine Probe bestehen:
+
+| Baustein | Probe | Weg zurück |
+|---|---|---|
+| firebreak | alle Befehle, ohne Gerät. Eine neue Hauptversion (z. B. 3.0) nimmt Jarvis erst nach einem Umbau mit deinem Ja | Knopf, oder von selbst, wenn sie am PC nicht läuft |
+| llama.cpp | auf dem Server und danach auf jedem Gerät | Knopf, oder von selbst überall, wenn sie irgendwo nicht startet |
+| Ruflo | startet und hat alle Werkzeuge, die Jarvis benutzt | Knopf |
+| faster-whisper | erkennt mit deinem Sprachmodell | Knopf (mit Neustart) |
+| REA, Ghidra, jadx | untersuchen ein kleines Testprogramm. Gilt für den Server, PCs behalten die mitgelieferte REA-Version | Knopf |
+
+Der Knopf heißt „Zurück zu …“. Per Sprache: „Nimm wieder die alte Version von Ghidra“.
 
 Passt eine neue Version nicht zu Jarvis, bleibt die alte und Jarvis baut sich um: Die Jarvis-Code-KI bekommt den Auftrag und öffnet einen
 Pull Request, der immer auf dein Ja wartet. Das passiert von selbst (Schalter unten im Fenster Updates) oder mit dem Knopf „Jarvis anpassen“,
-auch bei fest gehaltenen Bausteinen. Per Sprache: „Passe Jarvis an Ruflo an“. „Neues einbauen“ nach einem Update lässt Jarvis nützliche neue
+auch bei neuen Hauptversionen. Per Sprache: „Passe Jarvis an Ruflo an“. „Neues einbauen“ nach einem Update lässt Jarvis nützliche neue
 Funktionen einbauen. Beides braucht den GitHub-Zugang (Einstellungen → Zugangsdaten → GitHub).
 Große Teile, die nur einmal geladen werden (COLMAP, Crucible, PrusaSlicer, ADB, PyTorch), erneuert das Update nicht von
 selbst. Das geht im Fenster **Updates**.
@@ -3342,8 +3357,7 @@ Der Fortschritt läuft im Fenster mit, auch wenn du es schließt. Schlägt ein D
 Per Sprache, ohne Fenster: „Prüfe alle Bausteine auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Crucible“,
 „Wie weit ist das Update der Bausteine?“.
 
-„fest“ heißt: Jarvis bleibt absichtlich bei dieser Version, der Grund steht daneben. Gibt es dort eine neuere, zeigt das
-Fenster sie an. Erneuert wird sie erst mit einem Jarvis-Update, nach einem Test.
+„passt noch nicht“ heißt: Die neue Version ist in der Probe durchgefallen, der Grund steht daneben und die alte läuft weiter.
 
 ## Cyber-Protokoll
 
