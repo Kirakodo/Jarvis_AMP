@@ -79373,6 +79373,11 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
                     if msg != fehler_pl:
                         fehler_pl = msg
                         log("Start-Modus erkannt, FASTBOOT ging nicht: " + msg)
+                        if os.name == "nt" and not job.get("pl_treiber_gesagt"):  # einmal: welcher Treiber hängt am Start-Modus (kein COM?)
+                            job["pl_treiber_gesagt"] = True
+                            tr = [x for x in _r1_com_treiber() if "PID_20FF" in str(x.get("id", "")).upper()]
+                            log("Treiber am Start-Modus: " + ("; ".join(f"{x.get('id')} = {x.get('dienst') or 'keiner'}"
+                                                                       + (f" ({x.get('problem')})" if x.get("problem") else "") for x in tr[:4]) or "keiner gefunden"))
             time.sleep(0.03)
         st = _r1_state()
         zs = st["zustand"]
