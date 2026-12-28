@@ -178,6 +178,8 @@ TESTS: list[dict] = [
          on="windows", cmd=[["py", "tests/spot_windows_test.py"]], s=72),
     dict(name="Rabbit R1 am Windows-PC: WinUSB-Treiber selbst einrichten (wie Zadig, Speicherintegrität bleibt an) + Rückbau",
          on="windows", cmd=[["py", "tests/r1_winusb_windows_test.py"]], s=90),
+    dict(name="Alte Handys am Windows-PC: USB-Treiber für Recovery und Download-Modus selbst einrichten + Rückbau",
+         on="windows", cmd=[["py", "tests/handy_windows_test.py"]], s=60),
     dict(name="Audio am PC/Handy/Echo Spot (Ausgabe/Eingang wählen, Pegel, Programme, Sprache, Fenster)", cmd=[["py", "tests/audio_test.py"]], s=48),
     dict(name="Simulationen (isolierte KIs, Protokoll, Langeweile-Messung)", cmd=[["py", "tests/sim_test.py"]], s=68),
     dict(name="Simulationen Lernexperiment (geheime Regeln, Notizbuch, Lernkurve, Zwilling, Isolation, Eingriffe, Umzug, Sprache)",

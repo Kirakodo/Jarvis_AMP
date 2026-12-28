@@ -152,6 +152,10 @@ final class Kern {
         }
     }
 
+    boolean steht() {
+        return verbunden > 0;
+    }
+
     String verbindung() {
         return verbindung;
     }

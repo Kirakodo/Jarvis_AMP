@@ -27113,14 +27113,17 @@ const HANDY = (() => {
       body: GK.mut(E(["an " + z.name, h.modell, h.android && "Android " + h.android, h.ram_gb && h.ram_gb + " GB RAM", h.akku != null && "Akku " + h.akku + " %"].filter(Boolean).join(" · ")))
         + (h.zustand === "gesperrt" ? `<div class="gk-fe">Am Handy die Frage „USB-Debugging zulassen“ bestätigen.</div>` : h.zustand === "ohne_debug" ? SO : "")
         + (h.helfer ? GK.mut("Helfer-App " + E(h.helfer) + " ist schon drauf.") : "") + (!h.app && h.app_grund ? `<div class="gk-fe">${E(h.app_grund)}</div>` : "")
-        + (h.flash_grund && !h.eigen ? GK.mut("Umflashen: " + E(h.flash_grund)) : ""),
-      btns: (h.app && h.zustand === "adb" ? GK.btn(h.helfer ? "Neu verbinden" : "Für den Cluster einrichten", "handy-los", i, "go", 'title="Löscht nichts"') : "") + (h.flash ? GK.btn(h.app ? "Umflashen (löscht alles)" : "Umflashen fortsetzen", "handy-flash", i, h.app ? "" : "go") : "") });
+        + (h.flash_grund && !h.eigen ? GK.mut("Jarvis-Firmware: " + E(h.flash_grund)) : "") + (h.flash && h.hinweis ? GK.mut(E(h.hinweis)) : ""),
+      btns: (h.app && h.zustand === "adb" ? GK.btn(h.helfer ? "Neu verbinden" : "Einrichten ohne Löschen", "handy-los", i, "go", 'title="Löscht nichts, Android bleibt wie es ist"') : "")
+        + (h.flash ? GK.btn(h.app ? "Alles löschen + Jarvis-Firmware" : "Umflashen fortsetzen", "handy-flash", i, h.app ? "" : "go")
+          : h.leeren && h.zustand === "adb" ? GK.btn("Alles löschen, nur Konsole", "handy-leeren", i, "", 'title="Löscht alles, das vorhandene Android bleibt"') : "") });
   }
   function meinCard(g) {
     const z = !g.online ? ["nicht erreichbar", "aus"] : !g.an ? ["aus", "aus"] : g.zustand === "platz" ? ["Pause", "warn"] : g.zustand === "rechnet" ? ["rechnet mit", "akt"] : ["bereit", "gut"];
     return GK.card({ n: E(g.name), z, weg: !g.online,
       body: (g.online && g.grund && g.an ? `<div class="gk-fe">${E(g.grund)}</div>` : "") + GK.mut(E([g.modell, g.akku != null && `Akku ${g.akku} %`, g.grad != null && `${g.grad} °C`, `${g.erledigt} Aufgaben erledigt`].filter(Boolean).join(" · ")))
-        + (!g.online ? GK.mut("Ist es am Ladegerät und im WLAN? Nach einem Neustart einmal entsperren.") : "")
+        + (!g.online && g.offen ? `<div class="gk-fe">Noch nicht verbunden: ${E(g.offen)}. Am Handy auf der Konsole „Android“ tippen und das WLAN einrichten, dann meldet es sich von selbst.</div>`
+          : !g.online ? GK.mut("Ist es am Ladegerät und im WLAN? Nach einem Neustart einmal entsperren.") : "")
         + ((g.konsole || []).length ? `<details><summary>Konsole vom Handy</summary><pre class="r1-pre">${E(g.konsole.slice().reverse().join("\n"))}</pre></details>` : ""),
       btns: GK.btn("Im Cluster ansehen", "handy-cluster") + GK.btn("Entfernen", "handy-weg", { i: g.id, n: g.name }) });
   }
@@ -27140,17 +27143,20 @@ const HANDY = (() => {
       + `<details class="r1-wl"><summary>WLAN für das Handy${d.wlan_gemerkt ? ": „" + E(d.wlan_gemerkt) + "“ (gemerkt)" : " (sonst nimmt Jarvis das WLAN des Computers)"}</summary>
           <div class="wn-row"><input type="text" id="handy-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="handy-pw" placeholder="Passwort" autocomplete="off"></div></details>`);
     if (hs.length) h += GK.sec("MEINE HELFER", GK.grid(hs.map(meinCard)));
-    h += GK.info([E(d.nutzen || ""), "<b>Einrichten</b> löscht nichts und dauert etwa 2 Minuten. Danach zeigt das Handy nur noch die Konsole.", "<b>PIN am Handy ausschalten</b>, dann rechnet es nach einem Neustart von selbst weiter.",
-      "<b>Umflashen</b> ist nur nötig, wenn das Android zu alt oder kaputt ist. Es löscht alles und geht nur bei manchen Samsung-Modellen.", "<b>Dein eigenes Handy ist geschützt:</b> Jarvis nimmt nur Handys am USB-Kabel, nie über WLAN, und keins mit SIM-Karte oder normaler Jarvis-App.", "<b>Akku:</b> rechnet nur am Ladegerät, Pause ab 40 °C Akku-Temperatur."].filter(Boolean),
-      "Per Sprache: „Richte mein altes Handy für den Cluster ein“, „Was machen meine alten Handys?“.");
+    h += GK.info([E(d.nutzen || ""), "<b>Einrichten</b> löscht nichts und dauert etwa 2 Minuten. Danach ist die Konsole der Startbildschirm, deine Daten und Apps bleiben drauf.",
+      "<b>Alles löschen + Jarvis-Firmware</b> löscht das ganze Handy und spielt ein abgespecktes Android auf, das nur die Konsole zeigt. Geht bei Samsung-Modellen, für die es LineageOS gibt, und bei Galaxy S6, S6 Edge, S6 Edge+ und Note 5. Dort überschreibt Jarvis vorher den ganzen Speicher.",
+      "<b>Alles löschen, nur Konsole</b> geht bei allen anderen Handys: Werkseinstellungen, danach sperrt Jarvis das vorhandene Android auf die Konsole.", "<b>PIN am Handy ausschalten</b>, dann rechnet es nach einem Neustart von selbst weiter.",
+      "<b>Dein eigenes Handy ist geschützt:</b> Jarvis nimmt nur Handys am USB-Kabel, nie über WLAN, und keins mit SIM-Karte oder normaler Jarvis-App.", "<b>Akku:</b> rechnet nur am Ladegerät, Pause ab 40 °C Akku-Temperatur."].filter(Boolean),
+      "Per Sprache: „Richte mein altes Handy für den Cluster ein“, „Lösche das alte Handy komplett und mach es zum Helfer“, „Was machen meine alten Handys?“.");
     GK.setz(B, h, auto);
   }
   async function start(aktion, b) {
     const x = b.dataset;
-    if (aktion === "umflashen" && !(await jConfirm(`${x.n} (${x.m}, Seriennummer …${String(x.s || "").slice(-4)})\n\n${(S.d && S.d.risiko) || "Umflashen löscht alles auf dem Handy."}\n\nJetzt umflashen?`, { title: "Handy umflashen", ok: "Alles löschen und umflashen", danger: true }))) return;
+    if (aktion === "umflashen" && !(await jConfirm(`${x.n} (${x.m}, Seriennummer …${String(x.s || "").slice(-4)})\n\n${(S.d && S.d.risiko) || "Umflashen löscht alles auf dem Handy."}\n\nJetzt alles löschen und die Jarvis-Firmware aufspielen?`, { title: "Handy umflashen", ok: "Alles löschen und umflashen", danger: true }))) return;
+    if (aktion === "leeren" && !(await jConfirm(`${x.n} (${x.m}, Seriennummer …${String(x.s || "").slice(-4)})\n\n${(S.d && S.d.risiko_leeren) || "Das löscht alles auf dem Handy."}\n\nJetzt alles löschen?`, { title: "Handy komplett löschen", ok: "Alles löschen", danger: true }))) return;
     if (aktion === "einrichten" && !(await jConfirm(`${x.n} (${x.m}, Seriennummer …${String(x.s || "").slice(-4)})
 
-Dieses Handy ist danach nur noch Cluster-Helfer und zeigt die Konsole. Gelöscht wird nichts.
+Dieses Handy ist danach Cluster-Helfer, die Konsole wird sein Startbildschirm. Gelöscht wird nichts, deine Daten bleiben drauf.
 
 Ist das ein altes Handy, das du nicht mehr benutzt?`, { title: "Handy einrichten", ok: "Ja, einrichten" }))) return;
     const r = await post({ aktion, ziel: x.z, serie: x.s || "", ja: x.m || "", ssid: ($("#handy-ssid")?.value || "").trim(), passwort: $("#handy-pw")?.value || "" });
@@ -27165,6 +27171,7 @@ Ist das ein altes Handy, das du nicht mehr benutzt?`, { title: "Handy einrichten
     if (a === "handy-reload") return load(true);
     if (a === "handy-los") return start("einrichten", b);
     if (a === "handy-flash") return start("umflashen", b);
+    if (a === "handy-leeren") return start("leeren", b);
     if (a === "handy-cluster") { open(false); return runAct("cluster"); }
     if (a === "handy-weiter" || a === "handy-cancel") { melde(await post({ aktion: a === "handy-weiter" ? "weiter" : "abbrechen" })); return load(false); }
     if (a === "handy-weg") {
