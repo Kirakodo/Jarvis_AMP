@@ -65,7 +65,15 @@ netz = ("AndroidWifi", "") if sdk >= 30 else ("", "")   # so heißt das WLAN im 
 code = json.loads(jh.qr_inhalt(APK.read_bytes(), f"http://10.0.2.2:{srv.server_address[1]}/{APK.name}", *netz))
 if not netz[0]:
     code = {k: v for k, v in code.items() if "WIFI" not in k}
-sh("settings put global device_provisioned 0; settings put secure user_setup_complete 0; settings put global stay_on_while_plugged_in 3; logcat -c")
+# Zurück auf „noch nie eingerichtet“. Android merkt sich das Ende der Einrichtung zusätzlich in device_policies.xml, das liest es nur beim Start.
+sh("settings put global stay_on_while_plugged_in 3; settings put secure user_setup_complete 0; settings put global device_provisioned 0; sleep 4; sync; stop; sleep 2; "
+   "rm -f /data/system/device_policies.xml; setprop sys.boot_completed 0; start")
+t0 = time.time()
+while time.time() - t0 < 150 and sh("getprop sys.boot_completed") != "1":
+    time.sleep(2)
+time.sleep(8)
+check(sh("settings get secure user_setup_complete; settings get global device_provisioned").split() == ["0", "0"], "Handy steht wie nach dem Löschen da: noch nicht eingerichtet")
+sh("logcat -c")
 extras = " ".join(("--ecn" if k.endswith("COMPONENT_NAME") else "--ez" if isinstance(v, bool) else "--es") + f" {k} {shlex.quote(str(v).lower() if isinstance(v, bool) else v)}" for k, v in code.items())
 print(sh("am start -a android.app.action.PROVISION_MANAGED_DEVICE_FROM_TRUSTED_SOURCE " + extras + " --ei android.app.extra.PROVISIONING_TRIGGER 2"), flush=True)
 
