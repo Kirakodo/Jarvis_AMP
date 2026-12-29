@@ -27064,6 +27064,7 @@ try { renderSheet(); } catch {}
   :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-steps { margin: 6px 0; padding-left: 20px; font-size: 13px; }
   :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-steps li { opacity: .55; margin: 2px 0; }
   #handy-dlg .handy-so li { opacity: 1; }
+  #handy-dlg .handy-qr { display: block; width: min(360px, 100%); aspect-ratio: 1; margin: 10px auto; padding: 8px; background: #fff; border-radius: 10px; }
   :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-steps li.done { opacity: .9; }
   :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-steps li.done::marker { color: rgb(80, 200, 120); }
   :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-steps li.now { opacity: 1; font-weight: 600; color: var(--accent, #22d3ee); }
@@ -27117,6 +27118,7 @@ const HANDY = (() => {
     return `<div class="r1-card r1-job ${j.fertig ? (j.ok ? "ok" : "bad") : ""}" id="handy-job"><h4>${E(j.titel || "Auftrag")}${j.ziel_name ? ` <small>über ${E(j.ziel_name)}</small>` : ""}</h4>
       <div class="r1-bar"><i style="width:${+j.prozent || 0}%"></i></div><div class="r1-pct">${+j.prozent || 0} % · ${E(j.fertig ? (j.ok ? "fertig" : "nicht fertig") : (j.schritt || "…"))}</div>
       ${j.hinweis ? `<div class="r1-do"><svg class="i"><use href="#i-warn"/></svg><b>${E(j.hinweis)}</b></div>` : ""}
+      ${j.qr && !j.fertig ? `<img class="handy-qr" src="${E(j.qr)}" alt="QR-Code zum Einrichten des Handys">` : ""}
       ${j.fertig ? `<p class="${j.ok ? "ok" : "bad"}">${E(j.meldung || "")}</p>` : `<div class="gk-row">${j.frage ? GK.btn("Erledigt, weiter", "handy-weiter", {}, "go") : ""}${j.abbrechbar !== false ? GK.btn("Abbrechen", "handy-cancel") : ""}</div>`}
       ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Kabel stecken lassen: Das Handy wird gerade beschrieben.</p>` : ""}
       ${j.log ? `<details class="r1-log"><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
@@ -27210,6 +27212,7 @@ Ist das ein altes Handy, das du nicht mehr benutzt?`, { title: "Handy einrichten
   document.addEventListener("keydown", e => { if (e.key === "Escape" && offen()) open(false); });
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "handy-job" && ev.data && S.d) {
       const neu = !S.d.job || S.d.job.id !== ev.data.id; S.d.job = { ...(neu ? {} : S.d.job), ...ev.data };
+      if (!ev.data.qr_da) S.d.job.qr = ""; else if (!S.d.job.qr && offen()) { load(false, true); return; }
       if (offen()) { const c = $("#handy-job"); if (c && !neu && !ev.data.fertig) c.outerHTML = jobCard(S.d.job); else load(false, true); tick(); } } }; }
   return { open, voice: c => open(!!(c && c.open !== false)) };
 })();

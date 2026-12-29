@@ -1,5 +1,5 @@
 # Alte Handys: Einrichten als reine Jarvis-Konsole in echten Android-Emulatoren (Android 7, 11 und 14).
-# Läuft nur, wenn sich daran etwas ändert. Test: tests/handy_emulator_test.py
+# Läuft nur, wenn sich daran etwas ändert. Tests: tests/handy_emulator_test.py, tests/handy_qr_emulator_test.py
 name: Alte-Handys-Emulator
 
 on:
@@ -8,6 +8,7 @@ on:
       - "android/helfer/**"
       - "server/hud/assets/jarvis_handy.py"
       - "tests/handy_emulator_test.py"
+      - "tests/handy_qr_emulator_test.py"
       - ".github/workflows/handy-emulator.yml"
   workflow_dispatch:
 
@@ -54,6 +55,8 @@ jobs:
           - { android: "7 (wie Galaxy S6)", api: 24 }
           - { android: "11 (wie S6 mit Jarvis-Firmware)", api: 30 }
           - { android: "14", api: 34 }
+          - { android: "7, Einrichtung per QR-Code", api: 24, test: handy_qr_emulator_test }
+          - { android: "12, Einrichtung per QR-Code (wie Galaxy S10)", api: 31, test: handy_qr_emulator_test }
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -79,10 +82,10 @@ jobs:
           timeout 180 adb -s emulator-5554 wait-for-device || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
           timeout 300 sh -c 'until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
       - name: Einrichten, sperren, neu starten
-        run: python tests/handy_emulator_test.py apk/helfer-debug.apk bilder
+        run: python tests/${{ matrix.test || 'handy_emulator_test' }}.py apk/helfer-debug.apk bilder
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: bilder-android-${{ matrix.api }}
+          name: bilder-android-${{ matrix.api }}${{ matrix.test && '-qr' || '' }}
           path: bilder
           if-no-files-found: ignore

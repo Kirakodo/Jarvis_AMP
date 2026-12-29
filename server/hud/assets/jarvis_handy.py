@@ -13,6 +13,7 @@ am USB-Kabel sieht (nie über WLAN), und nie ein Handy mit SIM-Karte oder normal
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
 import json
@@ -43,6 +44,35 @@ HOBBY = ("Das System dafür baut ein Hobby-Entwickler (fakemanoan), nicht Lineag
 ENTWICKLER = ("Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen. Danach Einstellungen → Entwickleroptionen")
 WILLKOMMEN = ("Das Handy ist an, aber USB-Debugging ist noch aus. Steht es auf „Willkommen!“: Einrichtung durchtippen, mit dem WLAN verbinden, kein Konto anmelden. " + ENTWICKLER
               + " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen. Dann macht Jarvis von selbst weiter.")
+QR_TEXT = ("Steht das Handy auf „Willkommen!“: 6-mal schnell auf dieselbe leere Stelle tippen (nicht auf „Starten“). Die Kamera geht auf, damit den QR-Code im Fenster „Alte Handys“ scannen "
+           "und allem zustimmen. WLAN und USB-Debugging schaltet das Handy dann selbst ein, du bestätigst nur noch „USB-Debugging zulassen“. ")
+FRAGE = "Fast fertig: Am Handy nur noch die Frage „USB-Debugging zulassen“ bestätigen (Haken bei „Immer von diesem Computer zulassen“). Ist sie nicht zu sehen, das Kabel kurz abziehen und wieder anstecken."
+
+
+def apk_zertifikat(b: bytes) -> bytes:
+    """Zertifikat, mit dem die App unterschrieben ist (APK-Signatur v2/v3). Bleibt bei jedem Update gleich, anders als die Prüfsumme der Datei."""
+    zahl = lambda p, n=4: int.from_bytes(b[p:p + n], "little")  # noqa: E731
+    cd = zahl(b.rindex(b"PK\x05\x06") + 16)
+    if b[cd - 16:cd] != b"APK Sig Block 42":
+        raise ValueError("ohne Signatur-Block")
+    p, ende = cd - zahl(cd - 24, 8), cd - 24
+    while p < ende:
+        n, art = zahl(p, 8), zahl(p + 8)
+        if art in (0x7109871A, 0xF05368C0):
+            q0 = p + 12 + 4 + 4 + 4           # Liste der Unterschriften, erste Unterschrift, deren Daten
+            q0 += 4 + zahl(q0) + 4            # Prüfsummen überspringen, Liste der Zertifikate
+            return b[q0 + 4:q0 + 4 + zahl(q0)]
+        p += 8 + n
+    raise ValueError("ohne Unterschrift v2")
+
+
+def qr_inhalt(apk: bytes, url: str, ssid: str, passwort: str) -> str:
+    """Android-eigene Einrichtung per QR-Code (6-mal auf „Willkommen!“ tippen): WLAN, dann die Helfer-App als Geräte-Besitzer. Die schaltet USB-Debugging ein."""
+    x = "android.app.extra.PROVISIONING_"
+    return json.dumps({x + "DEVICE_ADMIN_COMPONENT_NAME": f"{PKG}/{PKG}.Besitzer", x + "DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": url,
+                       x + "DEVICE_ADMIN_SIGNATURE_CHECKSUM": base64.urlsafe_b64encode(hashlib.sha256(apk_zertifikat(apk)).digest()).decode().rstrip("="),
+                       x + "WIFI_SSID": ssid, x + "WIFI_SECURITY_TYPE": "WPA" if passwort else "NONE", **({x + "WIFI_PASSWORD": passwort} if passwort else {}),
+                       x + "SKIP_ENCRYPTION": True, x + "LEAVE_ALL_SYSTEM_APPS_ENABLED": True}, ensure_ascii=False, separators=(",", ":"))
 WACH = "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"
 CODE = re.compile(r"pinEntry|passwordEntry|password_entry|lockPattern|bouncer|keyguard", re.I)   # PIN, Muster oder Passwort: tippt nur der Mensch
 WERK = re.compile(r"Werkseinstellung|Werksreset|factory (data )?reset|erase all data", re.I)
@@ -134,6 +164,7 @@ class Handy:
     def __init__(self, d):
         self.d = d
         self.takt = 2.0
+        self.qr = ""   # Inhalt des QR-Codes für die Einrichtung nach dem Löschen (enthält das WLAN-Passwort, nie ins Protokoll)
 
     # ---------------- Was steckt am Kabel? ----------------
     def kabel(self) -> list[tuple[str, str, str]]:
@@ -522,26 +553,42 @@ class Handy:
             r = self.sh(serie, f"cmd wifi connect-network {q(a['ssid'])} " + (f"wpa2 {q(a['passwort'])}" if a.get("passwort") else "open"), 40)
             log(f"WLAN „{a['ssid']}“: {r[-120:] or 'eingetragen'}")
 
+    def _qr_bauen(self, log, a: dict, apk: Path) -> None:
+        self.qr = ""
+        if a.get("qr") and a.get("ssid"):   # ohne WLAN könnte das Handy die App nicht laden, „qr“: der Server kann den Code zeichnen
+            try:
+                self.qr = qr_inhalt(apk.read_bytes(), str(a["apk"]), str(a["ssid"]), str(a.get("passwort") or ""))
+            except (OSError, ValueError, IndexError) as exc:
+                log(f"QR-Code für die Einrichtung geht nicht ({exc}), es bleibt bei den Schritten von Hand.")
+
+    def _frisch(self, job: dict, serie: str) -> str:
+        """Das Handy ist oder wird gleich leer: QR-Code zeigen und sagen, was am Handy zu tun ist. Zurück: der Hinweis."""
+        if any(s == serie and z == "unauthorized" for s, z in self.liste()):
+            job["qr"] = ""
+            return FRAGE
+        job["qr"] = self.qr
+        return QR_TEXT + "Geht keine Kamera auf: " + WILLKOMMEN.split("„Willkommen!“: ")[1] if self.qr else WILLKOMMEN
+
     def _willkommen(self, serie: str) -> bool:
         """Das Handy ist an und steckt am Kabel, gibt USB-Debugging aber nicht frei: meist steht es nach dem Löschen auf „Willkommen!“."""
         u = self.usb()
-        return bool(u) and not any(x in DOWNLOAD_PIDS for x in u) and not any(s == serie for s, _a in self.liste())
+        return bool(u) and not any(x in DOWNLOAD_PIDS for x in u) and not any(s == serie and z != "unauthorized" for s, z in self.liste())
 
     def _nach_loeschen(self, job: dict, log, serie: str, a: dict, pct: float) -> None:
         """Samsung nimmt fremde Systeme erst an, wenn der Schalter „OEM-Entsperrung“ nach dem Löschen wieder zu sehen ist (braucht Internet)."""
         ruhig = "Jarvis prüft das selbst, das Handy bitte nur eingeschaltet lassen."
-        self.d.step(job, log, "OEM-Entsperrung nochmal prüfen", pct, ruhig if self.ist(serie, "device") else WILLKOMMEN)
+        self.d.step(job, log, "OEM-Entsperrung nochmal prüfen", pct, ruhig if self.ist(serie, "device") else self._frisch(job, serie))
         st = {"naechst": 0.0, "wlan": False}
 
         def da():
             if any(x in DOWNLOAD_PIDS for x in self.usb()):   # du hast es schon selbst in den Download-Modus gebracht
                 return True
             if self._willkommen(serie):
-                job["hinweis"] = WILLKOMMEN
+                job["hinweis"] = self._frisch(job, serie)
             if not self.ist(serie, "device") or time.time() < st["naechst"]:
                 return False
             if not st["wlan"]:
-                st["wlan"], job["hinweis"] = True, ruhig
+                st["wlan"], job["hinweis"], job["qr"] = True, ruhig, ""
                 self._wlan(log, serie, a)
             st["naechst"] = time.time() + self.takt * 15
             r = self._oem_schalter(job, serie)
@@ -711,13 +758,16 @@ class Handy:
             self.d.ordner.mkdir(parents=True, exist_ok=True)
             merk.write_text(json.dumps(alt), encoding="utf-8")
         if kennung() == alt["kennung"]:
-            danach = (" Danach startet es neu: Einrichtung überspringen, KEIN Konto und KEIN WLAN. " + ENTWICKLER + " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen. Den Rest macht Jarvis.")
+            self._qr_bauen(log, a, self.apk_holen(job, log, a, 8, 14))
+            danach = " Danach startet es neu. " + QR_TEXT if self.qr else (" Danach startet es neu: Einrichtung überspringen, KEIN Konto und KEIN WLAN. " + ENTWICKLER + " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen. Den Rest macht Jarvis.")
             hand = ("Jetzt am Handy: Einstellungen → Allgemeine Verwaltung (oder System) → Zurücksetzen → „Auf Werkseinstellungen zurücksetzen“ → „Alles löschen“. "
                     "Fragt es nach einem Konto, dort abmelden (Einstellungen → Konten)." + danach)
             self.d.step(job, log, "Alles löschen", 15, "Jarvis tippt sich selbst zum Zurücksetzen auf Werkseinstellungen durch, bitte nicht dazwischen tippen." + danach)
             v = {"mal": 0, "naechst": 0.0, "los": 0.0}
 
             def neu():
+                if v["los"] and self._willkommen(serie):
+                    job["hinweis"] = self._frisch(job, serie)
                 if not self.ist(serie, "device") or not (k := kennung()):
                     return False
                 if k != alt["kennung"]:
@@ -737,7 +787,7 @@ class Handy:
                 if r == "code":
                     job["hinweis"] = "Bitte am Handy PIN, Muster oder Passwort eingeben, dann geht es weiter. Fragt es nach dem Samsung-Konto, dessen Passwort eingeben." + danach
                 elif r == "los":
-                    v["los"] = time.time()
+                    v["los"], job["qr"] = time.time(), self.qr
                     log("Jarvis hat das Löschen am Handy bestätigt.")
                 else:
                     v["mal"] += 1
@@ -746,8 +796,9 @@ class Handy:
                         job["hinweis"] = hand
                 return False
             self.warte(job, neu, 14400, "Das Handy meldet sich noch nicht gelöscht zurück. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
+            job["qr"] = ""
         log("Das Handy ist komplett gelöscht (neue Android-Kennung).")
-        text = self.einrichten(job, log, {**a, "serie": serie, "konsole": True}, 45, 99)
+        text = self.einrichten(job, log, {**a, "serie": serie, "konsole": True, "apk_da": bool(self.qr)}, 45, 99)
         merk.unlink(missing_ok=True)
         return "Alles gelöscht. " + text
 
@@ -820,7 +871,7 @@ class Handy:
         def da():
             los()
             if time.time() - t0 > 20 * self.takt and self._willkommen(serie):
-                job["hinweis"] = WILLKOMMEN
+                job["hinweis"] = self._frisch(job, serie)
             if os.name == "nt" and time.time() - t0 > 90 and "685d" in self.usb():
                 job["hinweis"] = ("Windows gibt das Handy im Download-Modus nicht frei. Am einfachsten steckst du es an einen Raspberry Pi mit Jarvis und startest dort nochmal, "
                                   "es geht dann genau hier weiter.")
@@ -902,7 +953,9 @@ class Handy:
 
         if not fertig:
             d.step(job, log, "Jarvis-Firmware zusammenstellen", 5, "")
-            paket = self.firmware(self.apk_holen(job, log, a, 5, 6))
+            apk = self.apk_holen(job, log, a, 5, 6)
+            self._qr_bauen(log, a, apk)
+            paket = self.firmware(apk)
         if not fertig and e["art"] == "twrp":
             self._twrp(job, log, exe, serie, e, paket)
         elif not fertig:
@@ -1144,6 +1197,8 @@ class Handy:
         selbst = bool(a.get("ssid")) and sdk.isdigit() and int(sdk) >= 30
         nochmal = "Danach löscht sich das Handy und startet neu. Dann: Einrichtung überspringen, kein Konto anmelden" + (". " if selbst else ", mit dem WLAN verbinden. ") + ENTWICKLER + \
             " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen. Den Rest macht Jarvis."
+        if self.qr:
+            job["qr"], nochmal = self.qr, "Danach löscht sich das Handy und startet neu. " + QR_TEXT
         if e["art"] == "universal7904":
             self.d.step(job, log, "Handy neu einrichten", 42, nochmal)
             self.warte(job, lambda: self.ist(serie, "device") and self.info(serie).get("oem") == "1", 14400, "Das Handy meldet sich noch nicht. Ist USB-Debugging an, einfach nochmal starten.")
@@ -1170,6 +1225,8 @@ class Handy:
                     return False
                 if not any(p in DOWNLOAD_PIDS for p in self.usb()):
                     v["seit"] = 0.0
+                    if self._willkommen(serie):
+                        job["hinweis"] = self._frisch(job, serie)
                     return False
                 v["seit"] = v["seit"] or time.time()
                 if job["hinweis"] == falsch or time.time() - v["seit"] < self.takt * 5:   # kurz warten: vielleicht ist es noch unterwegs
@@ -1192,9 +1249,13 @@ class Handy:
         self.d.step(job, log, "Prüfung beim Start abschalten (vbmeta)", 48, "")
         self.flash(job, log, exe, wie, "VBMETA", dat["vbmeta"], 48, 50, False)
         self.merken(vbmeta=True)
-        self.d.step(job, log, "Handy nochmal neu einrichten", 50, "Das Handy verlangt jetzt „Auf Werkseinstellungen zurücksetzen“: bestätigen. Dann wieder: Einrichtung überspringen, kein Konto. "
-                    + ENTWICKLER + " → „USB-Debugging“ einschalten und die Frage bestätigen. Den Rest macht Jarvis.")
-        self.warte(job, lambda: self.ist(serie, "device"), 14400, "Das Handy meldet sich noch nicht. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
+        self.d.step(job, log, "Handy nochmal neu einrichten", 50, "Das Handy verlangt jetzt „Auf Werkseinstellungen zurücksetzen“: bestätigen. Danach: " + self._frisch(job, serie))
+
+        def wieder():
+            if self._willkommen(serie):
+                job["hinweis"] = self._frisch(job, serie)
+            return self.ist(serie, "device")
+        self.warte(job, wieder, 14400, "Das Handy meldet sich noch nicht. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
 
     def _recovery(self, job: dict, log, exe: str, serie: str, e: dict, dat: dict, a: dict) -> None:
         if not self.stand().get("geprueft"):   # auch nach Abbruch und Neustart: Sonst wartet Jarvis stumm, während das Handy auf „Willkommen!“ steht (Sven, 29.12.)

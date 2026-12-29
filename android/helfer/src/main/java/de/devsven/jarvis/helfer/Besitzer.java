@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Build;
 import android.provider.Settings;
+import android.util.Log;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -33,6 +34,22 @@ public final class Besitzer extends DeviceAdminReceiver {
     static boolean aktiv(Context c) {
         DevicePolicyManager d = dpm(c);
         return d != null && d.isDeviceOwnerApp(c.getPackageName());
+    }
+
+    @Override
+    public void onProfileProvisioningComplete(Context c, Intent i) {
+        kabel(c);
+    }
+
+    /** Nach der Einrichtung per QR-Code: USB-Debugging an, dann übernimmt Jarvis am Kabel. Die Konsole sperrt das Handy hier noch nicht. */
+    static void kabel(Context c) {
+        if (!aktiv(c)) return;
+        try {
+            dpm(c).setGlobalSetting(admin(c), Settings.Global.ADB_ENABLED, "1");
+            Log.i("Jarvis-Helfer", "USB-Debugging eingeschaltet");
+        } catch (RuntimeException e) {
+            Log.w("Jarvis-Helfer", "USB-Debugging ging nicht an", e);
+        }
     }
 
     static boolean gesperrt(Context c) {

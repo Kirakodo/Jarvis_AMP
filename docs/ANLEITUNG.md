@@ -3130,13 +3130,16 @@ Dazwischen wartet es. Chat-Antworten macht es kaum schneller.
 | Was passiert | LineageOS mit fest eingebauter Jarvis-Konsole ersetzt Samsungs System | Samsungs System bleibt, das Handy wird zurückgesetzt und auf die Konsole gesperrt | Helfer-App kommt aufs vorhandene Android |
 | Löscht etwas | **alles**, Garantie und Knox sind für immer weg | **alles** | nein |
 | Geht mit | manchen Samsung-Modellen, Jarvis sagt es dazu. Galaxy S6, S6 Edge, S6 Edge+ und Note 5 sind dabei | jedem Android ab 7 | jedem Android ab 7 |
-| Du machst | nur Tasten halten und nach dem Löschen USB-Debugging wieder an, Jarvis sagt es genau | nach dem Löschen USB-Debugging wieder an | nichts |
+| Du machst | nur Tasten halten und nach dem Löschen einen QR-Code scannen, Jarvis sagt es genau | nach dem Löschen einen QR-Code scannen | nichts |
 
 - **WLAN:** Ein Handy mit alten Daten bleibt offline. Trag das WLAN im Fenster ein, Jarvis gibt es dem Handy erst nach dem Löschen über das USB-Kabel.
 - **Galaxy S6 und Geschwister:** Sobald TWRP läuft, geht alles von selbst: Jarvis überschreibt den ganzen Datenspeicher mit Nullen, prüft das, spielt das System auf und
   baut die Konsole ein. Das System stammt von Hobby-Entwicklern (LineageOS 18.1, Android 11), offiziell gibt es für diese Handys keins mehr.
 - **Jarvis tippt selbst:** Es schaltet „OEM-Entsperrung“ ein, setzt auf Werkseinstellungen zurück, schaltet das Handy aus und holt es aus dem falschen Download-Modus.
-  Nur PIN oder Passwort, die Tasten zum Entsperren, die Einrichtung nach dem Löschen und die Frage zum USB-Debugging verlangt das Handy von dir selbst.
+  Nur PIN oder Passwort, die Tasten zum Entsperren, den QR-Code nach dem Löschen und die Frage zum USB-Debugging verlangt das Handy von dir selbst.
+- **QR-Code nach dem Löschen:** Steht das Handy auf „Willkommen!“, 6-mal schnell auf dieselbe leere Stelle tippen und den Code aus dem Fenster „Alte Handys“ scannen.
+  WLAN, Helfer-App und USB-Debugging richtet das Handy dann selbst ein, du bestätigst nur noch „USB-Debugging zulassen“. Jarvis macht ohne Neustart weiter.
+  Der Code braucht ein eingetragenes WLAN und enthält dessen Passwort. Geht keine Kamera auf, sagt Jarvis die Schritte von Hand.
 - **Fragt das Handy nach dem Löschen nach dem alten Konto**, dort einmal mit dem früheren Google- oder Samsung-Konto anmelden.
 - **Fertig heißt verbunden:** Kommt das Handy nicht zu Jarvis durch, steht der Grund auf der Karte (zum Beispiel „WLAN ist am Handy aus“).
 - **Dein eigenes Handy ist geschützt:** Jarvis nimmt nur Handys, die wirklich am USB-Kabel stecken, nie über WLAN-Debugging. Handys mit SIM-Karte oder mit
