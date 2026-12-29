@@ -174,7 +174,13 @@ class Samsung:
             if s.startswith("dumpsys activity service"):
                 w = self.p.get("wlan", "verbunden")
                 return 0, f"SERVICE x\n    jarvis.verbunden={int(w == 'verbunden')}\n    jarvis.verbindung={'verbunden' if w == 'verbunden' else 'Server nicht erreichbar'}\n    jarvis.wlan={w}\n" \
-                    f"    jarvis.besitzer={self.p.get('besitzer', '0')}\n    jarvis.zeile=12:00:00  Mit Jarvis verbunden\n"
+                    + (f"    jarvis.schluessel={self.p['schluessel']}\n" if "schluessel" in self.p else "") + f"    jarvis.besitzer={self.p.get('besitzer', '0')}\n    jarvis.zeile=12:00:00  Mit Jarvis verbunden\n"
+            if s.startswith("am start") and "--es token" in s and self.p.get("schluessel") == "":
+                self.p["schluessel"] = hashlib.sha256(s.split("--es token '")[1].split("'")[0].encode()).hexdigest()[:12]
+            if s.startswith("am broadcast") and s.endswith("/.Neu") and "schluessel" in self.p:
+                self.p["verschluckt"] = self.p.get("verschluckt", 0) - 1
+                if self.p["verschluckt"] < 0:
+                    self.p["schluessel"] = ""
             if s.startswith("pidof"):
                 return 0, "4711" if any("am start" in x for x in self.shell) else ""
         return 0, ""
@@ -306,6 +312,29 @@ check(any("beyond1lte" in u and len(h) == 64 for u, h in s.geladen) and not any(
 check(s.job["schritte"].index("Bootloader am Handy entsperren") < s.job["schritte"].index("Lineage-Recovery aufspielen") < s.job["schritte"].index("LineageOS aufspielen"), "Reihenfolge stimmt")
 check(s.h.stand().get("fertig") and s.job["geraet"]["lineage"] == "23.0", "Stand gemerkt")
 
+# Svens S10 am 29.12.: „Erledigt, weiter“ gedrückt, obwohl der Schalter aus war, dann 2 Stunden im normalen Download-Modus ohne Hinweis
+class S10falsch(Samsung):
+    def mensch(self, name, hinweis):
+        if name == "OEM-Entsperrung einschalten":
+            threading.Timer(0.05, lambda: self.job.update(weiter=True)).start()
+            threading.Timer(0.4, self.danach, ("aus", lambda: self.p.update(oem="1"))).start()
+        elif name == "Bootloader am Handy entsperren":
+            self.modus = "download"
+            threading.Timer(0.4, self.danach, ("falsch", lambda: (setattr(self, "modus", "device"), self.p.update(sperre="0", vb="orange")))).start()
+        else:
+            super().mensch(name, hinweis)
+
+    def danach(self, was, tun):
+        self.gesehen = {**getattr(self, "gesehen", {}), was: (self.job["schritt"], self.job["hinweis"], list(self.geflasht))}
+        tun()
+
+
+s = S10falsch({**S10, "oem": "0"}, tmp / "b2")
+r = s.los("umflashen", ja="SM-G973F")
+check(s.gesehen["aus"][0] == "OEM-Entsperrung einschalten" and "noch AUS" in s.gesehen["aus"][1], "„Erledigt, weiter“ gilt nicht, solange das Handy „OEM-Entsperrung aus“ meldet")
+check("normalen Download-Modus" in s.gesehen["falsch"][1] and "7 Sekunden" in s.gesehen["falsch"][1] and s.gesehen["falsch"][2] == [], "falscher Download-Modus: Hinweis statt stillem Warten, nichts geschrieben")
+check(r.startswith("Alles gelöscht, Jarvis-Firmware"), "danach geht es normal weiter")
+
 qc = next(m for m, e in t.items() if e.get("art") == "qcom" and not e.get("boot"))
 s = Samsung({**S10, "modell": qc, "android": t[qc]["android"][0]}, tmp / "c")
 s.los("umflashen", ja=qc)
@@ -334,6 +363,14 @@ check(s.los("leeren", ja="SM-A556B").startswith("Alles gelöscht"), "später wei
 s = Samsung({**A55, "konto": "1"}, tmp / "l3")
 check(raises(lambda: s.los("leeren", ja="SM-A556B"), "Konto angemeldet"), "Konto noch angemeldet: klare Meldung")
 check(raises(lambda: s.los("leeren", ja="SM-A556B", url=""), "Adresse"), "ohne Server-Adresse wird nicht gelöscht")
+
+# ---- Handy hat noch alte Zugangsdaten und meldet sich damit „verbunden“ (Emulator-Lauf 29.12.) ----
+for verschluckt, geht in ((1, True), (9, False)):
+    s = Samsung({**S10, "besitzer": "1", "schluessel": "alt", "verschluckt": verschluckt}, tmp / f"alt{verschluckt}")
+    if geht:
+        check("mit Jarvis verbunden" in s.los("einrichten") and sum("am start -n" in x for x in s.shell) == 2, "alte Zugangsdaten: Jarvis leert nochmal und trägt die neuen ein")
+    else:
+        check(raises(lambda: s.los("einrichten"), "neuen Zugangsdaten nicht übernommen"), "bleiben die alten, sagt Jarvis nicht „verbunden“")
 
 # ---- „Fertig“ heißt wirklich verbunden (Sven 28.12.: S6 stand auf „nicht erreichbar“) ----
 s = Samsung({**S10, "wlan": "aus"}, tmp / "v")

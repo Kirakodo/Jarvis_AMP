@@ -125,6 +125,7 @@ public final class Dienst extends Service {
         Kern k = kern;
         w.println("jarvis.verbunden=" + (k != null && k.steht() ? 1 : 0));
         w.println("jarvis.verbindung=" + (k == null ? "startet" : k.verbindung()));
+        w.println("jarvis.schluessel=" + (k == null ? "" : k.kennung()));
         w.println("jarvis.wlan=" + Wlan.stand(this));
         w.println("jarvis.besitzer=" + (Besitzer.aktiv(this) ? 1 : 0));
         w.println("jarvis.gesperrt=" + (Besitzer.gesperrt(this) ? 1 : 0));
