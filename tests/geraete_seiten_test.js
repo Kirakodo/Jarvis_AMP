@@ -27,7 +27,7 @@ function attrappe() {
     "/j/pi": { job: null, modelle: [{ id: "pi4", n: "Raspberry Pi 4", wlan: true }, { id: "pi5", n: "Raspberry Pi 5", wlan: true }], wlan_gemerkt: "Heimnetz", name: "Pi", leicht: false },
     "/j/r1": { wlan_gemerkt: "Heimnetz", job: null, geraet: { jarvis: true, t: jetzt - 864000, ueber: "PC", sicherung: "r1-sicherung.img" }, risiko: "Beim Umflashen kann etwas schiefgehen.", text: "" },
     "/j/spot": { wlan_gemerkt: "Heimnetz", job: null, geraet: { jarvis: true, t: jetzt - 432000 }, risiko: "Beim Umflashen kann etwas schiefgehen.", text: "", modelle: {}, wege: {}, nein: [], geste: "" },
-    "/j/rund": { geraete: [{ id: "aabbccddeeff", name: "Schreibtisch", online: true, gesehen: jetzt, version: "2.0.182", ip: "192.168.178.90", rssi: -57, codec: true, mikro: true, update: "2.0.190", zustand: { laut: 60, hell: 80, mikro_aus: false, dnd: false, wachwort: true, drehung: 0 } },
+    "/j/rund": { geraete: [{ id: "aabbccddeeff", name: "Schreibtisch", online: true, gesehen: jetzt, version: "2.0.182", ip: "192.168.178.90", rssi: -57, akku: 76, laedt: true, codec: true, mikro: true, update: "2.0.190", zustand: { laut: 60, hell: 80, mikro_aus: false, dnd: false, wachwort: true, drehung: 0 } },
         { id: "aabbccddee00", name: "Bad <b>oben</b>", online: false, gesehen: jetzt - 7200, version: "2.0.190", ip: "", zustand: { laut: 40, hell: 50, mikro_aus: true, dnd: false, wachwort: false, drehung: 90 } }],
       firmware: "2.0.190", job: null, wlan_gemerkt: "Heimnetz", server: "https://192.168.178.10:8443", text: "", risiko: "Die Software auf dem Display wird ersetzt.", rettung: "BOOT halten, RESET drücken.",
       schritte: ["Display prüfen", "Sicherung", "Firmware laden", "Firmware aufspielen", "Display startet", "WLAN und Server eintragen", "Verbindung prüfen"], seiten: { uhr: "Uhr" } },
@@ -185,6 +185,7 @@ function attrappe() {
       await auf("rund"); await da("rund-dlg", '[data-act="rund-flash"]', "Rund");
       ok(await js(() => !document.querySelector("#rund-dlg .gk-n b b")), `${wo}: Rund: Name nicht maskiert`);
       ok(await bis(() => js(() => { const i = document.querySelector("#rund-dlg .rund-bild"); return i && i.naturalWidth === 466; }), 9000, "").catch(() => false), `${wo}: Rund: Bild vom Display fehlt`);
+      ok(await js(() => /Akku, lädt/.test(document.querySelector("#rund-body").innerText)), `${wo}: Rund: Akku fehlt`);
       await js(() => { __POST.length = 0; const q = k => document.querySelector(`#rund-dlg [data-k="${k}"][data-id="aabbccddeeff"]`); q("mikro").click(); const l = q("laut"); l.value = 35; l.dispatchEvent(new Event("input", { bubbles: true })); l.dispatchEvent(new Event("change", { bubbles: true })); }); await warte(400);
       ok(await js(() => __POST.some(([p, b]) => p === "/j/rund" && b.aktion === "setzen" && b.id === "aabbccddeeff" && b.mikro_aus === true) && __POST.some(([, b]) => b.laut === 35)), `${wo}: Rund: Mikrofon/Lautstärke kommen nicht an`);
       await klick("rund-dlg", '[data-act="rund-ansicht"]'); ok(await da("spot-dlg", '[data-act="spot-rund"]', "Aussehen"), `${wo}: Rund: Aussehen ohne Zurück`);
@@ -194,6 +195,21 @@ function attrappe() {
       { const alt = await js(() => document.querySelector("#spot-dlg .spot-prev img").src); await js(() => { const s = document.querySelector('#spot-dlg select[data-k="uhr"]'); s.value = "analog"; s.dispatchEvent(new Event("change", { bubbles: true })); });
         ok(await bis(() => js(a => { const i = document.querySelector("#spot-dlg .spot-prev img"); return i.src !== a; }, alt), 6000, "").catch(() => false), `${wo}: Rund: Vorschau bleibt nach einer Änderung stehen`); await warte(700); await bild("rund-aussehen");
         ok(await js(async () => (await (await fetch("/j/spot/ansicht?geraet=rund")).json()).ansicht.uhr === "analog"), `${wo}: Rund: Aussehen nicht gespeichert`); }
+      /* Seiten wählen, Belegung, Vorschau jeder Seite (Sven 29.12.) */
+      { const roh = await js(() => [...document.querySelectorAll("#spot-dlg .spot-form option, #spot-dlg .spot-order li > span")].map(o => o.textContent).filter(t => /^[a-z]+(_[a-z0-9]+)*$/.test(t)));
+        ok(!roh.length, `${wo}: Rund: Einstellung ohne Namen: ${roh.join(", ")}`);
+        const wahl = () => js(() => fetch("/j/spot/ansicht?geraet=rund").then(r => r.json()).then(j => j.ansicht));
+        await js(() => { const s = document.querySelector('#spot-dlg select[data-act="spot-dazu"][data-k="seiten"]'); s.closest("details").open = true; s.value = "musik"; s.dispatchEvent(new Event("change", { bubbles: true })); });
+        ok(await bis(async () => (await wahl()).seiten.at(-1) === "musik", 6000, "").catch(() => false), `${wo}: Rund: Seite kommt nicht dazu`);
+        await js(() => document.querySelector('#spot-dlg [data-act="spot-raus"][data-k="seiten"][data-i="0"]').click());
+        ok(await bis(async () => !(await wahl()).seiten.includes("wetter"), 6000, "").catch(() => false), `${wo}: Rund: Seite lässt sich nicht entfernen`);
+        await js(() => { const s = document.querySelector('#spot-dlg select[data-k="wisch_hoch"]'); s.closest("details").open = true; s.value = "timer"; s.dispatchEvent(new Event("change", { bubbles: true })); });
+        ok(await bis(async () => (await wahl()).wisch_hoch === "timer", 6000, "").catch(() => false), `${wo}: Rund: Wischen nicht gespeichert`);
+        await js(() => { document.querySelectorAll("#spot-dlg .spot-grp").forEach(g => { g.open = true; }); const s = document.querySelector('#spot-dlg select[data-act="spot-prev-wahl"]'); s.value = [...s.options].find(o => o.textContent === "Timer").value; s.dispatchEvent(new Event("change", { bubbles: true })); });
+        ok(await bis(() => js(() => /seite=timer/.test(document.querySelector("#spot-dlg .spot-prev img").src)), 6000, "").catch(() => false), `${wo}: Rund: Vorschau zeigt die gewählte Seite nicht`);
+        const b = await breit("spot-dlg"); ok(!b.length, `${wo}: Rund-Belegung ragt über den Rand: ${b.join(" | ")}`);
+        await js(() => document.querySelector('#spot-dlg [data-g="Tasten am Display"]').scrollIntoView()); await warte(400); await bild("rund-belegung");
+        await js(() => document.querySelector('#spot-dlg [data-g="Seiten und Menü"]').scrollIntoView()); await warte(300); await bild("rund-seiten"); }
       await klick("spot-dlg", '[data-act="spot-rund"]'); await da("rund-dlg", '[data-act="rund-flash"][data-p="COM7"]', "Rund");
       await js(() => { __POST.length = 0; document.querySelector("#rund-ssid").value = "Neues Netz"; document.querySelector("#rund-url").value = "192.168.178.11:8443"; });
       await klick("rund-dlg", '[data-act="rund-flash"][data-p="COM7"]'); const jw = await bis(() => js(() => { const b = [...document.querySelectorAll("button")].find(x => x.checkVisibility() && x.textContent.trim() === "Flashen"); return !!b; }), 6000, "").catch(() => false);

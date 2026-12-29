@@ -12,13 +12,20 @@ Haken, die hud_server.py setzt:
   STIMME(text)               -> async bytes: PCM 16 Bit, 16 kHz, mono
   LADEN() / SPEICHERN(d)     -> gemerkte Geräte
   FIRMWARE()                 -> async dict: version, sha, laenge (oder leer)
+  SEITE_DATEN(seite, g, arg) -> async dict: Daten für eine geöffnete Seite (Musik, Licht, Kamera …)
+  TUN(g, seite, tat, wert)   -> async, was ein Tippen auf so einer Seite auslöst (gibt evtl. einen Hinweis zurück)
+  BEFEHL(text, geraet)       -> async dict wie FRAGE, aber mit fertigem Text (eigene Befehle auf Tasten und Gesten)
+  BILD()                     -> eigenes Hintergrundbild (Pillow) oder None
   LOG(text), GEAENDERT()     -> Protokoll, Fenster in Jarvis auffrischen
+
+Die Seiten zum Öffnen (Timer, Musik, Licht …) stehen in jarvis_rund_apps.py.
 """
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
 import hashlib
+import importlib.util
 import math
 import secrets
 import time
@@ -27,7 +34,7 @@ from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 
-DATEN = ANSICHT = HA_SCHALTEN = FRAGE = STIMME = LADEN = SPEICHERN = FIRMWARE = None
+DATEN = ANSICHT = HA_SCHALTEN = FRAGE = STIMME = LADEN = SPEICHERN = FIRMWARE = SEITE_DATEN = TUN = BEFEHL = BILD = None
 LOG = print
 
 
@@ -55,10 +62,24 @@ TAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "S
 MONATE = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember")
 STD_FARBE = "#22d3ee"
 SCHALTBAR = ("light", "switch", "fan", "input_boolean", "automation", "script", "scene", "cover", "media_player")
-SEITEN = ("uhr", "wetter", "heute", "zuhause", "menue")
-SEITEN_NAMEN = {"uhr": "Uhr", "wetter": "Wetter", "heute": "Heute", "zuhause": "Zuhause", "menue": "Schnellmenü"}
-ICONS = ("mic", "mute", "speaker", "sun", "bell", "cal", "home", "chat", "cloud", "bulb", "plug", "power", "clock", "gear", "mond",
-         "w_sonne", "w_heiter", "w_wolke", "w_nebel", "w_regen", "w_schnee", "w_gewitter", "w_wind")  # Reihenfolge aus rund-firmware/tools/icons.js
+_spec = importlib.util.spec_from_file_location("jarvis_rund_apps", HIER / "jarvis_rund_apps.py")
+APPS = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(APPS)
+GRUNDSEITEN = ("uhr", "wetter", "heute", "zuhause", "menue")
+SEITEN_NAMEN = {"uhr": "Uhr", "wetter": "Wetter", "heute": "Heute", "zuhause": "Zuhause", "menue": "Schnellmenü", **APPS.SEITEN_NAMEN}
+SEITEN = tuple(SEITEN_NAMEN)
+WISCHBAR = ("wetter", "heute", "zuhause", *(s for s in APPS.SEITEN_NAMEN if s != "lampe"))  # kann als feste Seite neben der Uhr liegen
+BLEIBT = ("timer", "stoppuhr", "fokus", "kamera", "lampe", "klingel")  # springt nicht von selbst zur Uhr zurück
+# Was Tippen, Wischen, Tasten und Schütteln auslösen können: Name -> Befehl fürs Gerät (höchstens 15 Zeichen)
+AKTIONEN = {"nichts": "", "sprechen": "sprechen", "jarvis": "sprechen", "menue": "seite:menue", "uhr": "seite:uhr", "mikro": "mikro", "dnd": "dnd",
+            "lauter": "laut:+10", "leiser": "laut:-10", "stumm": "x:geraet:stumm", "heller": "hell:+15", "dunkler": "hell:-15",
+            "wetter_sagen": "sag:wetter", "ueberblick_sagen": "sag:ueberblick", "zeit_sagen": "sag:zeit", "musik_pause": "x:musik:play", "musik_weiter": "x:musik:next",
+            "licht_aus": "x:licht:aus", "naechste_vorlage": "x:design:v", "befehl_1": "befehl:1", "befehl_2": "befehl:2", "befehl_3": "befehl:3",
+            **{s: "auf:" + s for s in ("wetter", "heute", "zuhause", *APPS.SEITEN_NAMEN)}}
+ICONS = ("mic", "mute", "speaker", "sun", "bell", "cal", "home", "chat", "cloud", "bulb", "plug", "power", "clock", "gear",
+         "cam", "play", "pause", "next", "prev", "stop", "timer", "apps", "globe", "brush", "note", "refresh", "plus", "news", "mail", "mond",
+         "w_sonne", "w_heiter", "w_wolke", "w_nebel", "w_regen", "w_schnee", "w_gewitter", "w_wind", "stoppuhr", "wecker", "musik", "szene", "korb", "haken", "aufgabe",
+         "wuerfel", "server", "minus", "zurueck", "vor", "sonnenlauf", "lampe", "fokus", "chip", "zaehler", "muell", "offen", "akku")  # Reihenfolge aus rund-firmware/tools/icons.js
 RING_STILE = ("jarvis", "alexa", "segmente", "welle", "punkte")
 RAND = ("aus", "sekunden", "minuten", "stunden", "leuchten")
 
@@ -134,6 +155,7 @@ class Blatt:
         self.b = Image.new("RGB", (N * S, N * S), (0, 0, 0))
         self.d = ImageDraw.Draw(self.b, "RGBA")
         self.flaechen: list[list] = []
+        self.live: list | None = None  # [Art, von, bis, Höhe, Farbe]: laufende Zeit malt das Gerät selbst
         ak = tagesfarbe(jetzt) if a.get("tageszeit_farbe") else a.get("farbe") or STD_FARBE
         if nacht:
             n = {"rot": "#ff3b30", "gedimmt": "#9aa4ad", "blau": "#5b8cff", "bernstein": "#ffb000"}.get(a.get("nacht_farbe"), "#ff3b30")
@@ -177,6 +199,59 @@ class Blatt:
         r = dicke * S / 2
         for x, y in ((x0, y0), (x1, y1)):
             self.d.ellipse((x * S - r, y * S - r, x * S + r, y * S + r), fill=(*farbe[:3], alpha))
+
+    def karte(self, x, y, w, h, r, an=False, farbe=None):
+        """Karte im eingestellten Stil (Glas, voll, Umriss, schlicht), Ecken einstellbar."""
+        f, stil = farbe or self.akzent, self.a.get("karten") or "glas"
+        r = min(w / 2, h / 2, r * (self.a.get("karten_ecken") if self.a.get("karten_ecken") is not None else 100) / 100)
+        k = (x * S, y * S, (x + w) * S, (y + h) * S)
+        if stil == "umriss":
+            self.d.rounded_rectangle(k, r * S, fill=(*f, 70 if an else 0), outline=(*f, 255 if an else 120), width=3)
+        elif stil == "voll":
+            self.d.rounded_rectangle(k, r * S, fill=(*_mix((0, 0, 0), f, 0.55 if an else 0.2), 255))
+        elif stil == "schlicht":
+            if an:
+                self.d.rounded_rectangle(k, r * S, fill=(*f, 60))
+        else:
+            self.d.rounded_rectangle(k, r * S, fill=(*f, 84 if an else 26))
+
+    def rund(self, x, y, r, farbe, an=False):
+        """Runder Knopf im Karten-Stil."""
+        stil = self.a.get("karten") or "glas"
+        if an:
+            self.kreis(x, y, r, farbe, 230)
+        elif stil == "umriss":
+            self.kreis(x, y, r, None, rand=_mix((0, 0, 0), farbe, 0.6), dicke=1.6)
+        elif stil == "voll":
+            self.kreis(x, y, r, _mix((0, 0, 0), farbe, 0.28))
+        elif stil != "schlicht":
+            self.kreis(x, y, r, farbe, 36)
+
+    def wand(self):
+        """Hintergrund der Uhr."""
+        art = self.a.get("hintergrund") or "verlauf"
+        if art == "bild":
+            b = BILD() if BILD else None
+            if b is not None:
+                self.foto(b, self.a.get("hintergrund_abdunkeln", 40))
+        elif art != "schwarz":
+            self.b.paste(_hintergrund(art, self.akzent, rgb(self.a.get("hintergrund_farbe"), "#061018")))
+
+    def foto(self, bild, dunkel: float = 0):
+        """Bild formatfüllend, dunkel = Prozent."""
+        from PIL import Image, ImageOps  # noqa: PLC0415
+        b = ImageOps.fit(bild.convert("RGB"), self.b.size, Image.BICUBIC)
+        self.b.paste(Image.blend(b, Image.new("RGB", b.size, (0, 0, 0)), max(0, min(95, dunkel)) / 100))
+
+    def mond(self, x, y, r, ph: float, farbe=None):
+        """Mond mit beleuchtetem Teil, ph = 0..1 (0 = Neumond)."""
+        f = farbe or self.text
+        self.kreis(x, y, r, _mix((0, 0, 0), f, 0.25))
+        for i in range(-int(r * S) + 1, int(r * S)):
+            h = math.sqrt(max(0.0, r * r * S * S - i * i))
+            k = math.cos(2 * math.pi * ph) * h
+            x0, x1 = (k, h) if ph < 0.5 else (-h, -k)
+            self.d.line((x * S + x0, y * S + i, x * S + x1, y * S + i), fill=f)
 
     def tipp(self, x, y, w, h, was: str):
         self.flaechen.append([int(x), int(y), int(w), int(h), was[:47]])
@@ -362,6 +437,46 @@ def _hintergrund(art: str, akzent: tuple, eigen: tuple):
         for p in range(k // 2 % 30, k, 30):
             d.line((p, 0, p, k), fill=_mix((0, 0, 0), akzent, 0.17))
             d.line((0, p, k, p), fill=_mix((0, 0, 0), akzent, 0.17))
+    elif art == "punkte":
+        for y in range(k // 2 % 24, k, 24):
+            for x in range(k // 2 % 24, k, 24):
+                t = 1 - min(1, math.hypot(x - k / 2, y - k / 2) / (k / 2))
+                d.ellipse((x - 1.6, y - 1.6, x + 1.6, y + 1.6), fill=_mix((0, 0, 0), akzent, 0.14 + 0.3 * t))
+    elif art == "waben":
+        r = 26
+        for j in range(-1, int(k / (r * 1.5)) + 2):
+            for i in range(-1, int(k / (r * 1.732)) + 2):
+                x, y = (i + (j % 2) / 2) * r * 1.732, j * r * 1.5
+                d.polygon([(x + r * 0.94 * math.sin(math.radians(60 * n)), y + r * 0.94 * math.cos(math.radians(60 * n))) for n in range(6)],
+                          outline=_mix((0, 0, 0), akzent, 0.12 + 0.16 * (((i * 7 + j * 13) % 5) / 4)))
+    elif art == "wellen":
+        for i in range(9):
+            pts = [(x, k * (0.52 + 0.055 * i) + 15 * math.sin(x / 46 + i * 0.7)) for x in range(-4, k + 5, 4)]
+            d.line(pts, fill=_mix((0, 0, 0), akzent, 0.42 - 0.035 * i), width=2)
+    elif art == "strahlen":
+        for i in range(0, 360, 10):
+            d.pieslice((-60, -60, k + 60, k + 60), i, i + 5, fill=_mix((0, 0, 0), akzent, 0.10))
+        b = b.filter(ImageFilter.GaussianBlur(1.2))
+    elif art == "nebel":
+        import random  # noqa: PLC0415
+        z = random.Random(11)
+        for _ in range(26):
+            x, y, r = z.random() * k, z.random() * k, z.randint(40, 110)
+            d.ellipse((x - r, y - r, x + r, y + r), fill=_mix((0, 0, 0), _mix(akzent, (120, 60, 200), z.random()), z.uniform(0.08, 0.34)))
+        b = b.filter(ImageFilter.GaussianBlur(38))
+    elif art == "matrix":
+        import random  # noqa: PLC0415
+        z, f = random.Random(5), _font("mono", 15)
+        for x in range(8, k, 19):
+            y0, n = z.randint(-120, k - 60), z.randint(6, 16)
+            for i in range(n):
+                d.text((x, y0 + i * 18), z.choice("0123456789ABCDEF"), font=f, fill=_mix((0, 0, 0), akzent, 0.08 + 0.42 * i / n))
+    elif art == "kreuz":
+        for r, w in ((210, 1), (150, 1), (90, 1)):
+            d.ellipse((k / 2 - r, k / 2 - r, k / 2 + r, k / 2 + r), outline=_mix((0, 0, 0), akzent, 0.24), width=w)
+        for i in range(0, 360, 15):
+            c, s_ = math.cos(math.radians(i)), math.sin(math.radians(i))
+            d.line((k / 2 + c * 198, k / 2 + s_ * 198, k / 2 + c * 222, k / 2 + s_ * 222), fill=_mix((0, 0, 0), akzent, 0.4))
     return b.resize((N * S, N * S), Image.BICUBIC)
 
 
@@ -458,12 +573,7 @@ def _bloecke(b: Blatt, d: dict) -> list[tuple[float, object]]:
 
             def mond(y, br, ph=ph, name=name, f=f):
                 x = N / 2 - (b.breite(name, 22 * sk, b.art()) + 34) / 2 + 12
-                b.kreis(x, y, 12, _mix((0, 0, 0), f, 0.25))
-                for i in range(-11, 12):  # beleuchteter Teil, Zeile für Zeile
-                    h = math.sqrt(144 - i * i)
-                    k = math.cos(2 * math.pi * ph) * h
-                    x0, x1 = (k, h) if ph < 0.5 else (-h, -k)
-                    b.d.line(((x + x0) * S, (y + i) * S, (x + x1) * S, (y + i) * S), fill=f, width=S + 1)
+                b.mond(x, y, 12, ph, f)
                 b.schreib(x + 22, y, name, 22 * sk, b.matt, anker="lm")
             out.append((30, mond))
         elif was == "ha" and a.get("ha") and d.get("ha"):
@@ -563,6 +673,8 @@ def _digital(b: Blatt, y: float, g: float, br: float):
     x = N / 2 - breit / 2
     for i, (c, w) in enumerate(zip(txt, weit)):
         fc = _mix(f, b.akzent, i / (len(txt) - 1)) if a.get("uhr_verlauf") and not b.nacht else f
+        if a.get("uhr_stil") == "zweifarbig" and not b.nacht and i > txt.index(":"):
+            fc = b.akzent
         if umriss:
             b.d.text(((x + w / 2) * S, grund * S), c, font=_font(art, g * S), fill=(0, 0, 0, 0), anchor="ms", stroke_width=int(1.6 * S), stroke_fill=fc)
             b.d.text(((x + w / 2) * S, grund * S), c, font=_font(art, g * S), fill=(0, 0, 0, 255), anchor="ms")
@@ -591,9 +703,32 @@ def _analog(b: Blatt, d: dict):
     elif stil == "punkte":
         for i in range(12):
             b.kreis(*pol(i * 30, r - 10), 7 if i % 3 == 0 else 4, zf)
+    elif stil == "viertel":
+        for i, n in ((0, "12"), (3, "3"), (6, "6"), (9, "9")):
+            b.schreib(*pol(i * 30, r - 30), n, 54, zf, b.art())
+        for i in range(12):
+            if i % 3:
+                b.linie(*pol(i * 30, r - 16), *pol(i * 30, r - 2), 3, b.matt)
+    elif stil == "taucher":
+        for i in range(60):
+            if i % 5:
+                b.linie(*pol(i * 6, r - 5), *pol(i * 6, r - 1), 1.6, b.matt)
+        for i in range(12):
+            if i == 0:
+                b.linie(*pol(-3, r - 26), *pol(-3, r - 6), 7, b.akzent)
+                b.linie(*pol(3, r - 26), *pol(3, r - 6), 7, b.akzent)
+            elif i % 3 == 0:
+                b.linie(*pol(i * 30, r - 28), *pol(i * 30, r - 6), 11, zf)
+            else:
+                b.kreis(*pol(i * 30, r - 16), 9, zf)
+    elif stil == "bunt":
+        import colorsys  # noqa: PLC0415
+        for i in range(60):
+            c = zf if b.nacht else tuple(int(v * 255) for v in colorsys.hsv_to_rgb(i / 60, 0.65, 1))
+            b.linie(*pol(i * 6, r - (20 if i % 5 == 0 else 9)), *pol(i * 6, r - 2), 4.5 if i % 5 == 0 else 2.2, c)
     if not (b.nacht and a.get("nacht_nur_uhr")):  # Datum oben, Wetter unten im Zifferblatt
         if a.get("datum"):
-            b.schreib(m, m - 82, datum_text({**a, "datum_format": "kurz" if a.get("datum_format") == "lang" else a.get("datum_format")}, t), 24 * b.skala, b.matt)
+            b.schreib(m, m - 82, datum_text({**a, "datum_format": "kurz" if (a.get("datum_format") or "lang") == "lang" else a["datum_format"]}, t), 24 * b.skala, b.matt)
         w = d.get("wetter") or {}
         if a.get("wetter") and w.get("temp") is not None:
             b.icon(wetter_symbol(w.get("icon")), m - 26, m + 84, 34, b.akzent)
@@ -611,6 +746,114 @@ def _analog(b: Blatt, d: dict):
     b.kreis(m, m, 4, b.akzent)
 
 
+def _klein(b: Blatt, d: dict, y_datum: float | None, y_wetter: float | None):
+    """Datum und Wetter klein im Zifferblatt."""
+    a, m = b.a, N / 2
+    if b.nacht and a.get("nacht_nur_uhr"):
+        return
+    if a.get("datum") and y_datum is not None:
+        b.schreib(m, y_datum, datum_text({**a, "datum_format": "kurz" if (a.get("datum_format") or "lang") == "lang" else a["datum_format"]}, b.jetzt), 25 * b.skala, b.matt)
+    w = d.get("wetter") or {}
+    if a.get("wetter") and w.get("temp") is not None and y_wetter is not None:
+        b.icon(wetter_symbol(w.get("icon")), m - 24, y_wetter, 34, b.akzent)
+        b.schreib(m + 18, y_wetter, grad(w["temp"], a), 28 * b.skala)
+
+
+def _bogen(b: Blatt, r: float, dicke: float, von: float, bis: float, farbe, alpha=255):
+    APPS.bogen(b, r, dicke, von, max(bis, von + 0.003), farbe, alpha)
+
+
+def _uhr_farbe(b: Blatt):
+    return rgb(b.a["uhr_farbe"]) if b.a.get("uhr_farbe") and not b.nacht else b.text
+
+
+def uhr_boegen(b: Blatt, d: dict):
+    """Drei Ringe: Tag, Stunde, Minute."""
+    t, m = b.jetzt, N / 2
+    zwei, drei = (b.akzent, b.akzent) if b.nacht else (_mix(b.akzent, (255, 80, 160), 0.55), _mix(b.akzent, (255, 200, 60), 0.6))
+    for r, v, f in ((208, t.minute / 60, b.akzent), (180, (t.hour % 12 + t.minute / 60) / 12, zwei), (152, (t.hour * 60 + t.minute) / 1440, drei)):
+        _bogen(b, r, 18, 0, 1, f, 38)
+        _bogen(b, r, 18, 0, v, f)
+        w = math.radians(v * 360)
+        b.kreis(m + math.sin(w) * (r - 9), m - math.cos(w) * (r - 9), 9, f)
+        b.kreis(m, m - r + 9, 9, f)
+    _digital(b, m, 84 * (b.a.get("uhr_groesse") or 100) / 100, 210)
+    _klein(b, d, m - 66, m + 66)
+
+
+def uhr_orbit(b: Blatt, d: dict):
+    """Stunde und Minute kreisen als Planeten."""
+    t, m = b.jetzt, N / 2
+    for r, v, px, txt, f in ((188, t.minute / 60, 27, f"{t.minute:02d}", b.akzent), (116, (t.hour % 12 + t.minute / 60) / 12, 34, str(t.hour), _uhr_farbe(b))):
+        b.kreis(m, m, r, None, rand=_mix((0, 0, 0), f, 0.35), dicke=1.2)
+        _bogen(b, r + 1.5, 3, max(0, v - 0.16), v, f, 190)
+        w = math.radians(v * 360)
+        x, y = m + math.sin(w) * r, m - math.cos(w) * r
+        b.kreis(x, y, px + 7, f, 50)
+        b.kreis(x, y, px, f)
+        b.schreib(x, y - 1, txt, px * 1.25, (4, 12, 20), b.art(True))
+    _kreis(b, m, m, 40)
+
+
+def uhr_binaer(b: Blatt, d: dict):
+    """Binäruhr: jede Spalte eine Ziffer, von oben 8, 4, 2, 1."""
+    t, m = b.jetzt, N / 2
+    for i, c in enumerate(f"{t.hour:02d}{t.minute:02d}"):
+        x = m + (-126, -54, 54, 126)[i]
+        for j, w in enumerate((8, 4, 2, 1)):
+            if (i == 0 and w > 2) or (i == 2 and w > 4):
+                continue
+            y, an = m - 88 + j * 60, int(c) & w
+            if an:
+                b.kreis(x, y, 27, b.akzent, 60)
+            b.kreis(x, y, 21, b.akzent if an else _mix((0, 0, 0), b.akzent, 0.2))
+        b.schreib(x, m + 142, c, 28 * b.skala, b.matt)
+    _klein(b, d, m - 150, m + 184)
+
+
+def uhr_hud(b: Blatt, d: dict):
+    """Wie der Reaktor im Jarvis-HUD: Segmente, Skala, Uhrzeit in der Mitte."""
+    t, m, a = b.jetzt, N / 2, b.a
+    ak, dunkel = b.akzent, _mix((0, 0, 0), b.akzent, 0.45)
+    for i in range(120):
+        an = i / 120 <= t.minute / 60
+        w = math.radians(i * 3)
+        r0 = 200 if i % 10 == 0 else 208
+        b.linie(m + math.sin(w) * r0, m - math.cos(w) * r0, m + math.sin(w) * 218, m - math.cos(w) * 218, 2.2, ak if an else dunkel, 255 if an else 150)
+    for i in range(12):
+        an = i < (t.hour % 12 or 12)
+        _bogen(b, 190, 14 if an else 5, i / 12 + 0.008, (i + 1) / 12 - 0.008, ak, 235 if an else 90)
+    for von in (0.04, 0.54):
+        _bogen(b, 166, 2.5, von, von + 0.42, dunkel)
+    for von in (0.13, 0.46, 0.79):
+        _bogen(b, 156, 6, von, von + 0.08, ak, 170)
+    _digital(b, m - 4, 112 * (a.get("uhr_groesse") or 100) / 100, 262)
+    b.schreib(m, m - 86, "J.A.R.V.I.S.", 21 * b.skala, ak, b.art(True))
+    _klein(b, d, m + 62, m + 100)
+
+
+def uhr_stapel(b: Blatt, d: dict):
+    """Stunden groß über Minuten."""
+    t, m, a = b.jetzt, N / 2, b.a
+    g = 205 * (a.get("uhr_groesse") or 100) / 100
+    g, art = min(g, 250), _uhr_schrift(a)
+    if art in ("segment", "mono", "serif"):
+        g *= 0.76
+    box = _font(art, g * S).getbbox("0", anchor="ls")
+    h = (box[3] - box[1]) / S
+    std = t.hour % 12 or 12 if a.get("uhr_12h") else t.hour
+    for y, z, f in ((m - h / 2 - 9, f"{std:02d}", _uhr_farbe(b)), (m + h / 2 + 9, f"{t.minute:02d}", b.akzent)):
+        b.schreib(m, y - (box[1] + box[3]) / 2 / S, z, g, f, art, "ms")
+    if a.get("datum") and not (b.nacht and a.get("nacht_nur_uhr")):
+        b.schreib(m, 40, datum_text({**a, "datum_format": "kurz"}, t), 22 * b.skala, b.matt)
+        w = d.get("wetter") or {}
+        if a.get("wetter") and w.get("temp") is not None:
+            b.schreib(m, 426, grad(w["temp"], a), 25 * b.skala, b.matt)
+
+
+UHREN = {"boegen": uhr_boegen, "orbit": uhr_orbit, "binaer": uhr_binaer, "hud": uhr_hud, "stapel": uhr_stapel}
+
+
 def seite_uhr(a: dict, d: dict, t: dt.datetime) -> Blatt:
     nacht = ist_nacht(a, t)
     if nacht:
@@ -619,9 +862,10 @@ def seite_uhr(a: dict, d: dict, t: dt.datetime) -> Blatt:
     if nacht and a.get("nacht_schwarz"):
         return b
     if not nacht:
-        art = a.get("hintergrund") or "verlauf"
-        if art not in ("schwarz", "bild"):
-            b.b.paste(_hintergrund(art, b.akzent, rgb(a.get("hintergrund_farbe"), "#061018")))
+        b.wand()
+    if a.get("uhr") in UHREN:
+        UHREN[a["uhr"]](b, d)
+        return b
     if a.get("uhr") == "analog":
         _analog(b, d)
         return b
@@ -648,7 +892,7 @@ def seite_uhr(a: dict, d: dict, t: dt.datetime) -> Blatt:
 
 
 def _kopf(b: Blatt, titel: str, seite: str, seiten: list[str]):
-    b.b.paste(_hintergrund("verlauf", b.akzent, (0, 0, 0)))
+    APPS.grund(b)
     b.schreib(N / 2, 40, titel, 26, b.akzent, b.art(True))
     n = len(seiten)
     for i, s in enumerate(seiten):  # Punkte unten: wo bin ich
@@ -674,7 +918,7 @@ def seite_wetter(a: dict, d: dict, t: dt.datetime, seiten: list[str]) -> Blatt:
         x, y = m + (-88 if i % 2 == 0 else 88), 296 + (i // 2) * 72
         if i == len(felder) - 1 and i % 2 == 0:
             x = m
-        b.kasten(x - 80, y - 31, 160, 62, 16, b.akzent, 24)
+        b.karte(x - 80, y - 31, 160, 62, 16)
         b.schreib(x, y - 13, n, 19, b.matt)
         b.schreib(x, y + 11, v, 27, art=b.art(True))
     b.tipp(60, 80, 346, 340, "sag:wetter")
@@ -741,7 +985,7 @@ def seite_zuhause(a: dict, d: dict, t: dt.datetime, seiten: list[str]) -> Blatt:
             cx = m if len(reihe) == 1 else m + (i * 2 - 1) * (w / 2 + 6)
             dom, an = str(x.get("id")).split(".")[0], ha_an(x)
             schalt = dom in SCHALTBAR
-            b.kasten(cx - w / 2, y - 50, w, 100, 22, b.akzent, 80 if schalt and an else 24)
+            b.karte(cx - w / 2, y - 50, w, 100, 22, schalt and an)
             ic = {"light": "bulb", "switch": "plug", "media_player": "speaker"}.get(dom, "power" if schalt else "gear")
             if schalt:
                 b.icon(ic, cx, y - 24, 32, b.text if an else b.matt)
@@ -755,25 +999,34 @@ def seite_zuhause(a: dict, d: dict, t: dt.datetime, seiten: list[str]) -> Blatt:
     return b
 
 
-def seite_menue(a: dict, d: dict, t: dt.datetime, z: dict) -> Blatt:
-    b, m = Blatt(a, t), N / 2
-    b.b.paste(_hintergrund("verlauf", b.akzent, (0, 0, 0)))
+MENUE_KNOEPFE = ("mikro", "sprechen", "dnd", "stumm", "wetter", "heute", "zuhause", *APPS.SEITEN_NAMEN)
 
-    def knopf(x, y, ic, name, was, an=False, farbe=None):
-        f = farbe or b.akzent
-        b.kreis(x, y, 41, f, 230 if an else 34)
-        b.icon(ic, x, y, 40, (4, 12, 20) if an else b.text)
-        b.schreib(x, y + 55, name, 19, b.matt)
-        b.tipp(x - 48, y - 45, 96, 112, was)
+
+def seite_menue(a: dict, d: dict, t: dt.datetime, z: dict, wisch=("uhr", "wetter", "heute")) -> Blatt:
+    b, m = Blatt(a, t), N / 2
+    APPS.grund(b)
     rot = rgb("#ff5a4f")
-    knopf(m - 104, 86, "mic", "Mikro aus" if z.get("mikro_aus") else "Mikro an", "mikro", bool(z.get("mikro_aus")), rot)
-    if z.get("mikro_aus"):
-        b.linie(m - 119, 71, m - 89, 101, 3.5, (4, 12, 20))
-    knopf(m, 72, "chat", "Sprechen", "sprechen")
-    knopf(m + 104, 86, "mond", "Nicht stören", "dnd", bool(z.get("dnd")))
-    knopf(m - 104, 212, "cal", "Heute", "seite:heute")
-    knopf(m, 200, "cloud", "Wetter", "seite:wetter")
-    knopf(m + 104, 212, "home", "Zuhause", "seite:zuhause" if d.get("ha") else "sag:ueberblick")
+    knoepfe = [k for k in a.get("menue_knoepfe") or ("mikro", "sprechen", "dnd", "timer", "apps", "musik") if k in MENUE_KNOEPFE][:6]
+    reihen = [knoepfe[:3], knoepfe[3:]] if len(knoepfe) > 3 else [knoepfe]
+    for r, reihe in enumerate(reihen):
+        for i, k in enumerate(reihe):
+            dx = (i - (len(reihe) - 1) / 2) * 104
+            x, y = m + dx, (72 if r == 0 else 200) + (14 if abs(dx) > 60 else 0) + (50 if len(reihen) == 1 else 0)
+            ic, name, was, an = APPS.SYMBOL.get(k, "gear"), APPS.KURZ.get(k, SEITEN_NAMEN.get(k, k)), "seite:" + k if k in wisch else "auf:" + k, False
+            if k == "mikro":
+                ic, name, was, an = "mic", "Mikro aus" if z.get("mikro_aus") else "Mikro an", "mikro", bool(z.get("mikro_aus"))
+            elif k == "sprechen":
+                ic, name, was = "chat", "Sprechen", "sprechen"
+            elif k == "dnd":
+                ic, name, was, an = "mond", "Nicht stören", "dnd", bool(z.get("dnd"))
+            elif k == "stumm":
+                ic, name, was, an = "mute", "Stumm", "x:geraet:stumm", not z.get("laut", 50)
+            b.rund(x, y, 41, rot if k in ("mikro", "stumm") else b.akzent, an)
+            b.icon(ic, x, y, 40, (4, 12, 20) if an else b.text)
+            b.schreib(x, y + 55, name, 19, b.matt)
+            b.tipp(x - 48, y - 45, 96, 112, was)
+            if k == "mikro" and an:
+                b.linie(x - 15, y - 15, x + 15, y + 15, 3.5, (4, 12, 20))
 
     def regler(y, w, ic, wert, was, schritt):
         x = m - w / 2
@@ -811,17 +1064,30 @@ def seite_antwort(a: dict, t: dt.datetime, frage: str, text: str) -> Blatt:
     return b
 
 
+def blatt(seite: str, a: dict, d: dict, t: dt.datetime, z: dict | None = None, extra: dict | None = None, seiten: list[str] | None = None) -> Blatt:
+    """Eine Seite malen. extra = Daten der Seite (Antwort, Timer, Musik …), seiten = was am Gerät nebeneinander liegt."""
+    z, seiten, x = z or {}, seiten or seiten_liste(a), extra or {}
+    if seite in APPS.MALEN:
+        return APPS.blatt(seite, a, t, {**APPS.beispiel(t, a), "wisch": seiten, "apps": apps_liste(a), "z": {**STD_ZUSTAND, **z}, **x})
+    return (seite_wetter(a, d, t, seiten) if seite == "wetter" else seite_heute(a, d, t, seiten) if seite == "heute" else seite_zuhause(a, d, t, seiten)
+            if seite == "zuhause" else seite_menue(a, d, t, z, seiten) if seite == "menue" else seite_antwort(a, t, x.get("frage", ""), x.get("text", ""))
+            if seite.startswith("antwort") else seite_uhr(a, d, t))
+
+
 def malen(seite: str, a: dict, d: dict, t: dt.datetime, z: dict | None = None, extra: dict | None = None) -> tuple[object, list]:
     """Eine Seite als Bild (466 x 466) + Tippflächen."""
-    z, seiten = z or {}, seiten_liste(a)
-    b = (seite_wetter(a, d, t, seiten) if seite == "wetter" else seite_heute(a, d, t, seiten) if seite == "heute" else seite_zuhause(a, d, t, seiten)
-         if seite == "zuhause" else seite_menue(a, d, t, z) if seite == "menue" else seite_antwort(a, t, (extra or {}).get("frage", ""), (extra or {}).get("text", ""))
-         if seite.startswith("antwort") else seite_uhr(a, d, t))
+    b = blatt(seite, a, d, t, z, extra)
     return b.fertig(), b.flaechen
 
 
-def seiten_liste(a: dict) -> list[str]:
-    return ["uhr", "wetter", "heute"] + (["zuhause"] if a.get("ha") else [])
+def seiten_liste(a: dict, hoechstens: int = 8) -> list[str]:
+    """Die Seiten, zwischen denen man wischt: Uhr und dann die gewählten (Zuhause nur mit HA-Werten)."""
+    s = a.get("seiten") if a.get("seiten") is not None else ["wetter", "heute", "zuhause"]
+    return ["uhr"] + [k for k in s if k in WISCHBAR and (k != "zuhause" or a.get("ha"))][:hoechstens]
+
+
+def apps_liste(a: dict) -> list[str]:
+    return [s for s in a.get("apps") or ("timer", "wecker", "musik", "licht", "wetter", "heute") if s in APPS.SYMBOL and s != "apps"]
 
 
 # ---------------------------------------------------------------- Bilder für das Gerät: RGB565, gepackt
@@ -873,6 +1139,11 @@ async def daten(frisch: bool = False) -> dict:
     return _daten_cache["d"]
 
 
+def vergessen():
+    """Beim nächsten Malen die Daten frisch holen."""
+    _daten_cache["t"] = 0.0
+
+
 def ansicht() -> dict:
     return ANSICHT() if ANSICHT else {}
 
@@ -896,6 +1167,11 @@ class Geraet:
         self.gemalt = 0.0
         self.schloss = asyncio.Lock()
         self.update_ab = 0.0
+        self.offen: dict | None = None       # geöffnete Seite: id, arg, t (zuletzt benutzt), gemalt
+        self.beruehrt = 0.0
+        self.klingelt: dict | None = None    # Timer oder Wecker, der gerade klingelt
+        self.weiter_ab = 0.0                 # nächster Seitenwechsel von selbst
+        APPS.zustand(self)
 
     @property
     def name(self) -> str:
@@ -917,40 +1193,159 @@ class Geraet:
         self.auftraege = [x for x in self.auftraege if time.time() - x["t"] < 60][-10:] + [{"nr": self.nr, "was": was, "t": time.time(), **k}]
         self.wecken()
 
-    async def zeichnen(self, frisch: bool = False):
-        """Alle Seiten neu malen. Die Uhr gleich auch für die nächste Minute, dann springt sie pünktlich um."""
+    def stufe(self) -> int:
+        """Was die Firmware kann: 1 = nur Bilder, 2 = malt laufende Zeiten selbst, Gesten und Tasten frei belegbar."""
+        return int(self.info.get("k") or 1)
+
+    def wisch(self, a: dict) -> list[str]:
+        """Das Gerät hat nur eine feste Zahl Bild-Plätze (alte Firmware 9): Uhr doppelt, Menü, geöffnete Seite, Antwort und einer in Reserve."""
+        return seiten_liste(a, 3 if self.stufe() < 2 else max(3, min(8, int(self.info.get("pl") or 9) - 6)))
+
+    async def seite_daten(self, seite: str, arg: str = "") -> dict:
+        x = {**APPS.zustand(self), "arg": arg, "live": self.stufe() >= 2 and not self.z.get("drehung"), "timer": []}
+        if self.klingelt:
+            x["klingel"] = self.klingelt
+        if SEITE_DATEN:
+            try:
+                x.update(await asyncio.wait_for(SEITE_DATEN(seite, self, arg), 12) or {})
+            except Exception as exc:  # noqa: BLE001
+                LOG(f"Rundes Display: Seite {seite} ohne Daten ({type(exc).__name__} {exc})")
+        return x
+
+    async def zeichnen(self, frisch: bool = False, nur: str = ""):
+        """Alle Seiten neu malen (nur = bloß diese eine). Die Uhr gleich auch für die nächste Minute, dann springt sie pünktlich um."""
         async with self.schloss:
             a, d = ansicht(), await daten(frisch)
             t = jetzt()
             t0 = t.replace(second=0, microsecond=0)
             z, dreh = dict(self.z), int(self.z.get("drehung") or 0)
             antwort = self.antwort if self.antwort and time.time() - self.antwort["t"] < 180 else None
+            liste = self.wisch(a)
+            if self.offen and self.offen["id"] in liste:
+                self.offen = None
+            seiten = [*liste, "menue"] + (["klingel"] if self.klingelt else [self.offen["id"]] if self.offen else [])
+            alt = {e["id"]: e for e in self.seiten}
+            malen_ = [s for s in seiten if not nur or s == nur or s not in alt]
+            extra = {s: await self.seite_daten(s, self.offen["arg"] if self.offen and self.offen["id"] == s else "") for s in malen_ if s in APPS.MALEN}
+
+            def ziel(k: str) -> str:
+                name, std = {"links": ("wisch_links", "seite"), "rechts": ("wisch_rechts", "vorige"), "hoch": ("wisch_hoch", "apps"), "runter": ("wisch_runter", "menue")}[k]
+                w = a.get(name) or std
+                if w in ("seite", "vorige"):
+                    return liste[(1 if w == "seite" else -1) % len(liste)] if len(liste) > 1 else ""
+                return w if w in liste or w == "menue" else self.befehl(w, liste)
+
+            def eintrag(s):
+                b = blatt(s, a, d, t0, z, extra.get(s), liste)
+                e = {"id": s, "v": packen(b.fertig(), dreh), "f": b.flaechen, "hoch": "uhr", "runter": "menue"}
+                if b.live:
+                    e["l"] = b.live
+                if s in liste:
+                    i = liste.index(s)
+                    e["links"], e["rechts"] = liste[(i + 1) % len(liste)], liste[i - 1]
+                if s == "uhr":
+                    e.update({k: ziel(k) for k in ("links", "rechts", "hoch", "runter")})
+                    n = t0 + dt.timedelta(minutes=1)
+                    e["v2"], e["ab2"], e["bis"] = packen(blatt(s, a, d, n, z).fertig(), dreh), int(n.timestamp()), int(n.timestamp()) + 90
+                elif s == "menue":
+                    e.pop("runter")
+                elif s not in liste and s != "klingel":
+                    e["rechts"] = "uhr"
+                return e
 
             def alle():
-                out = []
-                liste = seiten_liste(a)
-                for s in [*liste, "menue"]:
-                    bild, fl = malen(s, a, d, t0, z)
-                    e = {"id": s, "v": packen(bild, dreh), "f": fl, "hoch": "uhr", "runter": "menue"}
-                    if s in liste:
-                        i = liste.index(s)
-                        e["links"], e["rechts"] = liste[(i + 1) % len(liste)], liste[i - 1]
-                    if s == "uhr":
-                        e.pop("hoch")
-                        n = t0 + dt.timedelta(minutes=1)
-                        e["v2"], e["ab2"], e["bis"] = packen(malen(s, a, d, n, z)[0], dreh), int(n.timestamp()), int(n.timestamp()) + 90
-                    elif s == "menue":
-                        e.pop("runter")
-                    out.append(e)
-                if antwort:
-                    bild, fl = malen(antwort["id"], a, d, t0, z, antwort)
-                    out.append({"id": antwort["id"], "v": packen(bild, dreh), "f": fl, "hoch": "uhr", "links": "uhr", "rechts": "uhr", "runter": "menue"})
+                out = [eintrag(s) if s in malen_ else {**alt[s]} for s in seiten]
+                if antwort and not self.klingelt:
+                    if nur and antwort["id"] in alt:
+                        out.append(alt[antwort["id"]])
+                    else:
+                        b = blatt(antwort["id"], a, d, t0, z, antwort)
+                        out.append({"id": antwort["id"], "v": packen(b.fertig(), dreh), "f": b.flaechen, "hoch": "uhr", "links": "uhr", "rechts": "uhr", "runter": "menue"})
                 return out
             neu = await asyncio.to_thread(alle)
-            self.gemalt = time.time()
+            if not nur:
+                self.gemalt = time.time()
+            if self.offen:
+                self.offen["gemalt"] = time.time()
             if neu != self.seiten:
                 self.seiten = neu
                 self.wecken()
+
+    def befehl(self, was: str, liste: list[str] | None = None) -> str:
+        """Eingestellte Aktion als Text, den das Gerät ausführt."""
+        liste = liste or self.wisch(ansicht())
+        if was in ("seite", "vorige"):
+            return "seite:" + liste[(1 if was == "seite" else -1) % len(liste)]
+        return "seite:" + was if was in liste and len(was) < 10 else AKTIONEN.get(was, "")
+
+    async def oeffnen(self, seite: str, arg: str = "", zeigen: bool = True) -> None:
+        """Eine Seite malen und am Gerät zeigen."""
+        if seite not in SEITEN and seite != "klingel":
+            return
+        if seite not in self.wisch(ansicht()) and seite not in ("menue", "klingel"):
+            self.offen = {"id": seite, "arg": arg, "t": time.time(), "gemalt": 0.0}
+            await self.zeichnen(nur=seite)
+        elif seite in APPS.MALEN and seite != "klingel":  # liegt fest neben der Uhr: Blättern geht trotzdem
+            await self.zeichnen(nur=seite)
+        if zeigen:
+            self.auftrag("zeige", seite=seite)
+
+    # -- Timer und Wecker klingeln
+
+    async def klingeln(self, was: dict):
+        self.klingelt = {**was, "seit": time.time(), "ton": 0.0}
+        await self.zeichnen(nur="klingel")
+        self.auftrag("zeige", seite="klingel")
+        self.klingel_ton()
+
+    def klingel_ton(self):
+        k = self.klingelt
+        if k and self.online():
+            k["ton"] = time.time()
+            self.auftrag("ton", id=self.ton_ablegen(k.get("pcm") or APPS.klingelton(ansicht().get("klingelton") or "glocke")))
+
+    async def klingel_aus(self, nr=None):
+        if self.klingelt and (nr is None or self.klingelt["id"] == nr):
+            self.klingelt = None
+            self.auftraege = [x for x in self.auftraege if x["was"] != "ton"]
+            self.auftrag("zeige", seite="uhr")
+            await self.zeichnen()
+
+    async def puls(self):
+        """Jede Sekunde: klingeln, Fokus-Runden, offene Seite auffrischen, Seiten von selbst wechseln."""
+        a, n = ansicht(), time.time()
+        if self.klingelt:
+            if n - self.klingelt["seit"] > (300 if self.klingelt["kind"] == "alarm" else 120):
+                await self.klingel_aus()
+            elif n - self.klingelt["ton"] > (4.5 if not self.klingelt.get("pcm") else 20):
+                self.klingel_ton()
+            return
+        f = self.app["fokus"]
+        if f.get("bis") and n >= f["bis"]:
+            APPS.fokus_weiter(self, a)
+            if not self.z["dnd"]:
+                self.auftrag("ton", id=self.ton_ablegen(APPS.klingelton("sanft")))
+            await self.oeffnen("fokus")
+            return
+        o = self.offen
+        if o:
+            zeigt, ruhe = self.info.get("seite"), n - max(o["t"], self.beruehrt)
+            if (zeigt and zeigt != o["id"] and ruhe > 40) or (ruhe > (7200 if o["id"] in BLEIBT else 600)):
+                self.offen = None
+                await self.zeichnen(nur="uhr")
+                return
+            alle_s = APPS.LEBENDIG.get(o["id"], 0)
+            if self.stufe() >= 2 and not self.z.get("drehung") and o["id"] in APPS.LIVE_ZEIT:
+                alle_s = 30
+            if alle_s and n - o["gemalt"] >= (alle_s if ruhe < 900 else max(30, alle_s)):
+                await self.zeichnen(nur=o["id"])
+            return
+        if a.get("karussell") and not ist_nacht(a, jetzt()) and n - self.beruehrt > max(15, a.get("zurueck_sek") or 0) and n >= self.weiter_ab:
+            l = self.wisch(a)
+            war, self.weiter_ab = self.weiter_ab, n + (a.get("karussell_sek") or 12)
+            if war and len(l) > 1:
+                self.karte_nr = (getattr(self, "karte_nr", 0) + 1) % len(l)
+                self.auftrag("zeige", seite=l[self.karte_nr])
 
     def vorgaben(self) -> dict:
         a, t = ansicht(), jetzt()
@@ -960,14 +1355,20 @@ class Geraet:
 
         def f(k, std):
             return a.get(k) or std
-        tipp = {"sprechen": "sprechen", "jarvis": "sprechen", "seite": "seite:wetter", "menue": "seite:menue"}
-        return {"hell": max(2, round(hell)), "laut": self.z["laut"], "zurueck": a.get("zurueck_sek", 30), "drehung": self.z["drehung"],
+        liste = self.wisch(a)
+
+        def tut(k, std):
+            return self.befehl(a.get(k) or std, liste)
+        bleibt = self.klingelt or (self.offen and self.offen["id"] in BLEIBT and a.get("seiten_bleiben", True))
+        return {"hell": max(2, round(hell)), "laut": self.z["laut"], "zurueck": 0 if bleibt else a.get("zurueck_sek", 30), "drehung": self.z["drehung"],
                 "mikro_aus": self.z["mikro_aus"], "wachwort": self.z["wachwort"] and not self.z["dnd"], "schutz": bool(a.get("pixel_schutz", True)),
                 "rand": 0 if nacht and not a.get("nacht_rand") else RAND.index(a.get("rand") or "aus"), "rand_dicke": a.get("rand_dicke", 4),
                 "rand_farbe": f("rand_farbe", ak),
                 "sekunden_zeiger": bool(a.get("uhr") == "analog" and a.get("sekunden") and (not nacht or a.get("nacht_sekunden"))),
-                "zeiger_farbe": f("sekunden_farbe", "#ff5a4f"), "tippen": tipp.get(a.get("tippen"), ""), "doppelt": tipp.get(a.get("doppeltippen"), ""),
-                "lang": tipp.get(a.get("lange_druecken"), ""),
+                "zeiger_farbe": f("sekunden_farbe", "#ff5a4f"), "tippen": tut("tippen", "sprechen"), "doppelt": tut("doppeltippen", "seite"),
+                "lang": tut("lange_druecken", "menue"), "taste": tut("taste_kurz", "sprechen"), "taste_doppelt": tut("taste_doppelt", "apps"),
+                "taste_lang": tut("taste_lang", "mikro"), "ein": tut("ein_kurz", "uhr"), "ein_lang": tut("ein_lang", "nichts"),
+                "schuetteln": tut("schuetteln", "nichts"), "schuettel_kraft": {"leicht": 1, "mittel": 2, "fest": 3}.get(a.get("schuettel_kraft"), 2),
                 "ring": {"an": bool(a.get("ring", True)), "ruhe": int(a.get("ring_ruhe") not in (None, "aus") and not nacht), "stil": RING_STILE.index(a.get("ring_stil") or "jarvis"),
                          "breite": a.get("ring_breite", 100), "hell": a.get("ring_hell", 100),
                          "tempo": a.get("ring_tempo", 100), "glanz": bool(a.get("ring_glanz", True)), "animation": bool(a.get("ring_animation", True)),
@@ -1006,8 +1407,57 @@ class Geraet:
 
     # -- Bedienung am Gerät
 
+    async def tippen(self, was: str) -> bool:
+        """Seiten öffnen, etwas auf einer Seite tun, klingelnde Timer, eigene Befehle. False = kennt es nicht."""
+        art, _, rest = was.partition(":")
+        teile = rest.split(":", 2) + ["", ""]
+        if art == "auf":
+            await self.oeffnen(teile[0], ":".join(t for t in teile[1:3] if t))
+        elif art == "klingel" and self.klingelt:
+            k = self.klingelt
+            if str(k["id"]) == teile[1]:
+                if TUN:
+                    await TUN(self, "klingel", teile[0], str(k["id"]))
+                await self.klingel_aus()
+        elif art == "befehl":
+            text = str(ansicht().get("befehl_" + teile[0]) or "").strip()
+            if not text or not BEFEHL:
+                await self.sagen("Für diese Bedienung ist noch kein Befehl eingetragen.")
+                return True
+            self.auftrag("meldung")
+            r = await BEFEHL(text, self)
+            if (r.get("text") or "").strip():
+                await self.sagen(r.get("sag") or r["text"])
+        elif art == "x":
+            seite, tat, w = teile[0], teile[1], teile[2]
+            hin = ""
+            try:
+                if seite == "geraet" and tat in ("drehen", "wachwort", "stumm"):
+                    if tat == "stumm":
+                        vor = self.g.get("laut_vor") or 50
+                        self.g["laut_vor"] = self.z["laut"] or vor
+                        await self.einstellen({"laut": 0 if self.z["laut"] else vor})
+                    else:
+                        await self.einstellen({"drehung": (self.z["drehung"] + 90) % 360} if tat == "drehen" else {"wachwort": not self.z["wachwort"]})
+                elif not APPS.lokal(self, ansicht(), seite, tat, w) and TUN:
+                    hin = await TUN(self, seite, tat, w) or ""
+            except Exception as exc:  # noqa: BLE001
+                LOG(f"Rundes Display: {was} ging nicht ({exc})")
+                hin = str(exc)[:200] or "Das hat nicht geklappt."
+            if hin:
+                await self.sagen(hin, zeigen=False)
+            if seite == "timer" and tat == "neu" and self.offen:
+                self.offen["arg"] = ""
+            if self.offen or seite in self.wisch(ansicht()):
+                await self.zeichnen(nur=self.offen["id"] if self.offen else seite)
+        else:
+            return False
+        return True
+
     async def ereignis(self, ev: str, was: str, wert: int):
-        self.gesehen = time.time()
+        self.gesehen = self.beruehrt = time.time()
+        if self.offen:
+            self.offen["t"] = self.beruehrt
         if ev in ("laut", "hell"):
             self.z[ev] = max(0 if ev == "laut" else 5, min(100, int(wert)))
         elif ev == "mikro":
@@ -1026,10 +1476,13 @@ class Geraet:
         elif ev == "tippen":
             if was == "dnd":
                 self.z["dnd"] = not self.z["dnd"]
+            elif await self.tippen(was):
+                GEAENDERT()
+                return
             elif was.startswith("sag:"):
                 d = await daten()
                 a, t = ansicht(), jetzt()
-                await self.sagen(wetter_text(d, a) if was == "sag:wetter" else ueberblick_text(d, a, t), zeigen=False)
+                await self.sagen(wetter_text(d, a) if was == "sag:wetter" else f"Es ist {t.hour} Uhr {t.minute or ''}".strip() + "." if was == "sag:zeit" else ueberblick_text(d, a, t), zeigen=False)
                 return
             elif was.startswith("ha:") and HA_SCHALTEN:
                 eid = was[3:]
@@ -1154,7 +1607,7 @@ class Geraet:
         return {"id": self.id, "name": self.name, "online": self.online(), "gesehen": int(self.gesehen or self.g.get("gesehen") or 0),
                 "version": i.get("fw") or self.g.get("version") or "", "ip": i.get("ip") or self.g.get("ip") or "", "rssi": i.get("rssi"),
                 "laeuft": i.get("an"), "sr": i.get("sr"), "mikro": i.get("mikro"), "codec": i.get("codec"), "heap": i.get("heap"), "psram": i.get("psram"),
-                "seit": self.g.get("seit"), "zustand": self.z, "update": i.get("update") or "",
+                "seit": self.g.get("seit"), "zustand": self.z, "akku": i.get("akku"), "laedt": i.get("laedt"), "stufe": self.stufe(), "update": i.get("update") or "",
                 "aktualisiert": bool(self.update_ab and time.time() - self.update_ab < 240)}
 
 
@@ -1263,6 +1716,19 @@ async def alle_zeichnen(frisch: bool = False):
                 LOG(f"Rundes Display {g.name}: nicht gemalt ({exc})")
 
 
+async def lebendig():
+    """Der schnelle Takt für alles, was sich bewegt (gibt nur Arbeit, wenn ein Display verbunden ist)."""
+    while True:
+        await asyncio.sleep(1)
+        for g in list(GERAETE.values()):
+            if g.online():
+                try:
+                    await g.puls()
+                except Exception as exc:  # noqa: BLE001
+                    LOG(f"Rundes Display {g.name}: {type(exc).__name__} {exc}")
+                    await asyncio.sleep(5)
+
+
 async def minuten():
     """Kurz vor jeder vollen Minute neu malen (gibt nur Arbeit, wenn ein Display verbunden ist)."""
     while True:
@@ -1274,3 +1740,6 @@ async def minuten():
                     await g.zeichnen()
                 except Exception as exc:  # noqa: BLE001
                     LOG(f"Rundes Display {g.name}: nicht gemalt ({exc})")
+
+
+APPS.anschliessen(globals())

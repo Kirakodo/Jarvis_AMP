@@ -45,6 +45,7 @@ static void geheZu(const char *id) {
   Sperre s;
   if (finde(id) < 0) return;
   strlcpy(seite, id, sizeof seite);
+  strlcpy(z.zeigt, seite, sizeof z.zeigt);
   z.neuMalen = 1;
 }
 
@@ -69,27 +70,47 @@ static void notUhr(Streifen &s, const tm &t) {
   }
 }
 
+static bool lebt = false;  // auf der Seite läuft eine Zeit: öfter malen
+struct Live { uint8_t art = 0; uint32_t von, bis, farbe; int y; };
+static void liveMalen(Streifen &s, const Live &l, double jetzt) {
+  if (l.art != 2 && l.bis > l.von) {
+    float voll = (jetzt - l.von) / (double)(l.bis - l.von), teil = constrain(l.art == 1 ? 1 - voll : voll, 0.004f, 1.0f);
+    bogen(s, 222, 7, 0, 1, l.farbe, 40);
+    bogen(s, 222, 7, 0, teil, l.farbe, 255);
+  }
+  if (l.art == 3) return;
+  long sek = l.art == 1 ? (long)ceil(l.bis - jetzt) : (long)(jetzt - l.von);
+  if (sek < 0) sek = 0;
+  char t[16];
+  if (sek >= 3600) snprintf(t, sizeof t, "%ld:%02ld:%02ld", sek / 3600, sek / 60 % 60, sek % 60);
+  else snprintf(t, sizeof t, "%ld:%02ld", sek / 60, sek % 60);
+  text(s, MITTEL, t, 233, l.y + (MITTEL.auf - MITTEL.ab) / 2, 0xE8F6FF, 255);
+}
+
 static void malen() {
   static Vorgaben v;                 // Kopie, damit die Sperre nur kurz gilt
   static Flaeche d;
   const uint16_t *bild = nullptr;
   char hin[64] = "";
   bool uhr;
+  Live live;
   time_t jetzt = time(nullptr);
   {
     Sperre s;
     v = z.vor;
     d = druck;
     int i = finde(seite);
-    if (i < 0) { strlcpy(seite, "uhr", sizeof seite); i = finde("uhr"); }
+    if (i < 0) { strlcpy(seite, "uhr", sizeof seite); strlcpy(z.zeigt, seite, sizeof z.zeigt); i = finde("uhr"); }
     if (i >= 0) {
       Seite &p = z.seiten[i];
+      if (p.live) { live.art = p.live; live.von = p.liveVon; live.bis = p.liveBis; live.farbe = p.liveFarbe; live.y = p.liveY; }
       if (p.v2[0] && jetzt >= (time_t)p.ab2) bild = bildDa(p.v2);
       if (!bild && !(p.bis && jetzt > (time_t)p.bis)) bild = bildDa(p.v);
     }
     uhr = !strcmp(seite, "uhr");
     if (z.hinweis[0] && (int32_t)(z.hinweisBis - millis()) > 0) strlcpy(hin, z.hinweis, sizeof hin);
   }
+  lebt = live.art != 0;
   time_t ort = jetzt + v.versatz;
   tm t;
   gmtime_r(&ort, &t);
@@ -131,6 +152,7 @@ static void malen() {
       else if (v.rand == 3) bogen(s, r, v.randDicke, dreh, dreh + max(0.004f, (t.tm_hour % 12 + t.tm_min / 60.0f) / 12), v.randFarbe, 230);
       else if (v.rand == 4) bogen(s, r, v.randDicke, 0, 1, v.randFarbe, 110);
     }
+    if (bild && live.art) liveMalen(s, live, tv.tv_sec + tv.tv_usec / 1e6);
     if ((int32_t)(druckBis - millis()) > 0) rechteck(s, d.x, d.y, d.w, d.h, 22, 0xFFFFFF, 38);
     if (lautZeigen) ringMalen(s, v.ring, LAUTSTAERKE, 0, v.laut / 100.0f, v.farbe[LAUTSTAERKE]);
     else if (ph != RUHE && (v.ringAn || ph == LADEN)) ringMalen(s, v.ring, ph, sZeit, z.laut, v.farbe[ph]);
@@ -170,6 +192,7 @@ static void tun(const char *was) {   // Aktion aus Antippen, Wischen, Taste
     hinweis(aus ? "Mikrofon aus" : "Mikrofon an", 2000);
     arbeitMelden("mikro", "", aus);
   } else {
+    if (!strncmp(was, "klingel:", 8) && arbeitLaeuft()) arbeitStopp();  // sofort still
     arbeitMelden("tippen", was);
   }
   z.neuMalen = 1;
@@ -184,10 +207,10 @@ static void drehen(int &x, int &y) {  // Finger auf das (vom Server gedrehte) Bi
   }
 }
 
+static uint32_t tippSeit = 0;
 static void getippt(int x, int y) {
   Flaeche f;
   bool da = false;
-  static uint32_t vorher = 0;
   {
     Sperre s;
     int i = finde(seite);
@@ -201,9 +224,12 @@ static void getippt(int x, int y) {
   if (da) { tun(f.id); return; }
   if (arbeitLaeuft()) { arbeitStopp(); return; }
   if (strcmp(seite, "uhr")) return;
-  bool doppelt = millis() - vorher < 400;
-  vorher = millis();
-  tun(doppelt && z.vor.doppelt[0] ? z.vor.doppelt : z.vor.tippen);
+  if (!z.vor.doppelt[0]) { tun(z.vor.tippen); return; }
+  if (tippSeit) { tippSeit = 0; tun(z.vor.doppelt); }  // zweites Tippen
+  else tippSeit = millis();                            // kurz warten, ob noch eins kommt (tippTakt)
+}
+static void tippTakt() {
+  if (tippSeit && millis() - tippSeit > 330) { tippSeit = 0; tun(z.vor.tippen); }
 }
 
 static void fingerTakt() {
@@ -230,27 +256,38 @@ static void fingerTakt() {
     if (langDa) return;
     if (abs(dx) < 25 && abs(dy) < 25) { getippt(x0, y0); return; }
     if (abs(dx) < 55 && abs(dy) < 55) return;
-    char ziel[16] = "";
+    char ziel[24] = "";
+    bool da2 = false;
     {
       Sperre s;
       int i = finde(seite);
       if (i >= 0) {
         Seite &p = z.seiten[i];
         strlcpy(ziel, abs(dx) > abs(dy) ? (dx < 0 ? p.links : p.rechts) : (dy < 0 ? p.hoch : p.runter), sizeof ziel);
+        da2 = finde(ziel) >= 0;
       }
     }
-    geheZu(ziel);
+    if (da2) geheZu(ziel); else tun(ziel);  // Seite oder Befehl
   }
 }
 
-static void tasteTakt() {  // BOOT-Taste: kurz = sprechen, lang = Mikrofon aus/an
-  static uint32_t seit = 0;
+static void tasteTakt() {  // BOOT-Taste: kurz, doppelt und lang sind in Jarvis einstellbar
+  static uint32_t seit = 0, einmal = 0;
   static bool lang = false;
   bool unten = digitalRead(P_BOOT) == LOW;
   uint32_t t = millis();
   if (unten && !seit) { seit = t; lang = false; }
-  else if (unten && !lang && t - seit > 900) { lang = true; tun("mikro"); }
-  else if (!unten && seit) { if (!lang && t - seit > 30) tun("sprechen"); seit = 0; }
+  else if (unten && !lang && t - seit > 900) { lang = true; einmal = 0; letzteBeruehrung = t; tun(z.vor.tasteLang); }
+  else if (!unten && seit) {
+    if (!lang && t - seit > 30) {
+      letzteBeruehrung = t;
+      if (!z.vor.tasteDoppelt[0]) tun(z.vor.taste);
+      else if (einmal) { einmal = 0; tun(z.vor.tasteDoppelt); }
+      else einmal = t;
+    }
+    seit = 0;
+  }
+  if (einmal && !seit && t - einmal > 330) { einmal = 0; tun(z.vor.taste); }
 }
 
 // ---------------------------------------------------------------- Start
@@ -275,6 +312,9 @@ void setup() {
   if (fingerDa) { finger.setMaxCoordinates(BREIT, HOCH); finger.setMirrorXY(true, true); }
   netzStart();   // vor dem Ton: startet das Wachwort nicht, bleibt das Gerät trotzdem erreichbar
   tonStart();
+  bilderMehr();  // erst jetzt ist klar, wie viel Speicher das Wachwort braucht
+  teileTun = tun;
+  teileStart();
 }
 
 void loop() {
@@ -283,7 +323,9 @@ void loop() {
   static long minute = -1;
   usbTakt();
   fingerTakt();
+  tippTakt();
   tasteTakt();
+  teileTakt();
   if (wachGehoert) {
     wachGehoert = false;
     if (!arbeitLaeuft()) arbeitSprechen();
@@ -307,7 +349,7 @@ void loop() {
   if (istDruck != warDruck || istLaut != warLaut || istHinweis != warHinweis) z.neuMalen = 1;
   warDruck = istDruck; warLaut = istLaut; warHinweis = istHinweis;
   if (time(nullptr) / 60 != minute) { minute = time(nullptr) / 60; z.neuMalen = 1; }
-  uint32_t pause = z.phase != RUHE ? 40 : uhr && z.vor.sekundenZeiger ? 200 : uhr && z.vor.rand == 1 ? 500 : 10000;
+  uint32_t pause = z.phase != RUHE ? 40 : (uhr && z.vor.sekundenZeiger) || lebt ? 200 : uhr && z.vor.rand == 1 ? 500 : 10000;
   if (z.neuMalen || t - gemalt >= pause) { z.neuMalen = 0; gemalt = t; malen(); }
   delay(4);
 }
