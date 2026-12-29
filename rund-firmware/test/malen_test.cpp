@@ -9,9 +9,9 @@
 
 static std::vector<uint16_t> bild(BREIT *HOCH);
 
-template <class F> static void malen(F f) {
+template <class F> static void malen(F f, int dreh = 0) {
   for (int y = 0; y < HOCH; y += 16) {  // streifenweise wie auf dem Gerät
-    Streifen s{bild.data() + y * BREIT, y, y + 16 > HOCH ? HOCH - y : 16};
+    Streifen s{bild.data() + y * BREIT, y, y + 16 > HOCH ? HOCH - y : 16, dreh};
     f(s);
   }
 }
@@ -58,6 +58,39 @@ int main(int argc, char **argv) {
       if (!hell) pruef(false, "Ring sichtbar");
       if (!ordner.empty()) speichern(ordner + "/ring_" + std::to_string(stil) + "_" + std::to_string(p) + ".ppm");
     }
+  // Gedrehtes Display: Hinweis, Text, Bogen und Ring müssen genau so aussehen wie das ungedrehte Bild, nur gedreht
+  auto szene = [](Streifen &s) {
+    Ring r;
+    r.stil = STIL_ALEXA;
+    ringMalen(s, r, LAUTSTAERKE, 0, 0.3f, 0x22D3EE);
+    bogen(s, 200, 7, 0, 0.2f, 0xF59E0B, 255);
+    text(s, GROSS, "22:06", 233, 200, 0xE6F6FF, 255);
+    int b = textBreite(KLEIN, "Mikrofon ist aus") + 44;
+    rechteck(s, 233 - b / 2, 372, b, 46, 23, 0x0B1624, 235);
+    text(s, KLEIN, "Mikrofon ist aus", 233, 404, 0xE6F6FF, 255);
+  };
+  leer();
+  malen(szene);
+  const std::vector<uint16_t> gerade = bild;
+  for (int d : {0, 90, 180, 270}) {
+    leer();
+    malen(szene, d);
+    int anders = 0, hin = 0;
+    for (int y = 0; y < HOCH; y++) for (int x = 0; x < BREIT; x++) {
+      int a = x, b = y;
+      drehWeg(d, a, b);
+      uint16_t p = an(x, y), q = gerade[b * BREIT + a];
+      // glatte Ränder dürfen beim Rechnen um eine Stufe abweichen
+      if (abs((p >> 11) - (q >> 11)) > 1 || abs(((p >> 5) & 63) - ((q >> 5) & 63)) > 2 || abs((p & 31) - (q & 31)) > 1) anders++;
+      drehHin(d, a, b);
+      hin += a != x || b != y;
+    }
+    pruef(anders < 40 && !hin, ("Drehung " + std::to_string(d) + ": alles dreht sich mit (" + std::to_string(anders) + " Pixel anders)").c_str());
+    if (!ordner.empty()) speichern(ordner + "/dreh_" + std::to_string(d) + ".ppm");
+  }
+  int fx = 465, fy = 233;  // bei 90 Grad liegt unten am Bild links am Display, wie bei bild.rotate(-90) auf dem Server
+  drehWeg(90, fx, fy);
+  pruef(fx == 233 && fy == 0, "90 Grad: rechter Rand des Displays ist oben im Bild");
   // Tastatur: jede Taste im Kreis, tippen, umschalten, lange drücken, löschen
   Tastatur t;
   uint32_t ms = 1000;

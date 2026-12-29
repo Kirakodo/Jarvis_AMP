@@ -287,6 +287,7 @@ static void vorgaben(cJSON *c) {
     v.farbeMikro = farbe(r, "mikro", v.farbeMikro);
   }
   bool ton = v.laut != z.vor.laut;
+  if (v.drehung != z.vor.drehung) drehungMerken(v.drehung);
   { Sperre s; z.vor = v; }
   if (ton) tonLautstaerke(v.laut);
 }

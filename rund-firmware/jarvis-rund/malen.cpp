@@ -1,5 +1,6 @@
 #include "malen.h"
 #include <math.h>
+#include <stdlib.h>
 
 uint16_t farbe565(uint32_t c) { return ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x1F); }
 
@@ -12,6 +13,16 @@ void mischen(uint16_t &z, uint32_t c, int a) {
   b += (((int)(c & 255) - b) * a) >> 8;
   z = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
 }
+
+void drehHin(int dreh, int &x, int &y) {
+  int a = x, b = y;
+  switch (dreh) {
+    case 90: x = BREIT - 1 - b; y = a; break;
+    case 180: x = BREIT - 1 - a; y = HOCH - 1 - b; break;
+    case 270: x = b; y = HOCH - 1 - a; break;
+  }
+}
+void drehWeg(int dreh, int &x, int &y) { drehHin(dreh ? 360 - dreh : 0, x, y); }
 
 static inline float grenze(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 
@@ -52,6 +63,7 @@ void bogen(Streifen &s, float r, float dicke, float von, float bis, uint32_t rgb
   if (laenge <= 0) return;
   bool ganz = laenge >= 0.9999f;
   float weich = 1.0f / (6.2831853f * r);  // ein Pixel in Umdrehungen
+  von += s.dreh / 360.0f;
   von -= floorf(von);
   ringPixel(s, r - h - 1, r + h + 1, [&](uint16_t &z, float ab, float w) {
     float d = grenze(h + 0.5f - fabsf(ab - r), 0, 1);
@@ -86,6 +98,15 @@ void linie(Streifen &s, float x0, float y0, float x1, float y1, float dicke, uin
 }
 
 void rechteck(Streifen &s, int x, int y, int w, int h, int rund, uint32_t rgb, int alpha) {
+  if (s.dreh) {  // zwei Ecken drehen, daraus wieder ein gerades Rechteck
+    int x1 = x + w - 1, y1 = y + h - 1;
+    drehHin(s.dreh, x, y);
+    drehHin(s.dreh, x1, y1);
+    w = abs(x1 - x) + 1;
+    h = abs(y1 - y) + 1;
+    if (x1 < x) x = x1;
+    if (y1 < y) y = y1;
+  }
   if (rund > w / 2) rund = w / 2;
   if (rund > h / 2) rund = h / 2;
   for (int j = y < s.y0 ? s.y0 : y; j < y + h && j < s.y0 + s.h; j++) {
@@ -121,17 +142,23 @@ int textBreite(const Schrift &f, const char *t) {
 }
 
 void text(Streifen &s, const Schrift &f, const char *t, int xm, int yg, uint32_t rgb, int alpha) {
-  if (yg - f.auf > s.y0 + s.h || yg + f.ab < s.y0) return;
+  if (!s.dreh && (yg - f.auf > s.y0 + s.h || yg + f.ab < s.y0)) return;
   int x = xm - textBreite(f, t) / 2;
   while (*t) {
     const Glyphe *g = suche(f, utf8(t));
     if (!g) continue;
+    if (s.dreh) {  // Zeichen liegt ganz außerhalb des Streifens
+      int xa = x + g->x, ya = yg + g->y, xe = xa + g->w, ye = ya + g->h;
+      drehHin(s.dreh, xa, ya);
+      drehHin(s.dreh, xe, ye);
+      if ((ya < s.y0 && ye < s.y0) || (ya >= s.y0 + s.h && ye >= s.y0 + s.h)) { x += g->vor; continue; }
+    }
     for (int j = 0; j < g->h; j++) {
-      int y = yg + g->y + j;
-      if (y < s.y0 || y >= s.y0 + s.h) continue;
+      if (!s.dreh && (yg + g->y + j < s.y0 || yg + g->y + j >= s.y0 + s.h)) continue;
       for (int i = 0; i < g->w; i++) {
-        int px = x + g->x + i, n = j * g->w + i;
-        if (px < 0 || px >= BREIT) continue;
+        int px = x + g->x + i, y = yg + g->y + j, n = j * g->w + i;
+        drehHin(s.dreh, px, y);
+        if (px < 0 || px >= BREIT || y < s.y0 || y >= s.y0 + s.h) continue;
         int a = f.daten[g->ofs + n / 2];
         a = n & 1 ? a & 15 : a >> 4;
         if (a) mischen(s.px[(y - s.y0) * BREIT + px], rgb, a * 17 * alpha / 255);
@@ -191,6 +218,7 @@ void ringMalen(Streifen &s, const Ring &r, Phase p, float t, float laut, uint32_
   float dicke = 9 * r.breite, ra = 230 - dicke / 2, glanz = r.glanz ? 10 + 8 * r.breite : 0;
   if (!r.animation && (p == HOERT || p == SPRICHT || p == RUHE)) { t = 0; laut = 1; }
   t *= r.tempo;
+  float dreh = s.dreh / 360.0f;
   ringPixel(s, ra - dicke / 2 - glanz - 1, ra + dicke / 2 + 1, [&](uint16_t &z, float ab, float w) {
     float d = grenze(dicke / 2 + 0.5f - fabsf(ab - ra), 0, 1);
     if (d < 1 && glanz > 0 && ab < ra) {
@@ -200,6 +228,8 @@ void ringMalen(Streifen &s, const Ring &r, Phase p, float t, float laut, uint32_
       if (g > d) d = g;
     }
     if (d <= 0) return;
+    w -= dreh;
+    if (w < 0) w += 1;
     float f = ringForm(r.stil, p, w, t, laut);
     if (f > 0) mischen(z, rgb, (int)(255 * d * f * r.hell));
   });

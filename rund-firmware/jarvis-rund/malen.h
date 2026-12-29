@@ -7,7 +7,9 @@
 constexpr int BREIT = 466, HOCH = 466;
 constexpr float MITTE = 232.5f;
 
-struct Streifen { uint16_t *px; int y0, h; };  // Zeilen y0 .. y0+h-1, volle Breite
+// Zeilen y0 .. y0+h-1, volle Breite. dreh = Drehung der Anzeige (0/90/180/270 Grad im Uhrzeigersinn, wie der Server seine Bilder dreht):
+// Text, Rechteck, Bogen und Ring drehen sich mit, Koordinaten also immer so angeben, als wäre nichts gedreht. Nur linie() dreht nicht.
+struct Streifen { uint16_t *px; int y0, h; int dreh = 0; };
 
 struct Glyphe { uint16_t z; uint32_t ofs; uint8_t w, h; int16_t x, y; uint8_t vor; };
 struct Schrift { const uint8_t *daten; const Glyphe *g; int n, auf, ab; };
@@ -28,6 +30,8 @@ void mischen(uint16_t &ziel, uint32_t rgb, int alpha);  // alpha 0..255
 
 // Bogen am Mittelpunkt der Anzeige; von/bis in Umdrehungen ab 12 Uhr im Uhrzeigersinn (0..1)
 void bogen(Streifen &s, float r, float dicke, float von, float bis, uint32_t rgb, int alpha);
+void drehHin(int dreh, int &x, int &y);  // Punkt im ungedrehten Bild -> Punkt am Display
+void drehWeg(int dreh, int &x, int &y);  // Punkt am Display (Finger) -> Punkt im ungedrehten Bild
 void linie(Streifen &s, float x0, float y0, float x1, float y1, float dicke, uint32_t rgb, int alpha);
 void rechteck(Streifen &s, int x, int y, int w, int h, int rund, uint32_t rgb, int alpha);
 int textBreite(const Schrift &f, const char *t);

@@ -17,6 +17,7 @@ constexpr int P_MCLK = 42, P_BCLK = 9, P_WS = 45, P_DOUT = 8, P_DIN = 10, P_VERS
 struct Einrichtung { String ssid, pw, url, fp, token, name; };
 extern Einrichtung einr;
 void einrLaden();
+void drehungMerken(int grad);
 void einrSpeichern();
 // ---- Gemerkte WLANs: das stärkste, das da ist, gewinnt. einr.ssid/pw = das zuletzt gewählte (auch für ältere Firmware).
 constexpr int MAX_NETZE = 8;
