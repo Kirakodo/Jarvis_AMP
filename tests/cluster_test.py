@@ -300,7 +300,10 @@ check(run(lern_schleife()) is True, "Gedächtnis ordnen läuft im Hintergrund un
 
 async def vorrang(hinten):
     a = asyncio.create_task(neben(hinten))
-    await asyncio.sleep(0.8)
+    ende = time.time() + 10
+    while not o_pc.gleich and time.time() < ende:   # erst fragen, wenn der Hintergrund wirklich rechnet (auf langsamen Rechnern dauert schon der Start fast 1 s)
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.3)
     lief, t0 = o_pc.gleich, time.time()
     chat = [x async for x in h._ollama_stream(M, [{"role": "user", "content": "Hallo"}], 20, 0.5, 30)]
     t1, frueh = time.time() - t0, a.done()
