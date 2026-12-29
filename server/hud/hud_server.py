@@ -5732,7 +5732,39 @@ def _speaker_device() -> str:
     return sorted(online)[0] if online else ""
 
 
+# Technik-Englisch in Meldungen in einfache Wörter (Sven 29.12.: Fehler verständlich). Gleiche Liste wie MELDUNG in index.html.
+def _klar_code(c: int) -> str:
+    return (f"Anmeldung abgelehnt ({c})" if c in (401, 403) else "nicht gefunden (404)" if c == 404 else "gerade zu viele Anfragen (429)" if c == 429
+            else f"der Dienst ist gerade gestört ({c})" if c >= 500 else f"Anfrage abgelehnt ({c})")
+
+
+_KLARTEXT = [(_re.compile(a), b) for a, b in (
+    (r"(?:Client|Server) error '(\d{3})[^']*' for url '[^']*'(?:\s*For more information check: \S+)?", lambda m: _klar_code(int(m.group(1)))),
+    (r"(?:\w+(?:Error|Exception): )?(?:All connection attempts failed|\[(?:Errno 111|WinError 10061)\][^.,;)]*|Connection refused)", "keine Verbindung"),
+    (r"(?:\w+(?:Error|Exception): )?(?:\[Errno -?\d+\] )?(?:getaddrinfo failed|Name or service not known|Temporary failure in name resolution|No address associated with hostname)", "Adresse nicht gefunden"),
+    (r"(?i)\b(?:Read|Connect|Write|Pool)Timeout(?:Error)?\b:?|\bTimeoutError\b:?|\bThe (?:read )?operation timed out\b|\b(?:read|connection) timed out\b", "keine Antwort"),
+    (r"(?:\w+(?:Error|Exception): )?(?:Server disconnected without sending a response\.?|(?:\[Errno 104\] )?Connection reset by peer|peer closed connection[^.;)]*)", "Verbindung abgebrochen"),
+    (r"(?:\[Errno 28\] )?No space left on device", "der Speicher ist voll"),
+)]
+
+
+def _klartext(text: str) -> str:
+    t = str(text or "")
+    for a, b in _KLARTEXT:
+        t = a.sub(b, t)
+    if t != str(text or ""):
+        print(f"[meldung] {str(text)[:400]}", flush=True)  # genaue Ursache bleibt im Protokoll
+    return t
+
+
+@app.exception_handler(Exception)
+async def _unerwartet(request: Request, exc: Exception):
+    """Unerwarteter Fehler: das HUD bekommt einen Satz statt „Internal Server Error“, die Ursache steht im Protokoll (uvicorn schreibt sie)."""
+    return JSONResponse({"detail": "Das hat im Server nicht geklappt. Bitte nochmal versuchen, die genaue Ursache steht im Protokoll."}, status_code=500)
+
+
 def announce(text: str, level: str = "info", push_too: bool = False, source: str = "", actions: list | None = None) -> None:
+    text = _klartext(text)
     emit("announce", {"text": text, "level": level, "source": source, "speaker": _speaker_device(), "quiet": _in_quiet()})
     event(f"Ansage: {text}")
     if push_too:
@@ -5864,6 +5896,7 @@ def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "
     global _push_ev
     _push_load()
     s = _secrets_load()
+    text = _klartext(text)
     t = (title or "Jarvis").strip()
     if t.startswith("Jarvis"):  # „Jarvis Kamera“ -> Titel „Kamera“, Quelle Jarvis (kurz und gut lesbar auf der Uhr)
         rest = t[6:].lstrip(" :-–")
@@ -84670,6 +84703,7 @@ _rund_prev_announce = announce
 
 
 def announce(text: str, level: str = "info", push_too: bool = False, source: str = "", actions: list | None = None) -> None:  # noqa: F811 - auch aufs Display
+    text = _klartext(text)
     _rund_prev_announce(text, level, push_too, source, actions)
     if _rund_da() and source != RUND_NAME:
         _rund_meld.update(t=time.time(), text=" ".join(str(text or "").split())[:200])
