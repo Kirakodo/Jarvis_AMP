@@ -91,7 +91,9 @@ def setup(tmp: Path, new_src: Path) -> Path:
     (hud / "autoupdate.flag").write_text("0", encoding="ascii")
     drv = tmp / "driver.py"
     drv.write_text(DRIVER, encoding="utf-8")
-    subprocess.run([sys.executable, "-I", str(drv), str(hud), str(new_src), NEW], cwd=str(hud), env=env_pc(), timeout=120,
+    # Ohne -I: Das Laden als Modul nutzt so die gemerkte Übersetzung (ci_schnell), auf Windows sonst rund 2 Min. je Fall.
+    # Wächter und HUD selbst startet Jarvis danach weiter echt mit -I.
+    subprocess.run([sys.executable, str(drv), str(hud), str(new_src), NEW], cwd=str(hud), env=env_pc(), timeout=300,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return hud
 
