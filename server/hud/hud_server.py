@@ -131715,14 +131715,14 @@ def _handy_lauf(job: dict, log, action: str, a: dict) -> str:
             log(f"WLAN dieses Computers nicht lesbar: {exc}")
     if action == "handy_einrichten":
         return h.einrichten(job, log, a)
-    if action == "handy_leeren":
-        return h.leeren(job, log, a)
     try:
-        return h.umflashen(job, log, a)
+        return h.leeren(job, log, a) if action == "handy_leeren" else h.umflashen(job, log, a)
     except _R1Stop:
-        if any(h.stand().get(k) for k in ("offen", "vbmeta", "recovery", "leer", "system")):
+        if action == "handy_umflashen" and any(h.stand().get(k) for k in ("offen", "vbmeta", "recovery", "leer", "system")):
             raise RuntimeError("Abgebrochen. Beim nächsten Start geht es hier weiter.") from None
         raise
+    finally:
+        job.pop("qr", None)
 
 
 def _handy_pc_do(action: str, a: dict) -> dict:
@@ -131832,7 +131832,7 @@ async def handy_start(dev: str, art: str = "einrichten", ziel: str = "", serie: 
     up = (_kv_get("r1_url", "") or _kv_get("jarvis_url", "") or "").rstrip("/")
     up = up if up.startswith("https://") else ""
     args = {"serie": h.get("serie") or "", "id": hid, "token": _handy_schluessel_neu(hid), "ssid": ssid, "passwort": passwort, "url": up,
-            "fp": _r1_server_fp(up) if up else "", "apk": _app_apk_urls("helfer")[0], "ja": _handy_modul().modell_kurz(ja)}
+            "fp": _r1_server_fp(up) if up else "", "apk": _app_apk_urls("helfer")[0], "ja": _handy_modul().modell_kurz(ja), "qr": bool(_av_qr("x"))}
     action = "handy_umflashen" if flash else "handy_leeren" if leeren else "handy_einrichten"
     try:
         r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
@@ -131859,7 +131859,7 @@ async def _handy_watch(dev: str, target: str) -> None:
     if _handy_srv.get("watch"):
         return
     _handy_srv["watch"] = True
-    last_hint, fails, last_snap = "", 0, {}
+    last_hint, fails, last_snap, qr = "", 0, {}, ""
     try:
         while True:
             await asyncio.sleep(3)
@@ -131875,7 +131875,12 @@ async def _handy_watch(dev: str, target: str) -> None:
                     return
                 continue
             j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar", "frage")}, log=str(x.get("log") or "")[-4000:], seen=time.time())
+            inhalt = "" if x.get("fertig") else str(x.get("qr") or "")
+            if inhalt != qr:
+                qr = inhalt
+                j["qr"] = _av_qr(qr) if qr else ""
             snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar", "frage")}
+            snap["qr_da"] = bool(j.get("qr"))   # der Code enthält das WLAN-Passwort: nie in die Ereignis-Tabelle, das Fenster holt ihn über /j/handy
             if snap != last_snap:   # nur bei Änderung, sonst füllt sich die Ereignis-Tabelle
                 last_snap = snap
                 emit("handy-job", snap)

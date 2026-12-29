@@ -8,6 +8,7 @@
 Kein Handy und kein Android nötig. Teil 4 braucht Java (javac) und holt org.json von Maven. Aufruf: python tests/handy_test.py
 """
 import asyncio
+import base64
 import hashlib
 import importlib.util
 import json
@@ -130,6 +131,9 @@ class Samsung:
         c = list(cmd)
         if "detect" in c:
             return (0, json.dumps({"modelName": self.p.get("falsch") or self.p["modell"], "serialNumber": "x"})) if self.modus == "download" else (1, "ERROR")
+        if "print-pit" in c:   # liest nur und startet das Handy danach normal
+            self.modus = "device"
+            return 0, "Releasing device"
         assert c[0] == "adb", c
         if c[1:3] != ["-s", self.serie] and c[1] not in ("devices", "pubkey", "start-server"):
             self.verboten.append(c)
@@ -142,7 +146,7 @@ class Samsung:
             return 0, "List of devices attached\n" + ("" if self.modus in ("download", "aus") else f"{self.serie}\t{self.modus}\n") + self.adb_dazu
         assert c[1:3] == ["-s", self.serie], c
         a = c[3:]
-        if a[0] == "reboot":
+        if a[0] == "reboot" and len(a) > 1:
             self.modus = a[1]
         if a[0] == "install":
             if self.p.pop("fremd_app", None):
@@ -181,6 +185,13 @@ class Samsung:
                 self.p["verschluckt"] = self.p.get("verschluckt", 0) - 1
                 if self.p["verschluckt"] < 0:
                     self.p["schluessel"] = ""
+            if "NETZ_DA" in s:
+                self.p["ohne_netz"] = self.p.get("ohne_netz", 0) - 1
+                return 0, "NETZ_DA" if self.p["ohne_netz"] < 0 and not self.p.get("nie_online") else ""
+            if s == "getprop ro.build.version.sdk":
+                return 0, self.p["sdk"]
+            if s == "cmd wifi status":
+                return 0, "Wifi is enabled"
             if s.startswith("pidof"):
                 return 0, "4711" if any("am start" in x for x in self.shell) else ""
         return 0, ""
@@ -327,6 +338,40 @@ r = s.los("umflashen", ja="SM-G973F")
 check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.versuche == 2, f"Handy verschluckt den Neustart in den Download-Modus: Jarvis schickt ihn nochmal ({s.versuche})")
 
 
+class Abgelehnt(Samsung):
+    """Echtes S10 am 29.12.: Jarvis hatte „entsperrt“ gemerkt, das Handy war aber (wieder) gesperrt und nicht im Internet."""
+    nein, zu, entsperrt = 1, False, 0
+
+    def stream(self, job, log, cmd, *rest):
+        if "RECOVERY" in cmd and self.nein:
+            self.nein -= 1
+            if self.zu:
+                self.p.update(sperre="1", vb="green")
+            raise RuntimeError("RECOVERY aufspielen ging nicht: ERROR: Odin error: LOKE returned general failure (FAIL!) [code: -1]")
+        assert "RECOVERY" not in cmd or (self.p["vb"] == "orange" and self.p.get("ohne_netz", 0) < 0), "gesperrt oder nie im Internet"
+        super().stream(job, log, cmd, *rest)
+
+    def mensch(self, name, hinweis):
+        if name == "Bootloader am Handy entsperren":
+            self.entsperrt += 1
+        super().mensch(name, hinweis)
+
+
+s = Abgelehnt({**S10, "oem": "1", "sperre": "1", "vb": "green"}, tmp / "abg1")
+s.nein = 0
+s.h.merken(serie=s.serie, modell="SM-G973F", offen=True, geprueft=True, online=True)
+r = s.los("umflashen", ja="SM-G973F")
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.entsperrt == 1, "gemerkt „entsperrt“, das Handy sagt „gesperrt“: Jarvis glaubt dem Handy und entsperrt nochmal")
+s = Abgelehnt({**S10, "oem": "1", "sperre": "0", "vb": "orange", "ohne_netz": 3}, tmp / "abg2")
+s.zu = True
+r = s.los("umflashen", ja="SM-G973F", ssid="Netz", passwort="geheim")
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.entsperrt == 1 and s.job["schritte"].count("Lineage-Recovery aufspielen") == 2, "Handy lehnt die Recovery ab: Jarvis startet es neu, entsperrt und spielt sie nochmal auf")
+check(sum("connect-network 'Netz'" in x for x in s.shell) >= 3 and any("connect-network 'Netz' wpa3" in x for x in s.shell), "WLAN klappt nicht gleich: Jarvis probiert es mehrmals, auch WPA3, und wartet auf echtes Internet")
+s = Abgelehnt({**S10, "oem": "1", "sperre": "0", "vb": "orange"}, tmp / "abg3")
+s.nein = 9
+check(raises(lambda: s.los("umflashen", ja="SM-G973F"), "zweimal abgelehnt") and not s.geflasht, "zweimal abgelehnt: ehrliche Meldung, nichts verändert")
+
+
 class Willkommen(Samsung):   # Sven 29.12.: Nach dem Entsperren abgebrochen und neu gestartet, das S10 steht gelöscht auf „Willkommen!“, USB-Debugging ist aus
     hinweise: list = []
     zu = True
@@ -345,8 +390,51 @@ class Willkommen(Samsung):   # Sven 29.12.: Nach dem Entsperren abgebrochen und 
 s = Willkommen({**S10, "oem": "1", "sperre": "0", "vb": "orange"}, tmp / "willkommen")
 s.h.merken(serie=s.serie, modell="SM-G973F", offen=True)
 r = s.los("umflashen", ja="SM-G973F")
-check(r.startswith("Alles gelöscht, Jarvis-Firmware") and not s.zu and s.job["schritte"].index("OEM-Entsperrung nochmal prüfen") < s.job["schritte"].index("In den Download-Modus"),
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and not s.zu and s.job["schritte"].index("Handy geht einmal ins Internet") < s.job["schritte"].index("In den Download-Modus"),
       "Handy steht auf „Willkommen!“: Jarvis sagt, was zu tun ist, prüft die OEM-Entsperrung nach und macht dann von selbst weiter")
+
+
+
+def signiert(zert: bytes) -> bytes:   # kleinste Datei mit APK-Signatur v2, wie apksigner sie schreibt
+    n = lambda b: len(b).to_bytes(4, "little") + b  # noqa: E731
+    v2 = n(n(n(n(b"pruefsumme")) + n(n(zert))))
+    paare = b"".join((len(v) + 4).to_bytes(8, "little") + i.to_bytes(4, "little") + v for i, v in ((0x42726577, b"\0" * 9), (0x7109871A, v2)))
+    groesse = (len(paare) + 24).to_bytes(8, "little")
+    kopf = b"PK..inhalt" + groesse + paare + groesse + b"APK Sig Block 42"
+    return kopf + b"PK\x05\x06" + b"\0" * 12 + len(kopf).to_bytes(4, "little") + b"\0\0"
+
+
+# ---- QR-Code statt Einrichtung von Hand (Sven 29.12.: „es soll nach dem Starten wie beim S6 einfach laufen“, „Bei jedem Handy dann“) ----
+qr = json.loads(jh.qr_inhalt(signiert(b"Zertifikat"), "https://x/helfer.apk", "Netz ü", "geheim"))
+px = "android.app.extra.PROVISIONING_"
+check(qr[px + "DEVICE_ADMIN_SIGNATURE_CHECKSUM"] == base64.urlsafe_b64encode(hashlib.sha256(b"Zertifikat").digest()).decode().rstrip("=") and qr[px + "WIFI_SSID"] == "Netz ü"
+      and qr[px + "WIFI_SECURITY_TYPE"] == "WPA" and qr[px + "DEVICE_ADMIN_COMPONENT_NAME"] == "de.devsven.jarvis.helfer/de.devsven.jarvis.helfer.Besitzer", "QR-Code: WLAN, Helfer-App und deren Unterschrift")
+check(px + "WIFI_PASSWORD" not in jh.qr_inhalt(signiert(b"z"), "https://x", "offen", "") and raises(lambda: jh.qr_inhalt(b"PK\x05\x06" + b"\0" * 60, "https://x", "a", "b"), ""), "offenes WLAN ohne Passwort, Datei ohne Unterschrift ergibt keinen Code")
+
+
+class PerQr(Samsung):
+    """Steht auf „Willkommen!“. Zeigt Jarvis den Code, meldet sich das Handy erst mit der Frage, dann richtig."""
+    zug, gesehen = 0, ()
+
+    def run(self, cmd, timeout=30):
+        c = list(cmd)
+        if self.zug < 9 and c[1:2] == ["devices"]:
+            if self.job.get("qr") or self.zug:
+                self.gesehen += ((self.job.get("hinweis") or "", self.job.get("qr") or ""),)
+                self.zug += 1
+            return 0, "List of devices attached\n" + (f"{self.serie}\tunauthorized\n" if self.zug > 4 else "")
+        return super().run(cmd, timeout)
+
+
+prot = []
+s = PerQr({**S10, "oem": "1", "sperre": "0", "vb": "orange"}, tmp / "perqr")
+s.h.merken(serie=s.serie, modell="SM-G973F", offen=True)
+s.h.apk_holen = lambda job, log, a, *_p: (s.h.d.ordner.mkdir(parents=True, exist_ok=True), (s.h.d.ordner / "jarvis_helfer.apk").write_bytes(signiert(b"Z")), s.h.d.ordner / "jarvis_helfer.apk")[2]
+r = s.h.umflashen(s.job, lambda t, p=None: prot.append(str(t)), {"serie": s.serie, "id": "hd-0123456789", "token": "T" * 40, "url": "https://1.2.3.4:8765", "fp": "ab", "apk": "https://x/helfer.apk",
+                                                              "ja": "SM-G973F", "ssid": "Netz", "passwort": "streng-geheim", "qr": True})
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and any("6-mal" in t and "streng-geheim" in q for t, q in s.gesehen), "Handy auf „Willkommen!“: Jarvis zeigt den QR-Code und macht danach selbst weiter")
+check(s.gesehen[-1][0] == jh.FRAGE and not s.gesehen[-1][1] and not s.job.get("qr"), "Handy hat USB-Debugging an: nur noch die eine Frage, der Code verschwindet")
+check(not any("streng-geheim" in t for t in prot), "WLAN-Passwort steht nicht im Protokoll")
 
 # ---- Jarvis tippt selbst (Sven 29.12.: „Das soll Jarvis alles selber machen“, „Bei allen Handys“). Nachgebauter Bildschirm: uiautomator liest, input tippt ----
 class Bildschirm:
@@ -472,7 +560,7 @@ alle = "\n".join(s.shell)
 check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.getippt[:2] == ["OEM-Entsperrung", "#Aktivieren"] and not s.job.get("weiter"), "S10: Jarvis findet den Schalter „OEM-Entsperrung“ und legt ihn selbst um")
 check("ausgeschaltet" in s.erst and "WLAN" not in s.erst and s.ausgeschaltet == 2, "S10: Jarvis schaltet das Handy selbst aus, WLAN muss niemand eintippen")
 check(s.neu_gestartet == 1 and s.geflasht == [("RECOVERY", True)], "S10: aus dem normalen Download-Modus holt Jarvis es selbst heraus, ohne etwas zu schreiben")
-check("OEM-Entsperrung nochmal prüfen" in s.job["schritte"] and "cmd wifi connect-network 'Netz' wpa2 'geheim'" in alle and alle.index("cmd wifi") > alle.rindex("reboot -p"), "S10: WLAN trägt Jarvis erst nach dem Löschen ein")
+check("Handy geht einmal ins Internet" in s.job["schritte"] and "cmd wifi connect-network 'Netz' wpa2 'geheim'" in alle and alle.index("cmd wifi") > alle.rindex("reboot -p"), "S10: WLAN trägt Jarvis erst nach dem Löschen ein")
 
 for w in ("fehlt", "grau"):
     s = SelbstTipper({**S10, "oem": "0"}, tmp / ("b3" + w))
@@ -834,6 +922,25 @@ check(any(g["art"] == "handy" and g["mach"][0]["fenster"] == "handy" for g in w[
 check(h.TOOLS["handy_umflashen"]["ask"]({"modell": "SM-G973F"}).count("gelöscht") and h.TOOLS["handy_umflashen"]["risk"] == "kritisch", "Umflashen per Sprache fragt vorher nach, mit Warnung")
 s2 = run(h.TOOLS["handy_status"]["fn"]({}, {"dev": "pc"}))
 check(s2["am_kabel"][0]["modell"] == "SM-G973F", "Status per Sprache nennt das Modell")
+
+# Der QR-Code geht nur ans Fenster, nie in die gespeicherten Ereignisse
+ereignisse, emit0, av0, esp0 = [], h.emit, h._av_qr, h._esp_pc_only
+h.emit = lambda art, daten=None, *a, **k: ereignisse.append((art, daten))
+h._av_qr = lambda t: "data:image/svg+xml,BILD"
+folge = [{"prozent": 5, "qr": "streng-geheim"}, {"prozent": 9, "fertig": True, "ok": False, "meldung": "x", "qr": "streng-geheim"}]
+
+
+async def esp_qr(*_a, **_k):
+    x = folge.pop(0)
+    bilder.append(dict(h._handy_srv["job"]))
+    return x
+bilder = []
+h._esp_pc_only, h._handy_srv["job"] = esp_qr, {"id": "qrtest", "titel": "t"}
+run(h._handy_watch("pc", "knoten-abc123"))
+hj = [d for art, d in ereignisse if art == "handy-job"]
+check(bilder[1].get("qr") == "data:image/svg+xml,BILD" and [d["qr_da"] for d in hj] == [True, False] and not h._handy_srv["job"]["qr"], "Fenster bekommt den Code, am Ende ist er weg")
+check("geheim" not in json.dumps(ereignisse, default=str) and "BILD" not in json.dumps(hj) and "geheim" not in json.dumps(h._handy_srv["job"]), "WLAN-Passwort und Code stehen nicht in den Ereignissen")
+h.emit, h._av_qr, h._esp_pc_only = emit0, av0, esp0
 
 # ==================== 4. Echter Kern der App gegen den echten Server ====================
 def http(pfad, daten=None, kopf=None):
