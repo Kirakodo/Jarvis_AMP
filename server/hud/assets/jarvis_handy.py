@@ -569,9 +569,14 @@ class Handy:
             r = self.sh(serie, f"cmd wifi connect-network {q(a['ssid'])} {art}", 40)
             log(f"WLAN „{a['ssid']}“, Versuch {mal}: {r[-120:] or 'eingetragen'}")
 
-    def _qr_bauen(self, log, a: dict, apk: Path) -> None:
+    def _qr_bauen(self, log, a: dict, apk: Path, serie: str) -> None:
+        """Nur für Handys, die nie entsperrt waren. Danach steht Samsungs Knox-Merker für immer auf 1 und der Assistent lehnt den Code ab:
+        „Erstellen des Arbeitsprofils nicht möglich … angepasstes Betriebssystem“ (echtes S10 am 29.12.). Beim Umflashen gibt es deshalb keinen Code."""
         self.qr = ""
-        if a.get("qr") and a.get("ssid"):   # ohne WLAN könnte das Handy die App nicht laden, „qr“: der Server kann den Code zeichnen
+        knox = self.sh(serie, "getprop ro.boot.warranty_bit; getprop ro.vendor.boot.warranty_bit; getprop ro.warranty_bit").split()
+        if "1" in knox or offen(self.info(serie)):
+            log("Das Handy war schon einmal entsperrt. Samsung lehnt den QR-Code dann ab, es bleibt bei den Schritten von Hand.")
+        elif a.get("qr") and a.get("ssid"):   # ohne WLAN könnte das Handy die App nicht laden, „qr“: der Server kann den Code zeichnen
             try:
                 self.qr = qr_inhalt(apk.read_bytes(), str(a["apk"]), str(a["ssid"]), str(a.get("passwort") or ""))
             except (OSError, ValueError, IndexError) as exc:
@@ -583,7 +588,7 @@ class Handy:
             job["qr"] = ""
             return FRAGE
         job["qr"] = self.qr
-        return QR_TEXT + "Geht keine Kamera auf: " + WILLKOMMEN.split("„Willkommen!“: ")[1] if self.qr else WILLKOMMEN
+        return QR_TEXT + "Geht keine Kamera auf oder lehnt das Handy den Code ab: " + WILLKOMMEN.split("„Willkommen!“: ")[1] if self.qr else WILLKOMMEN
 
     def _willkommen(self, serie: str) -> bool:
         """Das Handy ist an und steckt am Kabel, gibt USB-Debugging aber nicht frei: meist steht es nach dem Löschen auf „Willkommen!“."""
@@ -821,7 +826,7 @@ class Handy:
             self.d.ordner.mkdir(parents=True, exist_ok=True)
             merk.write_text(json.dumps(alt), encoding="utf-8")
         if kennung() == alt["kennung"]:
-            self._qr_bauen(log, a, self.apk_holen(job, log, a, 8, 14))
+            self._qr_bauen(log, a, self.apk_holen(job, log, a, 8, 14), serie)
             danach = " Danach startet es neu. " + QR_TEXT if self.qr else (" Danach startet es neu: Einrichtung überspringen, KEIN Konto und KEIN WLAN. " + ENTWICKLER + " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen. Den Rest macht Jarvis.")
             hand = ("Jetzt am Handy: Einstellungen → Allgemeine Verwaltung (oder System) → Zurücksetzen → „Auf Werkseinstellungen zurücksetzen“ → „Alles löschen“. "
                     "Fragt es nach einem Konto, dort abmelden (Einstellungen → Konten)." + danach)
@@ -1017,7 +1022,6 @@ class Handy:
         if not fertig:
             d.step(job, log, "Jarvis-Firmware zusammenstellen", 5, "")
             apk = self.apk_holen(job, log, a, 5, 6)
-            self._qr_bauen(log, a, apk)
             paket = self.firmware(apk)
         if not fertig and e["art"] == "twrp":
             self._twrp(job, log, exe, serie, e, paket)
@@ -1259,8 +1263,6 @@ class Handy:
         selbst = bool(a.get("ssid")) and sdk.isdigit() and int(sdk) >= 30
         nochmal = "Danach löscht sich das Handy und startet neu. Dann: Einrichtung überspringen, kein Konto anmelden" + (". " if selbst else ", mit dem WLAN verbinden. ") + ENTWICKLER + \
             " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen. Den Rest macht Jarvis."
-        if self.qr:
-            job["qr"], nochmal = self.qr, "Danach löscht sich das Handy und startet neu. " + QR_TEXT
         if e["art"] == "universal7904":
             self.d.step(job, log, "Handy neu einrichten", 42, nochmal)
             self.warte(job, lambda: self.ist(serie, "device") and self.info(serie).get("oem") == "1", 14400, "Das Handy meldet sich noch nicht. Ist USB-Debugging an, einfach nochmal starten.")
