@@ -1,6 +1,8 @@
 // PC-Test: malt Ring-Zustände und Notfall-Uhr mit demselben Code wie das Gerät und schreibt PPM-Bilder.
 #include "../jarvis-rund/malen.h"
 #include "../jarvis-rund/schrift.h"
+#include "../jarvis-rund/tastatur.h"
+#include <string.h>
 #include <stdio.h>
 #include <string>
 #include <vector>
@@ -56,6 +58,40 @@ int main(int argc, char **argv) {
       if (!hell) pruef(false, "Ring sichtbar");
       if (!ordner.empty()) speichern(ordner + "/ring_" + std::to_string(stil) + "_" + std::to_string(p) + ".ppm");
     }
+  // Tastatur: jede Taste im Kreis, tippen, umschalten, lange drücken, löschen
+  Tastatur t;
+  uint32_t ms = 1000;
+  auto tipp = [&](int x, int y, int dauer = 60) {
+    t.finger(x, y, true, ms);
+    t.finger(x, y, true, ms += dauer);
+    auto e = t.finger(x, y, false, ms += 20);
+    ms += 100;
+    return e;
+  };
+  auto ok = [&] { return tipp(290, 403); };
+  for (bool zahl : {false, true}) {
+    t.start("Passwort", "", !zahl, zahl, 63);
+    leer();
+    malen([&](Streifen &s) { t.malen(s); });
+    int draussen = 0;
+    for (int y = 0; y < HOCH; y++) for (int x = 0; x < BREIT; x++) if (an(x, y) && (x - 233) * (x - 233) + (y - 233) * (y - 233) > 232 * 232) draussen++;
+    pruef(!draussen, zahl ? "Ziffern-Tastatur bleibt im Kreis" : "Tastatur bleibt im Kreis");
+    if (!ordner.empty()) speichern(ordner + (zahl ? "/tasten_zahl.ppm" : "/tasten.ppm"));
+  }
+  t.start("Passwort", "", true, false, 63);
+  tipp(50, 154);
+  tipp(90, 154, 700);
+  pruef(!strcmp(t.text, "q2"), "Tippen, lange drücken gibt die Ziffer");
+  tipp(415, 279);
+  pruef(!strcmp(t.text, "q"), "Löschen");
+  tipp(410, 217);
+  tipp(415, 279);
+  pruef(!strcmp(t.text, "q"), "Umlaut wird ganz gelöscht");
+  pruef(ok() == Tastatur::FERTIG, "OK");
+  pruef(tipp(175, 403) == Tastatur::ABBRUCH, "Abbrechen");
+  t.start("Zahl", "", false, false, 3);
+  for (int i = 0; i < 6; i++) tipp(410, 217);
+  pruef(strlen(t.text) <= 3, "Länge begrenzt, auch bei Umlauten");
   printf(fehler ? "%d Fehler\n" : "alles ok\n", fehler);
   return fehler;
 }

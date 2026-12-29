@@ -6087,32 +6087,36 @@ async def push_act(request: Request):
         pid, i = int(b.get("id")), int(b.get("i"))
     except Exception:  # noqa: BLE001
         return JSONResponse({"detail": "id und i fehlen"}, status_code=400)
-    it = next((x for x in _push_state["q"] if x.get("id") == pid), None)
+    return JSONResponse(await _push_knopf(next((x for x in _push_state["q"] if x.get("id") == pid), None), i, _device_id(request)))
+
+
+async def _push_knopf(it: dict | None, i: int, dev: str) -> dict:
+    """Knopf i einer Meldung drücken, auch vom runden Display aus."""
     acts = (it or {}).get("actions") or []
     if not it or not 0 <= i < len(acts):
-        return JSONResponse({"ok": False, "text": "Diese Meldung ist nicht mehr da."})
+        return {"ok": False, "text": "Diese Meldung ist nicht mehr da."}
     it["geklickt"] = time.time()   # Reaktion auf die Meldung (Telefon: „erst Push, dann Anruf“ ruft dann nicht an)
     a = acts[i]
     if a.get("url"):
-        return JSONResponse({"ok": True, "url": a["url"]})
+        return {"ok": True, "url": a["url"]}
     if a.get("ask"):
-        return JSONResponse({"ok": True, "ask": a["ask"]})
+        return {"ok": True, "ask": a["ask"]}
     done = it.setdefault("done", {})
     if str(i) in done:
-        return JSONResponse({"ok": True, "text": f"Schon erledigt: {done[str(i)]}"})
+        return {"ok": True, "text": f"Schon erledigt: {done[str(i)]}"}
     t = TOOLS.get(a.get("tool") or "")
     if not t:
-        return JSONResponse({"ok": False, "text": "Diese Aktion gibt es nicht mehr."})
+        return {"ok": False, "text": "Diese Aktion gibt es nicht mehr."}
     raw = dict(a.get("args") or {})
     if "_in_min" in raw:  # „In 10 Min nochmal“: Zeit erst beim Drücken ausrechnen
         raw["zeit"] = (_dt.datetime.now(_tz()) + _dt.timedelta(minutes=int(raw.pop("_in_min") or 10))).isoformat(timespec="seconds")
     args, err = _tool_check(t, raw)
     if args is None:
-        return JSONResponse({"ok": False, "text": err})
+        return {"ok": False, "text": err}
     try:
-        res = await asyncio.wait_for(t["fn"](args, {"dev": _device_id(request), "push": pid}), timeout=120)
+        res = await asyncio.wait_for(t["fn"](args, {"dev": dev, "push": it.get("id")}), timeout=120)
     except Exception as exc:  # noqa: BLE001
-        return JSONResponse({"ok": False, "text": f"{a['l']} ging nicht: {exc}"[:400]})
+        return {"ok": False, "text": f"{a['l']} ging nicht: {exc}"[:400]}
     ok = not (isinstance(res, dict) and res.get("fehler"))
     txt = (res.get("ergebnis") or res.get("fehler") or res.get("detail")) if isinstance(res, dict) else str(res)
     txt = str(txt or (f"{a['l']}: erledigt." if ok else f"{a['l']}: fehlgeschlagen."))[:600]
@@ -6120,7 +6124,7 @@ async def push_act(request: Request):
         done[str(i)] = txt[:200]
         _push_save()
     event(f"Push-Knopf „{a['l']}“: {txt[:120]}")
-    return JSONResponse({"ok": ok, "text": txt})
+    return {"ok": ok, "text": txt}
 
 
 @app.get("/j/push/list")
@@ -82809,7 +82813,7 @@ _RUND_APPS = ("timer", "wecker", "stoppuhr", "fokus", "musik", "licht", "szenen"
               "kamera", "welt", "zaehler", "wuerfel", "lampe", "system", "design", "geraet")
 _RUND_SEITEN = ("wetter", "heute", "zuhause", *_RUND_APPS)
 _RUND_TIPP = ("sprechen", "seite", "vorige", "uhr", "menue", "apps", *_RUND_SEITEN, "mikro", "dnd", "stumm", "lauter", "leiser", "heller", "dunkler", "wetter_sagen",
-              "ueberblick_sagen", "zeit_sagen", "musik_pause", "musik_weiter", "licht_aus", "naechste_vorlage", "befehl_1", "befehl_2", "befehl_3", "nichts")
+              "ueberblick_sagen", "zeit_sagen", "musik_pause", "musik_weiter", "licht_aus", "naechste_vorlage", "schreiben", "wlan", "befehl_1", "befehl_2", "befehl_3", "nichts")
 _RUND_BEDIENUNG = {
     "tippen": ("wahl", "sprechen", _RUND_TIPP), "doppeltippen": ("wahl", "seite", _RUND_TIPP), "lange_druecken": ("wahl", "menue", _RUND_TIPP),
     "wisch_links": ("wahl", "seite", _RUND_TIPP), "wisch_rechts": ("wahl", "vorige", _RUND_TIPP),
@@ -82821,7 +82825,7 @@ _RUND_BEDIENUNG = {
     # Seiten
     "seiten": ("auswahl", ["wetter", "heute", "zuhause"], tuple(x for x in _RUND_SEITEN if x != "lampe"), 8),
     "apps": ("auswahl", [*_RUND_APPS, "wetter", "heute", "zuhause"], (*_RUND_APPS, "wetter", "heute", "zuhause"), 30),
-    "menue_knoepfe": ("auswahl", ["mikro", "sprechen", "dnd", "timer", "apps", "musik"], ("mikro", "sprechen", "dnd", "stumm", "apps", *_RUND_SEITEN), 6),
+    "menue_knoepfe": ("auswahl", ["mikro", "sprechen", "dnd", "timer", "apps", "musik"], ("mikro", "sprechen", "schreiben", "dnd", "stumm", "wlan", "apps", *_RUND_SEITEN), 6),
     "seiten_bleiben": ("bool", True), "welt_zonen": ("text", "America/New_York, Europe/London, Asia/Tokyo, Australia/Sydney", 300), "licht_nur": ("ha", [], 30),
     "fokus_min": ("zahl", 25, (5, 90)), "fokus_pause": ("zahl", 5, (1, 30)),
     "klingeln": ("wahl", "eigene", ("alle", "eigene", "aus")), "klingelton": ("wahl", "glocke", ("glocke", "sanft", "digital", "tief")),
@@ -83052,7 +83056,7 @@ async def spot_ansicht_post(request: Request):
     else:
         neu = spot_ansicht_set(d.get("ansicht") if isinstance(d.get("ansicht"), dict) else None,
                                d.get("tasten") if isinstance(d.get("tasten"), dict) else None, g)
-    return JSONResponse({**neu, "ok": True, "geraet": g, "meldung": f"Gespeichert. Der {ANSICHT_GERAETE[g][1]} zeigt es sofort."})
+    return JSONResponse({**neu, "ok": True, "geraet": g, "meldung": f"Gespeichert. {'Das runde Display' if g == 'rund' else 'Der ' + ANSICHT_GERAETE[g][1]} zeigt es sofort."})
 
 
 @app.get("/j/spot/face")
@@ -83983,7 +83987,8 @@ async def _rund_daten() -> dict:
         except Exception:  # noqa: BLE001
             pass
     if a["meldungen"] and _rund_meld["text"] and time.time() - _rund_meld["t"] < a["meldung_min"] * 60:
-        out["meldung"] = _rund_meld["text"]
+        if m := next((m for m in _rund_meldungen() if m["text"].startswith(_rund_meld["text"])), None):  # am Display ausgeblendet: auch hier weg
+            out.update(meldung=_rund_meld["text"], meldung_id=m["id"])
     return out
 
 
@@ -84223,6 +84228,97 @@ def _rund_dauer(sek: float) -> str:
     return f"{t} T {h} Std" if t else f"{h} Std {m} Min"
 
 
+def _rund_meldungen(stufe: int = 3, alle: bool = False) -> list[dict]:
+    """Benachrichtigungen fürs Display, neueste zuerst: alles aus dem Push-Verlauf und alle Ansagen, jede mit den Aktionen, die zu ihr passen."""
+    _push_load()
+    weg, gelesen, aus, da = set(_kv_get("rund_meld_weg") or []), set(_kv_get("rund_meld_gelesen") or []), [], set()
+    roh = [{**x, "roh": x, "id": f"p{x['id']}"} for x in _push_state["q"]] + [{**x, "roh": x} for x in _rund_meld["alle"]]
+    for x in sorted(roh, key=lambda x: x["id"][:1] != "p"):  # Ansage und Push derselben Meldung: die mit den Knöpfen gewinnt
+        text = " ".join(str(x.get("text") or "").split())
+        k = (text[:120], int(x["t"] // 120))
+        if not text or k in da or (k[0], k[1] - 1) in da or (k[0], k[1] + 1) in da:
+            continue
+        da.add(k)
+        if x["id"] in weg and not alle:
+            continue
+        i, akt = x["id"], []
+        for n, a in enumerate(x.get("actions") or []):
+            akt.append({"icon": "globe" if a.get("url") else "chat" if a.get("ask") else "play", "haupt": True, "was": f"x:meldungen:k:{i}.{n}",
+                        "text": "Am Handy öffnen" if a.get("url") and a["l"] == "Öffnen" else a["l"] + (" (Handy)" if a.get("url") else ""),
+                        "rechts": "Erledigt" if str(n) in (x.get("done") or {}) else ""})
+        if stufe >= 3:
+            akt.append({"icon": "note", "text": "Dazu etwas schreiben", "was": f"tipp:m-{i}:Dazu an Jarvis"})
+        akt.append({"icon": "speaker", "text": "Meldung vorlesen", "was": f"x:meldungen:lies:{i}"})
+        if x.get("kind") != "erinnerung":
+            akt.append({"icon": "wecker", "text": "In 10 Minuten nochmal", "was": f"x:meldungen:spaeter:{i}"})
+        akt += [{"icon": "aufgabe", "text": "Als Aufgabe merken", "was": f"x:meldungen:aufgabe:{i}"}, {"icon": "haken", "text": "Ausblenden", "was": f"x:meldungen:weg:{i}"}]
+        aus.append({"id": i, "t": x["t"], "art": x.get("kind") or "sonstiges", "titel": str(x.get("title") or "Jarvis"), "text": text, "neu": i not in gelesen, "aktionen": akt, "roh": x["roh"]})
+    return sorted(aus, key=lambda m: -m["t"])[:60]
+
+
+async def _rund_meldung_tun(g, tat: str, wert: str) -> str:
+    dev, (kennung, _x, nr) = "rund-" + g.id, wert.partition(".")
+    if tat == "holen":  # nichts ist gelöscht, nur ausgeblendet
+        _kv_set("rund_meld_weg", [])
+        return ""
+    l = _rund_meldungen()
+    if tat == "alle":
+        _kv_set("rund_meld_weg", [*(_kv_get("rund_meld_weg") or []), *(m["id"] for m in l)][-300:])
+        return ""
+    i = next((i for i, m in enumerate(l) if m["id"] == kennung), None)
+    if i is None:
+        return "Diese Meldung ist nicht mehr da."
+    m = l[i]
+    if tat == "lies":
+        return m["text"]
+    if tat == "weg":
+        _kv_set("rund_meld_weg", [*(_kv_get("rund_meld_weg") or []), kennung][-300:])
+        rest = l[:i] + l[i + 1:]
+        g.arg_setzen("meldungen", rest[min(i, len(rest) - 1)]["id"] if rest else "")  # gleich die nächste zeigen
+        return ""
+    if tat == "spaeter":
+        _item_new("reminder", time.time() + 600, m["text"][:200], dev)
+        return "Ich erinnere dich in zehn Minuten."
+    if tat == "aufgabe":
+        note_add("task", m["text"][:300])
+        _rund().vergessen()
+        return "Steht bei deinen Aufgaben."
+    if tat == "schreiben":
+        g.auftrag("meldung")
+        r = await _rund_befehl(f"Zur Meldung „{m['text'][:300]}“: {nr}", g)
+        return r["sag"] or r["text"]
+    if tat != "k":
+        return ""
+    g.auftrag("meldung")
+    r = await _push_knopf(m["roh"], int(nr or 0), dev)
+    if r.get("ask"):
+        r = await _rund_befehl(r["ask"], g)
+        return r["sag"] or r["text"]
+    if r.get("url"):
+        ok, _t = push_app(m["text"], m["titel"], url=r["url"], kind=m["art"], actions=[{"l": "Öffnen", "url": r["url"]}])
+        _kv_set("rund_meld_weg", [*(_kv_get("rund_meld_weg") or []), f"p{_push_state['seq']}"][-300:])  # hier steht sie schon
+        return "Liegt auf deinem Handy, dort antippen." if ok else "Dein Handy ist gerade nicht verbunden. Es bekommt den Link, sobald es wieder da ist."
+    return r.get("text") or ""
+
+
+async def _rund_eingabe(g, ziel: str, text: str) -> str:
+    """Am Display getippter Text. Gibt einen Satz zurück, wenn das Display etwas sagen soll."""
+    if ziel == "einkauf":
+        r = await ek_machen("hinzufuegen", [text[:120]])
+        _rund_puffer["einkauf"] = (time.time(), "", r["offen"])
+    elif ziel in ("aufgaben", "notizen"):
+        note_add("task" if ziel == "aufgaben" else "note", text)
+        _rund().vergessen()
+    elif ziel == "timer":
+        await _rund_tippen(g, "timer", "neu", text)
+    elif ziel == "name":
+        _kv_set("device_names", {**(_kv_get("device_names", {}) or {}), "rund-" + g.id: g.name})
+        _rund_merken(g.id)
+    elif ziel.startswith("m-"):
+        return await _rund_meldung_tun(g, "schreiben", f"{ziel[2:]}.{text}")
+    return ""
+
+
 async def _rund_seite_daten(seite: str, g, arg: str = "") -> dict:
     a = spot_ansicht_get("rund")["ansicht"]
     if seite in ("timer", "wecker"):
@@ -84266,7 +84362,10 @@ async def _rund_seite_daten(seite: str, g, arg: str = "") -> dict:
             aus.append({"id": n["id"], "text": n["text"], "wann": "" if not z else f"{z:%H:%M}" if z.date() == heute else "fällig" if z.date() < heute else f"{z:%d.%m.}"})
         return {seite: aus}
     if seite == "meldungen":
-        return {"meldungen": _rund_meld["alle"][::-1]}
+        l = _rund_meldungen(g.stufe() if g and g.online() else 3)
+        if (m := next((m for m in l if m["id"] == arg.partition(":")[0]), None)) and m["neu"]:
+            _kv_set("rund_meld_gelesen", [*(_kv_get("rund_meld_gelesen") or []), m["id"]][-200:])
+        return {"meldungen": l, "versteckt": len(_rund_meldungen(3, True)) > len(l)}
     if seite == "kamera":
         cams = await _cams_all()
         if not cams:
@@ -84295,7 +84394,7 @@ async def _rund_seite_daten(seite: str, g, arg: str = "") -> dict:
 async def _rund_info(g) -> dict:
     i = g.info
     rssi = i.get("rssi") or 0
-    return {"fw": i.get("fw"), "ip": i.get("ip"), "akku": i.get("akku"), "laedt": i.get("laedt"), "wlan": ("gut" if rssi > -67 else "mittel" if rssi > -78 else "schwach") if rssi else ""}
+    return {"name": g.name, "fw": i.get("fw"), "ip": i.get("ip"), "akku": i.get("akku"), "laedt": i.get("laedt"), "wlan": ("gut" if rssi > -67 else "mittel" if rssi > -78 else "schwach") if rssi else ""}
 
 
 _RUND_NAMEN = {"digital": "Digital", "analog": "Analog", "wort": "Wörter", "stapel": "Stapel", "boegen": "Drei Ringe", "orbit": "Planeten", "hud": "Reaktor", "binaer": "Binär", "aus": "Aus",
@@ -84312,6 +84411,8 @@ async def _rund_tippen(g, seite: str, tat: str, wert: str) -> str:
     """Was ein Tippen auf einer geöffneten Seite auslöst. Gibt höchstens einen Satz zurück, den das Display sagt."""
     a, dev = spot_ansicht_get("rund")["ansicht"], "rund-" + g.id
     kurz = _rund().APPS.kurz
+    if seite == "eingabe":
+        return await _rund_eingabe(g, tat, wert)
     if seite in ("timer", "wecker", "klingel"):
         if tat == "neu":
             if seite == "timer":
@@ -84387,7 +84488,7 @@ async def _rund_tippen(g, seite: str, tat: str, wert: str) -> str:
         n = _q("SELECT text FROM notes WHERE id=?", (int(wert),), one=True)
         return n["text"] if n else ""
     elif seite == "meldungen":
-        return next((m["text"] for m in _rund_meld["alle"] if int(m["t"]) == int(wert)), "")
+        return await _rund_meldung_tun(g, tat, wert)
     elif seite == "design":
         if tat == "farbe":
             spot_ansicht_set({"farbe": "#" + wert}, geraet="rund")
@@ -84452,7 +84553,9 @@ def announce(text: str, level: str = "info", push_too: bool = False, source: str
     _rund_prev_announce(text, level, push_too, source, actions)
     if _rund_da() and source != RUND_NAME:
         _rund_meld.update(t=time.time(), text=" ".join(str(text or "").split())[:200])
-        _rund_meld["alle"] = [*_rund_meld["alle"], {"t": _rund_meld["t"], "text": " ".join(str(text or "").split())[:600]}][-30:]
+        art = {"Website": "system", "System": "system", "GitHub": "github", "Mail": "mail", "Google Play": "play"}.get(source, "alarm" if level in ("alarm", "error") else "sonstiges")
+        _rund_meld["alle"] = [*_rund_meld["alle"], {"id": f"a{int(_rund_meld['t'] * 10) % 10**10}", "t": _rund_meld["t"], "text": " ".join(str(text or "").split())[:900], "title": source, "kind": art,
+                                                    "actions": [x for x in (actions if actions is not None else _push_default_actions(text, art, "")) if isinstance(x, dict) and x.get("l")][:3]}][-30:]
         a = spot_ansicht_get("rund")["ansicht"]
         if a["ring_meldungen"] and a["popups"]:
             for g in _rund().GERAETE.values():
@@ -84524,7 +84627,7 @@ async def rund_ereignis(request: Request):
         return _rund_nein()
     try:
         d = _json.loads((await _rund_body(request, 4096)) or b"{}")
-        await g.ereignis(str(d.get("ev") or "")[:20], str(d.get("id") or "")[:120], int(d.get("wert") or 0))
+        await g.ereignis(str(d.get("ev") or "")[:20], str(d.get("id") or "")[:120], int(d.get("wert") or 0), d)
     except (ValueError, TypeError, AttributeError):
         return JSONResponse({"fehler": "Anfrage unlesbar"}, status_code=400)
     return JSONResponse({"ok": True}, headers=_RUND_KEIN)
@@ -84839,7 +84942,7 @@ async def rund_vorschau(seite: str = "uhr", nacht: int = 0, id: str = ""):  # no
 @app.post("/j/rund")
 async def rund_post(request: Request):
     """aktion: suchen | pruefen (ziel, port) | flash | einrichten | zurueck (sicherung_name|original) | abbrechen | usb_finden | wlan_suche |
-    setzen (id, laut, hell, mikro_aus, dnd, wachwort, drehung, name) | sagen (id, text) | finden | neustart | update | hoeren | entfernen"""
+    setzen (id, laut, hell, mikro_aus, dnd, wachwort, drehung, name) | wlan_neu (id, ssid, passwort) | wlan_weg (id, ssid) | wlan_zeigen (id) | sagen (id, text) | finden | neustart | update | hoeren | entfernen"""
     try:
         d = await request.json()
     except Exception:  # noqa: BLE001
@@ -84880,6 +84983,27 @@ async def _rund_tun(g, a: str, d: dict) -> dict:
     if a == "update":
         return await rund_update(g)
     _rund_an(g)
+    if a in ("wlan_neu", "wlan_weg", "wlan_zeigen"):
+        if g.stufe() < 3:
+            raise RuntimeError(f"Dafür braucht „{g.name}“ die neue Firmware. Bitte erst auf Aktualisieren drücken.")
+        ssid, pw = str(d.get("ssid") or "").strip(), str(d.get("passwort") or "")
+        if a == "wlan_zeigen":
+            g.auftrag("wlan_zeigen")
+            return {"meldung": f"„{g.name}“ zeigt seine WLANs. Dort kannst du eins antippen und das Passwort eingeben."}
+        if not ssid or len(ssid.encode()) > 32:
+            raise RuntimeError("Der WLAN-Name fehlt oder ist zu lang.")
+        netze = g.g.get("netze") or []
+        if a == "wlan_weg":
+            if len(netze) < 2:
+                raise RuntimeError("Das letzte WLAN bleibt, sonst kommt das Display nicht mehr zu Jarvis.")
+            g.auftrag("wlan_weg", ssid=ssid)
+            return {"meldung": f"„{g.name}“ vergisst das WLAN „{ssid}“."}
+        if pw and not 8 <= len(pw.encode()) <= 63:
+            raise RuntimeError("Ein WLAN-Passwort hat 8 bis 63 Zeichen.")
+        if len(netze) >= 8 and ssid not in netze:
+            raise RuntimeError("Das Display merkt sich höchstens 8 WLANs. Bitte erst eins entfernen.")
+        g.auftrag("wlan_neu", ssid=ssid, pw=pw)
+        return {"meldung": f"„{g.name}“ merkt sich das WLAN „{ssid}“ und nimmt es, wenn es das stärkste ist."}
     if a == "sagen":
         text = str(d.get("text") or "").strip()
         if not text:
@@ -85132,18 +85256,20 @@ async def _t_rund_einstellen(a, ctx):
 
 
 @_tool("rund_machen", "Etwas auf dem runden Display tun: aktion = sagen (text), zeigen (seite uhr|menue|apps|" + "|".join(_RUND_SEITEN) + "), "
-       "finden (piepen), hoeren (Mikrofon öffnen), neustart, update (Firmware über WLAN). Timer, Wecker, Musik und Licht selbst steuern die eigenen Werkzeuge. "
+       "finden (piepen), hoeren (Mikrofon öffnen), wlan (WLAN-Liste am Display öffnen), neustart, update (Firmware über WLAN). Benachrichtigungen: zeigen mit seite meldungen. Timer, Wecker, Musik und Licht selbst steuern die eigenen Werkzeuge. "
        "„Zeig die Kamera auf dem Display“, „Öffne die Stoppuhr auf dem runden Display“, „Sag auf dem runden Display: Essen ist fertig“, „Zeig das Wetter auf dem Display“, „Wo ist das Display?“, „Aktualisiere das runde Display“.",
-       {"aktion": ("text", True, "sagen|zeigen|finden|hoeren|neustart|update"), "text": ("text", False, ""), "seite": ("text", False, ""), **_RUND_DP}, "normal", group=_RUNDG)
+       {"aktion": ("text", True, "sagen|zeigen|finden|hoeren|wlan|neustart|update"), "text": ("text", False, ""), "seite": ("text", False, ""), **_RUND_DP}, "normal", group=_RUNDG)
 async def _t_rund_machen(a, ctx):
     akt = str(a.get("aktion") or "").strip().lower().replace("ö", "oe")
-    if akt not in ("sagen", "zeigen", "finden", "hoeren", "neustart", "update"):
-        return {"fehler": "Möglich: sagen, zeigen, finden, hoeren, neustart, update."}
+    if akt not in ("sagen", "zeigen", "finden", "hoeren", "wlan", "neustart", "update"):
+        return {"fehler": "Möglich: sagen, zeigen, finden, hoeren, wlan, neustart, update."}
     s = str(a.get("seite") or "").strip().lower().replace("ü", "ue")
+    if akt == "wlan" or (akt == "zeigen" and s in ("wlan", "wlans", "wlan-einstellungen")):
+        akt = "wlan_zeigen"
     s = {"schnellmenue": "menue", "funktionen": "apps", "alle funktionen": "apps", "termine": "heute", "smarthome": "zuhause", "smart home": "zuhause", "lampen": "licht",
          "lichter": "licht", "musikspieler": "musik", "spotify": "musik", "einkaufsliste": "einkauf", "weltuhr": "welt", "kameras": "kamera", "server": "system", "countdown": "timer", "pomodoro": "fokus",
          "fokus-timer": "fokus", "taschenlampe": "lampe", "aussehen": "design", "zaehler": "zaehler", "zähler": "zaehler", "würfel": "wuerfel", "wettervorhersage": "vorhersage", "mond": "sonne",
-         "gerät": "geraet", "todos": "aufgaben", "alarm": "wecker"}.get(s, s)
+         "gerät": "geraet", "todos": "aufgaben", "alarm": "wecker", "benachrichtigungen": "meldungen", "nachrichten": "meldungen"}.get(s, s)
     try:
         return await _rund_tun(_rund_geraet(str(a.get("display") or "")), akt, {"text": a.get("text"), "seite": s or "uhr"})
     except (RuntimeError, ValueError) as exc:

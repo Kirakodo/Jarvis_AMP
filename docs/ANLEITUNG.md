@@ -2572,7 +2572,7 @@ So geht es:
 | Taste PWR kurz | Uhr |
 
 Alles davon ist umstellbar: Aussehen → Bedienung, Wischen, Tasten am Display. Möglich sind jede Seite, sprechen, lauter/leiser, heller/dunkler,
-Mikrofon, Nicht stören, Musik, alle Lichter aus, Wetter/Uhrzeit/Tag vorlesen, nächste Vorlage, nichts und drei **eigene Befehle** (ein Satz wie beim Sprechen).
+Mikrofon, Nicht stören, Musik, alle Lichter aus, Wetter/Uhrzeit/Tag vorlesen, Jarvis schreiben, WLANs, nächste Vorlage, nichts und drei **eigene Befehle** (ein Satz wie beim Sprechen).
 Auch Schütteln lässt sich belegen. Wischen gilt auf der Uhr, auf den anderen Seiten blättert es.
 
 **Seiten:** Timer, Wecker, Stoppuhr, Fokus-Timer, Musik, Licht (mit Helligkeit und Farbe), Szenen, Vorhersage, Sonne und Mond, Kalender, Einkauf, Aufgaben,
@@ -2587,17 +2587,22 @@ Notizen, Meldungen, Kameras, Weltuhr, Zähler, Würfel, Lampe, Server, Aussehen,
 | „Zeig auf dem runden Display den Timer“ | jede Seite öffnen |
 | „Doppelt drücken am runden Display soll die Musik öffnen“ | Tasten und Gesten belegen, auch mit eigenem Satz |
 | „Sag auf dem runden Display: Essen ist fertig“ | Durchsage |
+| „Zeig die WLANs auf dem runden Display“ | WLAN-Liste am Display öffnen |
+| „Zeig die Benachrichtigungen auf dem runden Display“ | alle Meldungen mit ihren Aktionen |
 | „Setz das runde Display aufs Original zurück“ | Software vom Hersteller oder die eigene Sicherung |
 
 - **Aussehen:** Knopf „Aussehen“ oder Designer → Rundes Display. Die Vorschau ist genau das Bild, das das Display bekommt.
-- **Neues WLAN oder neue Server-Adresse:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
+- **Mehrere WLANs:** am Display „Alle Funktionen“ → Gerät → WLANs. Netz antippen, Passwort auf der runden Tastatur eintippen, OK. Bis zu 8 merkt es sich und nimmt das stärkste, das gerade da ist. Findet es keins, reicht ein Tipp auf den Bildschirm. Geht auch in Jarvis auf der Karte des Displays unter „WLANs“. Die Passwörter bleiben auf dem Display.
+- **Tastatur:** überall, wo etwas einzugeben ist: „+ Neu“ bei Einkauf, Aufgaben und Notizen, „Andere Zeit“ beim Timer, „Eintippen“ beim Zähler, Name vom Display, Frage an Jarvis. Lange drücken: oberste Reihe gibt Ziffern, s gibt ß, Umschalten stellt Großbuchstaben fest. Am Echo Spot (runder Bildschirm) erscheint dieselbe Tastatur bei jedem Eingabefeld in Jarvis, in den Android-Einstellungen nicht.
+- **Benachrichtigungen:** Seite Meldungen. Antippen öffnet eine, hoch und runter wischen blättert durch alle, nach rechts geht zurück zur Liste. Der große Knopf ist die passendste Aktion (Mail vorlesen, Kamera ansehen, Erledigt …), dazu Vorlesen, alle Aktionen (etwas dazu schreiben, in 10 Minuten nochmal, als Aufgabe merken) und Ausblenden. Links öffnen sich am Handy. Ausgeblendetes lässt sich zurückholen, solange es nicht älter als einen Tag ist.
+- **Neues WLAN oder neue Server-Adresse per USB:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
 - **Meldungen ausblenden:** Aussehen → „Meldungen von oben einblenden“ aus, oder „Blende die Benachrichtigungen auf dem runden Display aus“. Dann leuchtet das Display bei neuen Meldungen nicht auf und zeigt keinen Text.
 - **WLAN weg:** Das Display verbindet sich von selbst neu und startet dafür bei Bedarf sein Funkteil neu.
 - **Kommt nicht ins WLAN:** Das Display zeigt den Grund (WLAN nicht gefunden, Passwort falsch …). Am USB-Kabel steht er auch in Jarvis auf der Karte unter „Am USB-Kabel“, samt den Netzen, die das Display sieht, wenn du neu einrichtest.
 - **Design:** 25 Vorlagen, 8 Uhren (digital, analog, Wörter, übereinander, drei Ringe, Planeten, Reaktor, binär), 17 Hintergründe oder ein eigenes Bild, vier Karten-Stile.
 - **Timer und Wecker** klingeln am Display mit „Stopp“ und „Noch 5 Minuten“. Ob nur eigene oder alle, stellst du unter Aussehen → „Timer, Wecker und Updates“ ein.
 - **Updates** kommen über WLAN von selbst: zwischen 3 und 5 Uhr, nur wenn das Display seit 30 Minuten nicht benutzt wurde und gleich kein Wecker klingelt. Klappt es nicht, bleibt die alte Firmware. Abschaltbar unter Aussehen, sofort geht es mit „Aktualisieren“ oder „Aktualisiere alles“.
-- **Braucht die neue Firmware:** Wischen auf Funktionen, Taste doppelt, PWR-Taste, Schütteln, Akku-Anzeige, laufende Sekunden bei Timer und Stoppuhr, mehr als drei Seiten neben der Uhr.
+- **Braucht die neue Firmware:** Wischen auf Funktionen, Taste doppelt, PWR-Taste, Schütteln, Akku-Anzeige, laufende Sekunden bei Timer und Stoppuhr, mehr als drei Seiten neben der Uhr, Tastatur, WLAN-Liste, Wischen durch Meldungen und Listen.
 - **Display wird nicht gefunden:** BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen, dann „Neu prüfen“.
 - **Sicherungen** liegen auf dem PC in `~/.openjarvis/rund/`.
 

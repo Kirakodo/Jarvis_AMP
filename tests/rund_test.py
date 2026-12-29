@@ -592,6 +592,115 @@ with TestClient(h.app) as c:
         r = lauf(tool("rund_machen", aktion="zeigen", seite="musik"))
         check("fehler" not in r and g.offen and g.offen["id"] == "musik", "Sprache: öffnet auch die neuen Seiten " + str(r))
 
+    # Benachrichtigungen: durchscrollen und mit passenden Aktionen erledigen (Sven 29.12.)
+    T3 = T2.replace("k=2", "k=3")
+    stelle({"seiten": ["wetter"]})
+    h._push_load()
+    h._push_state["q"] = []
+    h._rund_meld["alle"] = []
+
+    async def melden():
+        h.push_app("Milch holen", "Jarvis Erinnerung", kind="erinnerung")
+        h.push_app("Neue Mail von Oma", "Jarvis Mail", kind="mail")
+        h.push_app("Neue Folge ist da " + "sehr langer Text " * 40, "Jarvis Video", url="https://example.org/x")
+        h.announce("Neue Mail von Oma", source="Mail")
+        await asyncio.sleep(0.3)
+    lauf(melden())
+    for i, x in enumerate(h._push_state["q"]):
+        x["t"] = time.time() - 30 + i * 10
+
+    def tipp3(was, ev="tippen", **k):
+        check(c.post("/j/rund/ereignis", headers=K2, json={"ev": ev, "id": was, **k}).status_code == 200, "Ereignis: " + was)
+        return c.get(T3, headers=K2).json()
+    sagt = lambda: (g.antwort or {}).get("text") or ""  # noqa: E731
+    c.get(T3, headers=K2)
+    l = h._rund_meldungen()
+    check(len(l) == 3 and l[0]["titel"] == "Video" and len({x["id"] for x in l}) == 3, "Meldungen: neueste zuerst, Ansage und Push nur einmal " + str([(x["id"], x["titel"]) for x in l]))
+    akt = {x["art"]: [y["text"] for y in x["aktionen"]] for x in l}
+    check("Antwort entwerfen" in akt["mail"] and "Erledigt" in akt["erinnerung"] and "Am Handy öffnen" in akt["sonstiges"] and "Dazu etwas schreiben" in akt["mail"], "Meldungen: Aktionen passen zur Art " + str(akt))
+    check("Dazu etwas schreiben" not in str(h._rund_meldungen(2)), "Meldungen: ohne Tastatur kein Schreiben")
+    t = tipp3("auf:meldungen")
+    check([f[4] for f in seite(t, "meldungen")["f"] if f[4].startswith("auf:meldungen:")] == ["auf:meldungen:" + x["id"] for x in l], "Meldungen: jede lässt sich antippen")
+    t = tipp3("auf:meldungen:" + l[0]["id"])
+    e = seite(t, "meldungen")
+    check(e["hoch"] == "x:v:meldungen" and e["rechts"] == "x:z:meldungen" and e["runter"] == "menue" and all(len(e[k]) <= 15 for k in ("hoch", "rechts")), "Meldungen: Wischen blättert durch " + str(e))
+    check(any(f[4] == f"auf:meldungen:{l[0]['id']}:t1" for f in e["f"]) and len(e["f"]) <= 14, "Meldungen: langer Text lässt sich weiterlesen")
+    tipp3("x:v:meldungen")
+    check(g.offen["arg"] == l[1]["id"], "Hoch wischen: nächste Meldung")
+    tipp3("x:r:meldungen")
+    check(g.offen["arg"] == l[0]["id"] and not h._rund_meldungen()[0]["neu"], "Runter wischen: wieder die vorige, gelesen ist gemerkt")
+    n = len(h._push_state["q"])
+    tipp3(f"x:meldungen:k:{l[0]['id']}.0")
+    check(h._push_state["q"][-1]["url"] == "https://example.org/x" and len(h._push_state["q"]) == n + 1 and "Handy" in sagt() and len(h._rund_meldungen()) == 3, "Link geht aufs Handy und steht hier nicht doppelt")
+    n0 = len(fragen)
+    tipp3(f"x:meldungen:k:{l[1]['id']}.1")
+    check(len(fragen) == n0 + 1 and "Antwort auf die Mail" in fragen[-1][0], "Antwort entwerfen geht an Jarvis")
+    tipp3("m-" + l[1]["id"], "eingabe", text="Wann war das?")
+    check("Neue Mail von Oma" in fragen[-1][0] and fragen[-1][0].endswith("Wann war das?"), "Getippte Frage zur Meldung")
+    tipp3(f"x:meldungen:spaeter:{l[1]['id']}")
+    it = h._q("SELECT * FROM items WHERE kind='reminder' AND state='active' ORDER BY id DESC", one=True)
+    check(it and it["text"] == "Neue Mail von Oma" and 590 < it["due"] - time.time() <= 600, "In 10 Minuten nochmal")
+    tipp3(f"x:meldungen:aufgabe:{l[2]['id']}")
+    check(h._q("SELECT id FROM notes WHERE kind='task' AND text='Milch holen'"), "Meldung als Aufgabe")
+    tipp3("auf:meldungen:" + l[1]["id"])
+    tipp3(f"x:meldungen:weg:{l[1]['id']}")
+    check(len(h._rund_meldungen()) == 2 and g.offen["arg"] == l[2]["id"], "Ausblenden zeigt gleich die nächste")
+    tipp3("x:meldungen:alle")
+    t = tipp3("auf:meldungen")
+    check(not h._rund_meldungen() and any(f[4] == "x:meldungen:holen" for f in seite(t, "meldungen")["f"]), "Alle weg, lassen sich zurückholen")
+    tipp3("x:meldungen:holen")
+    check(len(h._rund_meldungen()) >= 3 and len(h._push_state["q"]) >= 3, "Nichts ist gelöscht")
+    tipp3("x:meldungen:k:p99999.0")
+    check("nicht mehr da" in sagt(), "Unbekannte Meldung wird abgelehnt")
+
+    # eine Liste, die fest neben der Uhr liegt, lässt sich auch blättern
+    for i in range(12):
+        h.note_add("task", f"Aufgabe {i}")
+    g.offen = None
+    stelle({"seiten": ["wetter", "aufgaben"]})
+    lauf(g.zeichnen(True))
+    e = seite(c.get(T3, headers=K2).json(), "aufgaben")
+    t = tipp3(e["hoch"])
+    check(e["hoch"] == "x:v:aufgaben" and seite(t, "aufgaben")["v"] != e["v"] and g.arg_von("aufgaben") == "1" and not g.offen, "Feste Seite blättert")
+
+    # Tastatur am Gerät
+    check(any(f[4] == "tipp:aufgaben:Neue Aufgabe" for f in e["f"]), "Knopf + Neu")
+    tipp3("aufgaben", "eingabe", text="  Reifen   wechseln ")
+    check(h._q("SELECT id FROM notes WHERE kind='task' AND text='Reifen wechseln'"), "Getippte Aufgabe")
+    tipp3("notizen", "eingabe", text="Code ist 12")
+    check(h._q("SELECT id FROM notes WHERE kind='note' AND text='Code ist 12'"), "Getippte Notiz")
+    tipp3("timer", "eingabe", text="7")
+    it = h._q("SELECT * FROM items WHERE kind='timer' AND state='active' ORDER BY id DESC", one=True)
+    check(it and 410 < it["due"] - time.time() <= 420, "Getippte Timer-Zeit")
+    tipp3("zaehler", "eingabe", text="42")
+    check(g.g["zaehler"] == 42, "Getippter Zählerstand")
+    tipp3("zaehler", "eingabe", text="abc")
+    check(g.g["zaehler"] == 42 and "nicht geklappt" in sagt(), "Unsinn beim Zähler ändert nichts")
+    tipp3("frage", "eingabe", text="Wie spät ist es?")
+    check(fragen[-1][0] == "Wie spät ist es?", "Getippte Frage an Jarvis")
+    alt = g.name
+    tipp3("name", "eingabe", text="Nachttisch")
+    check(g.name == "Nachttisch", "Name am Gerät geändert")
+    lauf(g.einstellen({"name": alt}))
+    c.get(T2, headers=K2)
+    tipp("tipp:frage")
+    check("neue Firmware" in sagt(), "Alte Firmware: sagt, was fehlt")
+
+    # WLANs: Liste kommt vom Gerät, Passwörter bleiben dort
+    r = c.post("/j/rund", auth=AUTH, json={"aktion": "wlan_neu", "id": MAC, "ssid": "Garten", "passwort": "geheim-1234"}).json()
+    check("Firmware" in r.get("fehler", ""), "WLAN: alte Firmware wird abgelehnt")
+    tipp3("", "netze", netze=["Heim"], an="Heim")
+    check(g.bericht()["netze"] == ["Heim"] and g.bericht()["wlan_an"] == "Heim", "WLANs stehen im Fenster")
+    check("letzte WLAN" in c.post("/j/rund", auth=AUTH, json={"aktion": "wlan_weg", "id": MAC, "ssid": "Heim"}).json()["fehler"], "Das letzte WLAN bleibt")
+    check("8 bis 63" in c.post("/j/rund", auth=AUTH, json={"aktion": "wlan_neu", "id": MAC, "ssid": "Garten", "passwort": "kurz"}).json()["fehler"], "Zu kurzes Passwort")
+    r = c.post("/j/rund", auth=AUTH, json={"aktion": "wlan_neu", "id": MAC, "ssid": "Garten", "passwort": "geheim-1234"})
+    x = g.auftraege[-1]
+    check(x["was"] == "wlan_neu" and x["ssid"] == "Garten" and x["pw"] == "geheim-1234" and "geheim" not in r.text, "WLAN geht ans Display, das Passwort nicht zurück")
+    check("geheim" not in json.dumps(h._kv_get("rund_geraete")) + json.dumps(g.bericht()), "Passwort steht nirgends auf dem Server")
+    check("fehler" not in lauf(tool("rund_machen", aktion="zeigen", seite="wlan")) and g.auftraege[-1]["was"] == "wlan_zeigen", "Sprache: WLANs am Display zeigen")
+    h._q("UPDATE items SET state='done' WHERE state='active'")
+    g.offen = None
+
     # Firmware von selbst: nur nachts, nur unbenutzt, nur neuer, höchstens zweimal, abschaltbar
     def runde(stunde):
         g.update_ab, g.gesehen = 0, time.time()

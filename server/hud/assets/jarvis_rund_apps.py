@@ -6,6 +6,9 @@ Einzelansicht (z. B. eine Lampe), x["live"] sagt, ob das Gerät laufende Zeiten 
 Was ein Tippen tut, steht als Text an der Fläche:
   auf:<seite>[:<arg>]      Seite öffnen oder blättern
   x:<seite>:<tat>[:<wert>] etwas tun, danach wird die Seite neu gemalt
+  tipp:<ziel>:<Titel>      Tastatur am Gerät öffnen (zahl: nur Ziffern), das Getippte kommt als Ereignis „eingabe“ zurück (Firmware ab Stufe 3)
+  lokal:wlan               WLAN-Liste am Gerät öffnen (ab Stufe 3)
+  x:v|r|z:<seite>          vor, rück, zurück: Wischen auf einer offenen Seite, wohin steht in b.gesten
   klingel:<tat>:<id>       klingelnden Timer oder Wecker beenden bzw. verschieben
 
 jarvis_rund.py ruft einmal anschliessen() auf und gibt so Leinwand und Hilfen herein. Ältere Firmware kennt höchstens MAX_TIPP Flächen je Bild.
@@ -33,7 +36,7 @@ SYMBOL = {"apps": "apps", "timer": "timer", "stoppuhr": "stoppuhr", "wecker": "w
           "kamera": "cam", "welt": "globe", "zaehler": "zaehler", "wuerfel": "wuerfel", "lampe": "lampe", "system": "server", "design": "brush", "geraet": "chip",
           "wetter": "cloud", "heute": "news", "zuhause": "home"}
 # So oft (Sekunden) wird eine offene Seite von selbst frisch gemalt. Was hier fehlt, ändert sich nur durch Tippen oder die Minute.
-LEBENDIG = {"musik": 5, "system": 5, "kamera": 6, "licht": 10, "timer": 5, "stoppuhr": 3, "fokus": 5, "einkauf": 30, "aufgaben": 30, "klingel": 5, "sonne": 60}
+LEBENDIG = {"musik": 5, "system": 5, "kamera": 6, "licht": 10, "timer": 5, "stoppuhr": 3, "fokus": 5, "einkauf": 30, "aufgaben": 30, "klingel": 5, "sonne": 60, "meldungen": 15}
 LIVE_ZEIT = ("timer", "stoppuhr", "fokus")  # malt das Gerät die Zeit selbst, reicht hier seltener
 FARBEN = ("#22d3ee", "#3b82f6", "#a78bfa", "#f472b6", "#ff5a4f", "#ffb347", "#facc15", "#5cffb0")
 LAMPE = (("#ffffff", "Weiß"), ("#ffd9a0", "Warm"), ("#ff9a3c", "Kerze"), ("#ff2a1a", "Rot"), ("#2aff6a", "Grün"), ("#3a6bff", "Blau"), ("#c04bff", "Lila"))
@@ -86,6 +89,7 @@ def kopf(b, titel: str, zurueck: str = "auf:apps"):
 def fuss(b, seite: str, s: int, n: int, mitte: str = "", was: str = "", vor: str = ""):
     """Unten: ‹ Mitte ›. vor = Zusatz vor der Seitennummer (z. B. eine Einzelansicht)."""
     if n > 1:
+        b.gesten = {"v": f"{vor}{(s + 1) % n}", **({"r": f"{vor}{s - 1}"} if s else {})}  # hoch wischen blättert weiter, runter zurück
         for dx, ic, z in ((-74, "zurueck", (s - 1) % n), (74, "vor", (s + 1) % n)):
             b.icon(ic, M + dx, 416, 30, b.text)
             b.tipp(M + dx - 34, 386, 68, 64, f"auf:{seite}:{vor}{z}")
@@ -151,6 +155,16 @@ def liste(b, zeilen: list[dict], s: int, seite: str, je: int = 5, **fuss_k) -> i
     return s
 
 
+def neu(x, ziel: str, titel: str) -> dict:
+    """Knopf „+ Neu“ unter einer Liste, öffnet die Tastatur am Gerät. Ältere Firmware hat keine."""
+    return {"mitte": "+ Neu", "was": f"tipp:{ziel}:{titel}"} if x.get("stufe", 3) >= 3 else {}
+
+
+def neu_taste(b, x, ziel: str, titel: str):
+    if x.get("stufe", 3) >= 3:
+        taste(b, M, 366, 180, 56, "+ Neu", f"tipp:{ziel}:{titel}", an=True)
+
+
 def bogen(b, r, dicke, von, bis, farbe, alpha=255):
     """von/bis in Umdrehungen ab 12 Uhr."""
     k = 2  # Leinwand in doppelter Größe
@@ -196,6 +210,8 @@ def s_timer(b, x):
             b.schreib(xx, y - 5, str(m), 42, art=b.art(True))
             b.schreib(xx, y + 24, "Min", 18, b.matt)
             b.tipp(xx - 52, y - 50, 104, 100, f"x:timer:neu:{m}")
+        if x.get("stufe", 3) >= 3:
+            taste(b, M, 422, 150, 42, "Andere Zeit", "zahl:timer:Minuten", px=21)
         return
     s = max(0, min(x["s"], len(lauf) - 1))
     t = lauf[s]
@@ -307,6 +323,7 @@ def s_kalender(b, x):
             if t.isoformat() in da:
                 b.kreis(xx, y + 17, 3, DUNKEL if heute else b.akzent)
     for dx2, ic, z in ((-74, "zurueck", m - 1), (74, "vor", m + 1)):
+        b.gesten = {**getattr(b, "gesten", {}), ("r" if ic == "zurueck" else "v"): str(z)}
         b.icon(ic, M + dx2, 416, 30)
         b.tipp(M + dx2 - 34, 386, 68, 64, f"auf:kalender:{z}")
     b.schreib(M, 416, "Heute", 22, b.akzent if m else b.matt, b.art(True))
@@ -483,8 +500,10 @@ def s_einkauf(b, x):
     kopf(b, "Einkauf")
     e = x.get("einkauf")
     if not e:
+        if e is not None:
+            neu_taste(b, x, "einkauf", "Einkauf")
         return leer(b, "Die Einkaufsliste ist leer." if e is not None else "Keine Einkaufsliste.", "Sag: Hey Jarvis, setz Milch auf die Liste." if e is not None else "Eine Liste in Home Assistant anlegen.")
-    liste(b, [{"icon": "offen", "text": t, "was": f"x:einkauf:ab:{kurz(t)}"} for t in e], x["s"], "einkauf")
+    liste(b, [{"icon": "offen", "text": t, "was": f"x:einkauf:ab:{kurz(t)}"} for t in e], x["s"], "einkauf", **neu(x, "einkauf", "Einkauf"))
     return None
 
 
@@ -492,8 +511,9 @@ def s_aufgaben(b, x):
     kopf(b, "Aufgaben")
     e = x.get("aufgaben")
     if not e:
+        neu_taste(b, x, "aufgaben", "Neue Aufgabe")
         return leer(b, "Alles erledigt.", "Neue Aufgabe: einfach Jarvis sagen.")
-    liste(b, [{"icon": "offen", "text": t["text"], "rechts": t.get("wann") or "", "was": f"x:aufgaben:ab:{t['id']}"} for t in e], x["s"], "aufgaben")
+    liste(b, [{"icon": "offen", "text": t["text"], "rechts": t.get("wann") or "", "was": f"x:aufgaben:ab:{t['id']}"} for t in e], x["s"], "aufgaben", **neu(x, "aufgaben", "Neue Aufgabe"))
     return None
 
 
@@ -501,17 +521,59 @@ def s_notizen(b, x):
     kopf(b, "Notizen")
     e = x.get("notizen")
     if not e:
+        neu_taste(b, x, "notizen", "Neue Notiz")
         return leer(b, "Noch keine Notizen.", "Sag: Hey Jarvis, merk dir eine Notiz.")
-    liste(b, [{"icon": "note", "text": t["text"], "was": f"x:notizen:lies:{t['id']}"} for t in e], x["s"], "notizen")
+    liste(b, [{"icon": "note", "text": t["text"], "was": f"x:notizen:lies:{t['id']}"} for t in e], x["s"], "notizen", **neu(x, "notizen", "Neue Notiz"))
     return None
 
 
+MELD_SYMBOL = {"erinnerung": "wecker", "kamera": "cam", "mail": "mail", "system": "server", "github": "chip", "antwort": "chat", "einkauf": "korb", "update": "refresh", "play": "play"}
+
+
 def s_meldungen(b, x):
-    kopf(b, "Meldungen")
-    e = x.get("meldungen")
-    if not e:
-        return leer(b, "Keine Meldungen.")
-    liste(b, [{"icon": "bell", "text": t["text"], "rechts": f"{dt.datetime.fromtimestamp(t['t'], b.jetzt.tzinfo):%H:%M}", "was": f"x:meldungen:lies:{int(t['t'])}"} for t in e], x["s"], "meldungen")
+    """Liste -> eine Meldung (hoch/runter wischen blättert durch alle) -> alle passenden Aktionen dazu."""
+    e = x.get("meldungen") or []
+    kennung, _, rest = x["arg"].partition(":")
+    i = next((i for i, m in enumerate(e) if m["id"] == kennung), None)
+    if i is None:
+        kopf(b, "Meldungen")
+        if not e:
+            if x.get("versteckt"):
+                taste(b, M, 366, 250, 52, "Ausgeblendete zeigen", "x:meldungen:holen", px=22)
+            return leer(b, "Keine Meldungen.")
+        liste(b, [{"icon": MELD_SYMBOL.get(m["art"], "bell"), "text": m["text"], "an": m["neu"],
+                   "rechts": f"{dt.datetime.fromtimestamp(m['t'], b.jetzt.tzinfo):%H:%M}", "was": f"auf:meldungen:{m['id']}"} for m in e],
+              x["s"], "meldungen", mitte="Alle weg", was="x:meldungen:alle")
+        return None
+    m, k, liste_s = e[i], e[i]["id"], i // 5
+    if rest.startswith("a"):
+        kopf(b, "Aktionen", f"auf:meldungen:{k}")
+        s = rest.partition(":")[2]
+        liste(b, m["aktionen"], int(s) if s.isdigit() else 0, "meldungen", vor=f"{k}:a:")
+        b.gesten = {**getattr(b, "gesten", {}), "z": k}
+        return None
+    kopf(b, m["titel"] or "Jarvis", f"auf:meldungen:{liste_s}")
+    z = umbruch(b, m["text"], 26, 372, b.art(), 60)
+    seiten = [z[j:j + 5] for j in range(0, len(z), 5)] or [[]]
+    s = int(rest[1:]) % len(seiten) if rest[:1] == "t" and rest[1:].isdigit() else 0
+    t = f"{dt.datetime.fromtimestamp(m['t'], b.jetzt.tzinfo):%H:%M}" + (f"  ·  Text {s + 1} von {len(seiten)}" if len(seiten) > 1 else "")
+    b.icon(MELD_SYMBOL.get(m["art"], "bell"), M - b.breite(t, 21, b.art()) / 2 - 18, 86, 24, ROT if m["art"] == "alarm" else b.akzent)
+    b.schreib(M + 8, 86, t, 21, b.matt)
+    for j, zeile in enumerate(seiten[s]):
+        b.schreib(M, 124 + (5 - len(seiten[s])) * 14 + j * 33, zeile, 26)
+    if len(seiten) > 1:
+        b.tipp(40, 100, 386, 172, f"auf:meldungen:{k}:t{(s + 1) % len(seiten)}")
+    erste = next((a for a in m["aktionen"] if a.get("haupt") and not a.get("rechts")), None)
+    if erste:
+        taste(b, M, 305, 310, 54, erste["text"], erste["was"], an=True)
+    for xx, ic, was in ((M - 86, "speaker", f"x:meldungen:lies:{k}"), (M, "apps", f"auf:meldungen:{k}:a"), (M + 86, "haken", f"x:meldungen:weg:{k}")):
+        knopf(b, xx, 365 if erste else 330, 27, ic, was, px=30)
+    b.gesten = {"z": str(liste_s), "v": e[(i + 1) % len(e)]["id"], **({"r": e[i - 1]["id"]} if i else {})}
+    if len(e) > 1:
+        for dx, ic, j in ((-62, "zurueck", i - 1), (62, "vor", (i + 1) % len(e))):
+            b.icon(ic, M + dx, 424, 28, b.text)
+            b.tipp(M + dx - 30, 400, 60, 60, f"auf:meldungen:{e[j]['id']}")
+    b.schreib(M, 424, f"{i + 1} / {len(e)}", 21, b.matt)
     return None
 
 
@@ -525,7 +587,11 @@ def s_zaehler(b, x):
     b.tipp(93, 84, 280, 190, "x:zaehler:plus")
     knopf(b, M - 96, 326, 42, "minus", "x:zaehler:minus")
     knopf(b, M + 96, 326, 42, "plus", "x:zaehler:plus", an=True)
-    taste(b, M, 408, 130, 44, "Auf null", "x:zaehler:null", px=21)
+    if x.get("stufe", 3) >= 3:
+        taste(b, M - 60, 410, 112, 42, "Auf null", "x:zaehler:null", px=20)
+        taste(b, M + 60, 410, 112, 42, "Eintippen", "zahl:zaehler:Zähler", px=20)
+    else:
+        taste(b, M, 408, 130, 44, "Auf null", "x:zaehler:null", px=21)
 
 
 def s_wuerfel(b, x):
@@ -595,7 +661,8 @@ def s_geraet(b, x):
               {"icon": "mic", "text": "Hey Jarvis", "rechts": "An" if z["wachwort"] else "Aus", "an": z["wachwort"], "was": "x:geraet:wachwort"},
               {"icon": "chip", "text": "Firmware", "rechts": i.get("neu") and "Neu, laden" or i.get("fw") or "–", "was": "x:geraet:update"},
               *([{"icon": "akku", "text": "Akku", "rechts": akku}] if akku else []),
-              {"icon": "globe", "text": "WLAN", "rechts": i.get("wlan") or "–"},
+              {"icon": "globe", "text": "WLANs", "rechts": i.get("wlan") or "–", "was": "lokal:wlan"},
+              {"icon": "note", "text": "Name", "rechts": i.get("name") or "", "was": "tipp:name:Name vom Display"},
               {"icon": "server", "text": "Adresse", "rechts": i.get("ip") or "–"},
               {"icon": "bell", "text": "Finden", "rechts": "Piepen", "was": "x:geraet:finden"},
               {"icon": "power", "text": "Neu starten", "was": "x:geraet:neustart"}]
@@ -636,7 +703,7 @@ def beispiel(t: dt.datetime, a: dict) -> dict:
     """Daten für die Vorschau in Jarvis, wenn es (noch) nichts Echtes gibt."""
     n = time.time()
     return {"live": False, "timer": [{"id": 0, "kind": "timer", "text": "Nudeln", "von": n - 180, "due": n + 420}, {"id": 0, "kind": "alarm", "text": "", "von": n, "due": n + 30000}],
-            "klingel": {"id": 0, "kind": "timer", "text": "Nudeln"}, "info": {}}
+            "klingel": {"id": 0, "kind": "timer", "text": "Nudeln"}, "info": {}, "stufe": 3}
 
 
 # ---------------------------------------------------------------- Zustand am Gerät und was ein Tippen tut
