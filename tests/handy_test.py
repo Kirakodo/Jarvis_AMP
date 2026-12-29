@@ -306,6 +306,29 @@ check(any("beyond1lte" in u and len(h) == 64 for u, h in s.geladen) and not any(
 check(s.job["schritte"].index("Bootloader am Handy entsperren") < s.job["schritte"].index("Lineage-Recovery aufspielen") < s.job["schritte"].index("LineageOS aufspielen"), "Reihenfolge stimmt")
 check(s.h.stand().get("fertig") and s.job["geraet"]["lineage"] == "23.0", "Stand gemerkt")
 
+# Svens S10 am 29.12.: „Erledigt, weiter“ gedrückt, obwohl der Schalter aus war, dann 2 Stunden im normalen Download-Modus ohne Hinweis
+class S10falsch(Samsung):
+    def mensch(self, name, hinweis):
+        if name == "OEM-Entsperrung einschalten":
+            threading.Timer(0.05, lambda: self.job.update(weiter=True)).start()
+            threading.Timer(0.4, self.danach, ("aus", lambda: self.p.update(oem="1"))).start()
+        elif name == "Bootloader am Handy entsperren":
+            self.modus = "download"
+            threading.Timer(0.4, self.danach, ("falsch", lambda: (setattr(self, "modus", "device"), self.p.update(sperre="0", vb="orange")))).start()
+        else:
+            super().mensch(name, hinweis)
+
+    def danach(self, was, tun):
+        self.gesehen = {**getattr(self, "gesehen", {}), was: (self.job["schritt"], self.job["hinweis"], list(self.geflasht))}
+        tun()
+
+
+s = S10falsch({**S10, "oem": "0"}, tmp / "b2")
+r = s.los("umflashen", ja="SM-G973F")
+check(s.gesehen["aus"][0] == "OEM-Entsperrung einschalten" and "noch AUS" in s.gesehen["aus"][1], "„Erledigt, weiter“ gilt nicht, solange das Handy „OEM-Entsperrung aus“ meldet")
+check("normalen Download-Modus" in s.gesehen["falsch"][1] and "7 Sekunden" in s.gesehen["falsch"][1] and s.gesehen["falsch"][2] == [], "falscher Download-Modus: Hinweis statt stillem Warten, nichts geschrieben")
+check(r.startswith("Alles gelöscht, Jarvis-Firmware"), "danach geht es normal weiter")
+
 qc = next(m for m, e in t.items() if e.get("art") == "qcom" and not e.get("boot"))
 s = Samsung({**S10, "modell": qc, "android": t[qc]["android"][0]}, tmp / "c")
 s.los("umflashen", ja=qc)

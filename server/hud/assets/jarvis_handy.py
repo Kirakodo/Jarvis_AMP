@@ -808,8 +808,15 @@ class Handy:
             datum = "Zuerst Einstellungen → Allgemeine Verwaltung → Datum und Uhrzeit: von Hand auf heute vor 2 Jahren stellen und das Handy neu starten. Dann " if e["art"] == "a21s" else ""
             self.d.step(job, log, "OEM-Entsperrung einschalten", 36, "Jetzt am Handy, WLAN muss an sein: " + datum + ENTWICKLER + " → „OEM-Entsperrung“ einschalten."
                         + (" Das Handy löscht sich dabei." if e["art"] == "universal7904" else "") + " Fehlt der Schalter, das Handy eine Woche lang im WLAN eingeschaltet lassen und dann nochmal schauen.")
-            self.warte(job, lambda: (self.ist(serie, "device") and self.info(serie).get("oem") == "1") or (e["art"] == "universal7904" and not self.usb()), 7200,
-                       "Die OEM-Entsperrung ist noch aus. Es wurde nichts verändert.", weiter=True)
+            ende = time.time() + 7200
+            while True:
+                self.warte(job, lambda: (self.ist(serie, "device") and self.info(serie).get("oem") == "1") or (e["art"] == "universal7904" and not self.usb()), max(0.0, ende - time.time()),
+                           "Die OEM-Entsperrung ist noch aus. Es wurde nichts verändert.", weiter=True)
+                if not (job.get("weiter") and self.ist(serie, "device") and self.info(serie).get("oem") == "0"):
+                    break
+                log("Das Handy meldet: OEM-Entsperrung ist noch aus.")
+                job["hinweis"] = ("Das Handy meldet, dass „OEM-Entsperrung“ noch AUS ist, so lässt es sich nicht entsperren. Bitte einschalten: " + ENTWICKLER + " → „OEM-Entsperrung“. Ist der Schalter grau oder fehlt er: "
+                                  "alle Google- und Samsung-Konten entfernen (Einstellungen → Konten), WLAN einschalten, Handy neu starten und nochmal schauen. Manche Handys zeigen ihn erst nach einer Woche im WLAN.")
         nochmal = "Danach löscht sich das Handy und startet neu. Dann: Einrichtung überspringen, mit dem WLAN verbinden, kein Konto anmelden. " + ENTWICKLER + \
             ": „OEM-Entsperrung“ muss noch an sein, dazu „USB-Debugging“ einschalten und die Frage am Handy bestätigen."
         if e["art"] == "universal7904":
@@ -818,7 +825,22 @@ class Handy:
         else:
             self.d.step(job, log, "Bootloader am Handy entsperren", 42, "Jetzt wird das Handy gelöscht. " + e["down"] + " Auf dem Warnbild „Lauter“ LANG drücken, bis die Frage zum Entsperren kommt, "
                         "dann mit „Lauter“ bestätigen. " + nochmal)
-            self.warte(job, lambda: self.ist(serie, "device") and offen(self.info(serie)), 14400,
+            normal = job["hinweis"]
+            falsch = ("Das Handy ist im normalen Download-Modus („Downloading…“), dort lässt es sich NICHT entsperren. „Leiser“ + „Ein/Aus“ länger als 7 Sekunden halten, bis es neu startet. "
+                      "In den Entwickleroptionen prüfen, dass „OEM-Entsperrung“ an ist, und alle Google-Konten entfernen. Dann nochmal: " + e["down"]
+                      + " Auf dem Warnbild „Lauter“ LANG halten, nicht kurz drücken, bis die Frage zum Entsperren kommt, und mit „Lauter“ bestätigen. " + nochmal)
+
+            def entsperrt():
+                if self.ist(serie, "device"):
+                    i = self.info(serie)
+                    if job["hinweis"] == falsch:
+                        job["hinweis"] = normal
+                    return offen(i)
+                if job["hinweis"] != falsch and any(p in DOWNLOAD_PIDS for p in self.usb()):
+                    log("Das Handy ist im normalen Download-Modus statt auf dem Bild zum Entsperren.")
+                    job["hinweis"] = falsch
+                return False
+            self.warte(job, entsperrt, 14400,
                        "Das Handy meldet sich noch nicht entsperrt. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
         self.merken(offen=True)
 
