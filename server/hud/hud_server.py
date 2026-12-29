@@ -9887,8 +9887,10 @@ async def learn_once() -> dict:
     return out
 
 
-async def _learn_loop() -> None:
-    await asyncio.sleep(45)
+async def _learn_loop(start: float = 45) -> None:
+    await asyncio.sleep(start)
+    # Niemand wartet darauf. Als JSON-Frage galt das Ordnen sonst als dringend und belegte die Grafikkarte im Cluster neben deinem Chat.
+    _KI_NEBENBEI.set(True)
     while True:
         try:
             await learn_once()
@@ -27397,6 +27399,36 @@ def _agent2_system(base: str, dev: str, text: str | None = None) -> str:
 
 
 async def _ollama_stream(model: str, messages: list, max_tokens: int, temperature: float, timeout: float, ende: dict | None = None):
+    """Wie _ollama_stueck. Fällt das rechnende Gerät im Cluster mitten in der Antwort aus, schreibt ein anderes oder der Server sie fertig."""
+    bisher, frage = "", messages
+    for versuch in range(4):
+        # Anfang der Fortsetzung kurz zurückhalten: Modelle wiederholen oft das Ende des letzten Satzes
+        puffer, offen = "", bool(bisher)
+        davor = bisher
+        try:
+            async for piece in _ollama_stueck(model, frage, max_tokens, temperature, timeout, ende):
+                if offen:
+                    puffer += piece
+                    if len(puffer) < 200:
+                        continue
+                    piece, offen = _agent_naht(davor, puffer), False
+                if piece:
+                    bisher += piece
+                    yield piece
+            if offen and (rest := _agent_naht(davor, puffer)):
+                yield rest
+            return
+        except _CluMitten:
+            if offen and (rest := _agent_naht(davor, puffer)):
+                bisher += rest
+                yield rest
+            if versuch == 3:
+                raise
+            print("[Cluster] Gerät mitten in der Antwort ausgefallen, die Antwort wird woanders fertig geschrieben", flush=True)
+            frage = [*messages, {"role": "assistant", "content": bisher}, {"role": "user", "content": _AGENT_WEITER}]
+
+
+async def _ollama_stueck(model: str, messages: list, max_tokens: int, temperature: float, timeout: float, ende: dict | None = None):
     """Lokales Modell Stück für Stück über Ollamas eigene Schnittstelle (dort lässt sich das lange Nachdenken abschalten)."""
     body = {"model": model, "messages": messages, "stream": True, "think": _env("JARVIS_THINK", "0") == "1",
             "options": {"temperature": temperature, "num_predict": max_tokens}}
@@ -125776,6 +125808,10 @@ class _CluWeg(Exception):
     """Helfer hat zurückgegeben oder ist weg: Der Server rechnet selbst."""
 
 
+class _CluMitten(httpx.ReadError):
+    """Der Helfer ist weg (z. B. PC ausgeschaltet), ein Teil der Antwort steht schon im Chat: _ollama_stream lässt weiterschreiben."""
+
+
 class _CluJob:
     def __init__(self, h: dict, art: str, kopf: dict, daten: bytes = b"", live: bool = False):
         self.id, self.h, self.art, self.kopf, self.daten, self.live = _cr_uuid.uuid4().hex[:16], h, art, kopf, daten, live
@@ -125802,6 +125838,8 @@ class _CluJob:
             except asyncio.TimeoutError:
                 jetzt = time.time()
                 if not self.geholt and jetzt - self.t > 5:
+                    if jetzt - self.h["t"] > 5:   # das Gerät fragt nicht mehr nach: ausgeschaltet, die nächste Frage wartet nicht wieder darauf
+                        self.h["pause"] = jetzt + 20
                     raise _CluWeg("nicht abgeholt") from None
                 if self.geholt and jetzt - self.puls > 15:
                     self.h["pause"] = jetzt + 30
@@ -126123,7 +126161,8 @@ class _CluStrom:
             self.job.ende()
             _clu_weg(self.job, exc)
             if raus:
-                raise httpx.ReadError("Der Helfer im Cluster ist mitten in der Antwort ausgefallen") from None
+                self.job.h["pause"] = max(self.job.h.get("pause", 0), time.time() + 20)   # die Fortsetzung schreibt ein anderes Gerät
+                raise _CluMitten("Der Helfer im Cluster ist mitten in der Antwort ausgefallen") from None
         async for z in self._am_server():
             yield z
 
@@ -126346,21 +126385,24 @@ def _clu_handys() -> int:
 
 
 async def _clu_ocr(img: bytes, mime: str, nur_handy: bool = False) -> str:
+    """Fällt ein Gerät beim Lesen aus, liest das nächste. "" = keins konnte helfen, der Aufrufer liest selbst."""
+    schon: set[str] = set()
     _clu["ocr"] += 1
     try:   # Alte Handys zuerst, reihum: Sie haben sonst nichts zu tun, der PC gehört deinen Programmen. Der Pi hilft erst bei mehreren Seiten.
         ab = {"handy": 0, "pc": 1}
         while True:
-            h = next((x for x in sorted(_clu_bereit(), key=lambda x: (ab.get(x["status"].get("art"), 2), x.get("ocr_t", 0))) if x["status"].get("ocr")
+            h = next((x for x in sorted(_clu_bereit(), key=lambda x: (ab.get(x["status"].get("art"), 2), x.get("ocr_t", 0))) if x["status"].get("ocr") and x["id"] not in schon
                       and _clu_platz(x, "ocr") > 0 and (x["status"].get("art") == "handy" if nur_handy else x["status"].get("art") in ab or _clu["ocr"] > 2)), None)
             if h:
-                break
-            if not nur_handy or not _clu_handys():
+                h["ocr_t"] = time.time()
+                try:
+                    return await _clu_text(h, "ocr", {"mime": mime}, img, 120.0)
+                except _CluWeg:
+                    schon.add(h["id"])
+                    continue
+            if not nur_handy or _clu_handys() <= sum(x["id"] in schon and x["status"].get("art") == "handy" for x in _clu_bereit()):
                 return ""
             await asyncio.sleep(0.1)   # alle Handys lesen gerade: kurz anstehen lohnt sich (der Aufrufer begrenzt die Zeit)
-        h["ocr_t"] = time.time()
-        return await _clu_text(h, "ocr", {"mime": mime}, img, 120.0)
-    except _CluWeg:
-        return ""
     finally:
         _clu["ocr"] -= 1
 
