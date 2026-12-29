@@ -156,7 +156,7 @@ check(r == "an" and sh("settings get global stay_on_while_plugged_in") not in ("
 r = h._alles_loeschen({}, SERIE, druecken=False)   # letzter Knopf: erkennen, aber noch nicht drücken, sonst ist der Emulator leer
 bild("zuruecksetzen")
 check(r == "bereit", f"Zurücksetzen bis zum letzten Knopf durchgetippt ({r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')]})")
-if sdk >= 30:   # diese Emulatoren haben keine Recovery: Android bekommt den Auftrag zum Löschen, löscht dann aber nicht wirklich
+if sdk == 30:   # dieser Emulator hat keine Recovery: Android bekommt den Auftrag, löscht aber nicht wirklich. Android 14 prüft vorher einen Speicherbereich, den der Emulator nicht hat
     lauf(["adb", "-s", SERIE, "logcat", "-c"])
     r = h._alles_loeschen({}, SERIE)
     time.sleep(3)

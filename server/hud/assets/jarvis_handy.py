@@ -290,7 +290,18 @@ class Handy:
 
     # ---------------- Am Handy tippen: Jarvis liest den Bildschirm über adb und tippt selbst ----------------
     def _schirm(self, serie: str) -> list[dict]:
-        """Alles, was gerade auf dem Bildschirm steht. Leer = Android verrät es gerade nicht."""
+        """Alles, was gerade auf dem Bildschirm steht. Leer = Android verrät es gerade nicht. Alte Handys sind langsam: nochmal lesen, „App reagiert nicht“ mit „Warten“ wegtippen."""
+        k: list[dict] = []
+        for _ in range(4):
+            k = self._lesen(serie)
+            if k and not (w := next((n for n in k if (n.get("resource-id") or "").endswith("/aerr_wait")), None)):
+                return k
+            if k:
+                self._tippen(serie, w)
+            time.sleep(self.takt)
+        return k
+
+    def _lesen(self, serie: str) -> list[dict]:
         f = "/data/local/tmp/jarvis-ui.xml"
         out = self.sh(serie, f"rm -f {f}; uiautomator dump {f} >/dev/null 2>&1; cat {f}; rm -f {f}", 40)
         r = []
@@ -329,7 +340,11 @@ class Handy:
 
     def _seite(self, job: dict, serie: str, ziel: str) -> bool:
         """Seite der Einstellungen öffnen und warten, bis sie wirklich da ist. Alte Handys brauchen dafür lange, vorher darf Jarvis nirgends tippen."""
-        out = self.sh(serie, WACH + "; am force-stop com.android.settings; am start " + ziel)   # nicht „am start -S“: Android 7 findet damit keine Seite
+        start = lambda: self.sh(serie, WACH + "; am force-stop com.android.settings; am start " + ziel)  # noqa: E731
+        out = start()
+        if "unable to resolve" in out:   # gleich nach dem Beenden kennt Android 7 die Seite kurz nicht
+            time.sleep(self.takt * 2)
+            out = start()   # nicht „am start -S“: Android 7 findet damit keine Seite
         if re.search(r"Error|Exception", out):
             return False
         for _ in range(12):
@@ -351,7 +366,7 @@ class Handy:
         if not self._seite(job, serie, "-a com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key oem_unlock_enable"):
             return ""
         vorher, getippt = None, 0
-        for _ in range(40):
+        for _ in range(100):   # die Liste ist lang, auf kleinen Bildschirmen über 40-mal wischen
             self._halt(job)
             k = self._schirm(serie)
             if self._code(k):
