@@ -65,7 +65,8 @@
         "title": "Jarvis",
         "menu_options": {
           "thinkkira": "Pair ThinkKira program or app",
-          "verbindung": "Change Jarvis connection"
+          "verbindung": "Change Jarvis connection",
+          "filterlisten": "Filter lists for AdGuard Home"
         }
       },
       "thinkkira": {
@@ -86,6 +87,13 @@
         },
         "data_description": {
           "bruecke": "Jarvis reaches ESP / ThinkKira devices at home through Home Assistant (WiFi, Bluetooth, USB)."
+        }
+      },
+      "filterlisten": {
+        "title": "Filter lists for AdGuard Home",
+        "description": "Three lists: ads on streaming services, ads on adult sites, paywalls. Jarvis adds them to AdGuard Home and refreshes them every week. They can only be reached on this Home Assistant.",
+        "data": {
+          "filterlisten": "Turn lists on"
         }
       }
     },

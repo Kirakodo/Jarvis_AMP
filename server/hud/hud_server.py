@@ -5859,6 +5859,14 @@ def _push_default_actions(text: str, kind: str, url: str) -> list[dict]:
     return []
 
 
+def _push_neu(item: dict) -> None:
+    """Auch die Jarvis-Geräte ohne eigene Push-Anzeige (rundes Display, Echo Spot, R1) erfahren von jeder Meldung."""
+    try:
+        emit("push-neu", {k: item.get(k) for k in ("id", "text", "title", "kind", "level", "quiet", "url")})
+    except Exception as exc:  # noqa: BLE001 - das Handy bekommt die Meldung trotzdem
+        print(f"[Push] Geräte nicht benachrichtigt: {type(exc).__name__} {exc}", flush=True)
+
+
 def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "", kind: str = "sonstiges", quiet: bool = False,
              actions: list | None = None) -> tuple[bool, str]:
     """Meldung in die Warteschlange der Jarvis-App legen (die App holt sie sofort per Long-Poll ab)."""
@@ -5881,6 +5889,7 @@ def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "
     if _push_ev is not None:
         _push_ev.set()
     _push_ev = asyncio.Event()
+    _push_neu(item)
     apps = _push_apps()
     if apps:
         return True, f"An die Jarvis-App gesendet ({len(apps)} Gerät{'e' if len(apps) != 1 else ''})."
@@ -6282,6 +6291,8 @@ async def push(text: str, title: str = "Jarvis", level: str = "info", force: boo
         r = push_app(text, title, level, url, kind, quiet, actions)
         if r[0] or ch == "app" or not (use_ha or use_wa):
             res.append(r)
+    else:  # nur Home Assistant oder WhatsApp: die Geräte zu Hause zeigen sie trotzdem
+        _push_neu({"id": 0, "text": str(text or "")[:900], "title": title, "kind": kind, "level": level, "quiet": quiet, "url": url})
     if use_ha:
         res.append(await push_ha(text, title, level, url))
     if use_wa:
@@ -84548,7 +84559,7 @@ async def _rund_seite_daten(seite: str, g, arg: str = "") -> dict:
         return {seite: aus}
     if seite == "meldungen":
         l = _rund_meldungen(g.stufe() if g and g.online() else 3)
-        if (m := next((m for m in l if m["id"] == arg.partition(":")[0]), None)) and m["neu"]:
+        if (m := next((m for m in l if m["id"] == arg.partition(":")[0]), None)) and m["neu"] and not (g and g.meldung):  # von selbst gezeigt ist nicht gelesen
             _kv_set("rund_meld_gelesen", [*(_kv_get("rund_meld_gelesen") or []), m["id"]][-200:])
         return {"meldungen": l, "versteckt": len(_rund_meldungen(3, True)) > len(l)}
     if seite == "kamera":
@@ -84694,13 +84705,49 @@ async def _rund_tippen(g, seite: str, tat: str, wert: str) -> str:
 
 
 _rund_prev_emit = emit
+_rund_loop: list = [None]
 
 
 def _rund_starten(co) -> None:
     try:
         asyncio.get_running_loop().create_task(co)
-    except RuntimeError:  # kein Loop (Test, Thread)
-        co.close()
+    except RuntimeError:  # aus einem Arbeits-Faden: im Server-Faden erledigen lassen
+        if _rund_loop[0] is not None and _rund_loop[0].is_running():
+            asyncio.run_coroutine_threadsafe(co, _rund_loop[0])
+        else:
+            co.close()
+
+
+def _rund_merk_meldung(text: str, titel: str, art: str, actions: list | None = None) -> None:
+    """Meldung ohne Push-Eintrag für die Liste am Display merken."""
+    t, text = time.time(), " ".join(str(text or "").split())
+    _rund_meld["alle"] = [*_rund_meld["alle"], {"id": f"a{int(t * 10) % 10**10}", "t": t, "text": text[:900], "title": titel, "kind": art,
+                                                "actions": [x for x in (actions if actions is not None else _push_default_actions(text, art, "")) if isinstance(x, dict) and x.get("l")][:3]}][-30:]
+
+
+async def _rund_melden(text: str) -> None:
+    """Neue Meldung am Display: Ring leuchtet, dann steht sie groß im Bild. „Meldungen von oben“ aus oder Nicht stören: nur in der Liste."""
+    text = " ".join(str(text or "").split())
+    if not text:
+        return
+    _rund_meld.update(t=time.time(), text=text[:200])
+    a = spot_ansicht_get("rund")["ansicht"]
+    ziele = [g for g in list(_rund().GERAETE.values()) if g.online() and a["popups"] and not g.z["dnd"] and g.neu_gemeldet(text)]
+    if a["ring_meldungen"] and not _in_quiet():
+        for g in ziele:
+            g.auftrag("meldung")
+    _rund_neu_malen()
+    if not ziele:
+        return
+    await asyncio.sleep(0.4)  # Ansage und Push derselben Meldung kommen kurz nacheinander: die mit den Knöpfen zeigen
+
+    def finden() -> str:
+        return next((m["id"] for m in _rund_meldungen() if m["text"][:200] == text[:200]), "")
+    for g in ziele:
+        try:
+            await g.einblenden(finden)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Rundes Display {g.name}: Meldung nicht gezeigt ({type(exc).__name__} {exc})", flush=True)
 
 
 async def _rund_klingeln(it: dict) -> None:
@@ -84710,6 +84757,7 @@ async def _rund_klingeln(it: dict) -> None:
         if not g.online() or art == "aus" or (art == "eigene" and it.get("device") != "rund-" + g.id):
             continue
         was = {"id": it["id"], "kind": it["kind"], "text": it.get("text") or ""}
+        g.neu_gemeldet(was["text"])  # der Push dazu muss nicht auch noch ins Bild
         if it["kind"] == "reminder":  # Erinnerung: Ton, dann vorlesen
             try:
                 was["pcm"] = _rund().APPS.klingelton("sanft") + await asyncio.wait_for(_rund_stimme(was["text"] or "Eine Erinnerung."), 20)
@@ -84725,8 +84773,16 @@ async def _rund_timer_neu(nr) -> None:
             await g.zeichnen(nur=g.offen["id"])
 
 
-def emit(etype: str, data: dict) -> None:  # noqa: F811 - Timer und Wecker auch am runden Display
+def emit(etype: str, data: dict) -> None:  # noqa: F811 - Timer, Wecker, Alarme und jede Meldung auch am runden Display
     _rund_prev_emit(etype, data)
+    if etype in ("push-neu", "alarm") and _rund_da():
+        if etype == "alarm" and data.get("level") not in ("orange", "rot"):
+            return
+        if etype == "alarm" or not data.get("id"):
+            _rund_merk_meldung(data.get("text"), data.get("title") or data.get("source") or "Jarvis", "alarm" if etype == "alarm" else data.get("kind") or "sonstiges",
+                               None if not data.get("url") else [{"l": "Öffnen", "url": data["url"]}])
+        if not data.get("quiet") or _in_quiet():  # ausdrücklich leise: nur in der Liste. In der Ruhezeit kommt sie ohne Aufleuchten
+            _rund_starten(_rund_melden(data.get("text") or ""))
     if etype in ("ring", "item-new", "item-done") and _rund_da():
         _rund_starten(_rund_klingeln(dict(data)) if etype == "ring" else _rund_timer_neu(data.get("id") if etype == "item-done" else -1))
 
@@ -84737,22 +84793,16 @@ _rund_prev_announce = announce
 def announce(text: str, level: str = "info", push_too: bool = False, source: str = "", actions: list | None = None) -> None:  # noqa: F811 - auch aufs Display
     _rund_prev_announce(text, level, push_too, source, actions)
     if _rund_da() and source != RUND_NAME:
-        _rund_meld.update(t=time.time(), text=" ".join(str(text or "").split())[:200])
         art = {"Website": "system", "System": "system", "GitHub": "github", "Mail": "mail", "Google Play": "play"}.get(source, "alarm" if level in ("alarm", "error") else "sonstiges")
-        _rund_meld["alle"] = [*_rund_meld["alle"], {"id": f"a{int(_rund_meld['t'] * 10) % 10**10}", "t": _rund_meld["t"], "text": " ".join(str(text or "").split())[:900], "title": source, "kind": art,
-                                                    "actions": [x for x in (actions if actions is not None else _push_default_actions(text, art, "")) if isinstance(x, dict) and x.get("l")][:3]}][-30:]
-        a = spot_ansicht_get("rund")["ansicht"]
-        if a["ring_meldungen"] and a["popups"]:
-            for g in _rund().GERAETE.values():
-                if g.online() and not g.z["dnd"]:
-                    g.auftrag("meldung")
-        _rund_neu_malen()
+        _rund_merk_meldung(text, source, art, actions)
+        _rund_starten(_rund_melden(text))
 
 
 @app.on_event("startup")
 async def _rund_minuten() -> None:
     if IS_PC:
         return
+    _rund_loop[0] = asyncio.get_running_loop()
 
     async def lauf():
         while not _rund_da():

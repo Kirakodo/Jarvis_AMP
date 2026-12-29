@@ -1272,6 +1272,18 @@ einrichten. App und PC-Programm im selben WLAN finden es über die Pi-Brücke. J
 - Findet die Suche nichts: Adresse von Home Assistant im Heimnetz von Hand eintragen. Home Assistant in Docker braucht `network_mode: host`.
 - Programme entfernen: am selben Ort wie der Code.
 
+**6. Filterlisten für AdGuard Home (ab Integration 1.7.0)**
+
+Läuft AdGuard Home als Add-on auf demselben Home Assistant, kann Jarvis drei Listen beisteuern: Werbung bei Streaming-Diensten, Werbung
+auf Erwachsenen-Seiten und Paywalls. Einschalten: Einstellungen → Geräte & Dienste → **Jarvis** → Zahnrad (**Konfigurieren**) →
+**Filterlisten für AdGuard Home** → Haken setzen → **OK**.
+- Jarvis trägt die Listen selbst in AdGuard Home ein (dafür muss die Integration **AdGuard Home** eingerichtet sein). Klappt das nicht,
+  zeigt Home Assistant unter Benachrichtigungen die Links zum Eintragen von Hand.
+- Sie werden jede Woche neu gebaut. Ist eine Quelle nicht erreichbar, bleibt der letzte Stand.
+- Die Adressen gelten nur auf diesem Gerät (`127.0.0.1`) und enthalten einen geheimen Schlüssel.
+- Haken entfernen nimmt die Listen wieder aus AdGuard Home heraus.
+- Per DNS nicht möglich: Werbung vom selben Server wie das Video (z. B. YouTube) und Paywalls, die der Server prüft.
+
 Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD
   (Einstellungen → Zugangsdaten → Home Assistant).
@@ -2545,7 +2557,7 @@ Fenster **Echo Spot** → Reiter **Android oder TECHO5**:
 Am PC im Fenster **Echo Spot** (bzw. **Rabbit R1**) → Reiter **Ansicht**. Jede Änderung übernimmt das Gerät sofort, am Gerät selbst musst du nichts tun.
 - **Lichtring (Rand):** an/aus, Stil (Jarvis mit drehenden HUD-Segmenten, Alexa als glatter Ring, nur Segmente, Welle, Lichtpunkte), Verhalten beim Warten (aus, dezent, immer an), Breite, Helligkeit, Tempo, Glühen, Bewegung, gelber Ring bei Meldungen und eine Farbe je Zustand (hört zu, denkt, spricht, Mikrofon aus, Meldung, wartet, Lautstärke). Links in der Vorschau zeigt „Ring zeigen“ den Ring in jedem Zustand.
 - **Gerät (wie Alexa):** Nicht stören, Mikrofon aus, Bildschirm-Helligkeit, Lautstärke, Statuszeile, Schnellmenü per Wischen, Zurück per Wischen.
-- **Meldungen von oben einblenden** (Gruppe „Aufgaben & Meldungen“): aus = keine Hinweis-Fenster mehr am Gerät. Jarvis sagt Meldungen weiter an (still macht „Nicht stören“), der gelbe Ring bleibt. Geht auch am Gerät (Einstellungen → Meldungen von oben) und per Sprache: „Blende die Benachrichtigungen am Echo Spot aus“.
+- **Meldungen von oben einblenden** (Gruppe „Aufgaben & Meldungen“): zeigt Ansagen und alles, was sonst nur ans Handy geht. Aus = keine Hinweis-Fenster mehr am Gerät. Jarvis sagt Meldungen weiter an (still macht „Nicht stören“), der gelbe Ring bleibt. Geht auch am Gerät (Einstellungen → Meldungen von oben) und per Sprache: „Blende die Benachrichtigungen am Echo Spot aus“.
 - Was du am Gerät umstellst (z. B. Nicht stören), steht danach auch am PC. Beim R1 ist der Ring eckig und pulsiert statt zu drehen.
 - Per Sprache geht es auch, z. B. „Mach den Ring am Echo rot, wenn er zuhört“ oder „Stell den Ring auf Alexa-Stil“.
 - Lichtring am Rand im Jarvis-Stil: Cyan = Jarvis hört zu, denkt oder spricht. Rot = Mikrofon aus. Gelb = neue Meldung (antippen löscht sie). Farben und Stil stellst du am PC ein (siehe unten).
@@ -2643,7 +2655,8 @@ Notizen, Meldungen, Kameras, Weltuhr, Zähler, Würfel, Lampe, Server, Aussehen,
 - **Aussehen:** Knopf „Aussehen“ oder Designer → Rundes Display. Die Vorschau ist genau das Bild, das das Display bekommt.
 - **Mehrere WLANs:** am Display „Alle Funktionen“ → Gerät → WLANs. Netz antippen, Passwort auf der runden Tastatur eintippen, OK. Bis zu 8 merkt es sich und nimmt das stärkste, das gerade da ist. Findet es keins, reicht ein Tipp auf den Bildschirm. Geht auch in Jarvis auf der Karte des Displays unter „WLANs“. Die Passwörter bleiben auf dem Display.
 - **Tastatur:** überall, wo etwas einzugeben ist: „+ Neu“ bei Einkauf, Aufgaben und Notizen, „Andere Zeit“ beim Timer, „Eintippen“ beim Zähler, Name vom Display, Frage an Jarvis. Lange drücken: oberste Reihe gibt Ziffern, s gibt ß, Umschalten stellt Großbuchstaben fest. Am Echo Spot (runder Bildschirm) erscheint dieselbe Tastatur bei jedem Eingabefeld in Jarvis, in den Android-Einstellungen nicht.
-- **Benachrichtigungen:** Seite Meldungen. Antippen öffnet eine, hoch und runter wischen blättert durch alle, nach rechts geht zurück zur Liste. Der große Knopf ist die passendste Aktion (Mail vorlesen, Kamera ansehen, Erledigt …), dazu Vorlesen, alle Aktionen (etwas dazu schreiben, in 10 Minuten nochmal, als Aufgabe merken) und Ausblenden. Links öffnen sich am Handy. Ausgeblendetes lässt sich zurückholen, solange es nicht älter als einen Tag ist.
+- **Neue Benachrichtigungen** kommen von selbst ins Bild, auch alles, was sonst nur ans Handy geht (Mail, Einkauf, fertige Arbeit, Alarme …): Der Ring leuchtet, die Meldung steht 20 Sekunden groß da, dann kommt die Seite von vorher wieder. Bedienst du das Display gerade, wartet sie kurz. In der Ruhezeit leuchtet der Ring nicht, bei „Nicht stören“ steht sie nur in der Liste.
+- **Benachrichtigungen ansehen:** Seite Meldungen. Antippen öffnet eine, hoch und runter wischen blättert durch alle, nach rechts geht zurück zur Liste. Der große Knopf ist die passendste Aktion (Mail vorlesen, Kamera ansehen, Erledigt …), dazu Vorlesen, alle Aktionen (etwas dazu schreiben, in 10 Minuten nochmal, als Aufgabe merken) und Ausblenden. Links öffnen sich am Handy. Ausgeblendetes lässt sich zurückholen, solange es nicht älter als einen Tag ist.
 - **Neues WLAN oder neue Server-Adresse per USB:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
 - **Meldungen ausblenden:** Aussehen → „Meldungen von oben einblenden“ aus, oder „Blende die Benachrichtigungen auf dem runden Display aus“. Dann leuchtet das Display bei neuen Meldungen nicht auf und zeigt keinen Text.
 - **WLAN weg:** Das Display verbindet sich von selbst neu und startet dafür bei Bedarf sein Funkteil neu.

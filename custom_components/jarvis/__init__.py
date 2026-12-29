@@ -8,17 +8,19 @@ from datetime import timedelta
 from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 
 from .api import JarvisClient, JarvisError
 from .bruecke import JarvisBridge
 from .const import (
-    ART_GERAET, CONF_ADRESSE, CONF_ART, CONF_BRIDGE, CONF_FINGERPRINT, CONF_JARVIS_ID, CONF_NAME, CONF_PASSWORD,
+    ART_GERAET, CONF_ADRESSE, CONF_ART, CONF_BRIDGE, CONF_FILTER, CONF_FINGERPRINT, CONF_JARVIS_ID, CONF_NAME, CONF_PASSWORD,
     CONF_URL, CONF_VERBINDUNG, CONF_VERIFY_SSL, DOMAIN, bridge_id,
 )
+from .filterlisten import Filterlisten
 from .thinkkira import ThinkKiraBruecke
 
 _LOGGER = logging.getLogger(__name__)
@@ -105,7 +107,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.async_create_background_task(hass, bekannte(), "jarvis_bekannte_geraete")
     entry.async_on_unload(async_track_time_interval(hass, bekannte, timedelta(minutes=10)))
+    await _filterlisten_einrichten(hass, entry, d.get(CONF_FILTER, False))
     return True
+
+
+async def _filterlisten_einrichten(hass: HomeAssistant, entry: ConfigEntry, an: bool) -> None:
+    listen = Filterlisten(hass)
+    if not an:
+        entry.async_create_background_task(hass, listen.abmelden(), "jarvis_filterlisten_aus")
+        return
+    try:
+        await listen.start()
+    except HomeAssistantError as err:
+        _LOGGER.error("%s", err)
+        return
+    entry.async_on_unload(listen.stop)
+
+    async def los(_hass: HomeAssistant) -> None:  # erst nach dem Start: vorher fehlen die Dienste von AdGuard Home
+        entry.async_create_background_task(hass, listen.pflegen(), "jarvis_filterlisten")
+
+    entry.async_on_unload(async_at_started(hass, los))
 
 
 async def _bekannte_anbieten(hass: HomeAssistant, client: JarvisClient) -> None:
