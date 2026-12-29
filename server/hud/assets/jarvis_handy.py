@@ -41,6 +41,8 @@ RISIKO_LEEREN = ("Das löscht ALLES auf dem Handy: Fotos, Chats, Apps, Konten. D
 HOBBY = ("Das System dafür baut ein Hobby-Entwickler (fakemanoan), nicht LineageOS selbst. Root-Rechte (KernelSU) sind darin eingebaut. "
          "Jarvis nimmt nur genau die geprüfte Fassung.")
 ENTWICKLER = ("Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen. Danach Einstellungen → Entwickleroptionen")
+WILLKOMMEN = ("Das Handy ist an, aber USB-Debugging ist noch aus. Steht es auf „Willkommen!“: Einrichtung durchtippen, mit dem WLAN verbinden, kein Konto anmelden. " + ENTWICKLER
+              + " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen. Dann macht Jarvis von selbst weiter.")
 WACH = "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"
 CODE = re.compile(r"pinEntry|passwordEntry|password_entry|lockPattern|bouncer|keyguard", re.I)   # PIN, Muster oder Passwort: tippt nur der Mensch
 WERK = re.compile(r"Werkseinstellung|Werksreset|factory (data )?reset|erase all data", re.I)
@@ -520,15 +522,27 @@ class Handy:
             r = self.sh(serie, f"cmd wifi connect-network {q(a['ssid'])} " + (f"wpa2 {q(a['passwort'])}" if a.get("passwort") else "open"), 40)
             log(f"WLAN „{a['ssid']}“: {r[-120:] or 'eingetragen'}")
 
+    def _willkommen(self, serie: str) -> bool:
+        """Das Handy ist an und steckt am Kabel, gibt USB-Debugging aber nicht frei: meist steht es nach dem Löschen auf „Willkommen!“."""
+        u = self.usb()
+        return bool(u) and not any(x in DOWNLOAD_PIDS for x in u) and not any(s == serie for s, _a in self.liste())
+
     def _nach_loeschen(self, job: dict, log, serie: str, a: dict, pct: float) -> None:
         """Samsung nimmt fremde Systeme erst an, wenn der Schalter „OEM-Entsperrung“ nach dem Löschen wieder zu sehen ist (braucht Internet)."""
-        self._wlan(log, serie, a)
-        self.d.step(job, log, "OEM-Entsperrung nochmal prüfen", pct, "Jarvis prüft das selbst, das Handy bitte nur eingeschaltet lassen.")
-        st = {"naechst": 0.0}
+        ruhig = "Jarvis prüft das selbst, das Handy bitte nur eingeschaltet lassen."
+        self.d.step(job, log, "OEM-Entsperrung nochmal prüfen", pct, ruhig if self.ist(serie, "device") else WILLKOMMEN)
+        st = {"naechst": 0.0, "wlan": False}
 
         def da():
+            if any(x in DOWNLOAD_PIDS for x in self.usb()):   # du hast es schon selbst in den Download-Modus gebracht
+                return True
+            if self._willkommen(serie):
+                job["hinweis"] = WILLKOMMEN
             if not self.ist(serie, "device") or time.time() < st["naechst"]:
                 return False
+            if not st["wlan"]:
+                st["wlan"], job["hinweis"] = True, ruhig
+                self._wlan(log, serie, a)
             st["naechst"] = time.time() + self.takt * 15
             r = self._oem_schalter(job, serie)
             if r in ("an", "grau", ""):   # grau = schon entsperrt
@@ -537,6 +551,7 @@ class Handy:
                               "Das Handy muss einmal ins Internet, vorher nimmt Samsung kein neues System an. Bitte am Handy mit dem WLAN verbinden. Jarvis prüft dann von selbst weiter.")
             return False
         self.warte(job, da, 7200, "Das Handy zeigt „OEM-Entsperrung“ noch nicht wieder an. Es muss im WLAN sein. Danach einfach nochmal starten, es geht dann hier weiter.", weiter=True)
+        self.merken(geprueft=True)
 
     def helfer_stand(self, serie: str) -> dict:
         """Was die Helfer-App über sich sagt: verbunden, verbindung, wlan, besitzer, gesperrt, zeilen"""
@@ -786,15 +801,26 @@ class Handy:
         return n == 1
 
     def in_download(self, job: dict, log, exe: str, serie: str, e: dict, pct: float) -> list[str]:
-        if self.ist(serie, "device", "recovery"):
-            if self.ist(serie, "device"):
-                self.pruefen_eigen(serie)
-            self.adb(serie, "reboot", "download")
+        befehl = {"n": 0, "t": 0.0}
+
+        def los() -> None:
+            """Neustart in den Download-Modus schicken. Kommt das Handy stattdessen normal hoch oder war es gerade nicht erreichbar: später nochmal, höchstens 3-mal."""
+            if befehl["n"] < 3 and time.time() - befehl["t"] > 30 * self.takt and self.ist(serie, "device", "recovery"):
+                if self.ist(serie, "device"):
+                    self.pruefen_eigen(serie)
+                if befehl["n"]:
+                    log("Das Handy ist noch im normalen Betrieb, Jarvis schickt es nochmal in den Download-Modus.")
+                befehl["n"], befehl["t"] = befehl["n"] + 1, time.time()
+                self.adb(serie, "reboot", "download")
+        los()
         self.d.step(job, log, "In den Download-Modus", pct, "Das Handy startet in den Download-Modus (blaues Bild, „Downloading“). Klappt das nicht von selbst: " + e["down"]
                     + " Beim Warnbild einmal kurz „Lauter“ drücken.")
         t0 = time.time()
 
         def da():
+            los()
+            if time.time() - t0 > 20 * self.takt and self._willkommen(serie):
+                job["hinweis"] = WILLKOMMEN
             if os.name == "nt" and time.time() - t0 > 90 and "685d" in self.usb():
                 job["hinweis"] = ("Windows gibt das Handy im Download-Modus nicht frei. Am einfachsten steckst du es an einen Raspberry Pi mit Jarvis und startest dort nochmal, "
                                   "es geht dann genau hier weiter.")
@@ -888,7 +914,7 @@ class Handy:
                     self._entsperren(job, log, exe, serie, e, st, a)
                     if e["art"] == "qcom" and not self.stand().get("vbmeta"):
                         self._vbmeta(job, log, exe, serie, e, dat, a)
-                    self._recovery(job, log, exe, serie, e, dat)
+                    self._recovery(job, log, exe, serie, e, dat, a)
                 else:
                     self._ins_recovery(job, log, serie, e)
             d.step(job, log, "LineageOS aufspielen", 62, "")
@@ -1160,8 +1186,6 @@ class Handy:
             self.warte(job, entsperrt, 14400,
                        "Das Handy meldet sich noch nicht entsperrt. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
         self.merken(offen=True)
-        if e["art"] != "qcom":   # Snapdragon wird gleich nochmal gelöscht und danach geprüft
-            self._nach_loeschen(job, log, serie, a, 44)
 
     def _vbmeta(self, job: dict, log, exe: str, serie: str, e: dict, dat: dict, a: dict) -> None:
         wie = self.in_download(job, log, exe, serie, e, 46)
@@ -1171,9 +1195,10 @@ class Handy:
         self.d.step(job, log, "Handy nochmal neu einrichten", 50, "Das Handy verlangt jetzt „Auf Werkseinstellungen zurücksetzen“: bestätigen. Dann wieder: Einrichtung überspringen, kein Konto. "
                     + ENTWICKLER + " → „USB-Debugging“ einschalten und die Frage bestätigen. Den Rest macht Jarvis.")
         self.warte(job, lambda: self.ist(serie, "device"), 14400, "Das Handy meldet sich noch nicht. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
-        self._nach_loeschen(job, log, serie, a, 51)
 
-    def _recovery(self, job: dict, log, exe: str, serie: str, e: dict, dat: dict) -> None:
+    def _recovery(self, job: dict, log, exe: str, serie: str, e: dict, dat: dict, a: dict) -> None:
+        if not self.stand().get("geprueft"):   # auch nach Abbruch und Neustart: Sonst wartet Jarvis stumm, während das Handy auf „Willkommen!“ steht (Sven, 29.12.)
+            self._nach_loeschen(job, log, serie, a, 51)
         wie = self.in_download(job, log, exe, serie, e, 52)
         self.d.step(job, log, "Lineage-Recovery aufspielen", 54, "")
         self.flash(job, log, exe, wie, "RECOVERY", dat["recovery"], 54, 57, True)

@@ -10517,6 +10517,34 @@ def _ocr_bytes(raw: bytes, suffix: str) -> str:
         Path(t.name).unlink(missing_ok=True)
 
 
+OCR_GEDULD_S = 6.0
+
+
+async def _text_lesen(img: bytes, mime: str) -> str:
+    """Texterkennung: zuerst ein Helfer im Cluster (altes Handy, PC, Pi). Braucht er zu lange, liest der Server gleichzeitig selbst,
+    der Schnellere gewinnt. So bekommen die Handys jede Seite und jedes Bild, ohne dass du je länger wartest."""
+    def selbst():
+        return asyncio.create_task(asyncio.to_thread(_ocr_bytes, img, _mimetypes.guess_extension(mime) or ".jpg"))
+    fern = asyncio.create_task(_clu_ocr(img, mime)) if mime in _WEB_IMG and "_clu_ocr" in globals() else None
+    if fern is None:
+        return await selbst()
+    offen = {fern}
+    try:
+        await asyncio.wait(offen, timeout=OCR_GEDULD_S)
+        if fern.done() and not fern.cancelled() and not fern.exception() and fern.result():
+            return fern.result()
+        offen = {t for t in (fern, selbst()) if not t.done()}
+        while offen:
+            fertig, offen = await asyncio.wait(offen, return_when=asyncio.FIRST_COMPLETED)
+            for t in fertig:
+                if not t.cancelled() and not t.exception() and t.result():
+                    return t.result()
+        return ""
+    finally:
+        for t in offen:
+            t.cancel()
+
+
 async def _scan_page(img: bytes, mime: str) -> tuple[str, str]:
     if mime not in _WEB_IMG or len(img) > 4_500_000:  # Bild-KIs nehmen nur JPEG/PNG/WEBP/GIF bis ~5 MB
         conv = await asyncio.to_thread(_img_to_jpeg, img)
@@ -10526,8 +10554,7 @@ async def _scan_page(img: bytes, mime: str) -> tuple[str, str]:
     if mime in _WEB_IMG:
         txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000, detail=True)
     if not txt:
-        txt = await _clu_ocr(img, mime) if "_clu_ocr" in globals() else ""
-        txt = txt or await asyncio.to_thread(_ocr_bytes, img, ".jpg" if mime == "image/jpeg" else ".png")
+        txt = await _text_lesen(img, mime)
         how = "Texterkennung" if txt else ""
     return txt, how
 
@@ -10974,7 +11001,7 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
     if ext in IMG_EXT:
         mime = mime if mime.startswith("image/") else (_mimetypes.guess_type(name)[0] or "image/jpeg")
         _file_step("Bild wird angesehen")
-        ocr_task = asyncio.create_task(asyncio.to_thread(_ocr, path))  # Texterkennung läuft parallel zur Bild-KI
+        ocr_task = asyncio.create_task(_text_lesen(raw, mime) if mime in _WEB_IMG else asyncio.to_thread(_ocr, path))  # parallel zur Bild-KI, gern auf einem alten Handy
         img, img_mime = raw, mime
         if mime not in _WEB_IMG:
             conv = await asyncio.to_thread(_img_to_jpeg, raw)
@@ -125402,11 +125429,14 @@ async def _clu_text(h: dict, art: str, kopf: dict, daten: bytes, grenze: float) 
 
 async def _clu_ocr(img: bytes, mime: str) -> str:
     _clu["ocr"] += 1
-    try:   # Handy und Pi helfen erst, wenn am Server schon mehrere Seiten gleichzeitig laufen
-        ab = {"pc": 0, "handy": 1}
-        h = next((x for x in sorted(_clu_bereit(), key=lambda x: ab.get(x["status"].get("art"), 2)) if x["status"].get("ocr")
-                  and _clu_platz(x, "ocr") > 0 and _clu["ocr"] > ab.get(x["status"].get("art"), 2)), None)
-        return await _clu_text(h, "ocr", {"mime": mime}, img, 120.0) if h else ""
+    try:   # Alte Handys zuerst, reihum: Sie haben sonst nichts zu tun, der PC gehört deinen Programmen. Der Pi hilft erst bei mehreren Seiten.
+        ab = {"handy": 0, "pc": 1}
+        h = next((x for x in sorted(_clu_bereit(), key=lambda x: (ab.get(x["status"].get("art"), 2), x.get("ocr_t", 0))) if x["status"].get("ocr")
+                  and _clu_platz(x, "ocr") > 0 and (x["status"].get("art") in ab or _clu["ocr"] > 2)), None)
+        if not h:
+            return ""
+        h["ocr_t"] = time.time()
+        return await _clu_text(h, "ocr", {"mime": mime}, img, 120.0)
     except _CluWeg:
         return ""
     finally:
@@ -125527,7 +125557,7 @@ def _clu_abschrift(pcm: bytes) -> str | None:
 
 
 # ---------------- Leitung zu den Helfern ----------------
-async def _clu_wunsch() -> dict:
+async def _clu_wunsch(handy: bool = False) -> dict:
     """Welche Modelle ein Helfer haben sollte: dieselben, die der Server benutzt."""
     if time.time() - _clu["wunsch_t"] > 120:
         _clu["wunsch_t"] = time.time()
@@ -125548,7 +125578,8 @@ async def _clu_wunsch() -> dict:
             _clu["wunsch"] = {"modelle": out}
         except Exception as exc:  # noqa: BLE001
             print(f"[Cluster] Modellliste: {exc}", flush=True)
-    return {**_clu["wunsch"], "whisper": _stt_wanted() if time.time() - _clu["whisper_t"] < 3600 else ""}
+    # Alte Handys laden die Spracherkennung gleich nach dem Einrichten, sonst käme sie für die erste lange Aufnahme zu spät
+    return {**_clu["wunsch"], "whisper": _stt_wanted() if handy or time.time() - _clu["whisper_t"] < 3600 else ""}
 
 
 def _clu_darf(request: Request, hid: str) -> bool:
@@ -125606,7 +125637,7 @@ async def j_cluster_holen(request: Request):
         h["t"] = time.time()
         cfg = clu_cfg()["geraete"].get(hid) or cfg
         neu = int(cfg.get("ts") or 0) > int(st.get("ts") or 0)
-    return {"jobs": jobs, "einst": {k: cfg.get(k) for k in ("an", "anteil", "ts")}, "befehl": h.pop("befehl", ""), "wunsch": await _clu_wunsch(),
+    return {"jobs": jobs, "einst": {k: cfg.get(k) for k in ("an", "anteil", "ts")}, "befehl": h.pop("befehl", ""), "wunsch": await _clu_wunsch(hid.startswith("hd-")),
             "llama": _bst_eigen("llamacpp"),
             **({"app": _handy_app()} if hid.startswith("hd-") else {})}
 
@@ -131375,7 +131406,7 @@ async def _dl_startup() -> None:
 _HANDY_PFADE = {"/j/cluster/holen", "/j/cluster/daten", "/j/cluster/ergebnis"}
 HANDY_ZUSTAND = {"adb": "läuft, bereit zum Einrichten", "gesperrt": "am Handy „USB-Debugging zulassen“ bestätigen", "ohne_debug": "USB-Debugging ist noch aus",
                  "download": "im Download-Modus", "recovery": "in der Recovery", "sideload": "wartet auf das neue System"}
-HANDY_NUTZEN = ("Ein altes Handy hilft bei Texterkennung und beim Abschreiben langer Aufnahmen. Chat-Antworten macht es kaum schneller. "
+HANDY_NUTZEN = ("Ein altes Handy liest Text aus Bildern und Scans und schreibt Aufnahmen ab 3 Minuten mit ab. Dazwischen wartet es. Chat-Antworten macht es kaum schneller. "
                 "Lass es am Ladegerät an einem kühlen Platz liegen, nicht in der Sonne und nicht unter einem Kissen. Wölbt sich der Akku, bitte nicht mehr benutzen.")
 _handy_pc: dict = {"job": None, "liste": []}
 _handy_srv: dict = {"ziel": "", "job": None, "watch": False}

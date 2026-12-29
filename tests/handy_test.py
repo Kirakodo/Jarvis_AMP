@@ -312,6 +312,42 @@ check(any("beyond1lte" in u and len(h) == 64 for u, h in s.geladen) and not any(
 check(s.job["schritte"].index("Bootloader am Handy entsperren") < s.job["schritte"].index("Lineage-Recovery aufspielen") < s.job["schritte"].index("LineageOS aufspielen"), "Reihenfolge stimmt")
 check(s.h.stand().get("fertig") and s.job["geraet"]["lineage"] == "23.0", "Stand gemerkt")
 
+
+class Verschluckt(Samsung):   # Sven 29.12.: Das S10 kam nach dem Befehl nicht im Download-Modus an, Jarvis wartete nur
+    def run(self, cmd, timeout=30):
+        if list(cmd)[-2:] == ["reboot", "download"]:
+            self.versuche = getattr(self, "versuche", 0) + 1
+            if self.versuche < 2:
+                return 0, ""
+        return super().run(cmd, timeout)
+
+
+s = Verschluckt({**S10, "oem": "1", "sperre": "0", "vb": "orange"}, tmp / "verschluckt")
+r = s.los("umflashen", ja="SM-G973F")
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.versuche == 2, f"Handy verschluckt den Neustart in den Download-Modus: Jarvis schickt ihn nochmal ({s.versuche})")
+
+
+class Willkommen(Samsung):   # Sven 29.12.: Nach dem Entsperren abgebrochen und neu gestartet, das S10 steht gelöscht auf „Willkommen!“, USB-Debugging ist aus
+    hinweise: list = []
+    zu = True
+
+    def run(self, cmd, timeout=30):
+        c = list(cmd)
+        if self.zu and c[1:2] == ["devices"]:
+            h = self.job.get("hinweis") or ""
+            self.hinweise.append(h)
+            if "Willkommen" in h and self.hinweise.count(h) > 5:
+                self.zu = False
+            return 0, "List of devices attached\n"
+        return super().run(cmd, timeout)
+
+
+s = Willkommen({**S10, "oem": "1", "sperre": "0", "vb": "orange"}, tmp / "willkommen")
+s.h.merken(serie=s.serie, modell="SM-G973F", offen=True)
+r = s.los("umflashen", ja="SM-G973F")
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and not s.zu and s.job["schritte"].index("OEM-Entsperrung nochmal prüfen") < s.job["schritte"].index("In den Download-Modus"),
+      "Handy steht auf „Willkommen!“: Jarvis sagt, was zu tun ist, prüft die OEM-Entsperrung nach und macht dann von selbst weiter")
+
 # ---- Jarvis tippt selbst (Sven 29.12.: „Das soll Jarvis alles selber machen“, „Bei allen Handys“). Nachgebauter Bildschirm: uiautomator liest, input tippt ----
 class Bildschirm:
     """Einstellungen eines Handys als Liste von Zeilen, davon sind 6 auf einmal zu sehen."""
@@ -850,14 +886,26 @@ else:
         check(bis(lambda: any("Mit Jarvis verbunden" in z for z in h._handy_liste()[0]["konsole"]), 15), "Konsole vom Handy ist am Server zu sehen")
         check(bis(lambda: "UPDATE 2.0.999 https://" in log() and "jarvis_helfer.apk" in log(), 15), "App erfährt von neuer Version")
 
+        check(not h._clu["whisper_t"] and bis(lambda: h._stt_wanted() in (h._clu_helfer[hid]["status"].get("whisper") or []), 40),
+              f"Spracherkennung „{h._stt_wanted()}“ gleich nach dem Einrichten geladen, geprüft und gemessen, ohne auf eine Aufnahme zu warten")
+        bis(lambda: stand().startswith("bereit"), 15)
+
         async def ocr(daten, gleich):
             h._clu["ocr"] += gleich
             try:
                 return await h._clu_ocr(daten, "image/png")
             finally:
                 h._clu["ocr"] -= gleich
-        check(run(ocr(b"1" * 50, 0)) == "", "eine einzelne Seite macht der Server selbst")
-        check(run(ocr(b"1" * 50, 1)) == "Handytext 50", "mehrere Seiten: das Handy liest mit")
+        check(run(ocr(b"1" * 50, 0)) == "Handytext 50", "schon eine einzelne Seite liest das Handy")
+        selbst, h._ocr_bytes = h._ocr_bytes, lambda raw, suffix: f"Server {len(raw)}{suffix}"
+        check(run(h._text_lesen(b"1" * 51, "image/png")) == "Handytext 51", "Bild im Chat: Text kommt vom Handy")
+        check(run(h._text_lesen(b"1" * 7, "image/png")) == "Server 7.png", "Fehler am Handy: der Server liest selbst weiter")
+        bis(lambda: h._clu_bereit() and stand().startswith("bereit"), 40)
+        h._clu_helfer[hid]["pause"], h.OCR_GEDULD_S = 0, 1.0
+        t0 = time.time()
+        check(run(h._text_lesen(b"1" * 13, "image/png")) == "Server 13.png" and time.time() - t0 < 4, "Handy zu langsam: der Server überholt es")
+        check(bis(lambda: stand().startswith("bereit"), 30), "und das Handy hört dann auf")
+        h._ocr_bytes, h.OCR_GEDULD_S, h._clu_helfer[hid]["pause"] = selbst, 6.0, 0
         check(run(ocr(b"1" * 7, 1)) == "", "Fehler am Handy: der Server übernimmt")
         bis(lambda: h._clu_bereit(), 40)
         h._clu_helfer[hid]["pause"] = 0
@@ -868,11 +916,8 @@ else:
         check(fut.result(30) == "" and time.time() - t0 < 12, f"Akku zu warm: hört nach {time.time() - t0:.1f} s auf, der Server macht weiter")
         check(bis(lambda: h._handy_liste()[0]["grund"].startswith("Abkühl"), 15) and "Abkühlpause" in h.handy_status_text(), f"Grund steht im Fenster und in der Sprachantwort ({h.handy_status_text()})")
         (tmp / "app" / "grund").unlink()
-        h._clu["whisper_t"] = time.time()
         name = h._stt_wanted()
         bis(lambda: stand().startswith("bereit"), 10)
-        ja = bis(lambda: name in (h._clu_helfer[hid]["status"].get("whisper") or []), 40)
-        check(ja, f"Spracherkennung „{name}“ geladen, geprüft und gemessen")
         h._clu_helfer[hid]["pause"] = 0
         h._clu["whisper_t"] = time.time()
 
