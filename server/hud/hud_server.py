@@ -535,7 +535,7 @@ async def require_password(request: Request, call_next):
         if len(recent) >= MAX_FAILS:
             return _login_page(f"Zu viele Fehlversuche. Bitte in {FAIL_WINDOW // 60} Minuten erneut versuchen.", 429)
         return _login_page(f"Falsches Passwort ({len(recent)}/{MAX_FAILS}).")
-    if path in PUBLIC_PATHS or path.startswith("/assets/fonts/"):
+    if path in PUBLIC_PATHS or path.startswith(("/assets/fonts/", "/j/spiele/lib/")):  # nur offene Bibliotheken, nichts Privates
         return await call_next(request)
     if request.headers.get("x-jarvis-helfer") and path in _HANDY_PFADE:  # altes Handy im Cluster: eigener Schlüssel, nur für diese drei Adressen
         if _handy_ausweis(request):
@@ -3408,7 +3408,8 @@ async def _forward_services(request: Request, call_next):
             r = await c.request(request.method, PREFS_UPSTREAM + request.url.path, params=request.query_params,
                                 content=body, headers=headers)
         return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"),
-                        headers={k: v for k, v in r.headers.items() if k.lower() in ("x-seq", "x-w", "x-h", "x-mon", "x-mons", "content-disposition", "x-content-type-options")})  # Windows-Bildschirm, Anhänge
+                        headers={k: v for k, v in r.headers.items() if k.lower() in ("x-seq", "x-w", "x-h", "x-mon", "x-mons", "content-disposition", "x-content-type-options") or (
+                            k.lower() in ("access-control-allow-origin", "cache-control") and request.url.path.startswith("/j/spiele/lib/"))})  # Windows-Bildschirm, Anhänge, Spiele
     except httpx.HTTPError as exc:
         return _upstream_fehler(exc)
 
@@ -117488,6 +117489,19 @@ async def crucible_video(ref: str = "", sek: float = 0, rundum: bool | None = No
     return s
 
 
+def _glb_designer(raw: bytes, titel: str, groesse_mm: float, meldung: str) -> dict:
+    """GLB (Meter, Y oben) als Modell in den 3D-Designer legen. groesse_mm = längste Seite, 0 = wie im Modell (höchstens 200 mm, sonst 150)."""
+    import trimesh  # noqa: PLC0415
+    m = trimesh.load(io.BytesIO(raw), file_type="glb", force="mesh")
+    if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
+        raise ValueError("In der Szene ist kein druckbares Teil.")
+    m.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))  # glTF: Y oben -> Z oben
+    groesse = groesse_mm or (150.0 if max(m.extents) * 1000 > 200 else max(m.extents) * 1000)
+    m.apply_scale(groesse / max(m.extents))
+    _d3_cleanup(m)
+    return _d3_new_job(m, titel[:60], "datei", meldung)
+
+
 async def crucible_drucken(ref: str = "", groesse_mm: float = 0) -> dict:
     """Szene ohne Boden/Hintergrund als Modell an den 3D-Designer (von dort G-Code für den Drucker)."""
     s = _cr_get(ref)
@@ -117512,19 +117526,7 @@ async def crucible_drucken(ref: str = "", groesse_mm: float = 0) -> dict:
             await crucible_werkzeug("scene_dispose", {"sessionId": sid}, 30)
         except Exception:  # noqa: BLE001
             pass
-    ziel = float(groesse_mm or 0)
-
-    def imp():
-        import trimesh  # noqa: PLC0415
-        m = trimesh.load(io.BytesIO(raw), file_type="glb", force="mesh")
-        if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
-            raise ValueError("In der Szene ist kein druckbares Teil.")
-        m.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))  # glTF: Y oben -> Z oben
-        groesse = ziel or (150.0 if max(m.extents) * 1000 > 200 else max(m.extents) * 1000)
-        m.apply_scale(groesse / max(m.extents))
-        _d3_cleanup(m)
-        return _d3_new_job(m, s.get("titel", "Crucible")[:60], "datei", "Aus Crucible übernommen")
-    job = await asyncio.to_thread(imp)
+    job = await asyncio.to_thread(_glb_designer, raw, s.get("titel", "Crucible"), float(groesse_mm or 0), "Aus Crucible übernommen")
     emit("scan3d", _scan_public(job))
     _cr_log(s, f"An den 3D-Designer übergeben ({', '.join(sorted(x for x in weg if x)) + ' weggelassen' if weg else 'ganze Szene'}).")
     return {"szene": s, "modell": _d3_public(job), "weggelassen": sorted(x for x in weg if x)}
@@ -133200,6 +133202,8 @@ def _bst_zurueck_ver(bid: str) -> str:
         return str((_json.loads(m.lies(w / "app" / "server" / "ruflo" / "package.json") or "{}").get("dependencies") or {}).get("@claude-flow/cli") or "")
     if bid == "whisper" and (t := _re.search(r"^faster-whisper==(\S+)", m.lies(w / "tools" / "whisper.alt"), _re.M)):
         return t[1]
+    if bid in ("spiele", "blender"):
+        return _sp_geprueft(bid)
     return ""
 
 
@@ -133224,6 +133228,9 @@ async def _bst_zurueck(bid: str, dev: str = "") -> dict:
         await asyncio.to_thread(_rea().zurueck, bid)
         await rea_einrichten()
         meldung = f"Ich hole {name} {ziel} zurück, das dauert ein paar Minuten."
+    elif bid in ("spiele", "blender"):
+        await _sp_geprueft_zurueck(bid)
+        meldung = f"{name} läuft wieder mit {ziel}."
     else:   # ruflo, whisper: install.sh holt die alte Version, dafür liegt dieser Zettel bereit
         if bid == "whisper" and not _srv_supported():
             return {"fehler": "Dafür ist die Instanz zu alt. Einmal in AMP auf Update und dann Restart klicken."}
@@ -134207,6 +134214,1198 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - ECC per Sprache
     except Exception as exc:  # noqa: BLE001
         s = f"Das ging nicht: {str(exc)[:250]}"
     return {"handled": True, "say": s, "display": s}
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+# =====================================================================
+# Spiele + Blender (Sven, 29.12.: „Baue mir alle repos ein integriere sie so das jarvis sie nutzt wenn es Sinn macht“)
+#   - „Bau mir ein Spiel, in dem …“: die KI schreibt es mit dem Baukasten assets/spiele/jarvis-spiel.js. Der holt sich je Spiel nur, was es
+#     braucht: three.js (Bild), Rapier (Physik), three-geospatial (Himmel, Wolken), three.quarks (Feuer, Explosionen), postprocessing
+#     (Kino-Look), howler.js (Ton). Installiert von server/spiele_install.sh nach spiele/lib.
+#   - Jarvis spielt jedes Spiel zuerst selbst (Chrome ohne Bildschirm, echte Tasten) und bessert Fehler nach. Klappt es gar nicht, liegt dort
+#     die passende Vorlage, und Jarvis sagt das auch so.
+#   - Spiele laufen in einem abgeschotteten Rahmen (assets/spiele/rahmen.js): kein Zugriff auf Jarvis, Anmeldung oder Internet.
+#   - Blender über „MCP for Blender“: 3D-Modelle aus einem Satz, für Spiele, 3D-Designer/Drucker. 1,1 GB, deshalb erst nach Svens Ja.
+#     Eigener Prozess ohne Schlüssel und ohne Netz, Safe Mode an, Telemetrie aus.
+#   - Jede Version bleibt (nur archivieren, nie löschen). Alles geht per Sprache ohne Fenster. Fertiges kommt ins Gehirn.
+# =====================================================================
+SPIELE_DIR = Path(os.environ.get("JARVIS_SPIELE_DIR", DATA_DIR.parent / "spiele"))
+BLENDER_DIR = Path(os.environ.get("JARVIS_BLENDER_DIR", DATA_DIR.parent / "blender"))
+SP_DATA, BL_DATA = DATA_DIR / "spiele", DATA_DIR / "blender"
+SP_ASSETS = HERE / "assets" / "spiele"
+PUSH_KINDS["spiele"] = "Spiele und Blender-Modelle fertig"
+FACT_KINDS.setdefault("spiel", "Spiel")
+FACT_KINDS.setdefault("3d-modell", "3D-Modell")
+_sp_runs: dict = {}  # id -> {"stop": bool, "fertig": bool}
+_SP_VERSUCHE = 4
+_SP_VORLAGEN = {  # Name -> (Titel, Wörter im Auftrag)
+    "rennen": ("Nachtrennen", r"renn|auto|fahr|strecke|runde|race|car|drift|motorrad|kart"),
+    "seeschlacht": ("Seeschlacht", r"schiff|boot|pirat|meer|see\b|ozean|wasser|segel|hafen|kanone"),
+    "flug": ("Ringflieger", r"flieg|flug|drache|pilot|himmel|rakete|raumschiff|weltraum|ballon|vogel"),
+    "abwehr": ("Turmwacht", r"schie(?:ß|ss)|baller|verteidig|turm|welle|zombie|alien|monster|gegner|schuss|burg|angriff"),
+    "sammeln": ("Kristalljagd", r"sammel|lauf|hüpf|spring|jump|insel|wald|abenteuer|schatz|finde"),
+}
+
+
+def _sp_an() -> bool:
+    return not IS_PC and os.environ.get("JARVIS_SPIELE", "1") != "0"
+
+
+def _sp_bereit() -> bool:
+    return _sp_an() and (SPIELE_DIR / "ready").exists()
+
+
+def _sp_lies(p: Path) -> str:
+    try:
+        return p.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def _sp_stand() -> str:
+    """Kennung der Bibliotheken: steht in der Adresse, damit der Browser sie dauerhaft behalten darf."""
+    return _hashlib.sha1((_sp_lies(SPIELE_DIR / "stand") + _sp_lies(SPIELE_DIR / "lib" / "versionen") + _sp_lies(SP_ASSETS / "jarvis-spiel.js")).encode()).hexdigest()[:12]
+
+
+# ---------------- Ablage (Spiele und Blender-Modelle gleich) ----------------
+class _Ablage:
+    """Einträge im kv-Speicher, Dateien je Eintrag in einem Ordner. v<n><endung> = Versionen."""
+
+    def __init__(self, kv: str, ordner: Path, endung: str, ereignis: str) -> None:
+        self.kv, self.ordner, self.endung, self.ereignis = kv, ordner, endung, ereignis
+
+    def alle(self) -> list:
+        return _kv_get(self.kv, []) or []
+
+    def save(self, s: dict) -> None:
+        lst = self.alle()
+        s["geaendert"] = time.time()
+        for i, x in enumerate(lst):
+            if x.get("id") == s["id"]:
+                lst[i] = s
+                break
+        else:
+            lst.append(s)
+        _kv_set(self.kv, lst)
+        try:
+            emit(self.ereignis, {"id": s["id"], "status": s.get("status")})
+        except Exception:  # noqa: BLE001
+            pass
+
+    def neu(self, beschreibung: str, titel: str, kopf: str) -> dict:
+        s = {"id": time.strftime("%Y%m%d-%H%M%S") + "-" + _cr_uuid.uuid4().hex[:4], "titel": (titel or kopf)[:70].strip(), "beschreibung": beschreibung.strip()[:3000],
+             "erstellt": time.time(), "status": "baut", "version": 0, "versionen": [], "schritte": []}
+        self.save(s)
+        _kv_set(self.kv + "_aktiv", s["id"])
+        return s
+
+    def get(self, ref: str = "", archiv: bool = False) -> dict | None:
+        alle = self.alle()
+        lst = [x for x in alle if (x.get("status") == "archiv") == archiv]
+        ref = str(ref or "").strip()
+        treffer = next((x for x in alle if x["id"] == ref), None)
+        if treffer or not lst:
+            return treffer
+        neueste = max(lst, key=lambda x: x.get("geaendert", 0))
+        n = _pc_norm(ref)
+        if not n or n in ("letzte", "das letzte", "aktuelle", "dieses", "das", "es", "das spiel", "das modell"):
+            akt = _kv_get(self.kv + "_aktiv", "")
+            return next((x for x in lst if x["id"] == akt), None) or neueste
+        hits = [x for x in lst if _pc_norm(x.get("titel", "")) == n] or [x for x in lst if n in _pc_norm(x.get("titel", ""))] \
+            or [x for x in lst if n in _pc_norm(x.get("beschreibung", ""))]
+        return max(hits, key=lambda x: x.get("geaendert", 0)) if hits else None
+
+    def dir(self, sid: str) -> Path:
+        d = self.ordner / _re.sub(r"[^a-zA-Z0-9_-]", "", sid)[:40]
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def code(self, s: dict, version: int = 0) -> str:
+        v = version or s.get("version") or 0
+        return _sp_lies(self.ordner / _re.sub(r"[^a-zA-Z0-9_-]", "", s["id"]) / f"v{v}{self.endung}") if v else ""
+
+    def version(self, s: dict, code: str, notiz: str) -> None:
+        v = int(s.get("version") or 0) + 1
+        (self.dir(s["id"]) / f"v{v}{self.endung}").write_text(code, encoding="utf-8")
+        s["version"] = v
+        s.setdefault("versionen", []).append({"v": v, "t": time.time(), "notiz": notiz[:300]})
+
+    def log(self, s: dict, text: str) -> None:
+        s["schritte"] = [*s.get("schritte", []), {"t": time.time(), "text": str(text)[:400]}][-60:]
+        self.save(s)
+
+    def laeuft(self, s: dict) -> bool:
+        return s.get("status") == "baut" and not _sp_runs.get(s["id"], {}).get("fertig", True)
+
+    def archiv(self, ref: str, weg: bool) -> dict:
+        s = self.get(ref, archiv=not weg)
+        if not s:
+            raise ValueError("Das habe ich nicht gefunden.")
+        s["status"] = "archiv" if weg else "fertig" if s.get("version") else "fehler"
+        self.save(s)
+        return s
+
+
+SPIELE = _Ablage("spiele_liste", SP_DATA, ".js", "spiele")
+MODELLE = _Ablage("blender_liste", BL_DATA, ".py", "spiele")
+
+
+def _sp_stopp(sid: str) -> None:
+    _sp_runs.setdefault(sid, {})["stop"] = True
+
+
+def _sp_pruefe_stopp(sid: str) -> None:
+    if _sp_runs.get(sid, {}).get("stop"):
+        raise RuntimeError("abgebrochen")
+
+
+def _sp_merken(text: str, **kw) -> None:
+    try:
+        fact_add(text, **kw)
+    except Exception as exc:  # noqa: BLE001 - das Gehirn darf ein fertiges Spiel nicht zum Fehler machen
+        print(f"[Spiele] Gehirn: {exc!r}", flush=True)
+
+
+def _sp_kurz(s: dict) -> str:
+    st = {"baut": "wird gebaut", "fertig": "fertig", "fehler": "Fehler", "unterbrochen": "unterbrochen", "archiv": "archiviert"}
+    return f"„{s.get('titel')}“ ({st.get(s.get('status'), s.get('status'))}, Version {s.get('version') or 0})"
+
+
+def _sp_titel(text: str) -> str:
+    t = _re.sub(r"^\s*(?:in\s+dem|in\s+welchem|bei\s+dem|wo|über|mit|von|namens|für)\s+", "", text.strip(" ,;:.!"), flags=_re.I)
+    t = _re.sub(r"^(?:man|ich|du|wir)\s+", "", t, flags=_re.I)
+    t = _cr_titel(t)
+    return t if len(t) <= 48 else t[:48].rsplit(" ", 1)[0] + " …"
+
+
+# ---------------- Spiel selbst ausprobieren (Chrome ohne Bildschirm) ----------------
+def _sp_probe_sync(code: str, modelle: Path | None = None, dauer: float = 75.0, bilder: int = 45, lib: Path | None = None) -> dict:
+    """Startet das Spiel wie beim Nutzer, drückt Tasten und sammelt Fehler: {"ok", "fehler": [..], "bild": PNG, "ohne": Grund, wenn kein Test ging}."""
+    import http.server  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+    from websockets.sync.client import connect as _ws  # noqa: PLC0415
+    exe = _br_pfad()
+    if not exe:
+        return {"ok": True, "fehler": [], "bild": b"", "ohne": "auf dem Server fehlt der Browser zum Testen"}
+
+    class H(http.server.BaseHTTPRequestHandler):  # nur für diesen Test, nur auf diesem Rechner, nur diese Dateien
+        def do_GET(self):  # noqa: N802
+            u = self.path.split("?")[0]
+            if u == "/":
+                raw, typ = b"<!doctype html><style>body{margin:0}iframe{border:0;width:100vw;height:100vh;display:block}</style><script src=/rahmen.js></script>", "text/html"
+            else:
+                f = SP_ASSETS / "rahmen.js" if u == "/rahmen.js" else _sp_lib_datei(u[len("/j/spiele/lib/"):], lib) if u.startswith("/j/spiele/lib/") \
+                    else _sp_modell_datei(modelle, u[8:]) if u.startswith("/modell/") else None
+                if not f:
+                    self.send_error(404)
+                    return
+                raw, typ = f.read_bytes(), _sp_mime(f)
+            self.send_response(200)
+            for k, v in (("Content-Type", typ), ("Content-Length", str(len(raw))), ("Access-Control-Allow-Origin", "*")):
+                self.send_header(k, v)
+            self.end_headers()
+            try:
+                self.wfile.write(raw)
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    prof, proc = tempfile.mkdtemp(prefix="jarvis-spiel-"), None
+    try:
+        proc = _subprocess.Popen([exe, "--headless", "--no-sandbox", "--remote-debugging-port=0", f"--user-data-dir={prof}", "--window-size=800,450",
+                                  "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--mute-audio",
+                                  "--no-first-run", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-dev-shm-usage",
+                                  "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1", "about:blank"],
+                                 stdin=_subprocess.DEVNULL, stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
+        port, los = 0, time.monotonic()
+        while not port and time.monotonic() - los < 15 and proc.poll() is None:
+            try:
+                port = int((Path(prof) / "DevToolsActivePort").read_text().split()[0])
+            except (OSError, ValueError, IndexError):
+                time.sleep(0.1)
+        if not port:
+            return {"ok": True, "fehler": [], "bild": b"", "ohne": "der Browser zum Testen startet nicht"}
+        with httpx.Client(trust_env=False, timeout=5.0) as c:
+            ziel = next(t for t in c.get(f"http://127.0.0.1:{port}/json/list").json() if t.get("type") == "page")["webSocketDebuggerUrl"]
+        with _ws(ziel, open_timeout=5, max_size=None, **({"proxy": None} if "proxy" in _inspect.signature(_ws).parameters else {})) as ws:
+            nr = 0
+
+            def ruf(methode: str, warten: float = 20.0, **p) -> dict:
+                nonlocal nr
+                nr += 1
+                meine, bis = nr, time.monotonic() + warten
+                ws.send(_json.dumps({"id": meine, "method": methode, "params": p}))
+                while True:
+                    m = _json.loads(ws.recv(timeout=max(0.1, bis - time.monotonic())))
+                    if m.get("id") == meine:
+                        return m.get("result") or {}
+
+            def js(ausdruck: str, warten: float = 20.0):
+                return (ruf("Runtime.evaluate", warten, expression=ausdruck, returnByValue=True).get("result") or {}).get("value")
+            ruf("Page.enable")
+            ruf("Emulation.setDeviceMetricsOverride", width=800, height=450, deviceScaleFactor=1, mobile=False)
+            ruf("Page.navigate", url=f"http://127.0.0.1:{srv.server_address[1]}/")
+            for _ in range(50):
+                if js("typeof spielRahmen==='function'"):
+                    break
+                time.sleep(0.1)
+            js("window.M={fehler:[],bilder:0,bereit:false,ende:false};const F=document.createElement('iframe');F.sandbox='allow-scripts allow-pointer-lock';"
+               "addEventListener('message',e=>{const d=e.data||{};if(e.source!==F.contentWindow||!d.spiel)return;if(d.art==='fehler')M.fehler.push(d.text);"
+               "else if(d.art==='bereit')M.bereit=true;else if(d.art==='stand')M.bilder=d.bilder;else if(d.art==='ende')M.ende=true;"
+               "else if(d.art==='modell')spielModell(F,d,'/modell/')});"
+               f"F.srcdoc=spielRahmen({_json.dumps(code)},{{probe:true,stufe:'niedrig'}});document.body.append(F);1")
+            m, bis = {}, time.monotonic() + dauer
+            while time.monotonic() < bis:
+                time.sleep(0.5)
+                try:
+                    m = _json.loads(js("JSON.stringify(M)", 25.0) or "{}")
+                except TimeoutError:  # Endlosschleife im Spiel: die Seite antwortet nicht mehr
+                    return {"ok": False, "fehler": ["Das Spiel hängt (Endlosschleife oder viel zu viele Dinge auf einmal)."], "bild": b""}
+                if len(m.get("fehler") or []) >= 3 or m.get("ende") or (m.get("bereit") and m.get("bilder", 0) >= bilder):
+                    break
+            fehler = list(dict.fromkeys(str(x)[:900] for x in m.get("fehler") or []))
+            if not m.get("bereit") and not fehler:
+                fehler = ["Das Spiel ist nicht gestartet: s.los() wurde nicht erreicht."]
+            elif m.get("bereit") and m.get("bilder", 0) < 3 and not fehler:
+                fehler = ["Das Spiel bleibt stehen oder zeigt kaum Bilder: Endlosschleife oder viel zu viele Dinge auf einmal."]
+            bild = b""
+            try:
+                bild = base64.b64decode(ruf("Page.captureScreenshot", 25.0, format="png").get("data") or "")
+            except TimeoutError:
+                pass
+            if bild and not fehler and _sp_leer(bild):
+                fehler = ["Das Bild ist leer: Es ist nichts zu sehen. Kamera (s.folgen oder s.kamera.position + lookAt), Licht (s.himmel) und Lage der Dinge prüfen."]
+            return {"ok": not fehler, "fehler": fehler, "bild": bild}
+    except Exception as exc:  # noqa: BLE001 - ein kaputter Test darf kein gutes Spiel verwerfen
+        print(f"[Spiele] Test: {exc!r}", flush=True)
+        return {"ok": True, "fehler": [], "bild": b"", "ohne": f"der Test ging nicht ({type(exc).__name__})"}
+    finally:
+        if proc and proc.poll() is None:
+            proc.kill()
+            proc.wait(5)
+        srv.shutdown()
+        srv.server_close()
+        _shutil.rmtree(prof, ignore_errors=True)
+
+
+def _sp_leer(png: bytes) -> bool:
+    from PIL import Image  # noqa: PLC0415
+    a = np.asarray(Image.open(io.BytesIO(png)).convert("L").resize((80, 45)), dtype=float)
+    return float(a.std()) < 1.5
+
+
+def _sp_mime(f: Path) -> str:
+    return {".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".png": "image/png", ".glb": "model/gltf-binary",
+            ".wasm": "application/wasm", ".css": "text/css"}.get(f.suffix.lower(), "application/octet-stream")
+
+
+def _sp_lib_datei(name: str, lib: Path | None = None) -> Path | None:
+    """Datei aus spiele/lib (offene Bibliotheken, nichts Privates) oder None. „~stand/“ vorne ist nur für den Browser-Speicher."""
+    name = _re.sub(r"^~[a-z0-9]+/", "", name)
+    if name == "jarvis-spiel.js":
+        return SP_ASSETS / name
+    if ".." in name or not _re.fullmatch(r"[A-Za-z0-9_./-]{1,200}", name):
+        return None
+    wurzel = (lib or SPIELE_DIR / "lib").resolve()
+    f = (wurzel / name).resolve()
+    return f if f.is_file() and wurzel in f.parents else None
+
+
+def _sp_modell_datei(ordner: Path | None, name: str) -> Path | None:
+    f = ordner / f"{name}.glb" if ordner and _re.fullmatch(r"[a-z0-9_-]{1,40}", name) else None
+    return f if f and f.is_file() else None
+
+
+# ---------------- Spiel schreiben lassen ----------------
+def _sp_vorlage(text: str) -> str:
+    t = text.lower()
+    punkte = {k: len(_re.findall(w, t)) for k, (_n, w) in _SP_VORLAGEN.items()}
+    best = max(punkte, key=lambda k: punkte[k])
+    return best if punkte[best] else "sammeln"
+
+
+def _sp_code_aus(text: str) -> str:
+    """Das Spiel aus der KI-Antwort holen. ValueError mit einem Satz, den die KI versteht."""
+    t = _strip_think(text or "")
+    bl = _re.findall(r"```(?:js|javascript|mjs)?[ \t]*\n(.*?)```", t, _re.S | _re.I)
+    code = max(bl, key=len).strip() if bl else ""
+    if not code:
+        rest = _re.split(r"```(?:js|javascript|mjs)?[ \t]*\n", t, maxsplit=1, flags=_re.I)
+        if len(rest) > 1:
+            raise ValueError("Die Antwort wurde abgeschnitten. Schreibe das Spiel kürzer (höchstens 150 Zeilen).")
+        code = t.strip()
+    if "jarvis-spiel" not in code or not _re.search(r"\bstarten\s*\(", code):
+        raise ValueError('Das ist kein Spiel für den Baukasten: import { starten, THREE } from "jarvis-spiel" und await starten({...}) fehlen.')
+    if not _re.search(r"\.los\s*\(", code):
+        raise ValueError("Am Ende fehlt s.los();")
+    fremd = [x for x in _re.findall(r"""(?:\bfrom|\bimport)\s*\(?\s*["']([^"']+)["']""", code) if x != "jarvis-spiel"]
+    if fremd:
+        raise ValueError(f"Nicht erlaubt: import von {', '.join(sorted(set(fremd))[:3])}. Nur \"jarvis-spiel\" gibt es.")
+    return code
+
+
+async def _sp_ki(system: str, user: str, max_tokens: int = 9000) -> str:
+    r = await _code_ki([{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens=max_tokens, temperature=0.3, timeout=600)
+    if not (r or {}).get("text"):
+        raise RuntimeError("Die KI hat nicht geantwortet" + (f": {str(r.get('error'))[:150]}" if (r or {}).get("error") else "."))
+    return r["text"]
+
+
+async def _sp_schreiben(auftrag: str, alt: str, fehler: str, modelle: dict) -> str:
+    leit = _sp_lies(SP_ASSETS / "leitfaden.md")
+    if modelle:
+        leit += "\n\nMODELLE für dieses Spiel (await s.modell(name, …)): " + "; ".join(f'"{k}" = {v}' for k, v in modelle.items())
+    elif _bl_bereit():
+        leit += ("\n\nMODELLE: Brauchst du ein echtes 3D-Modell (Tier, Fahrzeug, Figur, Gebäude), schreib ganz oben höchstens 3 Zeilen wie\n"
+                 "// MODELL fuchs: Fuchs, steht, einfache Form, orange\nund benutze es mit await s.modell(\"fuchs\", { groesse: 2 }). Jarvis baut es mit Blender. Vorne ist -z.")
+    if alt:
+        user = f"Das Spiel bisher:\n```js\n{alt[:45000]}\n```\n\nAuftrag: {auftrag}\nBehalte alles andere. Gib das ganze Spiel zurück."
+    else:
+        v = _sp_vorlage(auftrag)
+        user = (f"Ein fertiges Beispiel im richtigen Stil:\n```js\n{_sp_lies(SP_ASSETS / 'vorlagen' / (v + '.js'))}\n```\n\n"
+                f"Schreibe jetzt ein eigenes Spiel zu diesem Auftrag: {auftrag}\nÜbernimm nur, was passt. Der Auftrag zählt, nicht das Beispiel.")
+    if fehler:
+        user += f"\n\nBeim Ausprobieren gab es diese Fehler. Behebe genau das:\n{fehler[:3500]}"
+    return _sp_code_aus(await _sp_ki(leit, user))
+
+
+async def _sp_bild_pruefen(bild: bytes, auftrag: str, was: str) -> str:
+    """Bild-KI schaut aufs Ergebnis: '' = passt, sonst kurze Liste."""
+    if not bild:
+        return ""
+    try:
+        t, _wie = await asyncio.wait_for(vision_describe(
+            bild, "image/png", f"Das ist {was} zum Auftrag: „{auftrag[:600]}“. Passt es im Groben? Antworte nur mit OK, wenn ja. "
+            "Sonst nenne in höchstens 4 kurzen Punkten, was falsch aussieht oder fehlt. Einfache Formen sind in Ordnung.", 400,
+            local_only=code_cfg()["ki"] == "lokal"), 150)
+    except Exception:  # noqa: BLE001
+        return ""
+    t = _strip_think(t or "").strip()
+    return "" if len(t) < 8 or _re.match(r"^\W*(?:ok|ja|passt)\b", t, _re.I) else t[:1000]
+
+
+async def _sp_modelle_holen(s: dict, code: str) -> dict:
+    """Zeilen „// MODELL name: Beschreibung“ mit Blender bauen. Fehlt eins, zeigt der Baukasten einen Platzhalter."""
+    d, neu = SPIELE.dir(s["id"]) / "modelle", {}
+    for name, text in _re.findall(r"^\s*//\s*MODELL\s+([a-z0-9_-]{1,40})\s*:\s*(.{3,200})$", code, _re.M)[:3]:
+        if (d / f"{name}.glb").exists() or not _bl_bereit():
+            continue
+        _sp_pruefe_stopp(s["id"])
+        SPIELE.log(s, f"Baue das Modell „{name}“ mit Blender …")
+        m = MODELLE.neu(text, name, name)
+        r = await _bl_bauen(m["id"], still=True)
+        glb = BL_DATA / m["id"] / "modell.glb"
+        if r.get("ok") and glb.exists():
+            d.mkdir(parents=True, exist_ok=True)
+            _shutil.copyfile(glb, d / f"{name}.glb")
+            neu[name] = text
+        else:
+            SPIELE.log(s, f"Modell „{name}“ ging nicht, dort steht eine einfache Form.")
+    return neu
+
+
+async def _sp_bauen(sid: str, aenderung: str = "") -> dict:
+    s = next((x for x in SPIELE.alle() if x["id"] == sid), None)
+    if not s:
+        return {"fehler": "Spiel nicht gefunden"}
+    _sp_runs[sid] = {"stop": False}
+    s["status"] = "baut"
+    s.pop("fehler", None)
+    SPIELE.log(s, f"Ändere: {aenderung[:200]}" if aenderung else f"Schreibe das Spiel: {s['beschreibung'][:200]}")
+    alt, auftrag, gut, fehler, blick = SPIELE.code(s) if aenderung else "", aenderung or s["beschreibung"], None, "", False
+    try:
+        for versuch in range(_SP_VERSUCHE):
+            _sp_pruefe_stopp(sid)
+            try:
+                code = await _sp_schreiben(auftrag, alt, fehler, s.get("modelle") or {})
+            except ValueError as exc:
+                fehler = str(exc)
+                SPIELE.log(s, f"Versuch {versuch + 1}: {fehler[:160]}")
+                continue
+            except RuntimeError as exc:  # keine KI erreichbar
+                fehler = str(exc)
+                break
+            s["modelle"] = {**(s.get("modelle") or {}), **await _sp_modelle_holen(s, code)}
+            _sp_pruefe_stopp(sid)
+            SPIELE.log(s, "Ich probiere es aus …")
+            p = await asyncio.to_thread(_sp_probe_sync, code, SPIELE.dir(sid) / "modelle")
+            if not p["ok"]:
+                fehler, alt = "\n".join(p["fehler"][:4]), code
+                SPIELE.log(s, f"Versuch {versuch + 1}: Fehler gefunden, ich bessere nach ({p['fehler'][0][:140]})")
+                continue
+            gut = (code, p)
+            if blick or versuch == _SP_VERSUCHE - 1:
+                break
+            blick = True
+            hinweis = await _sp_bild_pruefen(p["bild"], s["beschreibung"] + (f" (Änderung: {aenderung})" if aenderung else ""), "ein Bild aus einem laufenden 3D-Spiel, kurz nach dem Start,")
+            if not hinweis:
+                break
+            fehler, alt = "Es läuft, aber auf dem Bild fällt auf:\n" + hinweis, code
+            SPIELE.log(s, f"Bild geprüft, ich verbessere noch: {hinweis[:160]}")
+        _sp_pruefe_stopp(sid)
+        s.pop("vorlage", None)
+        if gut:
+            code, p = gut
+            SPIELE.version(s, code, aenderung or "erste Version")
+            if p.get("ohne"):
+                SPIELE.log(s, f"Nicht selbst getestet: {p['ohne']}.")
+        elif aenderung:
+            raise RuntimeError("Die Änderung hat nicht geklappt, die bisherige Version bleibt. " + fehler[:300])
+        else:
+            v = _sp_vorlage(s["beschreibung"])
+            code, p = _sp_lies(SP_ASSETS / "vorlagen" / f"{v}.js"), {"bild": b""}
+            SPIELE.version(s, code, f"Vorlage „{_SP_VORLAGEN[v][0]}“")
+            s["vorlage"], s["fehler"] = _SP_VORLAGEN[v][0], fehler[:500]
+            p = await asyncio.to_thread(_sp_probe_sync, code, None)
+        if p.get("bild"):
+            (SPIELE.dir(sid) / "bild.png").write_bytes(p["bild"])
+        s["status"] = "fertig"
+        SPIELE.log(s, f"Fertig (Version {s['version']})." if not s.get("vorlage") else f"Eigenes Spiel ging nicht ({fehler[:160]}). Dort liegt die Vorlage „{s['vorlage']}“.")
+        _sp_merken(f"Spiel „{s['titel']}“ (Version {s['version']}): {s['beschreibung'][:600]}", kind="spiel", source="Spiele", ref=f"spiel:{sid}", unique_ref=True)
+        push_app(f"„{s['titel']}“ ist fertig, du kannst spielen." if not s.get("vorlage") else
+                 f"„{s['titel']}“ habe ich nicht hinbekommen. Dort liegt jetzt meine Vorlage „{s['vorlage']}“ zum Spielen und Ändern.",
+                 title="Jarvis Spiele", kind="spiele", url=f"/j/spiele/fenster#spiel={sid}")
+        return {"ok": True, "spiel": sid, "titel": s["titel"], "vorlage": s.get("vorlage", "")}
+    except Exception as exc:  # noqa: BLE001
+        aus = str(exc) == "abgebrochen"
+        s["status"] = "fertig" if s.get("version") else "unterbrochen" if aus else "fehler"
+        s["fehler"] = "" if aus else str(exc)[:500]
+        SPIELE.log(s, "Abgebrochen." if aus else f"Fehler: {str(exc)[:300]}")
+        if not aus:
+            push_app(f"„{s['titel']}“: {str(exc)[:200]}", title="Jarvis Spiele", kind="spiele", url=f"/j/spiele/fenster#spiel={sid}")
+        return {"fehler": str(exc)[:500]}
+    finally:
+        _sp_runs.setdefault(sid, {})["fertig"] = True
+
+
+def _sp_voraus() -> None:
+    if IS_PC:
+        raise RuntimeError("Spiele baut der Jarvis-Server, nicht der PC.")
+    if not _sp_an():
+        raise RuntimeError("Spiele sind ausgeschaltet (JARVIS_SPIELE=0).")
+    if not _sp_bereit():
+        raise RuntimeError("Der Spiele-Baukasten fehlt noch. Er kommt mit dem nächsten Server-Update (sag „aktualisiere alles“).")
+
+
+def spiel_bauen(beschreibung: str, titel: str = "") -> dict:
+    _sp_voraus()
+    if len(str(beschreibung or "").strip()) < 3:
+        raise ValueError("Was für ein Spiel soll es werden? Ein Satz reicht.")
+    s = SPIELE.neu(beschreibung, titel, _sp_titel(beschreibung))
+    _bg_spawn(f"Spiel: {s['titel'][:60]}", lambda: _sp_bauen(s["id"]), stop=lambda: _sp_stopp(s["id"]))
+    return s
+
+
+def spiel_aendern(ref: str, text: str) -> dict:
+    _sp_voraus()
+    s = SPIELE.get(ref)
+    if not s:
+        raise ValueError("Dieses Spiel habe ich nicht gefunden.")
+    if not str(text or "").strip():
+        raise ValueError("Was soll ich am Spiel ändern?")
+    if SPIELE.laeuft(s):
+        raise RuntimeError(f"An „{s['titel']}“ arbeite ich gerade noch.")
+    if not s.get("version"):
+        s["beschreibung"] = f"{s['beschreibung']}. {text}"[:3000]
+        text = ""
+    _kv_set("spiele_liste_aktiv", s["id"])
+    _bg_spawn(f"Spiel ändern: {s['titel'][:50]}", lambda: _sp_bauen(s["id"], text), stop=lambda: _sp_stopp(s["id"]))
+    return s
+
+
+# ---------------- Blender (MCP for Blender, ohne Fenster) ----------------
+def _bl_bereit() -> bool:
+    return not IS_PC and (bool(os.environ.get("JARVIS_BLENDER_CMD")) or (BLENDER_DIR / "ready").exists())
+
+
+def _bl_version() -> str:
+    return _sp_lies(BLENDER_DIR / "version").strip() if _bl_bereit() else ""
+
+
+class _BlenderMCP(_CrucibleMCP):
+    """Zwei Prozesse: Blender mit dem Add-on (jarvis_blender_host.py) und davor der MCP-Server, der jedes Skript prüft (Safe Mode)."""
+    NAME = "Blender"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.host = None
+        self.port = 0
+        self.arbeit = asyncio.Lock()  # Blender hat nur eine Szene: ein Auftrag nach dem anderen
+
+    def _umgebung(self) -> dict:
+        """Fast leer: keine Schlüssel, kein Netz, keine Telemetrie."""
+        heim = BL_DATA / "heim"
+        heim.mkdir(parents=True, exist_ok=True)
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(heim), "TMPDIR": str(heim), "LANG": "C.UTF-8", "BLENDER_HOST": "127.0.0.1", "BLENDER_PORT": str(self.port),
+               "BLENDER_MCP_SAFE_MODE": "1", "DISABLE_TELEMETRY": "1", "BLENDER_MCP_DISABLE_TELEMETRY": "1", "BLENDERMCP_NO_UPDATE_CHECK": "1",
+               "HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "PYTHONNOUSERSITE": "1"}
+        libs = _sp_lies(BLENDER_DIR / "libpfad").strip()
+        return {**env, "LD_LIBRARY_PATH": libs} if libs else env
+
+    def _vorbereiten(self) -> tuple[list, dict, str]:
+        e = os.environ.get("JARVIS_BLENDER_CMD", "")
+        return [str(x) for x in _json.loads(e)] if e else [str(BLENDER_DIR / "venv/bin/python"), "-m", "blender_mcp"], self._umgebung(), str(BL_DATA / "heim")
+
+    async def start(self) -> None:
+        if os.environ.get("JARVIS_BLENDER_CMD"):
+            self._umgebung()
+            return await super().start()
+        if self.host is not None and self.host.returncode is not None:
+            await self.stop()
+        if self.host is None:
+            import socket  # noqa: PLC0415
+            with socket.socket() as k:
+                k.bind(("127.0.0.1", 0))
+                self.port = k.getsockname()[1]
+            self.host = await asyncio.create_subprocess_exec(
+                str(BLENDER_DIR / "venv/bin/python"), str(HERE / "assets" / "jarvis_blender_host.py"), str(self.port), str(os.getpid()), env=self._umgebung(),
+                cwd=str(BL_DATA / "heim"), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, limit=8 * 1024 * 1024)
+            zeilen: list[str] = []
+
+            async def warten() -> bool:
+                while line := await self.host.stdout.readline():
+                    zeilen.append(line.decode("utf-8", "replace").strip()[:300])
+                    if zeilen[-1].startswith("BEREIT"):
+                        return True
+                return False
+            try:
+                ok = await asyncio.wait_for(warten(), 90)
+            except asyncio.TimeoutError:
+                ok = False
+            if not ok:
+                await self.stop()
+                raise RuntimeError("Blender startet nicht: " + " | ".join(zeilen[-3:])[:300])
+            asyncio.create_task(self._fehler_lesen_host(self.host))
+        await super().start()
+
+    async def _fehler_lesen_host(self, proc) -> None:  # Ausgabe abholen, sonst bleibt Blender am vollen Puffer hängen
+        while line := await proc.stdout.readline():
+            self.stderr.append(line.decode("utf-8", "replace").strip()[:300])
+
+    async def stop(self) -> None:
+        await super().stop()
+        h, self.host = self.host, None
+        if h is not None and h.returncode is None:
+            h.kill()
+            await h.wait()
+
+    async def skript(self, code: str, timeout: float = 240) -> str:
+        """Skript in Blender ausführen, Ausgabe zurück. ValueError = Fehler im Skript (für die KI)."""
+        try:
+            r = await self.call("execute_blender_code", {"code": code}, timeout)
+        except asyncio.TimeoutError:
+            await self.stop()
+            raise ValueError("Das Skript braucht zu lange. Weniger Unterteilungen und Wiederholungen verwenden.") from None
+        t = "\n".join(str(c.get("text") or "") for c in r.get("content") or [])
+        if t.startswith("Code executed successfully"):
+            return t.split(":", 1)[-1].strip()
+        if "Connection closed" in t or "Not connected" in t or (self.host is not None and self.host.returncode is not None):
+            await self.stop()
+            raise ValueError("Blender ist bei diesem Skript abgestürzt. Baue es einfacher.")
+        raise ValueError(t[:2500] or "Blender hat nicht geantwortet")
+
+
+BLENDER = _BlenderMCP()
+_BL_LEITFADEN = """Du schreibst Python-Skripte für Blender 5.3 (ohne Fenster). Antworte NUR mit einem ```python-Block.
+- Erlaubt sind nur import bpy, bmesh, mathutils, math, random. Kein os, open, eval, exec, keine Dateien, kein bpy.app, keine Klassen registrieren.
+- Die Szene ist leer. Baue genau ein Modell aus sinnvoll benannten Teilen, die sich berühren. Keine Kamera, kein Licht, kein Boden.
+- Maße in Metern, Z ist oben, Vorderseite zeigt nach -Y, Mitte bei x=0/y=0, unterster Punkt bei z=0.
+- Teile mit bpy.ops.mesh.primitive_*_add(...), danach o = bpy.context.object. Runde Formen: Modifier SUBSURF (levels <= 2), BEVEL, MIRROR, SKIN.
+- Für viele gleiche Teile Schleifen. Höchstens 60 Teile und 80.000 Flächen insgesamt.
+- Farbe je Teil: m = bpy.data.materials.new("rot"); m.use_nodes = True; b = m.node_tree.nodes["Principled BSDF"];
+  b.inputs["Base Color"].default_value = (r, g, b, 1); auch "Metallic", "Roughness", "Emission Color", "Emission Strength"; o.data.materials.append(m)
+- Glatt: bpy.ops.object.shade_smooth(). use_auto_smooth und den Eingang "Specular" gibt es nicht mehr."""
+
+
+def _bl_code_aus(text: str) -> str:
+    bl = _re.findall(r"```(?:python|py)?[ \t]*\n(.*?)```", _strip_think(text or ""), _re.S | _re.I)
+    code = max(bl, key=len).strip() if bl else ""
+    if "bpy" not in code:
+        raise ValueError("Es fehlt ein vollständiger ```python-Block mit bpy.")
+    return code
+
+
+async def _bl_bauen(mid: str, aenderung: str = "", still: bool = False, druck: bool = False) -> dict:
+    s = next((x for x in MODELLE.alle() if x["id"] == mid), None)
+    if not s:
+        return {"fehler": "Modell nicht gefunden"}
+    _sp_runs[mid] = {"stop": False}
+    s["status"] = "baut"
+    s.pop("fehler", None)
+    MODELLE.log(s, f"Ändere: {aenderung[:200]}" if aenderung else f"Baue: {s['beschreibung'][:200]}")
+    alt, fehler, gut, d = MODELLE.code(s) if aenderung else "", "", None, MODELLE.dir(mid)
+    try:
+        async with BLENDER.arbeit:
+            async def ausfuehren(code: str) -> tuple[bytes, str]:
+                leer = _json.dumps(str(BL_DATA / "heim" / "leer.blend"))
+                await BLENDER.start()
+                await BLENDER.skript(f"import bpy\nbpy.ops.wm.open_mainfile(filepath={leer})")
+                await BLENDER.skript(code)
+                ziel = str(d / "bild_")
+                masse = await BLENDER.skript(f"ZIEL = {_json.dumps(ziel)}\nANSICHTEN = [('schraeg', (1, -1.3, 0.7)), ('vorne', (0, -1, 0.15))]\n"
+                                             + _sp_lies(HERE / "assets" / "jarvis_blender_bild.py"), 420)
+                return await asyncio.to_thread(_bl_bild, d), masse
+            for versuch in range(_SP_VERSUCHE):
+                _sp_pruefe_stopp(mid)
+                user = (f"Das Skript bisher:\n```python\n{alt[:30000]}\n```\n\nÄndere es so: {aenderung or 'behebe die Fehler'}\nGib das ganze Skript zurück." if alt
+                        else f"Baue dieses Modell: {s['beschreibung']}")
+                if druck:
+                    user += "\nEs wird 3D-gedruckt: geschlossene, massive Teile, die sich deutlich überlappen, flache Unterseite, nichts dünner als 2 % der Größe."
+                if fehler:
+                    user += f"\n\nBeim letzten Versuch: {fehler[:3000]}\nBehebe genau das."
+                code = ""
+                try:
+                    code = _bl_code_aus(await _sp_ki(_BL_LEITFADEN, user, 7000))
+                    bild, masse = await ausfuehren(code)
+                except ValueError as exc:
+                    fehler, alt = str(exc), code or alt
+                    MODELLE.log(s, f"Versuch {versuch + 1}: {fehler.strip().splitlines()[0][:160] if fehler.strip() else 'Fehler'}, ich bessere nach.")
+                    continue
+                erstes, gut = gut is None, (code, bild, masse)
+                if not erstes or versuch == _SP_VERSUCHE - 1:
+                    break
+                hinweis = await _sp_bild_pruefen(bild, s["beschreibung"] + (f" (Änderung: {aenderung})" if aenderung else ""), "ein 3D-Modell aus zwei Blickwinkeln")
+                if not hinweis:
+                    break
+                fehler, alt = "Auf dem Bild fällt auf:\n" + hinweis, code
+                MODELLE.log(s, f"Bild geprüft, ich verbessere noch: {hinweis[:160]}")
+            _sp_pruefe_stopp(mid)
+            if not gut:
+                raise RuntimeError("Blender hat kein Modell daraus bekommen. " + fehler[:300])
+            code, bild, masse = gut
+            await ausfuehren(code)  # die gute Fassung steht sicher in der Szene, auch wenn ein späterer Versuch scheiterte
+            glb, blend = d / "modell.glb", d / "modell.blend"
+            await BLENDER.skript("import bpy\n" f"bpy.ops.export_scene.gltf(filepath={_json.dumps(str(glb))}, export_format='GLB', export_apply=True, export_yup=True)\n"
+                                 f"bpy.ops.wm.save_as_mainfile(filepath={_json.dumps(str(blend))}, copy=True)")
+            if not glb.exists() or glb.stat().st_size < 200:
+                raise RuntimeError("Blender hat kein Modell geschrieben.")
+        (d / "bild.png").write_bytes(bild)
+        MODELLE.version(s, code, aenderung or "erste Version")
+        z = _re.search(r"MASSE ([\d.]+)\D+([\d.]+)\D+([\d.]+).*?FLAECHEN (\d+)", masse, _re.S)
+        s["masse"], s["status"] = f"{z[1]} × {z[2]} × {z[3]} m, {z[4]} Flächen".replace(".", ",") if z else "", "fertig"
+        MODELLE.log(s, f"Fertig (Version {s['version']}, {glb.stat().st_size // 1024} KB).")
+        _sp_merken(f"3D-Modell „{s['titel']}“ (Blender): {s['beschreibung'][:600]}", kind="3d-modell", source="Blender", ref=f"blender:{mid}", unique_ref=True)
+        if druck:
+            await blender_drucken(mid)
+        if not still:
+            push_app(f"Das 3D-Modell „{s['titel']}“ ist fertig" + (" und liegt im 3D-Designer." if druck else "."), title="Jarvis Blender", kind="spiele",
+                     url=f"/j/spiele/fenster#modell={mid}")
+        return {"ok": True, "modell": mid, "titel": s["titel"]}
+    except Exception as exc:  # noqa: BLE001
+        aus = str(exc) == "abgebrochen"
+        s["status"] = "fertig" if s.get("version") else "unterbrochen" if aus else "fehler"
+        s["fehler"] = "" if aus else str(exc)[:500]
+        MODELLE.log(s, "Abgebrochen." if aus else f"Fehler: {str(exc)[:300]}")
+        if not aus and not still:
+            push_app(f"„{s['titel']}“: {str(exc)[:200]}", title="Jarvis Blender", kind="spiele", url=f"/j/spiele/fenster#modell={mid}")
+        return {"fehler": str(exc)[:500]}
+    finally:
+        _sp_runs.setdefault(mid, {})["fertig"] = True
+
+
+def _bl_bild(d: Path) -> bytes:
+    from PIL import Image  # noqa: PLC0415
+    teile = [Image.open(d / f"bild_{n}.png").convert("RGB") for n in ("schraeg", "vorne")]
+    out, b = Image.new("RGB", (sum(x.width for x in teile), teile[0].height)), io.BytesIO()
+    x0 = 0
+    for x in teile:
+        out.paste(x, (x0, 0))
+        x0 += x.width
+    out.save(b, "PNG")
+    return b.getvalue()
+
+
+_BL_FRAGE = "Blender fehlt noch auf dem Server (450 MB laden, danach 1,1 GB Platz). Sag „installiere Blender“, dann richte ich es ein."
+
+
+def blender_bauen(beschreibung: str, titel: str = "", druck: bool = False) -> dict:
+    if not _bl_bereit():
+        raise RuntimeError(_BL_FRAGE if not IS_PC else "Blender läuft auf dem Jarvis-Server, nicht auf dem PC.")
+    if len(str(beschreibung or "").strip()) < 3:
+        raise ValueError("Was soll ich modellieren?")
+    s = MODELLE.neu(beschreibung, titel, _cr_titel(beschreibung))
+    _bg_spawn(f"3D-Modell: {s['titel'][:60]}", lambda: _bl_bauen(s["id"], druck=druck), stop=lambda: _sp_stopp(s["id"]))
+    return s
+
+
+def blender_aendern(ref: str, text: str) -> dict:
+    if not _bl_bereit():
+        raise RuntimeError(_BL_FRAGE)
+    s = MODELLE.get(ref)
+    if not s:
+        raise ValueError("Dieses Modell habe ich nicht gefunden.")
+    if not str(text or "").strip():
+        raise ValueError("Was soll ich am Modell ändern?")
+    if MODELLE.laeuft(s):
+        raise RuntimeError(f"An „{s['titel']}“ arbeite ich gerade noch.")
+    _kv_set("blender_liste_aktiv", s["id"])
+    _bg_spawn(f"3D-Modell ändern: {s['titel'][:50]}", lambda: _bl_bauen(s["id"], text), stop=lambda: _sp_stopp(s["id"]))
+    return s
+
+
+async def blender_drucken(ref: str = "", groesse_mm: float = 0) -> dict:
+    s = MODELLE.get(ref)
+    glb = BL_DATA / s["id"] / "modell.glb" if s else None
+    if not glb or not glb.exists():
+        raise ValueError("Kein fertiges Blender-Modell gefunden.")
+    job = await asyncio.to_thread(_glb_designer, glb.read_bytes(), s["titel"], float(groesse_mm or 0) or 100.0, "Aus Blender übernommen")
+    emit("scan3d", _scan_public(job))
+    MODELLE.log(s, "An den 3D-Designer übergeben.")
+    return s
+
+
+_bl_setup: dict = {"laeuft": False, "text": ""}
+
+
+async def _bl_einrichten() -> dict:
+    """Nur nach Svens Ja (Werkzeug mit Rückfrage oder Knopf im Fenster)."""
+    _bl_setup.update(laeuft=True, text="Blender wird geladen …")
+    await BLENDER.stop()
+    try:
+        letzte = await _sp_skript("blender", lambda x: _bl_setup.update(text=x))
+        push_app(f"Blender {_bl_version()} ist bereit. Sag zum Beispiel „Modelliere mir einen Fuchs“.", title="Jarvis Blender", kind="spiele", url="/j/spiele/fenster#blender")
+        return {"ok": True, "meldung": letzte}
+    except Exception as exc:  # noqa: BLE001
+        _bl_setup["text"] = str(exc)[:300]
+        push_app(f"Blender ging nicht: {str(exc)[:200]}", title="Jarvis Blender", kind="spiele", url="/j/spiele/fenster#blender")
+        return {"fehler": str(exc)[:300]}
+    finally:
+        _bl_setup["laeuft"] = False
+
+
+def blender_einrichten() -> str:
+    if IS_PC:
+        raise RuntimeError("Blender kommt auf den Jarvis-Server, nicht auf den PC.")
+    if _bl_setup["laeuft"]:
+        return "Blender wird gerade schon geladen."
+    if _bl_bereit():
+        return f"Blender {_bl_version()} ist schon da."
+    _bl_setup["laeuft"] = True
+    _bg_spawn("Blender einrichten", _bl_einrichten)
+    return "Ich lade Blender (450 MB) und melde mich, wenn es bereit ist."
+
+
+async def _sp_waechter() -> None:
+    """Blender nach 10 Minuten ohne Arbeit beenden (RAM sparen)."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            if (BLENDER.laeuft() or BLENDER.host) and not BLENDER.arbeit.locked() and time.time() - BLENDER.last > 600:
+                await BLENDER.stop()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Blender] Wächter: {exc}", flush=True)
+
+
+@app.on_event("startup")
+async def _sp_start() -> None:
+    if PREFS_UPSTREAM or IS_PC:
+        return
+    if _bl_bereit():
+        asyncio.create_task(_sp_waechter())
+    for ab in (SPIELE, MODELLE):
+        lst = ab.alle()
+        if any(x.get("status") == "baut" for x in lst):
+            for x in lst:
+                if x.get("status") == "baut":
+                    x["status"] = "fertig" if x.get("version") else "unterbrochen"
+            _kv_set(ab.kv, lst)
+
+
+# ---------------- Bausteine-Fenster ----------------
+async def _sp_skript(name: str, melden=None, **env) -> str:
+    """server/<name>_install.sh laufen lassen, letzte Zeile zurück. RuntimeError mit dieser Zeile, wenn es scheitert."""
+    p = await asyncio.create_subprocess_exec("bash", str(HERE.parent / f"{name}_install.sh"), str(DATA_DIR.parent), stdin=asyncio.subprocess.DEVNULL,
+                                             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env={**os.environ, **env})
+    letzte = ""
+    while line := await p.stdout.readline():
+        letzte = line.decode("utf-8", "replace").strip()[:300] or letzte
+        if melden:
+            melden(letzte)
+    if await p.wait() != 0:
+        raise RuntimeError(letzte or "Das Installieren ist gescheitert.")
+    return letzte
+
+
+def _sp_paket(lib: Path, name: str = "postprocessing") -> str:
+    return next((z.split()[1] for z in _sp_lies(lib / "versionen").splitlines() if z.startswith(name + " ")), "")
+
+
+async def _bst_up_spiele() -> None:
+    """Neueste zueinander passende Versionen laden, alle fünf Vorlagen damit spielen und erst dann umschalten."""
+    if not _br_pfad():
+        raise RuntimeError("Zum Ausprobieren fehlt der Browser auf dem Server.")
+    neu, lib = SPIELE_DIR / "lib.probe", SPIELE_DIR / "lib"
+    try:
+        await _sp_skript("spiele", lambda x: _bst_text("spiele", x), JARVIS_SPIELE_NEU="1")
+        for n, (titel, _w) in _SP_VORLAGEN.items():
+            _bst_text("spiele", f"Probe: „{titel}“ spielen …")
+            p = await asyncio.to_thread(_sp_probe_sync, _sp_lies(SP_ASSETS / "vorlagen" / f"{n}.js"), lib=neu)
+            if p.get("ohne"):
+                raise RuntimeError(f"Die Probe ging nicht: {p['ohne']}.")
+            if not p["ok"]:
+                raise BausteinPasstNicht(_sp_paket(neu), f"„{titel}“ läuft damit nicht: {p['fehler'][0][:200]}")
+        await asyncio.to_thread(_sp_tauschen, neu, lib)
+    finally:
+        await asyncio.to_thread(_shutil.rmtree, neu, True)
+
+
+def _sp_tauschen(neu: Path, lib: Path) -> None:
+    alt = lib.with_name("lib.alt")
+    _shutil.rmtree(alt, ignore_errors=True)
+    lib.rename(alt)
+    try:
+        neu.rename(lib)
+    except OSError:
+        alt.rename(lib)
+        raise
+    (SPIELE_DIR / "version").write_text(_sp_paket(lib, "three"), encoding="utf-8")
+    (SPIELE_DIR / "eigene").touch()
+    _shutil.rmtree(alt, ignore_errors=True)
+
+
+async def _bst_up_blender() -> None:
+    """Neueste Version laden und damit ein kleines Modell bauen, ansehen und ausgeben. Klappt das nicht, kommt die geprüfte Version zurück."""
+    if _bl_setup["laeuft"]:
+        raise RuntimeError("Blender wird gerade schon geladen.")
+    _bl_setup.update(laeuft=True, text="Neue Version")
+    try:
+        async with BLENDER.arbeit:
+            await BLENDER.stop()
+            alt, ver = _bl_version(), ""
+            try:
+                await _sp_skript("blender", lambda x: _bst_text("blender", x), JARVIS_BLENDER_NEU="1")
+                ver = _bl_version()
+                _bst_text("blender", "Probe: ein kleines Modell bauen …")
+                with __import__("tempfile").TemporaryDirectory(dir=BL_DATA if BL_DATA.exists() else None) as d:
+                    ziel = _json.dumps(str(Path(d) / "probe.glb"))
+                    await BLENDER.start()
+                    await BLENDER.skript("import bpy\nbpy.ops.mesh.primitive_cube_add(size=1)")
+                    await BLENDER.skript(f"ZIEL = {_json.dumps(str(Path(d) / 'bild_'))}\nANSICHTEN = [('schraeg', (1, -1.3, 0.7)), ('vorne', (0, -1, 0.15))]\n"
+                                         + _sp_lies(HERE / "assets" / "jarvis_blender_bild.py"), 420)
+                    await BLENDER.skript(f"import bpy\nbpy.ops.export_scene.gltf(filepath={ziel}, export_format='GLB', export_apply=True, export_yup=True)")
+                    if not await asyncio.to_thread(_bl_bild, Path(d)) or not (Path(d) / "probe.glb").exists():
+                        raise ValueError("kein Bild oder kein Modell")
+            except Exception as exc:  # noqa: BLE001
+                await BLENDER.stop()
+                _bst_text("blender", "Passt nicht, die geprüfte Version kommt zurück …")
+                (BLENDER_DIR / "stand").unlink(missing_ok=True)
+                await _sp_skript("blender")
+                if ver and ver != alt:
+                    raise BausteinPasstNicht(ver, f"Die Probe mit Blender {ver} ging nicht: {str(exc)[:200]}") from None
+                raise RuntimeError(f"Die neue Version war nicht ladbar: {str(exc)[:200]}") from None
+    finally:
+        _bl_setup.update(laeuft=False, text="")
+
+
+async def _sp_geprueft_zurueck(bid: str) -> None:
+    """Wieder die Versionen aus dem Jarvis-Repo."""
+    if bid == "blender":
+        async with BLENDER.arbeit:
+            await BLENDER.stop()
+            (BLENDER_DIR / "stand").unlink(missing_ok=True)
+            await _sp_skript("blender")
+    else:
+        (SPIELE_DIR / "stand").unlink(missing_ok=True)
+        await _sp_skript("spiele")
+
+
+def _sp_geprueft(bid: str) -> str:
+    """Geprüfte Version, wenn gerade eine selbst geholte läuft, sonst ''."""
+    if bid == "spiele" and (SPIELE_DIR / "eigene").exists():
+        return str(_json.loads(_sp_lies(HERE.parent / "spiele" / "package.json") or "{}").get("dependencies", {}).get("postprocessing") or "")
+    if bid == "blender" and (BLENDER_DIR / "eigene").exists() and (m := _re.search(r"^bpy==([\d.]+)", _sp_lies(HERE.parent / "blender" / "requirements.txt"), _re.M)):
+        return m[1]
+    return ""
+
+
+globals().setdefault("BAUSTEINE_EXTRA", []).extend([
+    {"id": "spiele", "name": "Spiele-Baukasten (three.js, Rapier …)", "gruppe": "3D", "info": "Spiele aus einem Satz. Die Nummer gehört zu postprocessing: Es legt fest, welches three.js passt.",
+     "installiert": lambda: _sp_paket(SPIELE_DIR / "lib") if _sp_bereit() else "", "quelle": {"art": "npm", "paket": "postprocessing"}, "update": _bst_up_spiele,
+     "probe": "Jarvis spielt vorher alle fünf Vorlagen damit.", "umbau": "server/hud/assets/spiele/jarvis-spiel.js, rahmen.js, server/spiele_install.sh; tests/spiele_test.py"},
+    {"id": "blender", "name": "Blender", "gruppe": "3D", "info": "3D-Modelle aus einem Satz (über MCP for Blender)", "installiert": _bl_version, "quelle": {"art": "pypi", "paket": "bpy"},
+     "update": _bst_up_blender, "probe": "Baut vorher ein kleines Modell, macht ein Bild davon und gibt es aus.",
+     "umbau": "server/hud/assets/jarvis_blender_host.py, jarvis_blender_bild.py, server/blender/requirements.txt, Klasse _BlenderMCP in hud_server.py; tests/spiele_test.py"}])
+
+
+# ---------------- Werkzeuge ----------------
+def _sp_show(art: str = "", sid: str = "") -> dict:
+    return {"type": "web", "title": "Spiele", "url": "/j/spiele/fenster" + (f"#{art}={sid}" if sid else f"#{art}" if art else "")}
+
+
+@_tool("spiel_bauen", "Neues 3D-Spiel aus einer Beschreibung bauen (läuft im Browser am PC und Handy). Jarvis schreibt es, spielt es selbst zur Probe, bessert nach "
+       "und meldet sich. Physik, Autos, Meer, Wolken, Explosionen, Kino-Look und Ton wählt er selbst passend aus.",
+       {"beschreibung": ("text", True, "Was für ein Spiel: Welt, Figur, Ziel, Gegner, Stimmung"), "titel": ("text", False, "kurzer Name")}, "normal", group="Spiele")
+async def _t_spiel_bauen(a, ctx):
+    try:
+        s = spiel_bauen(a.get("beschreibung") or "", a.get("titel") or "")
+        return {"ok": True, "spiel": s["id"], "meldung": f"Ich baue das Spiel „{s['titel']}“, probiere es selbst aus und melde mich, wenn es fertig ist."}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("spiel", "Eigene Jarvis-Spiele verwalten: aktion liste|spielen (öffnet und startet)|status|aendern (text)|reparieren (text = was kaputt ist)|version (nr, zurück auf)"
+       "|archivieren|zurueckholen|stopp. spiel = Name (leer = letztes)",
+       {"aktion": ("text", True, "liste|spielen|status|aendern|reparieren|version|archivieren|zurueckholen|stopp"), "spiel": ("text", False, "Name oder leer"),
+        "text": ("text", False, "Änderung"), "nr": ("ganz", False, "Version")}, "normal", group="Spiele")
+async def _t_spiel(a, ctx):
+    try:
+        return await _sp_aktion(SPIELE, a, a.get("spiel") or "")
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("blender_bauen", "3D-Modell mit Blender aus einer Beschreibung bauen (Tiere, Figuren, Fahrzeuge, Möbel, Deko; organische und farbige Formen). Ergebnis: GLB mit Bild, "
+       "nutzbar in Spielen und im 3D-Designer. druck=ja legt es danach druckfertig in den 3D-Designer. Maßgenaue Teile (Halter, Gehäuse) macht designer3d.",
+       {"beschreibung": ("text", True, "Was modelliert werden soll: Form, Haltung, Stil, Farben"), "titel": ("text", False, "kurzer Name"),
+        "druck": ("text", False, "ja = für den 3D-Drucker")}, "normal", group="Spiele")
+async def _t_blender_bauen(a, ctx):
+    try:
+        s = blender_bauen(a.get("beschreibung") or "", a.get("titel") or "", _pc_norm(a.get("druck") or "") in ("ja", "an", "true", "1"))
+        return {"ok": True, "modell": s["id"], "meldung": f"Ich modelliere „{s['titel']}“ in Blender und melde mich."}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("blender", "Blender-Modelle verwalten: aktion liste|zeigen|status|aendern (text)|drucken (an den 3D-Designer, groesse_mm)|version (nr)|archivieren|zurueckholen|stopp. "
+       "modell = Name (leer = letztes)",
+       {"aktion": ("text", True, "liste|zeigen|status|aendern|drucken|version|archivieren|zurueckholen|stopp"), "modell": ("text", False, "Name oder leer"),
+        "text": ("text", False, "Änderung"), "groesse_mm": ("zahl", False, "längste Seite in mm"), "nr": ("ganz", False, "Version")}, "normal", group="Spiele")
+async def _t_blender(a, ctx):
+    try:
+        return await _sp_aktion(MODELLE, a, a.get("modell") or "")
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("blender_einrichten", "Blender auf dem Jarvis-Server installieren (lädt 450 MB, belegt 1,1 GB). Nur wenn der Nutzer es will.", {}, "kritisch", group="Spiele")
+async def _t_blender_einrichten(a, ctx):
+    try:
+        return {"ok": True, "meldung": blender_einrichten()}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+async def _sp_aktion(ab: _Ablage, a: dict, ref: str) -> dict:
+    """Gemeinsam für Werkzeuge, Fenster und Sprache."""
+    akt, spiel = _pc_norm(a.get("aktion") or "liste"), ab is SPIELE
+    if akt.startswith(("list", "alle")):
+        lst = sorted((x for x in ab.alle() if x.get("status") != "archiv"), key=lambda x: -x.get("geaendert", 0))
+        zusatz = "" if spiel or _bl_bereit() else " " + _BL_FRAGE
+        return {"ok": True, "meldung": ("; ".join(_sp_kurz(x) for x in lst[:15]) if lst else "Noch keine Spiele. Sag „Bau mir ein Spiel, in dem …“." if spiel else "Noch keine Modelle.") + zusatz}
+    if akt.startswith("zurueckhol"):
+        return {"ok": True, "meldung": f"{_sp_kurz(ab.archiv(ref, False))} ist wieder da."}
+    if akt.startswith("status") and not spiel and not _bl_bereit():
+        return {"ok": True, "meldung": _bl_setup["text"] if _bl_setup["laeuft"] else _BL_FRAGE}
+    s = ab.get(ref)
+    if not s:
+        return {"fehler": "Das habe ich nicht gefunden." if ref else "Es gibt noch keins."}
+    _kv_set(ab.kv + "_aktiv", s["id"])
+    if akt.startswith(("spiel", "start", "zeig", "oeffn")):
+        if not s.get("version"):
+            return {"fehler": f"{_sp_kurz(s)}: {(s.get('schritte') or [{}])[-1].get('text', '')}"}
+        return {"ok": True, "meldung": f"„{s['titel']}“, viel Spaß." if spiel else _sp_kurz(s), "_show": _sp_show("spiel" if spiel else "modell", s["id"])}
+    if akt.startswith("status"):
+        return {"ok": True, "meldung": f"{_sp_kurz(s)}. {(s.get('schritte') or [{}])[-1].get('text', '')}"}
+    if akt.startswith(("aender", "reparier")):
+        text = str(a.get("text") or "")
+        if akt.startswith("reparier"):
+            text = "Behebe diesen Fehler im Spiel: " + (text or s.get("fehler") or "Es funktioniert nicht richtig.")
+        (spiel_aendern if spiel else blender_aendern)(s["id"], text)
+        return {"ok": True, "meldung": f"Ich ändere „{s['titel']}“ und melde mich."}
+    if akt.startswith("druck") and not spiel:
+        await blender_drucken(s["id"], float(a.get("groesse_mm") or 0))
+        return {"ok": True, "meldung": f"„{s['titel']}“ liegt jetzt im 3D-Designer.", "scan3d": True}
+    if akt.startswith("version"):
+        nr = int(a.get("nr") or 0)
+        code = ab.code(s, nr) if nr else ""
+        if not code:
+            return {"fehler": f"Version {nr} gibt es nicht (1 bis {s.get('version') or 0})."}
+        if ab.laeuft(s):
+            return {"fehler": f"An „{s['titel']}“ arbeite ich gerade noch."}
+        if not spiel:
+            return {"fehler": "Ältere Modelle hole ich mit „ändere das Modell …“ zurück."}
+        ab.version(s, code, f"zurück auf Version {nr}")
+        ab.log(s, f"Zurück auf Version {nr}.")
+        return {"ok": True, "meldung": f"„{s['titel']}“ steht wieder wie in Version {nr}."}
+    if akt.startswith("archiv"):
+        ab.archiv(s["id"], True)
+        return {"ok": True, "meldung": f"„{s['titel']}“ ist archiviert (nichts gelöscht)."}
+    if akt.startswith(("stop", "abbr")):
+        _sp_stopp(s["id"])
+        return {"ok": True, "meldung": "Ich höre nach dem laufenden Schritt damit auf."}
+    return {"fehler": "Unbekannte Aktion"}
+
+
+TOOL_BEREICHE.append(("spiele", "Spiele und Blender", ("spiel_bauen", "spiel", "blender"),
+                      ("spiel ", "spiele", "game", "3d-modell", "3d modell", "modellier", "blender", "minispiel", "level", "zocken"),
+                      "eigene 3D-Spiele aus einem Satz bauen, ändern, spielen; 3D-Modelle mit Blender für Spiele und Drucker"))
+_TB_NAME["spiele"] = "Spiele und Blender"
+_R_SP_THEMA = _re.compile(r"\b(?:spiel|game|minispiel|blender|modellier|3\s?d-?modell|skulptur|statue)", _re.I)
+_SP_PROMPT = ("\n\nSPIELE + BLENDER: „Bau mir ein Spiel …“ -> spiel_bauen, ändern/spielen/Liste -> spiel. Welche Technik nötig ist, entscheidest du selbst, frag nicht danach. "
+              "3D-Modell mit freier Form (Tier, Figur, Fahrzeug, Deko) -> blender_bauen, zum Drucken mit druck=ja. Maßgenaue Teile bleiben bei designer3d, ganze Szenen und Bilder bei "
+              "crucible_bauen. Fehlt Blender, sag das in einem Satz und biete blender_einrichten an (450 MB laden), installiere es nie ungefragt. Minecraft hat eigene Werkzeuge.")
+_sp_prev_agent2_system = _agent2_system
+
+
+def _agent2_system(base: str, dev: str, text: str | None = None) -> str:  # noqa: F811
+    s = _sp_prev_agent2_system(base, dev, text)
+    return s + _SP_PROMPT if not IS_PC and text and _R_SP_THEMA.search(text) else s
+
+
+_sp_prev_agent2_system_local = _agent2_system_local
+
+
+def _agent2_system_local(base: str, dev: str, text: str) -> str:  # noqa: F811
+    s = _sp_prev_agent2_system_local(base, dev, text)
+    return s + _SP_PROMPT if not IS_PC and text and _R_SP_THEMA.search(text) else s
+
+
+# ---------------- Programmier-KI: für Web-3D und Browser-Spiele dieselben, zueinander passenden Bibliotheken ----------------
+_R_SP_WEB3D = _re.compile(r"\b(?:three\.?js|webgl|web-?3d|3d-?(?:spiel|game|ansicht|szene|web\w*|animation|grafik)|browser-?(?:spiel|game)|spiel|game|partikel\w*|"
+                          r"physik-?engine|rapier|howler|sound-?effekt\w*|explosion\w*)\b", _re.I)
+_SP_CODE_HINWEIS = """
+
+Für 3D, Spiele, Effekte oder Ton im Browser: Passt es zum Projekt und hat das Projekt noch nichts Eigenes dafür, nimm diese geprüften, zueinander passenden
+npm-Pakete (offene Lizenzen), nur die wirklich nötigen: three@0.187.0 (3D), @dimforge/rapier3d-compat@0.21.0 (Physik, erst await RAPIER.init()),
+@takram/three-atmosphere@0.19.1 + @takram/three-clouds@0.7.6 (echter Himmel, Wolken), three.quarks@0.18.0 (Partikel: Feuer, Rauch, Explosion),
+postprocessing@6.39.6 (Kino-Look: Bloom, Tiefenschärfe; braucht three < 0.188), howler@2.2.4 (Ton). Vorhandene Bibliotheken des Projekts gehen vor.
+"""
+_sp_prev_ecc_auftrag = _ecc_auftrag
+
+
+async def _ecc_auftrag(n: str, info: dict, a: dict) -> str:  # noqa: F811
+    return await _sp_prev_ecc_auftrag(n, info, a) + (_SP_CODE_HINWEIS if _R_SP_WEB3D.search(str(a.get("ziel") or "")) else "")
+
+
+# ---------------- Per Sprache (ohne KI) ----------------
+_SP_NICHT = _re.compile(r"\b(?:minecraft|server|discord|velocity|bukkit|paper|plugin|spielplan|spielzeug|spielstand|fußball|fussball|beispiel)\b", _re.I)
+_SP_J = r"^\s*(?:(?:hey\s+)?jarvis[\s,]*)?(?:bitte\s+|kannst\s+du\s+(?:mir\s+)?)?"
+_R_SP_BAU = _re.compile(_SP_J + r"(?:bau|baue|erstell\w*|mach\w*|programmier\w*|entwickl\w*|schreib\w*)\s+(?:mir\s+|uns\s+)?(?:bitte\s+|mal\s+)?(?:ein(?:en)?\s+)?"
+                        r"(?P<vor>(?:[\w-]+\s+){0,3}?)(?:3\s?d-?)?(?P<wort>[\w-]*(?:spiel|game))\b\s*(?P<was>.{0,800})$", _re.I | _re.S)
+_R_SP_SPIELEN = _re.compile(_SP_J + r"(?:starte|öffne|oeffne|zeig\w*(?:\s+mir)?|spiel\w*(?:\s+wir)?)\s+(?:das\s+spiel|mein\s+spiel|unser\s+spiel)\s*(?P<n>.{0,60}?)\s*[.!]?$", _re.I)
+_R_SP_LISTE = _re.compile(_SP_J + r"(?:öffne|oeffne|zeig\w*(?:\s+mir)?|welche)\s+(?:die\s+|meine\s+|unsere\s+|eigene[n]?\s+)?spiele(?:\s+(?:fenster|gibt\s+es|habe\s+ich|haben\s+wir))?\s*[?.!]?$", _re.I)
+_R_SP_AENDERN = _re.compile(_SP_J + r"(?:ändere|aendere|änder|verbessere|erweitere)\s+(?:das|mein|unser)\s+spiel\s*(?:„(?P<n>[^“]{1,60})“)?\s*(?:so\s*,?\s*(?:dass)?|:|,|und)?\s*(?P<t>.{4,800})$", _re.I | _re.S)
+_R_BL_BAU = _re.compile(_SP_J + r"(?:modellier\w*|(?:bau|baue|erstell\w*|mach\w*)\s+(?:mir\s+)?(?:(?:in|mit)\s+blender|ein\s+(?:3\s?d-?|blender-?)modell\s+(?:von|vom)))\s+(?:mir\s+)?(?P<was>.{3,600})$", _re.I | _re.S)
+_R_BL_INST = _re.compile(_SP_J + r"(?:installier\w*|richte|lade)\s+(?:mir\s+)?(?:bitte\s+)?blender(?:\s+(?:ein|herunter|runter|auf\s+dem\s+server))?\s*[.!]?$", _re.I)
+_spl_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Spiele und Blender per Sprache
+    t = (text or "").strip()
+    if PREFS_UPSTREAM or IS_PC or not _sp_an() or len(t) > 900 or _listen_active(dev) or _SP_NICHT.search(t):
+        return await _spl_prev_phase2(text, dev)
+    r: dict | None = None
+    try:
+        if _R_SP_LISTE.match(t):
+            r = {**await _sp_aktion(SPIELE, {"aktion": "liste"}, ""), "_show": _sp_show()}
+        elif m := _R_SP_SPIELEN.match(t):
+            r = await _sp_aktion(SPIELE, {"aktion": "spielen"}, m["n"].strip(" „“\""))
+        elif m := _R_SP_AENDERN.match(t):
+            r = await _sp_aktion(SPIELE, {"aktion": "aendern", "text": m["t"]}, m["n"] or "") if SPIELE.alle() else None
+        elif (m := _R_SP_BAU.match(t)) and len(m["vor"] + m["was"]) + len(m["wort"]) > 9:
+            wort = m["wort"] if _pc_norm(m["wort"]) not in ("spiel", "game") else ""
+            s = spiel_bauen(" ".join(x for x in (m["vor"].strip(), wort, m["was"].strip()) if x))
+            r = {"meldung": f"Ich baue das Spiel „{s['titel']}“, {USER_TITLE}. Ich probiere es selbst aus und sage Bescheid, wenn es fertig ist."}
+        elif _R_BL_INST.match(t):  # ausdrücklich verlangt = Svens Ja
+            r = {"meldung": blender_einrichten()}
+        elif m := _R_BL_BAU.match(t):
+            druck = bool(_re.search(r"\b(?:druck\w*|zum\s+(?:aus)?drucken)\b", m["was"], _re.I))
+            s = blender_bauen(m["was"].strip(" .!"), "", druck)
+            r = {"meldung": f"Ich modelliere „{s['titel']}“ in Blender, {USER_TITLE}, und melde mich."}
+    except Exception as exc:  # noqa: BLE001
+        r = {"meldung": str(exc)[:300]}
+    if r is None:
+        return await _spl_prev_phase2(text, dev)
+    s = r.get("meldung") or r.get("fehler") or ""
+    return {"handled": True, "say": s, "display": s, **({"show": r["_show"]} if r.get("_show") else {}), **({"scan3d": True} if r.get("scan3d") else {})}
+
+
+# ---------------- HTTP ----------------
+def _sp_public(ab: _Ablage, s: dict) -> dict:
+    d, basis = ab.ordner / s["id"], "/j/spiele/datei/" + ("spiel" if ab is SPIELE else "modell") + f"/{s['id']}/"
+    dateien = {k: f"{basis}{n}?v={int((d / n).stat().st_mtime)}" for k, n in (("bild", "bild.png"), ("modell", "modell.glb"), ("blend", "modell.blend")) if (d / n).exists()}
+    if s.get("version"):
+        dateien["code"] = f"{basis}v{s['version']}{ab.endung}"
+    return {**s, "dateien": dateien, "laeuft": ab.laeuft(s)}
+
+
+@app.get("/j/spiele/stand")
+async def j_spiele_stand():
+    return {"bereit": _sp_bereit(), "an": _sp_an(), "stand": _sp_stand(), "version": _sp_lies(SPIELE_DIR / "version").strip(),
+            "blender": {"bereit": _bl_bereit(), "version": _bl_version(), "laedt": _bl_setup["laeuft"], "text": _bl_setup["text"]},
+            "spiele": [_sp_public(SPIELE, x) for x in sorted(SPIELE.alle(), key=lambda x: -x.get("geaendert", 0))],
+            "modelle": [_sp_public(MODELLE, x) for x in sorted(MODELLE.alle(), key=lambda x: -x.get("geaendert", 0))]}
+
+
+@app.get("/j/spiele/lib/{name:path}")
+async def j_spiele_lib(name: str):
+    """Offene Bibliotheken, ohne Anmeldung: der abgeschottete Rahmen der Spiele hat bewusst keine."""
+    f = _sp_lib_datei(name)
+    if not f:
+        return JSONResponse({"fehler": "nicht gefunden"}, status_code=404, headers={"Access-Control-Allow-Origin": "*"})
+    return FileResponse(f, media_type=_sp_mime(f), headers={"Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin", "X-Content-Type-Options": "nosniff",
+                                                            "Cache-Control": "public, max-age=31536000, immutable" if name.startswith("~") else "no-cache"})
+
+
+@app.get("/j/spiele/rahmen.js")
+async def j_spiele_rahmen():
+    return FileResponse(SP_ASSETS / "rahmen.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/j/spiele/fenster")
+async def j_spiele_fenster():
+    return HTMLResponse(_sp_lies(SP_ASSETS / "fenster.html"))
+
+
+@app.get("/j/spiele/datei/{art}/{sid}/{name}")
+async def j_spiele_datei(art: str, sid: str, name: str):
+    ab = {"spiel": SPIELE, "modell": MODELLE}.get(art)
+    if not ab or not _re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", sid):
+        return JSONResponse({"fehler": "ungültig"}, status_code=400)
+    d = ab.ordner / sid
+    f = _sp_modell_datei(d / "modelle", name[2:]) if name.startswith("m-") else d / name if _re.fullmatch(r"bild\.png|modell\.(?:glb|blend)|v\d{1,5}\.(?:js|py)", name) else None
+    if not f or not f.is_file():
+        return JSONResponse({"fehler": "nicht gefunden"}, status_code=404)
+    s = next((x for x in ab.alle() if x["id"] == sid), {})
+    nice = _re.sub(r"[^a-zA-Z0-9_-]+", "-", s.get("titel") or sid).strip("-")[:50] or sid
+    # Der Code eines Spiels ist KI-Text: als reiner Text ausliefern, nie als Seite oder Skript dieser Herkunft
+    return FileResponse(f, media_type="text/plain; charset=utf-8" if f.suffix in (".js", ".py") else _sp_mime(f), filename=f"{nice}{f.suffix}" if f.suffix in (".glb", ".blend") else None,
+                        headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+
+
+@app.post("/j/spiele/aktion")
+async def j_spiele_aktion(request: Request):
+    try:
+        b = await request.json()
+        if not isinstance(b, dict):
+            raise ValueError("Kein gültiges JSON")
+        akt, art = str(b.get("aktion") or ""), str(b.get("art") or "spiel")
+        ab = SPIELE if art == "spiel" else MODELLE
+        if akt == "bauen":
+            s = spiel_bauen(str(b.get("text") or ""), str(b.get("titel") or "")) if ab is SPIELE else blender_bauen(str(b.get("text") or ""), str(b.get("titel") or ""), bool(b.get("druck")))
+            return {"ok": True, "id": s["id"], "meldung": f"„{s['titel']}“ wird gebaut."}
+        if akt == "blender_einrichten":
+            return {"ok": True, "meldung": blender_einrichten()}
+        if akt == "rekord":
+            s = SPIELE.get(str(b.get("id") or ""))
+            p = max(0, min(10 ** 12, int(float(b.get("punkte") or 0))))
+            if s and p > int(s.get("rekord") or 0):
+                s["rekord"] = p
+                SPIELE.save(s)
+            return {"ok": True, "rekord": int((s or {}).get("rekord") or 0)}
+        r = await _sp_aktion(ab, b, str(b.get("id") or ""))
+        r.pop("_show", None)
+        return r if not r.get("fehler") else JSONResponse(r, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:400]}, status_code=400)
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

@@ -561,6 +561,21 @@ elif ! node_install || ! BUSY_WATCH="$R/ecc" busy "AgentShield laden" bash "$R/a
   echo "  WARNUNG: AgentShield konnte nicht installiert werden. ECC geht trotzdem."
 fi
 
+will spiele && echo "  Spiele-Baukasten (three.js, Rapier, Wolken, Effekte, Ton, ca. 25 MB)"
+# "Bau mir ein Spiel, in dem ...": feste Versionen mit Pruefsummen, keine Installations-Skripte. Aus mit JARVIS_SPIELE=0.
+if ! will spiele; then :
+elif [[ "$(setting JARVIS_SPIELE)" == "0" ]]; then
+  echo "  Spiele sind aus (JARVIS_SPIELE=0)."
+  rm -f spiele/ready
+elif ! node_install || ! BUSY_WATCH="$R/spiele" busy "Spiele-Baukasten laden" bash "$R/app/server/spiele_install.sh" "$R"; then
+  kaputt spiele "Der Spiele-Baukasten konnte nicht geladen werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
+fi
+# Blender (1,1 GB) kommt nur nach Svens Ja in Jarvis. Ist es da, zieht das Update es mit.
+if will blender && [[ -d blender/venv || " ${JARVIS_NUR:-} " == *" blender "* ]]; then
+  echo "  Blender (3D-Modelle)"
+  BUSY_WATCH="$R/blender" busy "Blender laden" bash "$R/app/server/blender_install.sh" "$R" || kaputt blender "Blender konnte nicht erneuert werden. Jarvis läuft trotzdem."
+fi
+
 # Uebersicht der Bausteine fuer das HUD (Einstellungen > Updates, Werkzeug server_update)
 bv() { "$UV" pip show --python "$1" "$2" 2>/dev/null | awk '/^Version:/ {print $2}'; }
 B_UV="$("$UV" --version 2>/dev/null | awk '{print $2}')" \
@@ -577,6 +592,8 @@ B_LEGO="$(cat tools/lego/version 2>/dev/null)" \
 B_SCRCPY="$SCRCPY_VER" \
 B_COLMAP="$( [[ -f scan3d/pgm/ready ]] && ls scan3d/pgm/conda-meta 2>/dev/null | grep -oE '^colmap-[0-9.]+' | head -1 | cut -d- -f2)" \
 B_CRUCIBLE="$( [[ -f crucible/ready ]] && cat crucible/version 2>/dev/null)" \
+B_SPIELE="$( [[ -f spiele/ready ]] && cat spiele/version 2>/dev/null)" \
+B_BLENDER="$( [[ -f blender/ready ]] && cat blender/version 2>/dev/null)" \
 B_RUFLO="$( [[ -f ruflo/ready ]] && cat ruflo/version 2>/dev/null)" \
 B_ECC="$(grep -oE '"version": "[0-9.]+"' ecc/texte/stand.json 2>/dev/null | cut -d'"' -f4)" \
 B_SLICER="$( [[ -f slicer/ready ]] && slicer/prusa-slicer --help 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" \
@@ -586,7 +603,7 @@ import json, os, time
 names = [("UV", "uv (Python-Werkzeug)"), ("OJ", "OpenJarvis"), ("OL", "Ollama"), ("PIPER", "Piper (Stimme)"), ("POCKET", "Pocket TTS (natürliche Stimme)"),
          ("FW", "faster-whisper (Spracherkennung)"), ("NODE", "Node (Weltblick, Crucible, Ruflo)"), ("TORCH", "PyTorch (3D-Scan)"),
          ("TRIMESH", "trimesh (3D)"), ("MANIFOLD", "manifold3d (3D-Designer)"), ("COLMAP", "COLMAP (Photogrammetrie)"),
-         ("SLICER", "PrusaSlicer"), ("CRUCIBLE", "Crucible (3D-Szenen)"), ("RUFLO", "Ruflo (KI-Team)"), ("ECC", "ECC (Fachwissen fürs Programmieren)"), ("LEGO", "lego (Zertifikate)"), ("SCRCPY", "scrcpy (Android-Bildschirm)")]
+         ("SLICER", "PrusaSlicer"), ("CRUCIBLE", "Crucible (3D-Szenen)"), ("SPIELE", "three.js (Spiele)"), ("BLENDER", "Blender (3D-Modelle)"), ("RUFLO", "Ruflo (KI-Team)"), ("ECC", "ECC (Fachwissen fürs Programmieren)"), ("LEGO", "lego (Zertifikate)"), ("SCRCPY", "scrcpy (Android-Bildschirm)")]
 rows = [{"name": n, "version": os.environ.get("B_" + k, "").strip()} for k, n in names if os.environ.get("B_" + k, "").strip()]
 neu = [x.strip() for x in os.environ.get("B_NEU", "").split(",") if x.strip()]
 os.makedirs("data", exist_ok=True)
