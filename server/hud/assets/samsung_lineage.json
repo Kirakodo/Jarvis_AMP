@@ -1,5 +1,64 @@
 {
 "quelle": "LineageOS-Wiki (github.com/LineageOS/lineage_wiki, _data/devices), Stand 26.12.2026",
+"fest_quelle": "github.com/fakemanoan (inoffizielles LineageOS 18.1 und TWRP 3.7.0 für Exynos 7420), Stand 28.12.2026, Prüfsummen selbst gebildet",
+"fest": {
+"zeroflte": {
+"version": "18.1",
+"rom": {
+"url": "https://github.com/fakemanoan/LineageOS-Releases/releases/download/A11-15042026/lineage-18.1-20260415-UNOFFICIAL-zeroflte.zip",
+"size": 684992747,
+"sha256": "7d083ed41cd19c2826946f408aec855a109697f5bf5aefc94e7bffd24560ebd2"
+},
+"twrp": {
+"url": "https://github.com/fakemanoan/TWRP-Releases/releases/download/TWRP_3.7.0-9.0-3/TWRP_3.7.0-9.0-3-fakeman_zeroflte.img",
+"size": 31741968,
+"sha256": "d31fe16c0c2adb1cd70e71f7dbaa32484ccad78c19d80217f5953d00b6fb813f"
+},
+"teile": "/dev/block/platform/15570000.ufs/by-name/"
+},
+"zerolte": {
+"version": "18.1",
+"rom": {
+"url": "https://github.com/fakemanoan/LineageOS-Releases/releases/download/A11-15042026/lineage-18.1-20260415-UNOFFICIAL-zerolte.zip",
+"size": 684986430,
+"sha256": "c931021a4d66689ed73c083546fb98e1238c2e4919ee18ef80ade734794d73c5"
+},
+"twrp": {
+"url": "https://github.com/fakemanoan/TWRP-Releases/releases/download/TWRP_3.7.0-9.0-3/TWRP_3.7.0-9.0-3-fakeman_zerolte.img",
+"size": 31877136,
+"sha256": "a15c575e76dc1000673d907f2efa5fa1d0562bb0e5e7caa702ec69d8f2c0fbec"
+},
+"teile": "/dev/block/platform/15570000.ufs/by-name/"
+},
+"zenlte": {
+"version": "18.1",
+"rom": {
+"url": "https://github.com/fakemanoan/LineageOS-Releases/releases/download/A11-15042026/lineage-18.1-20260415-UNOFFICIAL-zenlte.zip",
+"size": 687050472,
+"sha256": "cce1b22fd33ff63131a2daa66a20fbd099d9ac7175ae7c44aa46c9cc6c11985d"
+},
+"twrp": {
+"url": "https://github.com/fakemanoan/TWRP-Releases/releases/download/TWRP_3.7.0-9.0-3/TWRP_3.7.0-9.0-3-fakeman_zenlte.img",
+"size": 31850512,
+"sha256": "0723828d48da19f52a0dfbd24d46910814288ed6be0e3a9d3a40d6a0f696ccd0"
+},
+"teile": "/dev/block/platform/15570000.ufs/by-name/"
+},
+"noblelte": {
+"version": "18.1",
+"rom": {
+"url": "https://github.com/fakemanoan/LineageOS-Releases/releases/download/A11-15042026/lineage-18.1-20260415-UNOFFICIAL-noblelte.zip",
+"size": 687186492,
+"sha256": "d40855eee8e8a26469361b4b08e763b6e9da00b799f2c242194d9d20dd15801f"
+},
+"twrp": {
+"url": "https://github.com/fakemanoan/TWRP-Releases/releases/download/TWRP_3.7.0-9.0-3/TWRP_3.7.0-9.0-3-fakeman_noblelte.img",
+"size": 30908432,
+"sha256": "446b306a5f4b90e1787a768289e943ebfa0931b3be004d26388335adbc944845"
+},
+"teile": "/dev/block/platform/15570000.ufs/by-name/"
+}
+},
 "modelle": {
 "GT-I9100": {
 "name": "Galaxy S II",
@@ -624,11 +683,243 @@
 },
 "SM-G920F": {
 "name": "Galaxy S6",
-"code": "zerofltexx"
+"code": "zeroflte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G920FD": {
+"name": "Galaxy S6",
+"code": "zeroflte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G920I": {
+"name": "Galaxy S6",
+"code": "zeroflte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G920K": {
+"name": "Galaxy S6",
+"code": "zeroflte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G920L": {
+"name": "Galaxy S6",
+"code": "zeroflte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G920S": {
+"name": "Galaxy S6",
+"code": "zeroflte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G920T": {
+"name": "Galaxy S6",
+"code": "zeroflte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G920W8": {
+"name": "Galaxy S6",
+"code": "zeroflte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
 },
 "SM-G925F": {
 "name": "Galaxy S6 Edge",
-"code": "zeroltexx"
+"code": "zerolte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G925FD": {
+"name": "Galaxy S6 Edge",
+"code": "zerolte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G925I": {
+"name": "Galaxy S6 Edge",
+"code": "zerolte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G925K": {
+"name": "Galaxy S6 Edge",
+"code": "zerolte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G925L": {
+"name": "Galaxy S6 Edge",
+"code": "zerolte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G925S": {
+"name": "Galaxy S6 Edge",
+"code": "zerolte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G925T": {
+"name": "Galaxy S6 Edge",
+"code": "zerolte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G925W8": {
+"name": "Galaxy S6 Edge",
+"code": "zerolte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G928C": {
+"name": "Galaxy S6 Edge+",
+"code": "zenlte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G928F": {
+"name": "Galaxy S6 Edge+",
+"code": "zenlte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G928I": {
+"name": "Galaxy S6 Edge+",
+"code": "zenlte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G928K": {
+"name": "Galaxy S6 Edge+",
+"code": "zenlte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G928L": {
+"name": "Galaxy S6 Edge+",
+"code": "zenlte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G928S": {
+"name": "Galaxy S6 Edge+",
+"code": "zenlte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G928T": {
+"name": "Galaxy S6 Edge+",
+"code": "zenlte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-G928W8": {
+"name": "Galaxy S6 Edge+",
+"code": "zenlte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
 },
 "SM-G930F": {
 "name": "Galaxy S7",
@@ -955,6 +1246,86 @@
 "SM-N900W8": {
 "name": "Galaxy Note 3 LTE (N900T/V/W8)",
 "code": "hltetmo"
+},
+"SM-N920C": {
+"name": "Galaxy Note 5",
+"code": "noblelte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-N920G": {
+"name": "Galaxy Note 5",
+"code": "noblelte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-N920I": {
+"name": "Galaxy Note 5",
+"code": "noblelte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-N920K": {
+"name": "Galaxy Note 5",
+"code": "noblelte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-N920L": {
+"name": "Galaxy Note 5",
+"code": "noblelte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-N920S": {
+"name": "Galaxy Note 5",
+"code": "noblelte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-N920T": {
+"name": "Galaxy Note 5",
+"code": "noblelte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
+},
+"SM-N920W8": {
+"name": "Galaxy Note 5",
+"code": "noblelte",
+"art": "twrp",
+"android": [
+"7"
+],
+"down": "Handy ausschalten. Leiser + Home-Taste + Ein/Aus zusammen gedrückt halten.",
+"reco": "Lauter + Home-Taste + Ein/Aus zusammen gedrückt halten, bis „TWRP“ oder „teamwin“ erscheint."
 },
 "SM-N960F": {
 "name": "Galaxy Note 9",

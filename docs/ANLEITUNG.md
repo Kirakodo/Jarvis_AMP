@@ -3122,21 +3122,25 @@ Abschreiben langer Aufnahmen. Chat-Antworten macht es kaum schneller.
 1. Handy per USB-Datenkabel an einen PC oder Raspberry Pi mit Jarvis stecken.
 2. Am Handy: Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen.
 3. Einstellungen → Entwickleroptionen → „USB-Debugging“ einschalten und die Frage am Handy bestätigen.
-4. Werkzeuge → Geräte → Alte Handys: Jarvis zeigt das Modell von selbst. „Für den Cluster einrichten“ drücken.
-5. PIN am Handy ausschalten, dann rechnet es nach einem Neustart von selbst weiter.
+4. Werkzeuge → Geräte → Alte Handys: Jarvis zeigt das Modell von selbst und bietet an, was damit geht.
 
-| | Einrichten (empfohlen) | Umflashen |
-| --- | --- | --- |
-| Was passiert | Helfer-App kommt aufs vorhandene Android | LineageOS ersetzt Samsungs System, danach die Helfer-App |
-| Löscht etwas | nein | **alles**, Garantie und Knox sind für immer weg |
-| Geht mit | jedem Android ab 7 | manchen Samsung-Modellen, Jarvis sagt es dazu |
-| Dauer | etwa 2 Minuten | etwa eine Stunde, zwischendurch Tasten am Handy drücken |
+| | Alles löschen + Jarvis-Firmware | Alles löschen, nur Konsole | Einrichten ohne Löschen |
+| --- | --- | --- | --- |
+| Was passiert | LineageOS mit fest eingebauter Jarvis-Konsole ersetzt Samsungs System | Samsungs System bleibt, das Handy wird zurückgesetzt und auf die Konsole gesperrt | Helfer-App kommt aufs vorhandene Android |
+| Löscht etwas | **alles**, Garantie und Knox sind für immer weg | **alles** | nein |
+| Geht mit | manchen Samsung-Modellen, Jarvis sagt es dazu. Galaxy S6, S6 Edge, S6 Edge+ und Note 5 sind dabei | jedem Android ab 7 | jedem Android ab 7 |
+| Du machst | Tasten am Handy drücken, Jarvis sagt welche | am Handy „Auf Werkseinstellungen zurücksetzen“, danach USB-Debugging wieder an | nichts |
 
+- **WLAN:** Ein Handy mit alten Daten bleibt offline. Trag das WLAN im Fenster ein, Jarvis gibt es dem Handy erst nach dem Löschen über das USB-Kabel.
+- **Galaxy S6 und Geschwister:** Sobald TWRP läuft, geht alles von selbst: Jarvis überschreibt den ganzen Datenspeicher mit Nullen, prüft das, spielt das System auf und
+  baut die Konsole ein. Das System stammt von Hobby-Entwicklern (LineageOS 18.1, Android 11), offiziell gibt es für diese Handys keins mehr.
+- **Vor dem Löschen** am Handy alle Google- und Samsung-Konten abmelden, sonst sperrt sich das Handy danach.
+- **Fertig heißt verbunden:** Kommt das Handy nicht zu Jarvis durch, steht der Grund auf der Karte (zum Beispiel „WLAN ist am Handy aus“).
 - **Dein eigenes Handy ist geschützt:** Jarvis nimmt nur Handys, die wirklich am USB-Kabel stecken, nie über WLAN-Debugging. Handys mit SIM-Karte oder mit
   deiner normalen Jarvis-App fasst es nicht an. Vor jedem Start bestätigst du genau dieses eine Modell, beim kleinsten Zweifel bricht Jarvis ab.
 - **Akku:** Rechnet nur am Ladegerät, Pause ab 40 °C. Kühl hinlegen. Wölbt sich der Akku, das Handy nicht mehr benutzen.
 - **Konsole:** auf dem Handy, im Fenster „Alte Handys“ und im Fenster „Cluster“.
-- **Sprache:** „Richte mein altes Handy für den Cluster ein“, „Was machen meine alten Handys?“, „Mein altes Handy soll nicht mehr mitrechnen“.
+- **Sprache:** „Richte mein altes Handy für den Cluster ein“, „Lösche mein altes Handy komplett“, „Was machen meine alten Handys?“, „Mein altes Handy soll nicht mehr mitrechnen“.
 
 ## Design
 

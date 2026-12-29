@@ -1,9 +1,11 @@
 """Alte Handys per USB in den Jarvis-Cluster holen. Läuft am PC oder Raspberry Pi, an dem das Handy steckt (hud_server.py ruft es auf).
 
-Zwei Wege:
+Drei Wege:
   einrichten  Helfer-App aufs vorhandene Android spielen. Löscht nichts, geht mit jedem Android ab 7.
-  umflashen   Samsung-Handys mit LineageOS neu aufsetzen (löscht alles), danach einrichten. Nur Modelle, für die LineageOS gerade
-              gebaut wird (samsung_lineage.json aus dem LineageOS-Wiki). Ablauf wie in der Anleitung dort, mit samloader-rs.
+  leeren      Alles löschen (Werkseinstellungen), danach zeigt das Handy nur noch die Konsole. Geht mit jedem Android ab 7, Samsungs System bleibt.
+  umflashen   Alles löschen und die Jarvis-Firmware aufspielen: LineageOS plus ein kleines Paket (jarvis_firmware/), das alles Unnötige entfernt
+              und die Konsole fest einbaut. Nur Modelle aus samsung_lineage.json. Offizielle Modelle laufen wie in der LineageOS-Anleitung,
+              für S6, S6 Edge, S6 Edge+ und Note 5 (art „twrp“) macht Jarvis über TWRP alles selbst und überschreibt vorher den ganzen Speicher.
 
 Ein Auftrag zum Umflashen besteht aus Schritten, zwischen denen am Handy Tasten gedrückt werden müssen. Jarvis erkennt am USB-Kabel,
 wann es weitergeht. Schutz für fremde Geräte: Angefasst wird nur das eine Handy, dessen Seriennummer der Nutzer bestätigt hat und die das Betriebssystem
@@ -17,6 +19,7 @@ import re
 import sys
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
@@ -27,9 +30,14 @@ SAMLOADER_SHA = {"linux-x86_64": "da8517eaef5934df3717c76c6b4e383b269b145e1adece
                  "windows-x86_64": "37e3b6a62add0626b25a3f8a777b27cf2df5cb2253919f93de07de5c79752932", "windows-aarch64": "2db2517ef43164818f369fe282e2e4fa6f90421f2355a3cd13309ae189755894"}
 MIN_SDK = 24
 VID, DOWNLOAD_PIDS = "04e8", ("685d", "6601", "68c3")
+GITHUB_FEST = "https://github.com/fakemanoan/"
 RISIKO = ("Umflashen löscht ALLES auf dem Handy: Fotos, Chats, Apps, Konten. Samsung-Garantie und Knox (Samsung Pay, Secure Folder) sind danach für immer weg, "
           "auch wenn du später wieder Samsungs System aufspielst. Geht etwas schief, kann das Handy unbrauchbar werden. "
           "Entferne vorher am Handy dein Google- und Samsung-Konto, sonst sperrt es sich danach.")
+RISIKO_LEEREN = ("Das löscht ALLES auf dem Handy: Fotos, Chats, Apps, Konten. Danach zeigt es nur noch die Jarvis-Konsole. Samsungs System bleibt drauf, die Garantie auch. "
+                 "Entferne vorher am Handy dein Google- und Samsung-Konto, sonst sperrt es sich danach.")
+HOBBY = ("Das System dafür baut ein Hobby-Entwickler (fakemanoan), nicht LineageOS selbst. Root-Rechte (KernelSU) sind darin eingebaut. "
+         "Jarvis nimmt nur genau die geprüfte Fassung.")
 ENTWICKLER = ("Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen. Danach Einstellungen → Entwickleroptionen")
 PROPS = {"hersteller": "ro.product.manufacturer", "modell": "ro.product.model", "geraet": "ro.product.device", "name": "ro.product.marketname", "android": "ro.build.version.release",
          "sdk": "ro.build.version.sdk", "abi": "ro.product.cpu.abi", "oneui": "ro.build.version.oneui", "sperre": "ro.boot.flash.locked", "vb": "ro.boot.verifiedbootstate",
@@ -38,6 +46,11 @@ PROPS = {"hersteller": "ro.product.manufacturer", "modell": "ro.product.model", 
 
 def tabelle() -> dict:
     return json.loads((HIER / "samsung_lineage.json").read_text(encoding="utf-8"))["modelle"]
+
+
+def fest(code: str) -> dict:
+    """Feste Dateien (Adresse, Größe, Prüfsumme) für Modelle ohne offizielles LineageOS."""
+    return json.loads((HIER / "samsung_lineage.json").read_text(encoding="utf-8"))["fest"].get(code) or {}
 
 
 def modell_kurz(m: str) -> str:
@@ -61,7 +74,7 @@ def bewerten(i: dict) -> dict:
     name = e.get("name") or i.get("name") or i.get("modell") or "Handy"
     if samsung and not name.lower().startswith("samsung"):
         name = "Samsung " + name
-    r = {"name": name, "modell": m, "app": True, "app_grund": "", "flash": False, "flash_grund": "", "art": e.get("art", "")}
+    r = {"name": name, "modell": m, "app": True, "app_grund": "", "flash": False, "flash_grund": "", "art": e.get("art", ""), "hinweis": HOBBY if e.get("art") == "twrp" else ""}
     sdk = int(i.get("sdk") or 0) if str(i.get("sdk") or "0").isdigit() else 0
     if sdk and sdk < MIN_SDK:
         r.update(app=False, app_grund=f"Android {i.get('android')} ist zu alt, die Helfer-App braucht mindestens Android 7.")
@@ -70,7 +83,7 @@ def bewerten(i: dict) -> dict:
     fest = i.get("sperre") != "0" and i.get("vb") != "orange"
     oneui = int(i["oneui"]) if str(i.get("oneui") or "").isdigit() else 0
     if not samsung:
-        g = "Umflashen baut Jarvis nur für Samsung-Handys. Die Helfer-App reicht aber völlig."
+        g = "Eine eigene Firmware gibt es nur für Samsung-Handys. „Alles löschen“ geht aber auch hier, danach zeigt es nur noch die Konsole."
     elif i.get("lineage"):
         g = f"Läuft schon mit LineageOS {i['lineage']}."
     elif not e:
@@ -90,14 +103,19 @@ def bewerten(i: dict) -> dict:
         g = f"LineageOS braucht hier genau den Samsung-Stand {' oder '.join(e['boot'])}, drauf ist {i['boot']}."
     else:
         r["flash"], g = True, ""
-    r["flash_grund"] = g
+    r["flash_grund"], r["leeren"] = g, r["app"]
     if e1 := geschuetzt(i.get("eigen") or ""):
-        r.update(app=False, app_grund=e1, flash=False, flash_grund=e1, eigen=True)
+        r.update(app=False, app_grund=e1, flash=False, flash_grund=e1, leeren=False, eigen=True)
     return r
+
+
+class Weg(RuntimeError):
+    """Das Handy ist gerade nicht am Kabel (zum Beispiel, weil es neu startet)."""
 
 
 class Handy:
     """d = Dienste vom HUD: run(cmd, timeout), stream(job, log, cmd, p0, p1, timeout, fehler), download(job, log, url, ziel, sha, groesse, p0, p1),
+    treiber (None oder Windows-Treiberhilfe mit fehlt(art) und einrichten(job, log, art)),
     schutz (Modul jarvis_geraeteschutz: Kabel und „eigenes Handy“), step(job, log, name, pct, hinweis), tools(job, log, p0, p1), adb(), sudo (bool), ordner (Path), fremd(props) -> bool, Stop (Ausnahme beim Abbrechen)."""
 
     def __init__(self, d):
@@ -130,7 +148,7 @@ class Handy:
 
     def pruefen(self, serie: str) -> None:
         if not self.am_kabel(serie):
-            raise RuntimeError("Das ausgewählte Handy steckt nicht (mehr) am USB-Kabel. Jarvis hat angehalten, damit kein anderes Gerät getroffen wird.")
+            raise Weg("Das ausgewählte Handy steckt nicht (mehr) am USB-Kabel. Jarvis hat angehalten, damit kein anderes Gerät getroffen wird.")
 
     def pruefen_eigen(self, serie: str) -> dict:
         """Vor jedem Eingriff: richtiges Gerät am Kabel und nicht das Handy, das jemand benutzt."""
@@ -184,6 +202,10 @@ class Handy:
                     continue
                 if not (art == "recovery" and self.stand().get("serie") == serie):   # in der Recovery antwortet nur das Handy, das Jarvis gerade umflasht
                     i["eigen"] = self.d.schutz.eigenes(serie)
+                elif not i.get("lineage"):   # TWRP nennt sein eigenes Modell
+                    i.update(modell=self.stand().get("modell", ""), hersteller="samsung")
+                    out.append({"serie": serie, "zustand": "recovery", **i, **bewerten({"modell": i["modell"], "hersteller": "samsung"}), "app": False, "leeren": False, "flash": True, "flash_grund": ""})
+                    continue
                 out.append({"serie": serie, "zustand": "adb" if art == "device" else "recovery", **i, **bewerten(i)})
             elif art == "sideload" and self.stand().get("serie") == serie:   # nur, wenn Jarvis hier gerade umflasht: das kann auch ein R1 sein
                 m = self.stand().get("modell", "")
@@ -220,7 +242,11 @@ class Handy:
             while time.time() - t0 < dauer:
                 if job.get("abbrechen") and job.get("abbrechbar"):
                     raise self.d.Stop()
-                if r := bis():
+                try:
+                    r = bis()
+                except Weg:   # beim Warten startet das Handy oft neu
+                    r = None
+                if r:
                     return r
                 if weiter and job.get("weiter"):
                     return True
@@ -231,6 +257,51 @@ class Handy:
 
     def ist(self, serie: str, *arten) -> bool:
         return any(s == serie and a in arten for s, a in self.liste())
+
+    def mit_treiber(self, job: dict, log, serie: str, bis, art: str = "adb"):
+        """Windows kennt alte Handys in der Recovery oft nicht (kein Treiber). Dann fragt Jarvis und richtet ihn selbst ein."""
+        st = {"t": time.time(), "fertig": getattr(self.d, "treiber", None) is None}
+
+        def f():
+            if r := bis():
+                return r
+            if not st["fertig"] and time.time() - st["t"] > self.takt * 10:
+                st["t"] = time.time()
+                if self.d.treiber.fehlt(art):
+                    st["fertig"], alt = True, job.get("hinweis") or ""
+                    job["hinweis"] = ("Windows hat für das Handy in diesem Zustand keinen USB-Treiber. Jarvis richtet dafür den Windows-eigenen Treiber WinUSB ein und prüft danach, "
+                                      "ob alle anderen USB-Geräte weiter gehen. Einverstanden? Dann „Erledigt, weiter“ drücken und die Windows-Abfrage mit „Ja“ bestätigen.")
+                    self.warte(job, lambda: None, 3600, "Ohne den USB-Treiber sieht Windows das Handy nicht. Einfach nochmal starten, es geht dann hier weiter.", weiter=True)
+                    self.d.treiber.einrichten(job, log, art)
+                    job["hinweis"] = alt
+            return None
+        return f
+
+    def helfer_stand(self, serie: str) -> dict:
+        """Was die Helfer-App über sich sagt: verbunden, verbindung, wlan, besitzer, gesperrt, zeilen"""
+        x = re.findall(r"^\s*jarvis\.(\w+)=(.*?)\s*$", self.sh(serie, f"dumpsys activity service {PKG}/.Dienst", 20), re.M)
+        return {**dict(x), "zeilen": [v for k, v in x if k == "zeile"]}
+
+    def verbunden(self, serie: str, dauer: float = 120) -> str:
+        """Wartet, bis das Handy wirklich bei Jarvis angemeldet ist. Rückgabe: leer oder der Grund, warum nicht."""
+        t0, s = time.time(), {}
+        while time.time() - t0 < dauer * min(1.0, self.takt / 2):
+            s = self.helfer_stand(serie)
+            if s.get("verbunden") == "1":
+                return ""
+            time.sleep(self.takt)
+        if s.get("wlan") == "aus":
+            return "WLAN ist am Handy aus"
+        if s.get("wlan") == "kein Netz":
+            return "das Handy ist mit keinem WLAN verbunden"
+        letzte = next((z for z in reversed(s.get("zeilen") or []) if "erreichbar" in z), "")
+        return (s.get("verbindung") or "die Helfer-App antwortet nicht") + (f" ({letzte[-160:]})" if letzte else "")
+
+    def apk_holen(self, job: dict, log, a: dict, p0: float, p1: float) -> Path:
+        apk = self.d.ordner / "jarvis_helfer.apk"
+        apk.unlink(missing_ok=True)   # immer die neueste
+        self.d.download(job, log, a["apk"], apk, "", 0, p0, p1)
+        return apk
 
     # ---------------- Weg 1: Helfer-App ----------------
     def einrichten(self, job: dict, log, a: dict, p0: float = 0, p1: float = 99) -> str:
@@ -252,17 +323,23 @@ class Handy:
         if not b["app"]:
             raise RuntimeError(b["app_grund"])
         log(f"{b['name']} ({b['modell']}), Android {i.get('android')}, {i.get('ram_gb', '?')} GB RAM")
+        konsole = bool(a.get("konsole"))   # nach dem Löschen: nur noch die Konsole, sonst nichts
+        sdk = int(i["sdk"]) if str(i.get("sdk") or "").isdigit() else 0
+        if konsole and a.get("firmware"):   # Einrichtung ist mit der Jarvis-Firmware weg, hier als erledigt eintragen
+            self.sh(serie, "settings put global device_provisioned 1; settings put secure user_setup_complete 1; settings put secure tv_user_setup_complete 1")
+        if konsole:
+            self.sh(serie, "svc wifi enable")
         if a.get("ssid"):
-            if int(i.get("sdk") or 0) >= 30:
+            if sdk >= 30:
                 self.sh(serie, "svc wifi enable")
                 r = self.sh(serie, f"cmd wifi connect-network {q(a['ssid'])} " + (f"wpa2 {q(a['passwort'])}" if a.get("passwort") else "open"), 40)
                 log(f"WLAN „{a['ssid']}“: {r[-120:] or 'eingetragen'}")
             else:
-                log("WLAN bitte am Handy selbst einrichten, dieses Android nimmt es nicht per Kabel an.")
+                log("Das WLAN trägt gleich die Helfer-App ein." if konsole else "WLAN bitte am Handy selbst einrichten, dieses Android nimmt es nicht per Kabel an.")
         self.d.step(job, log, "Helfer-App aufspielen", p(0.2), "")
         apk = self.d.ordner / "jarvis_helfer.apk"
-        apk.unlink(missing_ok=True)   # immer die neueste
-        self.d.download(job, log, a["apk"], apk, "", 0, p(0.2), p(0.55))
+        if not (a.get("apk_da") and apk.is_file()):
+            self.apk_holen(job, log, a, p(0.2), p(0.55))
         c, out = self.adb(serie, "install", "-r", "-g", str(apk), timeout=600)
         if "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in out or "INSTALL_FAILED_VERSION_DOWNGRADE" in out:
             log("Eine andere Fassung der Helfer-App ist drauf, sie wird ersetzt.")
@@ -271,16 +348,26 @@ class Handy:
         if c != 0 or "Success" not in out:
             raise RuntimeError("Die Helfer-App ließ sich nicht installieren: " + out[-200:] + (" Am Handy Platz schaffen." if "STORAGE" in out else ""))
         self.d.step(job, log, "Nur noch Helfer: Startbildschirm, Akku, Schlaf", p(0.7), "")
-        self.sh(serie, f"am force-stop {PKG}; pm clear {PKG}")   # alte Server-Daten weg, sonst nimmt die App keine neuen an
+        # alte Server-Daten weg, sonst nimmt die App keine neuen an. Als Geräte-Besitzer lässt sie sich nicht von außen leeren, dann macht sie es selbst.
+        besitzer = PKG in self.sh(serie, "dumpsys device_policy | grep -A6 'Device Owner'")
+        self.sh(serie, f"am broadcast --include-stopped-packages -n {PKG}/.Neu" if besitzer else f"am force-stop {PKG}; pm clear {PKG}")
         for cmd in (f"pm grant {PKG} android.permission.POST_NOTIFICATIONS", f"cmd appops set {PKG} REQUEST_INSTALL_PACKAGES allow", f"cmd appops set {PKG} RUN_ANY_IN_BACKGROUND allow",
                     f"dumpsys deviceidle whitelist +{PKG}", f"cmd package set-home-activity {PKG}/.Konsole", "settings put global wifi_sleep_policy 2", "settings put system screen_off_timeout 60000"):
             log(f"· {cmd[:76]} {self.sh(serie, cmd)[-60:]}")
         if "samsung" in (i.get("hersteller") or "").lower():
             self.sh(serie, "settings put global protect_battery 1")   # lädt nur bis etwa 80 bis 85 %, schont den alten Akku am Dauerstrom
-        self.d.step(job, log, "Mit deinem Jarvis verbinden", p(0.88), "")
+        if konsole and not besitzer:
+            r = self.sh(serie, f"dpm set-device-owner {PKG}/.Besitzer", 60)
+            log(f"· Handy gehört der Konsole: {r[-160:]}")
+            if "account" in r.lower() and "success" not in r.lower():
+                raise RuntimeError("Am Handy ist noch ein Konto angemeldet, darum lässt Android die Sperre auf die Konsole nicht zu. Bitte am Handy unter Einstellungen → Konten "
+                                   "alle Konten entfernen und hier nochmal starten.")
+            besitzer = "success" in r.lower()
+        self.d.step(job, log, "Mit deinem Jarvis verbinden", p(0.85), "")
         if not str(a.get("url") or "").startswith("https://"):
             raise RuntimeError("Die Adresse deines Jarvis-Servers ist unbekannt. Bitte Jarvis am PC einmal öffnen und nochmal versuchen.")
-        r = self.sh(serie, f"am start -n {PKG}/.Konsole --es url {q(a['url'])} --es fp {q(a.get('fp') or '')} --es id {q(a['id'])} --es token {q(a['token'])}")
+        r = self.sh(serie, f"am start -n {PKG}/.Konsole --es url {q(a['url'])} --es fp {q(a.get('fp') or '')} --es id {q(a['id'])} --es token {q(a['token'])}"
+                    + (" --ez nur_konsole true" + (f" --es ssid {q(a['ssid'])} --es passwort {q(a.get('passwort') or '')}" if a.get("ssid") else "") if konsole else ""))
         if "Error" in r:
             raise RuntimeError("Die Helfer-App startet nicht: " + r[-200:])
         t0 = time.time()
@@ -288,10 +375,69 @@ class Handy:
             time.sleep(min(1.0, self.takt))
         if not self.sh(serie, f"pidof {PKG}"):
             raise RuntimeError("Die Helfer-App ist nach dem Start gleich wieder zugegangen.")
-        job["geraet"] = {"serie": serie, "name": b["name"], "modell": b["modell"], "android": i.get("android"), "lineage": i.get("lineage") or ""}
-        return f"{b['name']} ist jetzt Cluster-Helfer. Lass es am Ladegerät und im WLAN, auf dem Bildschirm siehst du die Konsole."
+        self.d.step(job, log, "Warte, bis das Handy bei Jarvis angemeldet ist", p(0.92), "")
+        offen = self.verbunden(serie)
+        s = self.helfer_stand(serie)
+        for z in (s.get("zeilen") or [])[-6:]:
+            log("  " + z)
+        job["offen"] = offen
+        job["geraet"] = {"serie": serie, "name": b["name"], "modell": b["modell"], "android": i.get("android"), "lineage": i.get("lineage") or "", "offen": offen,
+                         "konsole": bool(konsole and s.get("besitzer") == "1")}
+        nur = "" if not konsole else " Es zeigt nur noch die Konsole." if s.get("besitzer") == "1" else " Die feste Sperre auf die Konsole hat Android nicht erlaubt, die Konsole ist aber der Startbildschirm."
+        if offen:
+            return (f"{b['name']} ist eingerichtet, aber noch NICHT mit Jarvis verbunden: {offen}.{nur} Am Handy auf der Konsole „Android“ tippen und das WLAN einrichten. "
+                    "Es meldet sich dann von selbst, du musst hier nichts nochmal starten.")
+        return f"{b['name']} ist jetzt Cluster-Helfer und mit Jarvis verbunden.{nur} Lass es am Ladegerät und im WLAN."
 
-    # ---------------- Weg 2: Umflashen ----------------
+    # ---------------- Weg 2: Alles löschen, Samsungs System behalten ----------------
+    def leeren(self, job: dict, log, a: dict) -> str:
+        serie = str(a.get("serie") or "")
+        self.d.step(job, log, "Werkzeuge vorbereiten", 1, "")
+        self.d.tools(job, log, 1, 5)
+        if not serie:
+            raise RuntimeError("Es ist kein Handy ausgewählt. Bitte anstecken und im Fenster „Alte Handys“ auswählen.")
+        if not str(a.get("url") or "").startswith("https://"):
+            raise RuntimeError("Die Adresse deines Jarvis-Servers ist unbekannt. Bitte Jarvis am PC einmal öffnen und nochmal versuchen.")
+        self.d.step(job, log, "Warte auf das Handy", 5, "" if self.ist(serie, "device") else "Am Handy „USB-Debugging zulassen“ bestätigen.")
+        self.warte(job, lambda: self.ist(serie, "device"), 900, "USB-Debugging wurde am Handy nicht zugelassen.")
+        i = self.pruefen_eigen(serie)
+        b = bewerten(i)
+        if self.d.fremd(i):
+            raise RuntimeError("Das ist kein Handy, sondern ein Rabbit R1 oder Echo. Dafür gibt es eigene Fenster.")
+        if a.get("ja") != b["modell"]:
+            raise RuntimeError(f"Ohne deine Bestätigung für genau dieses Handy ({b['modell']}) fängt Jarvis nicht an.")
+        if not b["leeren"]:
+            raise RuntimeError(b["app_grund"])
+        # Android vergibt beim Zurücksetzen eine neue Kennung. Daran sieht Jarvis, dass wirklich gelöscht wurde. Gemerkt, falls der Ablauf unterbrochen wird.
+        kennung = lambda: (re.findall(r"^[0-9a-f]{8,16}$", self.sh(serie, "settings get secure android_id"), re.M) or [""])[0]  # noqa: E731
+        merk = self.d.ordner / "leeren.json"
+        try:
+            alt = json.loads(merk.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            alt = {}
+        if alt.get("serie") != serie or time.time() - alt.get("t", 0) > 86400:
+            alt = {"serie": serie, "kennung": kennung(), "t": time.time()}
+            if not alt["kennung"]:
+                raise RuntimeError("Das Handy nennt seine Kennung nicht, Jarvis könnte das Löschen deshalb nicht prüfen. Es wurde nichts verändert.")
+            self.d.ordner.mkdir(parents=True, exist_ok=True)
+            merk.write_text(json.dumps(alt), encoding="utf-8")
+        if kennung() == alt["kennung"]:
+            for ziel in ("-n 'com.android.settings/.Settings$FactoryResetActivity'", "-a android.settings.BACKUP_AND_RESET_SETTINGS", "-a android.settings.SETTINGS"):   # die passende Seite gleich öffnen
+                if not re.search(r"Error|Exception", self.sh(serie, "am start " + ziel)):
+                    break
+            self.d.step(job, log, "Alles löschen", 15, "Jetzt am Handy: erst dein Google- und Samsung-Konto entfernen (Einstellungen → Konten). Dann Einstellungen → Allgemeine Verwaltung (oder System) → "
+                        "Zurücksetzen → „Auf Werkseinstellungen zurücksetzen“ → „Alles löschen“. Danach startet es neu: Einrichtung überspringen, KEIN Konto und KEIN WLAN. " + ENTWICKLER
+                        + " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen.")
+
+            def neu():
+                return self.ist(serie, "device") and (k := kennung()) and k != alt["kennung"]
+            self.warte(job, neu, 14400, "Das Handy meldet sich noch nicht gelöscht zurück. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
+        log("Das Handy ist komplett gelöscht (neue Android-Kennung).")
+        text = self.einrichten(job, log, {**a, "serie": serie, "konsole": True}, 45, 99)
+        merk.unlink(missing_ok=True)
+        return "Alles gelöscht. " + text
+
+    # ---------------- Weg 3: Umflashen ----------------
     def werkzeug(self, job: dict, log, p0: float, p1: float) -> str:
         import platform  # noqa: PLC0415
         m = platform.machine().lower()
@@ -302,7 +448,6 @@ class Handy:
         k = f"{osn}-{arch}"
         exe = self.d.ordner / "samloader-3.0.0" / ("samloader.exe" if osn == "windows" else "samloader")
         if not exe.is_file():
-            import zipfile  # noqa: PLC0415
             z = self.d.download(job, log, SAMLOADER.format(os=k), self.d.ordner / f"samloader-{k}.zip", SAMLOADER_SHA[k], 0, p0, p1)
             with zipfile.ZipFile(z) as f:
                 n = next(x for x in f.namelist() if Path(x).name == exe.name)
@@ -355,7 +500,7 @@ class Handy:
                 job["hinweis"] = ("Windows gibt das Handy im Download-Modus nicht frei. Am einfachsten steckst du es an einen Raspberry Pi mit Jarvis und startest dort nochmal, "
                                   "es geht dann genau hier weiter.")
             return self.download_da(exe)
-        return self.warte(job, da, 1800, "Das Handy ist nicht im Download-Modus angekommen. Es wurde nichts verändert, du kannst jederzeit neu starten.")
+        return self.warte(job, self.mit_treiber(job, log, serie, da, "download"), 1800, "Das Handy ist nicht im Download-Modus angekommen. Es wurde nichts verändert, du kannst jederzeit neu starten.")
 
     def dateien(self, job: dict, log, e: dict, p0: float, p1: float) -> dict:
         """Neuestes LineageOS für genau dieses Modell laden, jede Datei mit Prüfsumme."""
@@ -425,10 +570,17 @@ class Handy:
         if st.get("modell") != b["modell"] or st.get("fertig"):
             st = {}
             (d.ordner / "stand.json").unlink(missing_ok=True)
-        st = self.merken(serie=serie, modell=b["modell"])
+        st = self.merken(serie=serie, modell=b["modell"], **({"leer": False, "system": ""} if an and not fertig else {}))   # läuft wieder Samsungs System, gibt es neue Daten zu löschen
         log(f"{b['name']} ({b['modell']}), Weg {e['art']}")
+        if not str(a.get("url") or "").startswith("https://"):   # vor dem Löschen prüfen, nicht danach
+            raise RuntimeError("Die Adresse deines Jarvis-Servers ist unbekannt. Bitte Jarvis am PC einmal öffnen und nochmal versuchen.")
 
         if not fertig:
+            d.step(job, log, "Jarvis-Firmware zusammenstellen", 5, "")
+            paket = self.firmware(self.apk_holen(job, log, a, 5, 6))
+        if not fertig and e["art"] == "twrp":
+            self._twrp(job, log, exe, serie, e, paket)
+        elif not fertig:
             d.step(job, log, "LineageOS laden und prüfen", 5, "")
             dat = self.dateien(job, log, e, 5, 35)
             log(f"LineageOS {dat['version']} für {e['code']} ist geladen und geprüft.")
@@ -451,14 +603,191 @@ class Handy:
             finally:
                 job["abbrechbar"] = True
             self.merken(system=dat["version"])
-            d.step(job, log, "Erster Start mit LineageOS", 83, "Steht am Handy eine Frage, „Yes“ wählen. Dann „Reboot system now“. Der erste Start dauert bis zu 10 Minuten. Danach: Einrichtung durchklicken "
-                   "und mit dem WLAN verbinden, kein Konto nötig. Dann Einstellungen → Über das Telefon → 7-mal auf „Build-Nummer“ tippen, Einstellungen → System → Entwickleroptionen → "
-                   "„USB-Debugging“ einschalten und die Frage am Handy bestätigen.")
-            self.warte(job, lambda: self.ist(serie, "device") and self.info(serie).get("lineage"), 7200,
-                       "Das Handy meldet sich noch nicht mit LineageOS. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
-        text = self.einrichten(job, log, {**a, "serie": serie}, 85, 99)
+            self._paket_sideload(job, log, serie, paket)
+            d.step(job, log, "Erster Start mit der Jarvis-Firmware", 84, "Am Handy: Zurück → „Reboot system now“. Der erste Start dauert bis zu 10 Minuten, dann geht alles von selbst weiter. "
+                   "Erscheint stattdessen eine Einrichtung: durchklicken, kein Konto. Dann Einstellungen → Über das Telefon → 7-mal auf „Build-Nummer“ tippen, Einstellungen → System → "
+                   "Entwickleroptionen → „USB-Debugging“ einschalten und die Frage am Handy bestätigen.")
+            self._erster_start(job, log, serie, 7200)
+        text = self.einrichten(job, log, {**a, "serie": serie, "konsole": True, "firmware": True, "apk_da": not fertig}, 87, 99)
         self.merken(fertig=True)
-        return "Umgeflasht: " + text
+        return "Alles gelöscht, Jarvis-Firmware ist drauf. " + text
+
+    def _erster_start(self, job: dict, log, serie: str, dauer: float) -> None:
+        def da():
+            return self.ist(serie, "device") and self.info(serie).get("lineage") and self.sh(serie, "getprop sys.boot_completed") == "1"
+        self.warte(job, self.mit_treiber(job, log, serie, da), dauer, "Das Handy meldet sich noch nicht mit dem neuen System. Startet es, einfach nochmal starten, es geht dann hier weiter.")
+
+    # ---- Jarvis-Firmware: kleines Paket, das in der Recovery nach LineageOS eingespielt wird ----
+    def adb_schluessel(self) -> str:
+        """Öffentlicher adb-Schlüssel dieses Computers. Steht er in der Firmware, vertraut das Handy genau diesem Computer von Anfang an."""
+        d = Path.home() / ".android"
+        if not (d / "adbkey").is_file():
+            self.d.run([self.d.adb(), "start-server"], 30)   # legt den Schlüssel beim ersten Mal an
+        texte = [self.d.run([self.d.adb(), "pubkey", str(d / "adbkey")], 20)[1]]
+        try:
+            texte.append((d / "adbkey.pub").read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            pass
+        for t in texte:
+            if m := re.search(r"(?:^|\s)([A-Za-z0-9+/]{600,800}={0,2})(?:\s|$)", t):
+                return m[1]
+        raise RuntimeError("Der adb-Schlüssel dieses Computers ist nicht lesbar. Es wurde nichts verändert.")
+
+    def firmware(self, apk: Path) -> Path:
+        ziel, q0 = self.d.ordner / "jarvis-firmware.zip", HIER / "jarvis_firmware"
+        text = lambda n: (q0 / n).read_bytes().replace(b"\r\n", b"\n")  # noqa: E731 - unter Windows ausgecheckt
+        with zipfile.ZipFile(ziel, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("META-INF/com/google/android/update-binary", text("update-binary"))
+            z.writestr("META-INF/com/google/android/updater-script", b"# siehe update-binary\n")
+            z.writestr("jarvis/weg.txt", text("weg.txt"))
+            z.writestr("jarvis/adb_keys", self.adb_schluessel() + " jarvis\n")
+            z.write(apk, "jarvis/helfer.apk", zipfile.ZIP_STORED)
+        return ziel
+
+    def _paket_sideload(self, job: dict, log, serie: str, paket: Path) -> None:
+        """Offizielle Modelle: zweites Paket direkt nach LineageOS. Geht es schief, läuft trotzdem LineageOS, nur mit Einrichtung."""
+        t0 = time.time()
+        while self.ist(serie, "sideload") and time.time() - t0 < 60 * min(1.0, self.takt):   # die Recovery beendet den ersten Durchgang
+            time.sleep(self.takt)
+        self.d.step(job, log, "Konsole einbauen", 82, "Jetzt gleich nochmal am Handy: „Apply update“ → „Apply from ADB“. Fragt es, ob es für weitere Pakete neu in die Recovery starten soll, „Yes“ wählen. "
+                    "Kommt danach „Signature verification failed, install anyway?“, ebenfalls „Yes“ (das Paket baut dein Jarvis selbst).")
+        self.warte(job, self.mit_treiber(job, log, serie, lambda: self.ist(serie, "sideload")), 3600, "Das Handy wartet noch nicht auf das zweite Paket. Einfach nochmal starten.")
+        job["abbrechbar"] = False
+        try:
+            self.d.stream(job, log, [self.d.adb(), "-s", serie, "sideload", str(paket)], 82, 84, 900, "Konsole einbauen ging nicht")
+        except RuntimeError as exc:
+            log(f"{str(exc)[:200]}")   # ob es geklappt hat, zeigt der erste Start
+        finally:
+            job["abbrechbar"] = True
+
+    # ---- Weg über TWRP (Galaxy S6, S6 Edge, S6 Edge+, Note 5): ab der Recovery ohne Tippen ----
+    def _in_twrp(self, serie: str) -> bool:
+        if not self.ist(serie, "recovery") or "TWRP-DA" not in self.sh(serie, "[ -x /sbin/twrp ] && echo TWRP-DA"):
+            return False
+        boot, soll = self.sh(serie, "getprop ro.bootloader"), self.stand().get("modell", "")
+        if boot and boot != "unknown" and not boot.upper().startswith(soll[3:]):
+            raise RuntimeError(f"Das Handy in der Recovery gehört nicht zu {soll} (Bootloader {boot}). Jarvis schreibt nichts darauf.")
+        return True
+
+    def _twrp(self, job: dict, log, exe: str, serie: str, e: dict, paket: Path) -> None:
+        d, f = self.d, fest(e["code"])
+        d.step(job, log, "System laden und prüfen", 6, "")
+        dat = {}
+        for k, p0, p1 in (("twrp", 6, 7), ("rom", 7, 30)):
+            x = f[k]
+            if not x["url"].startswith(GITHUB_FEST) or not re.fullmatch(r"[0-9a-f]{64}", x["sha256"]):
+                raise RuntimeError("Für dieses Modell fehlt eine geprüfte Datei. Es wurde nichts verändert.")
+            ziel = d.ordner / "fest" / x["url"].rsplit("/", 1)[1]
+            dat[k] = str(d.download(job, log, x["url"], ziel, x["sha256"], x["size"], p0, p1))
+        log(f"LineageOS {f['version']} für {e['code']} und TWRP sind geladen und geprüft.")
+        if not self._in_twrp(serie):
+            if self.ist(serie, "device") and not self.stand().get("offen"):
+                self.sh(serie, "am start -a com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS")
+                d.step(job, log, "OEM-Entsperrung prüfen", 31, "Am Handy in den Entwickleroptionen muss „OEM-Entsperrung“ AN sein (WLAN brauchst du dafür nicht). Sind sie nicht offen: " + ENTWICKLER
+                       + ". Ist der Schalter an, hier „Erledigt, weiter“ drücken. Danach wird alles auf dem Handy gelöscht.")
+                self.warte(job, lambda: None, 7200, "Die OEM-Entsperrung wurde nicht bestätigt. Es wurde nichts verändert.", weiter=True)
+                self.merken(offen=True)
+            wie = self.in_download(job, log, exe, serie, e, 33)
+            d.step(job, log, "Werkzeug-System TWRP aufspielen", 35, "")
+            self.flash(job, log, exe, wie, "RECOVERY", dat["twrp"], 35, 37, True)
+            self.merken(recovery=True)
+            d.step(job, log, "Am Handy TWRP starten", 38, "WICHTIG, ohne Pause: „Leiser“ + „Ein/Aus“ etwa 10 Sekunden halten, bis der Bildschirm schwarz wird. SOFORT danach: " + e["reco"]
+                   + " Danach musst du am Handy nichts mehr tippen. Startet stattdessen Samsungs System, brich hier ab und starte neu.")
+            self.warte(job, self.mit_treiber(job, log, serie, lambda: self._in_twrp(serie)), 3600, "TWRP ist noch nicht da. Einfach nochmal starten, es geht dann hier weiter.")
+        self.pruefen(serie)
+        t = f["teile"]
+        if not self.stand().get("leer"):
+            d.step(job, log, "Alles löschen: ganzen Speicher überschreiben", 39, "")
+            self._frei(serie, t + "USERDATA", "/data")
+            self._frei(serie, t + "CACHE", "/cache")
+            self._nullen(job, log, serie, t + "USERDATA", 39, 60)
+            self._nullen(job, log, serie, t + "CACHE", 60, 61)
+            self.merken(leer=True, system="")
+            log("Der Speicher ist komplett mit Nullen überschrieben und geprüft. Die alten Daten sind weg.")
+        if not self.stand().get("system"):
+            self._system(job, log, serie, t, dat["rom"], f["version"])
+        d.step(job, log, "Konsole einbauen", 82, "")
+        c, out = self.adb(serie, "push", str(paket), "/tmp/jarvis.zip", timeout=300)
+        if c != 0:
+            raise RuntimeError("Das Paket kam nicht aufs Handy: " + out[-200:])
+        out = self.sh(serie, "cd /tmp && rm -rf jb && unzip -o -q jarvis.zip META-INF/com/google/android/update-binary -d jb && sh jb/META-INF/com/google/android/update-binary 3 1 /tmp/jarvis.zip; "
+                      "rm -rf /tmp/jb /tmp/jarvis.zip", 300)
+        for z in out.splitlines():
+            if z.startswith("ui_print ") and z[9:].strip():
+                log("  " + z[9:].strip())
+        if "JARVIS-FERTIG" not in out:
+            raise RuntimeError("Die Konsole ließ sich nicht einbauen: " + ((re.search(r"JARVIS-FEHLER: (.*)", out) or ["", out[-200:]])[1]) + " Einfach nochmal starten, es geht dann hier weiter.")
+        self.sh(serie, "rm -f /data/jarvis-system.zip; sync", 60)
+        self.adb(serie, "reboot")
+        d.step(job, log, "Erster Start mit der Jarvis-Firmware", 84, "Der erste Start dauert bis zu 10 Minuten. Am Handy musst du nichts tun.")
+        self._erster_start(job, log, serie, 2400)
+
+    def _frei(self, serie: str, teil: str, wo: str) -> str:
+        """Partition aushängen. Rückgabe: Gerätedatei"""
+        dev = self.sh(serie, f"readlink -f {teil}").strip()
+        if not re.fullmatch(r"/dev/block/[\w/.-]+", dev) or dev == teil:
+            raise RuntimeError(f"Der Speicherbereich {teil.rsplit('/', 1)[1]} wurde nicht gefunden. Es wurde nichts gelöscht.")
+        for cmd in ("true", f"umount /sdcard; umount {wo}", f"twrp unmount {wo}; sync; umount {wo}"):
+            self.sh(serie, cmd + " 2>/dev/null", 60)
+            if "FREI" in self.sh(serie, f"grep -qE '^({dev}|{teil}) ' /proc/mounts || echo FREI"):
+                return dev
+        raise RuntimeError("Der Speicher ist noch in Benutzung. Am Handy in TWRP auf „Mount“ tippen, dort „Disable MTP“ und den Haken bei „Data“ wegnehmen, dann hier nochmal starten.")
+
+    def _nullen(self, job: dict, log, serie: str, teil: str, p0: float, p1: float) -> None:
+        dev, stueck = self.sh(serie, f"readlink -f {teil}").strip(), 512
+        m = re.search(r"^(\d{6,})$", self.sh(serie, f"blockdev --getsize64 {dev}"), re.M)
+        if not m:
+            raise RuntimeError("Die Größe des Speichers ist nicht lesbar. Es wurde nichts gelöscht.")
+        gross = int(m[1])
+        mb, rest = gross >> 20, (gross & 0xFFFFF) >> 12
+        teile = [(1048576, n, min(stueck, mb - n)) for n in range(0, mb, stueck)] + ([(4096, mb << 8, rest)] if rest else [])
+        for n, (bs, ab, zahl) in enumerate(teile):
+            if job.get("abbrechen") and job.get("abbrechbar"):
+                raise self.d.Stop()
+            out = self.sh(serie, f"dd if=/dev/zero of={dev} bs={bs} seek={ab} count={zahl} conv=notrunc 2>&1; r=$?; sync; echo RC=$r", 600)
+            if "RC=0" not in out:
+                raise RuntimeError("Beim Überschreiben des Speichers kam ein Fehler: " + out[-200:])
+            log(f"{min(gross, (ab + zahl) * bs) / 1e9:.1f} von {gross / 1e9:.1f} GB überschrieben", p0 + (p1 - p0) * (n + 1) / len(teile))
+        self.sh(serie, "echo 3 > /proc/sys/vm/drop_caches")   # sonst liest die Prüfung nur aus dem Arbeitsspeicher
+        for ab in sorted({0, mb // 3, mb // 2, max(0, mb - 1)}):
+            if self.sh(serie, f"dd if={dev} bs=1048576 skip={ab} count=1 2>/dev/null | tr -d '\\000' | wc -c", 60).split()[-1:] != ["0"]:
+                raise RuntimeError("Nach dem Überschreiben stehen noch Daten im Speicher. Bitte nochmal starten.")
+
+    def _system(self, job: dict, log, serie: str, t: str, rom: str, version: str) -> None:
+        d = self.d
+        d.step(job, log, "System aufspielen", 62, "")
+        data, cache = self._frei(serie, t + "USERDATA", "/data"), self._frei(serie, t + "CACHE", "/cache")
+        # 20480 Bytes am Ende bleiben frei, dort legt Android den Schlüssel der Verschlüsselung ab
+        self.sh(serie, "twrp format data", 300)
+        if " /data " not in self.sh(serie, "cat /proc/mounts"):
+            self.sh(serie, f"n=$(blockdev --getsize64 {data}); mke2fs -F -t ext4 -b 4096 {data} $(( (n - 20480) / 4096 )); mount -t ext4 {data} /data", 300)
+        self.sh(serie, f"mke2fs -F -t ext4 -b 4096 {cache}; mount -t ext4 {cache} /cache", 120)
+        if "GEHT" not in self.sh(serie, f"grep -qE '^({data}|{t}USERDATA) /data ' /proc/mounts && echo x > /data/.jarvis && rm /data/.jarvis && echo GEHT"):
+            raise RuntimeError("Der leere Speicher ließ sich nicht neu anlegen. Bitte nochmal starten, es geht dann hier weiter.")
+        d.stream(job, log, [d.adb(), "-s", serie, "push", rom, "/data/jarvis-system.zip"], 63, 68, 1200, "Das System kam nicht aufs Handy")
+        soll, ist = Path(rom).stat().st_size, self.sh(serie, "wc -c < /data/jarvis-system.zip", 60)
+        if ist.split()[-1:] != [str(soll)]:
+            raise RuntimeError("Das System kam nicht vollständig aufs Handy. Bitte nochmal starten, es geht dann hier weiter.")
+        # Der Installer schreibt BOOT ganz zum Schluss. Vorher geleert, beweist ein gültiger Kopf danach, dass er bis zum Ende lief.
+        self.sh(serie, f"dd if=/dev/zero of={t}BOOT bs=4096 count=256 conv=notrunc; sync", 60)
+        # Erst über TWRP. Nimmt TWRP den Befehl nicht an, startet Jarvis den Installer aus dem Paket selbst.
+        for cmd in ("twrp install /data/jarvis-system.zip", "cd /tmp && unzip -o -q /data/jarvis-system.zip META-INF/com/google/android/update-binary -d js1 && chmod 755 js1/META-INF/com/google/android/update-binary "
+                    "&& js1/META-INF/com/google/android/update-binary 3 1 /data/jarvis-system.zip; rm -rf /tmp/js1"):
+            job["abbrechbar"] = False
+            try:
+                d.stream(job, log, [d.adb(), "-s", serie, "shell", cmd], 68, 81, 2400, "System aufspielen ging nicht")
+            except RuntimeError as exc:
+                log(str(exc)[:200])
+            finally:
+                job["abbrechbar"] = True
+            out = self.sh(serie, f"sync; mkdir -p /tmp/js; mount -t ext4 -o ro {t}SYSTEM /tmp/js 2>/dev/null; grep -h '^ro.lineage.version=' /tmp/js/system/build.prop; umount /tmp/js; "
+                          f"echo KOPF=$(dd if={t}BOOT bs=8 count=1 2>/dev/null)", 120)
+            if f"ro.lineage.version={version}" in out and "KOPF=ANDROID!" in out:
+                break
+        else:
+            raise RuntimeError("Das System ist nicht vollständig aufgespielt. Das Handy bleibt in TWRP, bitte einfach nochmal starten, es geht dann hier weiter.")
+        self.merken(system=version)
+        log(f"LineageOS {version} ist vollständig drauf.")
 
     def _entsperren(self, job: dict, log, serie: str, e: dict, st: dict) -> None:
         """Bootloader entsperren. Das Entscheidende passiert mit Absicht am Handy selbst: Schalter umlegen, Taste halten, bestätigen."""
@@ -507,7 +836,7 @@ class Handy:
                     + " In der Recovery: „Factory reset“ → „Format data / factory reset“ → bestätigen. Zurück, dann „Apply update“ → „Apply from ADB“. "
                     "Startet stattdessen das Samsung-System, brich hier ab und starte neu.")
         try:
-            self.warte(job, lambda: self.ist(serie, "sideload"), 3600, "Das Handy wartet noch nicht auf das neue System. Einfach nochmal starten, es geht dann hier weiter.")
+            self.warte(job, self.mit_treiber(job, log, serie, lambda: self.ist(serie, "sideload")), 3600, "Das Handy wartet noch nicht auf das neue System. Einfach nochmal starten, es geht dann hier weiter.")
         except (RuntimeError, self.d.Stop):
             if self.ist(serie, "device") and not self.info(serie).get("lineage"):
                 self.merken(recovery=False)   # Samsung-System lief wieder und hat die Recovery überschrieben: neu aufspielen

@@ -131471,11 +131471,166 @@ def _handy_fremd(i: dict) -> bool:
     return bool(echo_modell(t) or _re.search(r"rabbit|\br1\b|gsi|\bphh|k65v1|amazon|lenovo_echo", t, _re.I))
 
 
+# Windows-eigener Treiber WinUSB für alte Handys, die Windows in der Recovery oder im Download-Modus nicht kennt. Gleicher Weg wie beim R1
+# (eigenes Zertifikat nur für diesen PC), aber ohne dessen Aufräumen: Hier wird nichts entfernt, ein vorhandener Herstellertreiber hat Vorrang.
+# Bewusst eine eigene Vorlage, damit Änderungen am R1-Treiber hier nichts verstellen.
+HANDY_WIN_WINUSB = r"""# Windows PowerShell 5.1 mit eigenen Modulpfaden (ein geerbter PowerShell-7-Pfad versteckt PKI und das Laufwerk Cert:)
+$env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+Import-Module "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\Microsoft.PowerShell.Security" -ErrorAction SilentlyContinue
+Import-Module "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\PKI" -ErrorAction SilentlyContinue
+trap { Add-Content (Join-Path (Join-Path $env:TEMP 'jarvis-handy-usb') 'treiber.log') "Fehler: $_"; continue }
+$ErrorActionPreference = 'Continue'
+$t = Join-Path $env:TEMP 'jarvis-handy-usb'; Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
+$log = Join-Path $t 'treiber.log'; Set-Content -Path $log -Value "Handy-WinUSB $(Get-Date -Format s)"
+$sdk = '__SDK__'; $pnp = "$env:SystemRoot\System32\pnputil.exe"
+$inf = @'
+[Version]
+Signature   = "$Windows NT$"
+Class       = USBDevice
+ClassGuid   = {88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider    = %Anbieter%
+CatalogFile = jarvis_handy_usb.cat
+DriverVer   = 12/20/2026,1.0.0.0
+
+[Manufacturer]
+%Anbieter% = Geraete,NTamd64,NTarm64
+
+[Geraete.NTamd64]
+%NameFb% = Fb_Install, USB\VID_18D1&PID_D001
+%NameFb% = Fb_Install, USB\Class_FF&SubClass_42&Prot_01
+%Name% = USB_Install, USB\VID_04E8&PID_685D
+
+[Geraete.NTarm64]
+%NameFb% = Fb_Install, USB\VID_18D1&PID_D001
+%NameFb% = Fb_Install, USB\Class_FF&SubClass_42&Prot_01
+%Name% = USB_Install, USB\VID_04E8&PID_685D
+
+[USB_Install]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[USB_Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[USB_Install.HW]
+AddReg = Dev_AddReg
+
+[Dev_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{4B5A7C61-9E2D-4F3B-8A61-0C3D52A7E8F1}"
+
+; Fastboot (Entwicklermodus-Weg): WinUSB mit der Android-Schnittstelle, die fastboot.exe sucht
+[Fb_Install]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[Fb_Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[Fb_Install.HW]
+AddReg = Fb_AddReg
+
+[Fb_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{F72FE0D4-CBCB-407d-8814-9ED673D0DD6B}"
+
+[Strings]
+Anbieter = "Jarvis"
+Name     = "Samsung Download-Modus (Jarvis WinUSB)"
+NameFb   = "Altes Handy, USB-Debugging (Jarvis WinUSB)"
+'@
+Set-Content -Path (Join-Path $t 'jarvis_handy_usb.inf') -Value $inf -Encoding ASCII
+$os = '2:6.1,2:6.2,2:6.3,2:10.0'
+$cdf = "[CatalogHeader]`r`nName=jarvis_handy_usb.cat`r`nResultDir=$t`r`nPublicVersion=0x0000001`r`nEncodingType=0x00010001`r`nCATATTR1=0x10010001:OSAttr:$os`r`n`r`n[CatalogFiles]`r`n<hash>jarvis_handy_usb.inf=$t\jarvis_handy_usb.inf`r`n<hash>jarvis_handy_usb.infATTR1=0x10010001:OSAttr:$os`r`n"
+Set-Content -Path (Join-Path $t 'handy.cdf') -Value $cdf -Encoding ASCII
+& (Join-Path $sdk 'makecat.exe') -v (Join-Path $t 'handy.cdf') 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+if (-not (Test-Path (Join-Path $t 'jarvis_handy_usb.cat'))) { Add-Content $log "makecat fehlgeschlagen"; exit 2 }
+$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Jarvis Handy USB (nur dieser PC)' -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddYears(20)
+if (-not $cert) { Add-Content $log "Zertifikat nicht erstellt: $($Error[0])"; exit 5 }
+$cer = Join-Path $t 'jarvis-handy.cer'; Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+& (Join-Path $sdk 'signtool.exe') sign /sm /s My /sha1 $cert.Thumbprint /fd sha256 (Join-Path $t 'jarvis_handy_usb.cat') 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+$sc = $LASTEXITCODE
+Remove-Item -Path "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
+Set-Content -Path (Join-Path $t 'zert.txt') -Value $cert.Thumbprint
+if ($sc -ne 0) { Add-Content $log "signtool $sc"; exit 3 }
+$vorher = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name)
+& $pnp /add-driver (Join-Path $t 'jarvis_handy_usb.inf') /install 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+$c = $LASTEXITCODE; Add-Content $log "pnputil $c"
+if ($c -ne 0 -and $c -ne 259 -and $c -ne 3010) { exit 4 }
+$neu = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name | Where-Object { $vorher -notcontains $_ })
+Set-Content -Path (Join-Path $t 'neu.txt') -Value ($neu -join "`n")
+& $pnp /scan-devices 2>&1 | Out-Null
+Set-Content -Path '__OK__' -Value 'ok'
+"""
+
+
+def _handy_win_skript(sdk, ok) -> str:
+    return HANDY_WIN_WINUSB.replace("__SDK__", str(sdk)).replace("__OK__", str(ok))
+
+
+_HANDY_WIN_ZURUECK = r"""$t = Join-Path $env:TEMP 'jarvis-handy-usb'; $pnp = "$env:SystemRoot\System32\pnputil.exe"
+foreach ($n in (Get-Content (Join-Path $t 'neu.txt') -ErrorAction SilentlyContinue)) { if ($n -match '^oem\d+\.inf$') { & $pnp /delete-driver $n /uninstall /force } }
+$z = (Get-Content (Join-Path $t 'zert.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)
+if ($z) { foreach ($st in 'Root','TrustedPublisher') { Remove-Item -Path "Cert:\LocalMachine\$st\$z" -ErrorAction SilentlyContinue } }
+"""
+
+
+class _HandyTreiber:
+    @staticmethod
+    def fehlt(art: str) -> bool:
+        """adb: Handy mit USB-Debugging ohne Treiber am Kabel? download: Samsung im Download-Modus ohne WinUSB und ohne Samsung-Treiber?"""
+        q = (r"Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object InstanceId -match '^USB\\VID_(04E8|18D1)' | ForEach-Object { "
+             "$d = $_; $e = { param($k) ($d | Get-PnpDeviceProperty $k -ErrorAction SilentlyContinue).Data }; "
+             "\"$($d.InstanceId)|$(& $e DEVPKEY_Device_Service)|$((& $e DEVPKEY_Device_CompatibleIds) -join ',')\" }")
+        _c, out = _r1_run(["powershell", "-NoProfile", "-Command", q], 40)
+        return _handy_ohne_treiber(out, art)
+
+    @staticmethod
+    def einrichten(job: dict, log, art: str) -> None:
+        sdk, vorher = _r1_sdk_tools(job, log, 0, 0), _r1_usb_stand()
+        job["hinweis"] = "Am PC erscheint eine Windows-Abfrage für den USB-Treiber: bitte mit „Ja“ bestätigen."
+        ok = _r1_dir() / "handy-usb.ok"
+        ok.unlink(missing_ok=True)
+        _r1_ps_admin(_handy_win_skript(sdk, ok), "handy-usb.ps1")
+        job["hinweis"] = ""
+        tlog = Path(os.environ.get("TEMP") or _tempfile.gettempdir()) / "jarvis-handy-usb" / "treiber.log"
+        for z in (tlog.read_text(encoding="utf-8", errors="replace").splitlines() if tlog.is_file() else [])[-8:]:
+            if z.strip():
+                log("  " + z.strip())
+        if not ok.is_file():
+            raise RuntimeError("Der USB-Treiber wurde nicht eingerichtet (Windows-Abfrage abgelehnt?). Einfach nochmal starten, es geht dann hier weiter.")
+        bad: list[str] = []
+        for _ in range(6):
+            time.sleep(5)
+            bad = _r1_usb_gestoert({k: v for k, v in vorher.items() if not _re.search(r"VID_(04E8|18D1)", k, _re.I)}, _r1_usb_stand())
+            if not bad:
+                log("USB-Treiber bereit, alle anderen USB-Geräte gehen weiter.")
+                return
+        _r1_ps_admin(_HANDY_WIN_ZURUECK, "handy-usb-zurueck.ps1")
+        raise RuntimeError("Der USB-Treiber hat andere USB-Geräte gestört (" + ", ".join(bad[:4]) + "). Jarvis hat ihn wieder entfernt.")
+
+
+def _handy_ohne_treiber(liste: str, art: str) -> bool:
+    for ln in liste.splitlines():
+        iid, _, rest = ln.strip().partition("|")
+        dienst, _, komp = rest.partition("|")
+        if art == "download":
+            if _re.search(r"VID_04E8&PID_685D\\", iid, _re.I) and not _re.match(r"winusb|.*ssud", dienst, _re.I):
+                return True
+        elif "class_ff&subclass_42&prot_01" in komp.lower() and not dienst:
+            return True
+    return False
+
+
 def _handy_geraet(m):
     import types as _types  # noqa: PLC0415
     ordner = Path(os.environ.get("JARVIS_HANDY_DIR") or (Path.home() / ".openjarvis" / "handy"))
     return m.Handy(_types.SimpleNamespace(
         run=_r1_run, download=_r1_download, step=_r1_step, adb=lambda: _r1_tool("adb"), fremd=_handy_fremd, schutz=_geraeteschutz(), Stop=_R1Stop, ordner=ordner,
+        treiber=_HandyTreiber if os.name == "nt" else None,
         sudo=HEADLESS and _sys.platform.startswith("linux"),
         tools=lambda job, log, p0, p1: (_handy_udev(), _r1_tools(job, log, p0, p1, mtk=False, pruefen=False)),
         stream=lambda job, log, cmd, p0, p1, timeout, fehler: _r1_stream(job, log, cmd, p0, p1, timeout=timeout, fehler=fehler)))
@@ -131511,10 +131666,12 @@ def _handy_lauf(job: dict, log, action: str, a: dict) -> str:
             log(f"WLAN dieses Computers nicht lesbar: {exc}")
     if action == "handy_einrichten":
         return h.einrichten(job, log, a)
+    if action == "handy_leeren":
+        return h.leeren(job, log, a)
     try:
         return h.umflashen(job, log, a)
     except _R1Stop:
-        if any(h.stand().get(k) for k in ("offen", "vbmeta", "recovery", "system")):
+        if any(h.stand().get(k) for k in ("offen", "vbmeta", "recovery", "leer", "system")):
             raise RuntimeError("Abgebrochen. Beim nächsten Start geht es hier weiter.") from None
         raise
 
@@ -131523,13 +131680,13 @@ def _handy_pc_do(action: str, a: dict) -> dict:
     j = _handy_pc.get("job")
     if action == "handy_check":
         return _handy_check()
-    if action in ("handy_einrichten", "handy_umflashen"):
+    if action in ("handy_einrichten", "handy_leeren", "handy_umflashen"):
         if not _handy_modul():
             return {"fehler": "Dieser Computer braucht erst den neuen Jarvis-Stand."}
         fremd = _flash_laeuft()
         if fremd and not (j and not j.get("fertig")):
             return {"fehler": f"Hier läuft gerade „{fremd}“. Bitte danach nochmal."}
-        return _r1_job_start("Handy für den Cluster einrichten" if action == "handy_einrichten" else "Handy umflashen", lambda jb, log: _handy_lauf(jb, log, action, a), _handy_pc, "Handy")
+        return _r1_job_start({"handy_einrichten": "Handy für den Cluster einrichten", "handy_leeren": "Handy komplett löschen"}.get(action, "Handy umflashen"), lambda jb, log: _handy_lauf(jb, log, action, a), _handy_pc, "Handy")
     if action == "handy_job":
         return dict(j) if j else {"fehler": "Kein Auftrag"}
     if action == "handy_weiter":
@@ -131599,7 +131756,7 @@ async def handy_start(dev: str, art: str = "einrichten", ziel: str = "", serie: 
     j = _handy_srv.get("job")
     if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
         raise RuntimeError(f"Es läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
-    flash = art == "umflashen"
+    flash, leeren = art == "umflashen", art == "leeren"
     z, h = _handy_wahl((await handy_suchen(dev))["ziele"], ziel, serie, name, flash)
     j = _handy_srv.get("job")
     if j and not j.get("fertig"):
@@ -131609,9 +131766,13 @@ async def handy_start(dev: str, art: str = "einrichten", ziel: str = "", serie: 
     if h.get("zustand") in ("gesperrt", "ohne_debug"):
         raise RuntimeError("Das Handy hat USB-Debugging noch nicht zugelassen, ich weiß also nicht, welches es ist. Bitte die Frage am Handy bestätigen und nochmal starten.")
     if flash and not h.get("flash"):
-        raise RuntimeError((h.get("flash_grund") or "Dieses Handy kann Jarvis nicht umflashen.") + (" Einrichten ohne Löschen geht aber." if h.get("app") else ""))
+        raise RuntimeError((h.get("flash_grund") or "Dieses Handy kann Jarvis nicht umflashen.") + (" „Alles löschen“ mit dem vorhandenen Android geht aber." if h.get("leeren") else ""))
     if flash and _handy_modul().modell_kurz(ja) != h.get("modell"):
         raise RuntimeError(f"Am Kabel steckt {h.get('name')} ({h.get('modell')}). Umflashen löscht alles darauf, dafür brauche ich deine Bestätigung für genau dieses Modell.")
+    if leeren and not h.get("leeren"):
+        raise RuntimeError(h.get("app_grund") or "Dieses Handy ist gerade mitten im Umflashen. Bitte dort weitermachen.")
+    if leeren and _handy_modul().modell_kurz(ja) != h.get("modell"):
+        raise RuntimeError(f"Am Kabel steckt {h.get('name')} ({h.get('modell')}). Dabei wird alles darauf gelöscht, dafür brauche ich deine Bestätigung für genau dieses Modell.")
     if not flash and not h.get("app"):
         raise RuntimeError(h.get("app_grund") or "Dieses Handy ist gerade mitten im Umflashen. Bitte dort weitermachen.")
     if not flash and _handy_modul().modell_kurz(ja) != h.get("modell"):
@@ -131623,7 +131784,7 @@ async def handy_start(dev: str, art: str = "einrichten", ziel: str = "", serie: 
     up = up if up.startswith("https://") else ""
     args = {"serie": h.get("serie") or "", "id": hid, "token": _handy_schluessel_neu(hid), "ssid": ssid, "passwort": passwort, "url": up,
             "fp": _r1_server_fp(up) if up else "", "apk": _app_apk_urls("helfer")[0], "ja": _handy_modul().modell_kurz(ja)}
-    action = "handy_umflashen" if flash else "handy_einrichten"
+    action = "handy_umflashen" if flash else "handy_leeren" if leeren else "handy_einrichten"
     try:
         r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
         if not r.get("job"):
@@ -131632,11 +131793,14 @@ async def handy_start(dev: str, art: str = "einrichten", ziel: str = "", serie: 
         _handy_schluessel_fest(hid, False)
         raise
     was = h.get("name") or "das Handy"
-    _handy_srv.update(ziel=z["id"], job={"id": r["job"], "titel": f"{was} umflashen" if flash else f"{was} für den Cluster einrichten", "t": time.time(), "seen": time.time(),
+    _handy_srv.update(ziel=z["id"], job={"id": r["job"], "titel": f"{was} umflashen" if flash else f"{was} komplett löschen" if leeren else f"{was} für den Cluster einrichten", "t": time.time(), "seen": time.time(),
                                          "prozent": 0, "fertig": False, "ziel_name": z["name"], "art": action, "helfer": hid})
     asyncio.get_running_loop().create_task(_handy_watch(dev, z["id"]))
     if flash:
-        t = f"Ich flashe {was} an {z['name']} um. Das dauert etwa eine Stunde, zwischendurch musst du am Handy Tasten drücken. Ich sage dir jeden Schritt."
+        t = f"Ich lösche {was} an {z['name']} komplett und spiele die Jarvis-Firmware auf. Das dauert " + ("etwa 30 Minuten" if h.get("art") == "twrp" else "etwa eine Stunde") + \
+            ", zwischendurch musst du am Handy Tasten drücken. Ich sage dir jeden Schritt."
+    elif leeren:
+        t = f"Ich lösche {was} an {z['name']} komplett, danach zeigt es nur noch die Konsole. Das dauert etwa 15 Minuten. Das Zurücksetzen bestätigst du am Handy, ich sage dir jeden Schritt."
     else:
         t = f"Ich richte {was} an {z['name']} als Cluster-Helfer ein. Das dauert etwa 2 Minuten und löscht nichts."
     return {"meldung": t, "job": r["job"], "ziel": z["id"]}
@@ -131675,7 +131839,7 @@ async def _handy_watch(dev: str, target: str) -> None:
                     _handy_schluessel_fest(hid, ok)
                 if ok and hid:
                     _handy_fertig(hid, x.get("geraet") or {}, j)
-                announce(("Handy: " if ok else "Handy, das ging nicht: ") + str(x.get("meldung") or ""), "info" if ok else "warn", push_too=True, source="Alte Handys")
+                announce(("Handy: " if ok else "Handy, das ging nicht: ") + str(x.get("meldung") or ""), "info" if ok and not x.get("offen") else "warn", push_too=True, source="Alte Handys")
                 return
     finally:
         _handy_srv["watch"] = False
@@ -131702,7 +131866,7 @@ def _handy_liste() -> list[dict]:
     clu, out = {g["id"]: g for g in clu_uebersicht()["geraete"]}, []
     for hid, g in (_kv_get("handy_geraete", {}) or {}).items():
         c = clu.get(hid) or {}
-        out.append({"id": hid, "name": c.get("name") or g.get("name") or "Handy", "modell": g.get("modell") or "", "seit": g.get("t"), "online": bool(c.get("online")), "an": c.get("an", True),
+        out.append({"id": hid, "name": c.get("name") or g.get("name") or "Handy", "modell": g.get("modell") or "", "seit": g.get("t"), "online": bool(c.get("online")), "an": c.get("an", True), "offen": "" if c else g.get("offen") or "",
                     "zustand": c.get("zustand") or "", "grund": c.get("grund") or "", "akku": c.get("akku"), "grad": ((c.get("schutz") or {}).get("akku") or {}).get("grad"),
                     "app": c.get("app") or "", "erledigt": int((c.get("zahl") or {}).get("n") or 0), "konsole": c.get("konsole") or []})
     return out
@@ -131715,7 +131879,7 @@ def handy_status_text() -> str:
     elif j and not j.get("ok"):
         t.append("Letzter Versuch ging nicht: " + str(j.get("meldung") or ""))
     for g in _handy_liste():
-        t.append(f"{g['name']}: " + ("nicht erreichbar" if not g["online"] else "Mitrechnen ist aus" if not g["an"] else g["grund"] or ("rechnet gerade" if g["zustand"] == "rechnet" else "bereit"))
+        t.append(f"{g['name']}: " + ((f"noch nicht verbunden, {g['offen']}" if g["offen"] else "nicht erreichbar") if not g["online"] else "Mitrechnen ist aus" if not g["an"] else g["grund"] or ("rechnet gerade" if g["zustand"] == "rechnet" else "bereit"))
                  + (f", {g['erledigt']} Aufgaben erledigt" if g["erledigt"] else "") + ".")
     return " ".join(t) or "Bisher ist kein altes Handy eingerichtet. Steck eins per USB an einen PC oder Raspberry Pi mit Jarvis."
 
@@ -131723,13 +131887,13 @@ def handy_status_text() -> str:
 @app.get("/j/handy")
 async def j_handy():
     j, m = _handy_srv.get("job"), _handy_modul()
-    return JSONResponse({"job": dict(j) if j else None, "handys": _handy_liste(), "wlan_gemerkt": _geraete_wlan_name(), "nutzen": HANDY_NUTZEN, "risiko": m.RISIKO if m else "",
+    return JSONResponse({"job": dict(j) if j else None, "handys": _handy_liste(), "wlan_gemerkt": _geraete_wlan_name(), "nutzen": HANDY_NUTZEN, "risiko": m.RISIKO if m else "", "risiko_leeren": m.RISIKO_LEEREN if m else "",
                          "text": handy_status_text()}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/handy")
 async def j_handy_post(request: Request):
-    """aktion: suchen | einrichten | umflashen (ja = Modell) | weiter | abbrechen | vergessen (id)"""
+    """aktion: suchen | einrichten | leeren | umflashen (ja = Modell) | weiter | abbrechen | vergessen (id)"""
     try:
         d = await request.json()
         a = str(d.get("aktion") or "")
@@ -131740,7 +131904,7 @@ async def j_handy_post(request: Request):
     try:
         if a == "suchen":
             return JSONResponse(await handy_suchen(dev))
-        if a in ("einrichten", "umflashen"):
+        if a in ("einrichten", "leeren", "umflashen"):
             return JSONResponse(await handy_start(dev, a, f("ziel"), f("serie"), f("ja"), ssid=f("ssid"), passwort=f("passwort", 128)))
         if a in ("weiter", "abbrechen"):
             return JSONResponse(await handy_tun(dev, a))
@@ -131769,7 +131933,8 @@ async def _t_handy_status(a, ctx):
     try:
         z = (await handy_suchen((ctx or {}).get("dev", "")))["ziele"]
         out["am_kabel"] = [{"computer": x["name"], "handy": h.get("name"), "modell": h.get("modell"), "android": h.get("android"), "zustand": HANDY_ZUSTAND.get(h["zustand"], h["zustand"]),
-                            "einrichten": bool(h.get("app")) or h.get("app_grund"), "umflashen": bool(h.get("flash")) or h.get("flash_grund")} for x in z for h in x.get("geraete") or []]
+                            "einrichten": bool(h.get("app")) or h.get("app_grund"), "alles_loeschen_nur_konsole": bool(h.get("leeren")),
+                            "umflashen": bool(h.get("flash")) or h.get("flash_grund"), "hinweis": h.get("hinweis") or ""} for x in z for h in x.get("geraete") or []]
     except (RuntimeError, ValueError) as exc:
         out["hinweis"] = str(exc)
     return out
@@ -131787,7 +131952,20 @@ async def _t_handy_einrichten(a, ctx):
         return {"fehler": str(exc)}
 
 
-@_tool("handy_umflashen", "Ein altes Samsung-Handy (per USB) mit LineageOS neu aufsetzen und danach als Cluster-Helfer einrichten. LÖSCHT ALLES auf dem Handy, Garantie und Knox sind für immer weg. "
+@_tool("handy_leeren", "Ein altes Handy (per USB) komplett löschen (Werkseinstellungen), danach zeigt es nur noch die Jarvis-Konsole und rechnet im Cluster mit. LÖSCHT ALLES, das vorhandene Android bleibt. "
+       "„Lösche das alte Handy komplett und mach es zum Helfer“. Geht mit jedem Android ab 7. Kann handy_status „umflashen“, ist handy_umflashen der gründlichere Weg. modell = genaue Modellnummer aus handy_status. "
+       "Handys mit SIM-Karte oder normaler Jarvis-App sind geschützt, das nie umgehen.",
+       {"modell": ("text", True, "z. B. SM-A556B"), "ziel": ("text", False, "nur wenn ein bestimmter PC/Pi genannt ist")}, "kritisch", group=_HANDYG)
+async def _t_handy_leeren(a, ctx):
+    m = str(a.get("modell") or "")
+    try:
+        return await handy_start((ctx or {}).get("dev", ""), "leeren", str(a.get("ziel") or ""), ja=m, name=m)
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("handy_umflashen", "Ein altes Samsung-Handy (per USB) komplett löschen und mit der Jarvis-Firmware (abgespecktes LineageOS, zeigt nur die Konsole) neu aufsetzen, danach rechnet es im Cluster mit. "
+       "LÖSCHT ALLES auf dem Handy, Garantie und Knox sind für immer weg. "
        "Nur nehmen, wenn der Nutzer ausdrücklich umflashen will, sonst handy_einrichten. modell = genaue Modellnummer aus handy_status, vorher dort nachsehen. Setzt ein angefangenes Umflashen fort.",
        {"modell": ("text", True, "z. B. SM-G973F"), "ziel": ("text", False, "nur wenn ein bestimmter PC/Pi genannt ist")}, "kritisch", group=_HANDYG)
 async def _t_handy_umflashen(a, ctx):
@@ -131799,6 +131977,8 @@ async def _t_handy_umflashen(a, ctx):
 
 
 TOOLS["handy_einrichten"]["ask"] = lambda a: (f"das Handy {a.get('modell') or ''} am USB-Kabel zum Cluster-Helfer machen. Es zeigt danach nur noch die Konsole, gelöscht wird nichts")
+TOOLS["handy_leeren"]["ask"] = lambda a: (f"das Handy {a.get('modell') or ''} am USB-Kabel komplett löschen. Alles darauf ist danach weg, es zeigt nur noch die Konsole. "
+                                          "Entferne vorher dein Google- und Samsung-Konto am Handy")
 TOOLS["handy_umflashen"]["ask"] = lambda a: (f"das Handy {a.get('modell') or ''} umflashen. Achtung: Alles darauf wird gelöscht, Garantie und Knox sind für immer weg, "
                                              "und wenn etwas schiefgeht, kann es unbrauchbar werden. Entferne vorher dein Google- und Samsung-Konto am Handy")
 

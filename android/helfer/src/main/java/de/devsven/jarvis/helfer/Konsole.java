@@ -1,6 +1,7 @@
 package de.devsven.jarvis.helfer;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -88,10 +89,24 @@ public final class Konsole extends Activity {
             @Override
             public void run() {
                 Kern n = Dienst.kern;
-                if (n != null && !n.eingerichtet()) n.einrichten(url, i.getStringExtra("fp"), id, token);
-                else if (n == null && mal++ < 100) takt.postDelayed(this, 200);   // Dienst startet gerade
+                if (n != null && !n.eingerichtet()) {
+                    n.einrichten(url, i.getStringExtra("fp"), id, token);
+                    rest(i);
+                } else if (n == null && mal++ < 100) takt.postDelayed(this, 200);   // Dienst startet gerade
             }
         });
+    }
+
+    /** Nur zusammen mit neuen Server-Daten: WLAN eintragen und nach dem Löschen alles andere ausblenden. */
+    private void rest(Intent i) {
+        final String ssid = i.getStringExtra("ssid"), passwort = i.getStringExtra("passwort");
+        final boolean nur = i.getBooleanExtra("nur_konsole", false);
+        final Context c = getApplicationContext();
+        i.removeExtra("passwort");
+        new Thread(() -> {
+            if (nur) Dienst.LOG.zeile(Besitzer.ausblenden(c) + " andere Apps ausgeblendet, dieses Handy zeigt nur noch die Konsole");
+            if (ssid != null && !ssid.isEmpty()) Wlan.eintragen(c, ssid, passwort);
+        }, "helfer-einrichten").start();
     }
 
     private final Runnable jedeSekunde = new Runnable() {
@@ -105,6 +120,7 @@ public final class Konsole extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        Besitzer.sperren(this);
         takt.post(jedeSekunde);
     }
 
@@ -139,7 +155,7 @@ public final class Konsole extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        moveTaskToBack(true);
+        if (!Besitzer.aktiv(this)) moveTaskToBack(true);
     }
 
     private TextView text(int sp, int farbe) {

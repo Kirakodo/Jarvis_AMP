@@ -13,6 +13,8 @@ import android.os.IBinder;
 import android.provider.Settings;
 
 import java.io.File;
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Läuft dauerhaft im Hintergrund und hält den Helfer am Leben, auch wenn der Bildschirm aus ist. */
@@ -115,6 +117,18 @@ public final class Dienst extends Service {
         if (k != null) k.ende();
         if (handy != null) handy.loslassen();
         super.onDestroy();
+    }
+
+    /** „dumpsys activity service …“: So liest Jarvis am USB-Kabel mit, ob das Handy wirklich verbunden ist. */
+    @Override
+    protected void dump(FileDescriptor fd, PrintWriter w, String[] args) {
+        Kern k = kern;
+        w.println("jarvis.verbunden=" + (k != null && k.steht() ? 1 : 0));
+        w.println("jarvis.verbindung=" + (k == null ? "startet" : k.verbindung()));
+        w.println("jarvis.wlan=" + Wlan.stand(this));
+        w.println("jarvis.besitzer=" + (Besitzer.aktiv(this) ? 1 : 0));
+        w.println("jarvis.gesperrt=" + (Besitzer.gesperrt(this) ? 1 : 0));
+        for (String z : LOG.letzte(12)) w.println("jarvis.zeile=" + z);
     }
 
     @Override
