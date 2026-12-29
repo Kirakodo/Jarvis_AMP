@@ -83444,7 +83444,7 @@ def _rund_frage(port: str, was: str, warten: float = 5.0, **k) -> dict:
     try:
         while time.time() < ende:
             if time.time() >= naechste:
-                naechste = time.time() + (1.2 if was != "setzen" else 99)  # setzen startet neu, nie doppelt schicken
+                naechste = time.time() + {"setzen": 99, "wlan": 9}.get(was, 1.2)  # setzen startet neu, nie doppelt schicken; die WLAN-Suche dauert ein paar Sekunden
                 s.write(zeile)
             buf += s.read(512)
             *zeilen, buf = buf.split(b"\n")
@@ -83494,7 +83494,8 @@ def _rund_check() -> dict:
             belegt = bool(_tk_belegt.get(p["port"]))
         st = {} if lauf or belegt else _rund_frage_still(p["port"], "status")
         aus.append({**p, "mac": st.get("id") or p["mac"], "jarvis": st.get("geraet") == "jarvis-rund",
-                    **{k: st.get(k) for k in ("name", "version", "ssid", "url", "wlan", "ip", "server", "abgemeldet", "teile", "eingerichtet") if k in st}})
+                    **{k: st.get(k) for k in ("name", "version", "ssid", "url", "wlan", "ip", "server", "abgemeldet", "teile", "eingerichtet") if k in st},
+                    **({"wlan_warum": _rund_wlan_warum(st)} if st.get("ssid") and not st.get("wlan") else {})})
     return {"os": "windows" if os.name == "nt" else _sys.platform, "knoten": HEADLESS or (Path.home() / ".openjarvis" / "knoten-id").exists(),
             "job": {k: _rund_pc["job"].get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung", "art")} if _rund_pc["job"] else None,
             "server": PREFS_UPSTREAM, "displays": aus, "zustand": "jarvis" if any(x["jarvis"] for x in aus) else "da" if aus else "keins",
@@ -83619,6 +83620,23 @@ def _rund_hallo(mac: str, port: str, warten: float = 60) -> tuple[str, dict]:
     return port, {}
 
 
+def _rund_wlan_warum(st: dict, netze: list | None = None) -> str:
+    """Warum das Display nicht ins WLAN kommt: erst was es selbst sieht (netze), dann der Grund vom Chip, bei alter Firmware der grobe Status."""
+    ssid, grund = str(st.get("ssid") or ""), int(st.get("wlan_grund") or 0)
+    namen = list(dict.fromkeys(str(n.get("ssid") or "") for n in netze or [] if n.get("ssid")))
+    if namen and ssid not in namen:
+        gleich = next((n for n in namen if n.strip().casefold() == ssid.strip().casefold()), "")
+        return (f"Das WLAN heißt „{gleich}“, eingetragen ist „{ssid}“. Groß- und Kleinschreibung zählt." if gleich else
+                f"Das Display sieht das WLAN „{ssid}“ nicht. Es kann nur 2,4 GHz. Es sieht: " + ", ".join(f"„{n}“" for n in namen[:6]) + ".")
+    if grund in (14, 15, 202, 204) or (not grund and st.get("wlan_status") == 4):
+        return f"Das WLAN „{ssid}“ lehnt ab, meist ist das Passwort falsch."
+    if grund in (210, 211):
+        return f"Die Sicherheits-Einstellung vom WLAN „{ssid}“ passt nicht. Im Router WPA2 oder WPA2/WPA3 einstellen."
+    if not namen and (grund == 201 or (not grund and st.get("wlan_status") == 1)):
+        return f"Das WLAN „{ssid}“ ist für das Display nicht zu sehen. Es kann nur 2,4 GHz."
+    return f"Es kommt nicht ins WLAN „{ssid}“ (Passwort prüfen, nur 2,4 GHz)." + (f" Grund {grund} vom Chip." if grund else "")
+
+
 def _rund_einrichten(job: dict, log, a: dict, port: str, mac: str, p0: float) -> str:
     """WLAN, Server-Adresse, Schlüssel und Name über USB eintragen, dann prüfen, ob es sich wirklich verbindet."""
     _r1_step(job, log, "WLAN und Server eintragen", p0)
@@ -83660,8 +83678,8 @@ def _rund_einrichten(job: dict, log, a: dict, port: str, mac: str, p0: float) ->
     if not st:
         raise RuntimeError("Das Display antwortet nach dem Einrichten nicht mehr über USB. Kabel neu einstecken und „Nur einrichten“ drücken.")
     if not st.get("wlan"):
-        warum = {1: f"Das WLAN „{ssid}“ ist für das Display nicht zu sehen. Es kann nur 2,4 GHz.",
-                 4: f"Das WLAN „{ssid}“ lehnt ab, meist ist das Passwort falsch."}.get(st.get("wlan_status"), f"Es kommt nicht ins WLAN „{ssid}“ (Passwort prüfen, nur 2,4 GHz).")
+        netze = _rund_frage_still(port, "wlan", 18).get("netze")
+        warum = _rund_wlan_warum({**st, "ssid": ssid}, netze)
         raise RuntimeError(warum + " Bitte WLAN unten eintragen und „Nur einrichten“ drücken. Die Firmware ist drauf.")
     raise RuntimeError(f"Im WLAN ist es ({st.get('ip')}), aber der Jarvis-Server antwortet ihm nicht: {felder['url']}. Adresse und Port prüfen und „Nur einrichten“ drücken."
                        + (" Der Server kennt den Schlüssel nicht." if st.get("abgemeldet") else ""))
@@ -83798,7 +83816,7 @@ def _rund_pc_do(action: str, a: dict) -> dict:
     if action == "rund_finden":
         return {"meldung": "Das Display piept."} if _rund_frage_still(str(a.get("port") or ""), "finden") else {"fehler": "Das Display antwortet nicht über USB."}
     if action == "rund_wlan_suche":
-        r = _rund_frage_still(str(a.get("port") or ""), "wlan", 15)
+        r = _rund_frage_still(str(a.get("port") or ""), "wlan", 18)
         return {"netze": r.get("netze") or []} if r else {"fehler": "Das Display antwortet nicht über USB."}
     if action == "rund_job":
         j = _rund_pc.get("job")

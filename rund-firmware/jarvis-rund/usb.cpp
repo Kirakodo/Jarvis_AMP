@@ -63,6 +63,7 @@ static void status(const char *zu) {  // nie Passwort oder Schlüssel ausgeben
   cJSON_AddBoolToObject(j, "eingerichtet", einr.ssid.length() && einr.url.length() && einr.token.length());
   cJSON_AddBoolToObject(j, "wlan", z.wlan);
   cJSON_AddNumberToObject(j, "wlan_status", WiFi.status());
+  cJSON_AddNumberToObject(j, "wlan_grund", z.wlanGrund);
   cJSON_AddStringToObject(j, "ip", z.wlan ? WiFi.localIP().toString().c_str() : "");
   cJSON_AddNumberToObject(j, "rssi", z.wlan ? WiFi.RSSI() : 0);
   cJSON_AddBoolToObject(j, "server", z.online);
@@ -79,9 +80,17 @@ static void status(const char *zu) {  // nie Passwort oder Schlüssel ausgeben
 }
 
 static void wlanSuche() {
+  // Ohne Verbindung versucht das Gerät es dauernd neu, und so lange lehnt der Chip jede Suche ab: Versuche kurz anhalten.
+  bool halt = WiFi.status() != WL_CONNECTED;
+  z.wlanSuche = 1;
+  if (halt) { delay(700); WiFi.setAutoReconnect(false); WiFi.disconnect(); delay(200); }
   int n = WiFi.scanNetworks();
+  if (n < 0) { delay(500); n = WiFi.scanNetworks(); }
+  if (halt) WiFi.setAutoReconnect(true);
+  z.wlanSuche = 2;
   cJSON *j = cJSON_CreateObject();
   cJSON_AddStringToObject(j, "zu", "wlan");
+  cJSON_AddBoolToObject(j, "ok", n >= 0);
   cJSON *l = cJSON_AddArrayToObject(j, "netze");
   for (int i = 0; i < n && i < 20; i++) {
     cJSON *e = cJSON_CreateObject();

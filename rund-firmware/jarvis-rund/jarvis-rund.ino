@@ -60,10 +60,13 @@ static void notUhr(Streifen &s, const tm &t) {
   }
   const char *w = !einr.ssid.length() || !einr.token.length() ? "Bitte am PC in Jarvis einrichten"
                   : z.abgemeldet ? "Abgemeldet: am PC neu einrichten"
-                  : !z.wlan ? "Ich suche das WLAN …"
+                  : !z.wlan ? wlanText()
                   : !z.online ? "Ich suche Jarvis …" : "Einen Moment …";
   text(s, KLEIN, w, 233, 330, grau, 255);
-  if (!z.wlan && einr.ssid.length()) text(s, KLEIN, einr.ssid.c_str(), 233, 366, grau, 200);
+  if (!z.wlan && einr.ssid.length()) {
+    text(s, KLEIN, einr.ssid.c_str(), 233, 366, grau, 200);
+    if (z.wlanGrund) text(s, KLEIN, z.wlanGrund == 201 ? "nur 2,4 GHz möglich" : "am PC neu eintragen", 233, 402, grau, 200);  // 201 = nicht gefunden
+  }
 }
 
 static void malen() {

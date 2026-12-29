@@ -27280,7 +27280,7 @@ const RUND = (() => {
     if (!(z.displays || []).length) return [GK.card({ n: E(z.name), z: ["bereit", "akt"], body: GK.mut(`${wo} · kein Display am USB-Kabel`) })];
     return z.displays.map(d => { const i = { z: z.id, p: d.port, m: d.mac }, pr = S.prueft === z.id + d.port;
       return GK.card({ n: d.jarvis ? E(d.name || "Rundes Display") : "ESP32-S3 am USB", z: d.jarvis ? ["mit Jarvis", "gut"] : ["steckt hier", "akt"],
-        body: GK.mut(`${E(z.name)} · ${E(d.port)} · ${E(d.mac || "")}`) + (d.jarvis ? GK.mut(`Firmware ${E(d.version || "?")} · WLAN „${E(d.ssid || "–")}“ ${d.ip ? "verbunden, " + E(d.ip) : "nicht verbunden"}${d.url ? " · Server " + E(d.url) : ""}`) : GK.mut("Vor dem Flashen prüft Jarvis, ob es wirklich das runde Display ist.")),
+        body: GK.mut(`${E(z.name)} · ${E(d.port)} · ${E(d.mac || "")}`) + (d.jarvis ? GK.mut(`Firmware ${E(d.version || "?")} · WLAN „${E(d.ssid || "–")}“ ${d.ip ? "verbunden, " + E(d.ip) : "nicht verbunden"}${d.url ? " · Server " + E(d.url) : ""}`) + (d.wlan_warum ? `<div class="gk-fe">${E(d.wlan_warum)}</div>` : "") : GK.mut("Vor dem Flashen prüft Jarvis, ob es wirklich das runde Display ist.")),
         btns: GK.btn(pr ? "Prüfe …" : d.jarvis ? "Neu flashen" : "Jarvis aufspielen", "rund-flash", i, d.jarvis ? "" : "go", S.prueft ? "disabled" : "")
           + (d.jarvis ? GK.btn("WLAN und Server eintragen", "rund-ein", i, "go", S.prueft ? "disabled" : "") + GK.btn("WLANs suchen", "rund-wlan", i) + GK.btn("Piepen", "rund-piep", i) : "")
           + GK.btn("Zum Original", "rund-orig", i, "", S.prueft ? "disabled" : "") }); });

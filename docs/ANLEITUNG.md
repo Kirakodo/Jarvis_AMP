@@ -2576,6 +2576,7 @@ So geht es:
 - **Neues WLAN oder neue Server-Adresse:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
 - **Meldungen ausblenden:** Aussehen → „Meldungen von oben einblenden“ aus, oder „Blende die Benachrichtigungen auf dem runden Display aus“. Dann leuchtet das Display bei neuen Meldungen nicht auf und zeigt keinen Text.
 - **WLAN weg:** Das Display verbindet sich von selbst neu und startet dafür bei Bedarf sein Funkteil neu.
+- **Kommt nicht ins WLAN:** Das Display zeigt den Grund (WLAN nicht gefunden, Passwort falsch …). Am USB-Kabel steht er auch in Jarvis auf der Karte unter „Am USB-Kabel“, samt den Netzen, die das Display sieht, wenn du neu einrichtest.
 - **Updates** kommen danach über WLAN (Knopf „Aktualisieren“).
 - **Display wird nicht gefunden:** BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen, dann „Neu prüfen“.
 - **Sicherungen** liegen auf dem PC in `~/.openjarvis/rund/`.

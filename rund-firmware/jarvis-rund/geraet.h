@@ -51,6 +51,8 @@ struct Zustand {
   volatile uint32_t phaseSeit = 0, lautZeigen = 0;
   volatile bool online = false, wlan = false, zeitDa = false, abgemeldet = false;
   volatile uint32_t neuMalen = 1, letzterServer = 0;
+  volatile uint8_t wlanGrund = 0;  // warum das WLAN nicht geht (wifi_err_reason_t), 0 = verbunden oder noch kein Versuch zu Ende
+  volatile uint8_t wlanSuche = 0;  // 1 = USB sucht gerade nach Netzen, 2 = Suche fertig, neu verbinden
   char zeige[16] = "";             // Seite, die gezeigt werden soll ("" = nichts verlangt)
   char hinweis[64] = "";           // kurzer Text am Gerät (ohne Server)
   uint32_t hinweisBis = 0;
@@ -66,6 +68,7 @@ void bilderStart();
 
 // ---- Netz
 void netzStart();
+const char *wlanText();     // eine Zeile fürs Display: was mit dem WLAN los ist
 bool arbeitMelden(const char *ev, const char *id, int wert = 0);  // Ereignis an den Server
 bool arbeitSprechen();      // zuhören, senden, Antwort abspielen
 bool arbeitTon(const char *id);

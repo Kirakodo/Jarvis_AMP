@@ -103,8 +103,8 @@ class Seriell:
         s = z.get("gesetzt") or {}
         an = bool(s) and z["wlan_ok"]
         self.aus += ("\nJARVIS " + json.dumps({"zu": d["was"], "geraet": "jarvis-rund", "version": "2.0.1", "id": MAC, "name": s.get("name", ""), "ssid": s.get("ssid", ""), "wlan": an,
-                     "wlan_status": 3 if an else 4, "ip": "192.168.1.77" if an else "", "server": an and z["server_ok"], "abgemeldet": False, "flash_mb": 16, "psram_mb": 8,
-                     "teile": {"touch": True, "lautsprecher": True, "mikrofon": True, "wachwort": True}, "netze": [{"ssid": "Zuhause", "rssi": -50}]}) + "\r\n").encode()
+                     "wlan_status": 3 if an else 4, **({} if an or not z.get("grund") else {"wlan_grund": z["grund"]}), "ip": "192.168.1.77" if an else "", "server": an and z["server_ok"], "abgemeldet": False, "flash_mb": 16, "psram_mb": 8,
+                     "teile": {"touch": True, "lautsprecher": True, "mikrofon": True, "wachwort": True}, "netze": z.get("netze", [])}) + "\r\n").encode()
 
     def read(self, n):
         a, self.aus = self.aus[:n], self.aus[n:]
@@ -208,6 +208,16 @@ check(j["ok"] and chip()["adressen"] == ["0x0", "0xe000"] and len(h._rund_sicher
 chip(wlan_ok=False)
 j = auftrag("rund_einrichten", **{**basis, "ssid": "Falsch", "passwort": "x"})
 check(j["ok"] is False and "Passwort falsch" in j["meldung"] and "2,4 GHz" not in j["meldung"], "Falsches WLAN-Passwort: klare Meldung")
+chip(grund=15, netze=[{"ssid": "Falsch", "rssi": -50}])
+j = auftrag("rund_einrichten", **{**basis, "ssid": "Falsch", "passwort": "x"})
+check("Passwort falsch" in j["meldung"], "Grund 15 vom Chip: Passwort")
+r = h._pc_do("rund_check", {})["displays"][0]
+check("Passwort falsch" in r.get("wlan_warum", ""), "Karte am USB-Kabel nennt den Grund")
+chip(grund=201, netze=[{"ssid": "Zuhause", "rssi": -50}])
+j = auftrag("rund_einrichten", **{**basis, "ssid": "Nur5GHz", "passwort": "x"})
+check("nicht" in j["meldung"] and "2,4 GHz" in j["meldung"] and "„Zuhause“" in j["meldung"], "WLAN nicht zu sehen: nennt die sichtbaren Netze")
+j = auftrag("rund_einrichten", **{**basis, "ssid": "zuhause", "passwort": "x"})
+check("heißt „Zuhause“" in j["meldung"], "Falsch geschrieben: nennt den richtigen Namen")
 chip(wlan_ok=True, server_ok=False)
 j = auftrag("rund_einrichten", **basis)
 check(j["ok"] is False and "https://jarvis.test:8443" in j["meldung"] and "Port prüfen" in j["meldung"], "Server nicht erreichbar: klare Meldung")
