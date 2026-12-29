@@ -114823,7 +114823,7 @@ async def _code_agent(aid: str) -> dict:
     tok_job = _CODE_JOB.set(a)
     grenze = max(4, int(cfg["max_schritte"] * auf["f"]))
     try:
-        async def _lauf(msgs: list, grenze: int) -> None:
+        async def _runde(msgs: list, grenze: int) -> list:
             fehl = 0
             for _i in range(grenze):
                 if run.get("stop"):
@@ -114840,7 +114840,7 @@ async def _code_agent(aid: str) -> dict:
                         fehl = 0
                         continue
                     if fehl >= 3 or not raw.strip():
-                        if code_cfg()["ki"] == "sparsam" and not a.get("bezahl_ok"):
+                        if (code_cfg()["ki"] == "sparsam" or a.get("nur_lokal")) and not a.get("bezahl_ok"):
                             raise CodeBezahlFrage("Das lokale Modell antwortet nicht im richtigen Format")
                         raise RuntimeError("Die KI antwortet nicht im richtigen Format" + ("" if raw.strip() else " (keine KI erreichbar)"))
                     msgs += [{"role": "assistant", "content": raw[:2000]}, {"role": "user", "content": "Bitte nur EIN JSON-Objekt mit werkzeug und args."}]
@@ -114928,7 +114928,10 @@ async def _code_agent(aid: str) -> dict:
                     msgs = await _code_compact(msgs, a)
             else:
                 a["status"] = "grenze"
-                a["zusammenfassung"] = a.get("zusammenfassung") or f"Schrittgrenze ({grenze}) erreicht. Bisheriges bleibt als Änderung liegen; „mach weiter“ setzt fort."
+            return msgs
+
+        async def _lauf(msgs: list, grenze: int) -> None:
+            await _code_runden(n, a, msgs, grenze, _runde)
 
         if not nur_plan and _team_an(a, cfg):
             await _team_lauf(n, a, run, sysmsg, erst, grenze, _lauf)
@@ -115003,7 +115006,7 @@ async def _code_agent(aid: str) -> dict:
                             + "\n\n```diff\n" + dv_[:20000] + "\n```", projekt=_code_haupt(n), quelle=f"Auftrag {aid}", schluessel=f"auftrag:{aid}")
         except Exception as exc:  # noqa: BLE001
             print(f"[Code] Wissen: {exc}", flush=True)
-    if a.get("auto") and a["status"] == "fertig" and not a.get("pr"):
+    if (a.get("auto") or a.get("pr_am_ende")) and a["status"] == "fertig" and not a.get("pr"):
         await _code_auto_pr(n, a)
         _code_auftrag_save(a)
         txt = _code_auftrag_text(a)
@@ -115056,7 +115059,7 @@ async def _code_auto_pr(n: str, a: dict) -> None:
             gruende.append("sehr viele Änderungen auf einmal")
         if (a.get("tests") or {}).get("ok") is False:
             gruende.append("Tests sind rot")
-        merge = bool(a["auto"].get("merge")) and not gruende
+        merge = bool((a.get("auto") or {}).get("merge")) and not gruende
         pr = await code_pr(n, a.get("name") or a["ziel"][:90], a.get("zusammenfassung") or "", auto_merge=merge)
         a["pr"] = {"nummer": pr["nummer"], "url": pr["url"], "branch": pr["branch"], "merge": merge, "gruende": gruende[:4]}
         a["push_branch"] = pr["branch"]  # weitere Wünsche zum selben Auftrag landen im selben Pull Request
@@ -115193,11 +115196,12 @@ def _code_lernen(a: dict, was: str) -> None:
         print(f"[Code] Lernen: {exc}", flush=True)
 
 
-def code_auftrag_fortsetzen(ref: str = "", text: str = "", freigeben: bool = False) -> dict:
+def code_auftrag_fortsetzen(ref: str = "", text: str = "", freigeben: bool = False, lokal: bool = False) -> dict:
     a = _code_auftrag_get(ref)
     if not a:
         raise RuntimeError("Diesen Programmier-Auftrag finde ich nicht.")
-    if str(text or "").strip() and not freigeben and a.get("status") in ("fertig", "grenze", "gestoppt", "fehler"):
+    lokal = lokal or _lw_will_lokal(str(text or ""))
+    if str(text or "").strip() and not freigeben and not lokal and a.get("status") in ("fertig", "grenze", "gestoppt", "fehler"):
         _code_lernen(a, f"Korrektur nach dem Ergebnis: {str(text).strip()[:300]}")
     if a.get("status") == "laeuft":
         raise RuntimeError("Der Auftrag läuft noch.")
@@ -115208,6 +115212,9 @@ def code_auftrag_fortsetzen(ref: str = "", text: str = "", freigeben: bool = Fal
             raise RuntimeError("Dieser Auftrag hat keinen Plan, der auf Freigabe wartet.")
         a["modus"], a["freigegeben"] = "direkt", True
     text = _code_bezahl_antwort(a, str(text or ""))
+    if lokal:
+        a["nur_lokal"] = True
+        a.pop("bezahl_ok", None)
     a["fortsetzung"] = text[:2000]
     a["status"] = "laeuft"
     _code_auftrag_save(a)
@@ -115287,8 +115294,11 @@ async def _code_start() -> None:
         for x in lst:
             if x.get("status") == "laeuft":
                 x["status"] = "unterbrochen"
-                if x.get("auto") and int(x.get("neustarts") or 0) < 3:  # z. B. Selbst-Update nach einem Merge: danach weitermachen
-                    x["neustarts"] = int(x.get("neustarts") or 0) + 1
+                letzter = float(((x.get("schritte") or [{}])[-1]).get("t") or 0)
+                if letzter > float(x.get("neustart_t") or 0):  # seit dem letzten Neustart ging es voran: Zähler beginnt neu
+                    x["neustarts"] = 0
+                if int(x.get("neustarts") or 0) < 3:  # z. B. Selbst-Update nach einem Merge: danach weitermachen
+                    x["neustarts"], x["neustart_t"] = int(x.get("neustarts") or 0) + 1, time.time()
                     weiter.append(x["id"])
         _kv_set("code_auftraege", lst)
         if weiter:
@@ -115417,7 +115427,7 @@ _CODE_KI_NAME = {"sparsam": "sparsam (kostenloses lokales Modell zuerst, Bezahl-
 
 def _code_cfg_text(c: dict) -> str:
     return (f"Einstellungen: Code-Aufträge macht {'Claude' if c['wer'] == 'claude' else 'die Jarvis-Code-KI'}, KI {_CODE_KI_NAME[c['ki']]}, "
-            f"höchstens {c['max_schritte']} Schritte je Auftrag, Aufwand {c['aufwand']}, Plan-Modus {'an' if c['plan_modus'] else 'aus'}, "
+            f"höchstens {c['max_schritte']} Schritte je Auftrag mit einer Bezahl-KI (lokal ohne Grenze, solange es vorangeht), Aufwand {c['aufwand']}, Plan-Modus {'an' if c['plan_modus'] else 'aus'}, "
             f"Befehle {'Tests/Prüfen ohne Rückfrage' if c['befehle'] == 'tests_frei' else 'immer fragen'}"
             + (f", erlaubt: {', '.join(c['erlaubt'])}" if c["erlaubt"] else "") + (f", verboten: {', '.join(c['verboten'])}" if c["verboten"] else "")
             + f", Sandbox {'an' if c['sandbox'] else 'aus'}, Sicherheits-Blick {'an' if c['pruefen'] else 'aus'}, "
@@ -115548,7 +115558,7 @@ async def _t_code_auftrag(a, ctx):
             c = code_cfg()
             wie = "erstelle erst einen Plan zur Freigabe" if r["modus"] == "plan" else "arbeite daran"
             return {"ok": True, "meldung": f"Ich {wie} im Projekt {r['projekt']}{' (eigener Worktree, parallel)' if r['parallel'] else ''} "
-                                           f"(Aufwand {c['aufwand'] if not a.get('aufwand') else a['aufwand']}, höchstens {c['max_schritte']} Schritte"
+                                           f"(Aufwand {c['aufwand'] if not a.get('aufwand') else a['aufwand']}, lokal ohne Schrittgrenze, Bezahl-KI höchstens {c['max_schritte']} Schritte"
                                            f"{', nur lokale KI' if c['ki'] == 'lokal' else ''}) und melde mich mit dem Ergebnis."}
         if akt.startswith("list"):
             lst = list(reversed(_code_auftraege()))[:10]
@@ -123955,8 +123965,9 @@ def code_stand_text() -> str:
     """Was gerade wirklich läuft (aus den gespeicherten Aufträgen, nicht aus dem Gespräch)."""
     z = []
     for a in reversed(_code_auftraege()):
-        frisch = time.time() - float(a.get("ende") or a.get("start") or 0) < 6 * 3600
-        if a.get("status") in ("laeuft", "plan_wartet", "frage") or (frisch and a.get("status") in ("fehler", "grenze", "unterbrochen")) \
+        alter = time.time() - float(a.get("ende") or a.get("start") or 0)
+        frisch = alter < 6 * 3600
+        if a.get("status") in ("laeuft", "plan_wartet", "frage") or (alter < 14 * 86400 and a.get("status") in ("fehler", "grenze", "unterbrochen")) \
                 or (frisch and a.get("pr_fehler")):
             wort = "Pull Request ging nicht" if a.get("pr_fehler") else _CODE_STATUS.get(a.get("status"), a.get("status"))
             z.append(f"Jarvis-Code-KI: „{(a.get('name') or a['ziel'])[:80]}“ – {wort}"
@@ -124246,7 +124257,7 @@ _WA_TAT_T = _re.compile(rf"\bhabe?\b[^.!?\n]{{0,140}}?\b(?:{_WA_TEXTVERB})\b", _
 _WA_KURZ = _re.compile(r"^\s*(?:(?:alles\s+)?(?:ist\s+)?(?:erledigt|gemacht)|fertig|schon passiert|ist gemacht)\s*(?:[.!,:]|$)", _re.I)
 _WA_LAUF = _re.compile(
     r"\b(?:l(?:ä|ae)uft|arbeitet|rendert)\b[^.!?\n]{0,60}\b(?:jetzt|gerade|bereits|schon|im hintergrund|daran)\b|\b(?:jetzt|gerade|bereits)\b[^.!?\n]{0,40}\b(?:am laufen|in arbeit|unterwegs)\b|"
-    r"\bich\s+(?:starte|beginne|schicke|sende|schalte|installiere|aktualisiere|l(?:ö|oe)sche|bestelle|buche|merge|behebe|repariere|programmiere|baue)\b[^.!?\n]{0,120}|"
+    r"\bich\s+(?:starte|beginne|schicke|sende|schalte|installiere|aktualisiere|l(?:ö|oe)sche|bestelle|buche|merge|behebe|repariere|programmiere|baue|erinnere(?!\s+mich))\b[^.!?\n]{0,120}|"
     r"\bich\s+(?:k(?:ü|ue)mmere mich|arbeite\b[^.!?\n]{0,30}\b(?:daran|an)\b|bin (?:gerade |schon )?dabei|lege (?:jetzt |sofort )?los|melde mich|(?:sage|gebe) (?:dir |ihnen )?bescheid)", _re.I)
 _WA_REGEL = _re.compile(r"\b(?:ab (?:jetzt|sofort|nun)|k(?:ü|ue)nftig|in zukunft|von nun an|zuk(?:ü|ue)nftig)\b[^.!?\n]{0,120}\b(?:werde|mache|lasse|achte|nutze|verwende|nehme|halte|"
                         r"antworte|frage|gebe|(?:ü|ue)bernimmt|macht|gilt|immer|nie|keine?|ohne|nicht mehr)\b|\b(?:werde|merke)\b[^.!?\n]{0,60}\b(?:ab (?:jetzt|sofort)|k(?:ü|ue)nftig|in zukunft|merken)\b", _re.I)
@@ -124261,7 +124272,7 @@ _WA_AUFTRAG = _re.compile(r"\b(?:schalt|mach|stell|start|stopp|schick|send|leg|t
                           r"ruf|erinner|weck|spiel|beheb|reparier|programmier|beauftrag|gib|verschieb|speicher|merk|beend|sperr|fahr|dreh|setz|aktivier|deaktivier|verbind|f(?:ü|ue)hr|"
                           r"(?:ü|ue)bernimm|k(?:ü|ue)mmer|pausier|druck|wechsel|nimm|richt|f(?:ü|ue)g|optimier|bring|entfern)(?:e|en|t|st|est)?\b|\b(?:licht|lampe)\b[^.!?]{0,20}\b(?:an|aus)\b", _re.I)
 _WA_ARBEIT = _re.compile(r"\b(?:auftrag\w*|pull request|pr|code-?ki|claude|update|gedanke|umbau\w*|job|routine|sicherung|backup|installation|(?:ä|ae)nderung\w*)\b", _re.I)
-_WA_STAND = _re.compile(rf"\b(?:ist|sind|wird|werden|wurden?)\b[^.!?\n]{{0,80}}?\b(?:{_WA_VERB}|{_WA_TEXTVERB}|erstellt|gemacht|an|aus|offen|zu)\s*(?:[.!,;:]|$|\bund\b)|"
+_WA_STAND = _re.compile(rf"\b(?:ist|sind|wird|werden|wurden?)\b[^.!?\n]{{0,80}}?\b(?:{_WA_VERB}|{_WA_TEXTVERB}|erstellt|gemacht|bereit|spielbar|an|aus|offen|zu)\s*(?:[.!,;:]|$|\bund\b)|"
                         r"\b(?:mach|mache|erledige|(?:ü|ue)bernehme) ich\b|\bich mache?\b[^.!?\n]{0,60}\b(?:an|aus|auf|zu|fertig)\s*(?:[.!,]|$)", _re.I)
 _WA_ERSTELLT = _re.compile(r"\bhabe?\b[^.!?\n]{0,80}\b(?:pull request|branch|termin\w*|erinnerung\w*|routine\w*|notiz\w*|datei\w*|ordner|auftrag|automation\w*|wecker|timer|backup|sicherung)\b"
                            r"[^.!?\n]{0,60}\b(?:erstellt|gemacht|ge(?:ö|oe)ffnet)\b", _re.I)
@@ -124848,24 +124859,27 @@ async def _code_ki(msgs: list, max_tokens: int = 1500, temperature: float = 0.2,
     """Alle KI-Antworten der Programmier-KI laufen hier durch. auto = KI-Reihenfolge wie im Chat, lokal = nie ins Internet,
     sparsam = lokal, dann (wenn eingeschaltet) gratis online, Bezahl-KI nur mit Erlaubnis."""
     c = code_cfg()
-    if IS_PC or c["ki"] == "auto":
-        r = await ai_chat(msgs, max_tokens=max_tokens, temperature=temperature, external=True, timeout=timeout, json_mode=json_mode) or {}
+    a = _CODE_JOB.get()
+    nur = _lw_nur_lokal(a)
+    if IS_PC or (c["ki"] == "auto" and not nur):
+        r = await ai_chat(msgs, max_tokens=max_tokens, temperature=temperature, external=not nur, timeout=timeout, json_mode=json_mode) or {}
         if r.get("text"):
             _code_zaehlen("bezahlt" if r.get("source") == "extern" else "lokal", str(r.get("model") or ""))
         return r
-    a = _CODE_JOB.get()
-    darf = c["ki"] == "sparsam" and bool((a or {}).get("bezahl_ok"))
+    darf = c["ki"] == "sparsam" and not nur and bool((a or {}).get("bezahl_ok"))
     r: dict = {}
     if not darf:
         r = await _code_lokal(msgs, max_tokens, temperature, json_mode)
         if r.get("text"):
             _code_zaehlen("lokal", r["model"])
             return r
-        if c["ki"] == "lokal":  # früherer Weg als Ersatz (aktives Modell, kleiner Kontext)
+        if c["ki"] == "lokal" or nur:  # früherer Weg als Ersatz (aktives Modell, kleiner Kontext)
             r2 = await ai_chat(msgs, max_tokens=max_tokens, temperature=temperature, external=False, timeout=timeout, json_mode=json_mode) or {}
             if r2.get("text"):
                 _code_zaehlen("lokal", str(r2.get("model") or ""))
-            return r2 if r2.get("text") else r
+            if r2.get("text") or not nur or a is None:
+                return r2 if r2.get("text") else r
+            raise CodeBezahlFrage(f"Das lokale Modell {r.get('model') or ''} antwortet nicht" + (f" ({r['error']})" if r.get("error") else ""))
         g = await _code_gratis(msgs, max_tokens, temperature, timeout)
         if g:
             _code_zaehlen("gratis", "openrouter/free")
@@ -124893,7 +124907,7 @@ async def _code_ki(msgs: list, max_tokens: int = 1500, temperature: float = 0.2,
 def _code_bezahl_auto(a: dict, grund: str) -> bool:
     """Bezahl-KI grundsätzlich erlaubt: ab jetzt für diesen Auftrag nehmen. True = jetzt umgeschaltet."""
     c = code_cfg()
-    if c["ki"] != "sparsam" or c["bezahl"] != "erlaubt" or a.get("bezahl_ok") or not _code_bezahl_kis():
+    if c["ki"] != "sparsam" or c["bezahl"] != "erlaubt" or a.get("nur_lokal") or a.get("bezahl_ok") or not _code_bezahl_kis():
         return False
     a["bezahl_ok"] = True
     a.setdefault("entscheidungen", []).append(f"Bezahl-KI übernimmt: {grund}")
@@ -124903,6 +124917,9 @@ def _code_bezahl_auto(a: dict, grund: str) -> bool:
 
 def _code_bezahl_frage(a: dict, grund: str) -> None:
     """Auftrag anhalten und fragen, statt still Geld auszugeben."""
+    if a.get("nur_lokal"):  # Sven hat für diesen Auftrag „lokal“ gesagt: nicht noch einmal nach Geld fragen
+        a["status"], a["fehler"] = "fehler", grund + ". Eine Bezahl-KI nehme ich für diesen Auftrag nicht. Sag „bau lokal weiter“, dann versuche ich es noch einmal."
+        return
     kis = _code_bezahl_kis()
     if a.get("bezahl_ok") or (kis and code_cfg()["bezahl"] == "erlaubt"):  # war schon erlaubt und hat auch nicht geantwortet
         a["status"], a["fehler"] = "fehler", grund + ". Auch die Internet-KI hat nicht geantwortet."
@@ -124918,8 +124935,9 @@ def _code_bezahl_frage(a: dict, grund: str) -> None:
 
 def _code_nach_grenze(a: dict) -> None:
     c = code_cfg()
-    if a.get("status") == "grenze" and c["ki"] == "sparsam" and c["bezahl"] == "fragen" and not a.get("bezahl_ok") and _code_bezahl_kis():
-        _code_bezahl_frage(a, "Das lokale Modell ist mit den erlaubten Schritten nicht fertig geworden (Bisheriges bleibt)")
+    if a.get("status") == "grenze" and c["ki"] == "sparsam" and c["bezahl"] == "fragen" and not a.get("bezahl_ok") and not a.get("nur_lokal") \
+            and _code_bezahl_kis():
+        _code_bezahl_frage(a, "Das lokale Modell ist nicht fertig geworden und kommt gerade nicht voran (Bisheriges bleibt)")
 
 
 _R_CT_NEIN = _re.compile(r"\b(?:nein|nee|nicht|kein\w*|ohne|lokal\w*|kostenlos\w*)\b", _re.I)
@@ -124932,6 +124950,7 @@ def _code_bezahl_antwort(a: dict, text: str) -> str:
         return text
     if _R_CT_JA.search(text) and not _R_CT_NEIN.search(text):
         a["bezahl_ok"] = True
+        a.pop("nur_lokal", None)
         return "Mach mit dem bisherigen Stand weiter."
     a.pop("bezahl_ok", None)
     return "Mach mit dem bisherigen Stand weiter, in kleineren Schritten." + (f" Hinweis: {text}" if len(text) > 25 else "")
@@ -125588,6 +125607,127 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - KI-Team und sparsa
     except Exception as exc:  # noqa: BLE001
         return {"handled": True, "say": f"Das ging nicht: {str(exc)[:200]}", "display": f"Das ging nicht: {str(exc)[:300]}"}
     return await _ct_prev_phase2(text, dev)
+
+
+# ---------------- Lokal weiterbauen bis zum Ende (Sven, 29.12.: „Jarvis hat nicht weitergebaut“, „auf lokale KIs ausweichen“) ----------------
+# Die Schrittgrenze schützt nur vor Kosten. Lokale Schritte kosten nichts: Es geht weiter, solange sich am Code etwas Neues tut.
+# Ist die Grenze mit einer Bezahl-KI erreicht, baut das lokale Modell weiter. Gilt nur für den Auftrag: a["nur_lokal"].
+_CODE_RUNDEN = 20  # Notbremse je Paket: so viele volle Schrittgrenzen hintereinander
+
+
+def _lw_nur_lokal(a: dict | None) -> bool:
+    if a is None:
+        return False
+    if (_code_runs.get(a.get("id")) or {}).get("nur_lokal"):  # während der Arbeit umgestellt
+        a["nur_lokal"] = True
+        a.pop("bezahl_ok", None)
+    return bool(a.get("nur_lokal"))
+
+
+async def _lw_stempel(n: str) -> str:
+    d = await code_diff(n)
+    return hashlib.sha1((d["stat"] + "\0" + d["diff"]).encode("utf-8", "replace")).hexdigest()
+
+
+async def _code_runden(n: str, a: dict, msgs: list, grenze: int, runde) -> None:
+    """Runden zu je „grenze“ Schritten, bis das Paket fertig ist. Schluss ist erst, wenn sich zwei Runden lang nichts Neues tut."""
+    bezahlt = lambda: int((a.get("ki_zahl") or {}).get("bezahlt") or 0)  # noqa: E731
+    gesehen, trocken = {await _lw_stempel(n)}, 0
+    for i in range(_CODE_RUNDEN):
+        vorher = bezahlt()
+        msgs[:] = await runde(msgs, grenze)
+        if a["status"] != "grenze":
+            return
+        if bezahlt() > vorher and not a.get("nur_lokal"):
+            a["nur_lokal"], trocken = True, 0
+            a.pop("bezahl_ok", None)
+            a.setdefault("entscheidungen", []).append(f"Schrittgrenze der Bezahl-KI ({grenze}) erreicht: das lokale Modell baut kostenlos weiter")
+            bg_note("Grenze der Bezahl-KI erreicht, das lokale Modell baut weiter")
+        else:
+            st = await _lw_stempel(n)
+            trocken = trocken + 1 if st in gesehen else 0
+            gesehen.add(st)
+        if trocken >= 2 or i == _CODE_RUNDEN - 1:
+            break
+        if trocken:
+            msgs.append({"role": "user", "content": f"Seit {grenze} Schritten hat sich am Code nichts Neues getan. Ändere jetzt etwas Konkretes. "
+                                                    "Ist alles erledigt: fertig. Geht etwas wirklich nicht: fertig mit offen = was fehlt und warum."})
+        a["status"] = "laeuft"
+        _code_auftrag_save(a)
+    a["zusammenfassung"] = a.get("zusammenfassung") or (
+        f"Das lokale Modell kommt nicht voran (zuletzt {trocken * grenze} Schritte ohne neue Änderung)." if trocken else f"Nach {_CODE_RUNDEN * grenze} Schritten noch nicht fertig."
+    ) + " Bisheriges bleibt als Änderung liegen. Sag „bau lokal weiter“, am besten mit einem Hinweis, woran es hakt."
+
+
+_LW_LOKAL = _re.compile(r"\blokale?[nrsm]?\b[\s-]*(?:ki\w*|modell\w*)|\b(?:nur\s+)?lokal\s+(?:weiter\w*|bauen|programmier\w*|fertig\w*)|\bweiter\w*\s+(?:nur\s+)?lokal\b", _re.I)
+_LW_NICHT = _re.compile(r"\b(?:nicht|kein\w*|statt|ohne|warum|wieso|weshalb)\b", _re.I)
+_LW_TUN = _re.compile(r"\b(?:ausweich\w*|weich\w*|weiter\w*|umsteig\w*|umschalt\w*|wechsel\w*|nimm|nehm\w*|nutz\w*|verwend\w*|soll\w*|mach\w*|bau\w*|programmier\w*)\b", _re.I)
+_LW_FREMD = _re.compile(r"\b(?:chat\w*|bild\w*|stimme\w*|sprach\w*|(?:ü|ue)bersetz\w*|immer|k(?:ü|ue)nftig|ab\s+(?:jetzt|sofort)|grunds(?:ä|ae)tzlich|standard\w*|einstell\w*|aufgaben?|"
+                        r"herunter\w*|install\w*|lad\w*|teste?\w*)\b", _re.I)
+_LW_WEITER = _re.compile(r"\b(?:bau|mach|programmier|arbeite|setz)\w*\b.*\b(?:weiter|fort|fertig)\b|\bweiter(?:zu)?(?:bauen|machen|programmieren|arbeiten)\b|\bfortsetzen\b", _re.I)
+_LW_STAND = _re.compile(r"\b(?:stand|status|wie\s+weit|fortschritt|(?:schon|bald)\s+fertig|ist\b.*\bfertig)\b", _re.I)
+_LW_BAU = _re.compile(r"\b(?:programmier\w*|auftrag\w*|\w*spiel\w*|code\w*|projekt\w*|funktion\w*|feature\w*|umbau\w*|(?:stand|status|fortschritt|wie\s+weit)\b.*\b(?:zum?|zur|mit|beim?))\b", _re.I)
+_LW_OFFEN = ("grenze", "fehler", "gestoppt", "unterbrochen", "frage")
+# Wörter, die nichts über den Auftrag sagen
+_LW_WORT = set("jarvis der die das den dem des ein eine einen einem einer mein meine meinem meinen meiner dein deine und oder ist sind wie was wo wann wer zu zum zur von vom fuer mit am an im in auf "
+               "bei beim stand status weit fortschritt schon bald fertig aktuell gerade jetzt denn bitte mal noch es er sie du ich wir ihr bist hast habe hat dann also ja nein okay ok bau baue bauen mach mache "
+               "machen programmier programmiere programmieren arbeite arbeiten setz setze fort weiter weiterbauen weitermachen weiterprogrammieren weiterarbeiten fortsetzen soll sollst sollen lokal lokale "
+               "lokalen lokaler ki kis modell modelle modellen nur doch daran damit nicht so gib mir sag steht steh update ruflo team claude server app handy pc licht heute morgen".split())
+
+
+def _lw_will_lokal(t: str) -> bool:
+    return bool(_LW_LOKAL.search(t) and _LW_TUN.search(t) and not _LW_NICHT.search(t) and not _LW_FREMD.search(t) and not t.rstrip().endswith("?"))
+
+
+def _lw_treffer(t: str, zustand: tuple = ()) -> dict | None:
+    """Der neueste Programmier-Auftrag, den der Satz mit eigenen Worten nennt („das RPG-Spiel“)."""
+    w = [x for x in _pc_norm(t).split() if x not in _LW_WORT and len(x) > 2]
+    if not w:
+        return None
+    for a in reversed(_code_auftraege()):
+        if (zustand and a.get("status") not in zustand) or time.time() - float(a.get("ende") or a.get("start") or 0) > 30 * 86400:
+            continue
+        da = set(_pc_norm(f"{a.get('name') or ''} {str(a.get('wunsch') or a.get('ziel') or '')[:300]}").split())
+        if 2 * sum(any(x == y or (len(x) > 4 and x in y) for y in da) for x in w) >= len(w):
+            return a
+    return None
+
+
+def _lw_weiter(a: dict, hinweis: str = "") -> str:
+    """Offenen Auftrag kostenlos lokal zu Ende bauen, am Ende mit Pull Request."""
+    p = _code_projekte().get(a["projekt"]) or {}
+    if not a.get("auto") and not a.get("push_branch") and p.get("repo") and _secrets_load().get("github_token"):
+        a["pr_am_ende"] = True
+        _code_auftrag_save(a)
+    code_auftrag_fortsetzen(a["id"], hinweis or "Mach mit dem bisherigen Stand weiter, bis alles fertig ist.", lokal=True)
+    pr = bool(a.get("auto") or a.get("pr_am_ende"))
+    return (f"Das lokale Modell {_ai_local_title(code_modell())} baut jetzt an „{(a.get('name') or a['ziel'])[:80]}“ weiter, kostenlos und ohne Schrittgrenze."
+            + (" Am Ende öffne ich den Pull Request." if pr else "") + " Ich melde mich, wenn es fertig ist oder hakt.")
+
+
+def _lw_einmal() -> dict | None:
+    """Einmalig nach dem Update: den zuletzt an der Schrittgrenze liegengebliebenen Auftrag (zuerst ein Spiel) lokal zu Ende bauen."""
+    if _kv_get("code_lokal_weiter", None):
+        return None
+    _kv_set("code_lokal_weiter", int(time.time()))
+    lst = [a for a in reversed(_code_auftraege()) if (a.get("status") == "grenze" or (a.get("status") == "frage" and a.get("bezahl_frage")))
+           and time.time() - float(a.get("ende") or a.get("start") or 0) < 14 * 86400]
+    a = next((x for x in lst if _re.search(r"rpg|spiel|abenteuer", f"{x.get('name') or ''} {x['ziel'][:300]}", _re.I)), lst[0] if lst else None)
+    if a:
+        push_app(_lw_weiter(a), title="Jarvis Programmieren", kind="code", url="/j/code/fenster")
+    return a
+
+
+@app.on_event("startup")
+async def _lw_start() -> None:
+    async def spaeter():
+        await asyncio.sleep(180)  # erst Ollama und die nach dem Neustart fortgesetzten Aufträge
+        try:
+            _lw_einmal()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Code] Lokal weiterbauen: {exc}", flush=True)
+    if not IS_PC and not PREFS_UPSTREAM:
+        asyncio.create_task(spaeter())
 
 
 @app.post("/j/code/team")
@@ -139866,6 +140006,40 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - „Wann kommt mein
     except Exception as exc:  # noqa: BLE001
         print(f"[Amazon] Lieferungen, Sprache: {exc!r}"[:300], flush=True)
     return await _amzl_prev_phase2(text, dev)
+
+
+# Ganz am Ende, damit „Bau das RPG-Spiel weiter“ den offenen Programmier-Auftrag fortsetzt, bevor ein anderer Befehl etwas Neues baut
+_lw_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - „auf lokale KIs ausweichen“, „bau das RPG weiter“, „wie ist der Stand zum RPG?“
+    t = (text or "").strip()
+    if PREFS_UPSTREAM or _listen_active(dev) or len(t) > 160 or _pending.get(dev):
+        return await _lw_prev_phase2(text, dev)
+    s = ""
+    try:
+        if _lw_will_lokal(t):
+            x = _lw_treffer(t, _LW_OFFEN + ("laeuft",)) or next(
+                (y for y in reversed(_code_auftraege()) if y.get("status") == "laeuft" or (
+                    y.get("status") in _LW_OFFEN and time.time() - float(y.get("ende") or y.get("start") or 0) < 14 * 86400)), None)
+            if x and x["status"] == "laeuft":
+                _code_runs.setdefault(x["id"], {"stop": False})["nur_lokal"] = True
+                s = f"Ab dem nächsten Schritt baut nur noch das lokale Modell an „{(x.get('name') or x['ziel'])[:80]}“, kostenlos."
+            elif x:
+                s = _lw_weiter(x)
+        elif _LW_WEITER.search(t) and not _LW_NICHT.search(t) and not t.endswith("?"):
+            x = _lw_treffer(t, _LW_OFFEN)
+            if x and (x["status"] != "frage" or x.get("bezahl_frage")):
+                s = _lw_weiter(x, t)
+        elif _LW_STAND.search(t) and _LW_BAU.search(t):
+            x = _lw_treffer(t)
+            if x:
+                s = _code_auftrag_text(x)
+                if x["status"] in ("grenze", "fehler", "gestoppt", "unterbrochen"):
+                    s += " Es ist also noch nicht fertig. Sag „bau lokal weiter“, dann mache ich kostenlos weiter."
+    except Exception as exc:  # noqa: BLE001
+        s = f"Das Weiterbauen ging nicht: {str(exc)[:250]}"
+    return {"handled": True, "say": s, "display": s} if s else await _lw_prev_phase2(text, dev)
 
 
 if __name__ == "__main__":

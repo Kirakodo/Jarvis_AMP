@@ -933,6 +933,10 @@ gefährlichen Befehlen fallen weg. Aus mit `JARVIS_ECC=0` (nicht installieren) o
   Auch das lässt sich wieder zurückdrehen.
 - **Weitermachen, verzweigen, exportieren:** „Mach am Programmier-Auftrag weiter“ (auch nach Rückfrage, Schrittgrenze oder Neustart),
   **Verzweigen** probiert einen anderen Weg in eigenem Ordner (Git-Worktree), **Export** gibt den Verlauf als Markdown.
+- **Lokal bis zum Ende:** Die Schrittgrenze gilt nur für Bezahl-KIs. Das lokale Modell baut kostenlos weiter, solange sich am Code etwas
+  Neues tut, auch über Neustarts hinweg. Ist die Grenze mit einer Bezahl-KI erreicht, übernimmt das lokale Modell von selbst.
+  „Dann soll sie auf lokale KIs ausweichen“ oder „Bau das RPG weiter“ setzt einen liegengebliebenen Auftrag fort, am Ende kommt der
+  Pull Request. „Wie ist der Stand zum RPG-Spiel?“ nennt den echten Stand des Auftrags.
 - **Parallel:** Knopf **Parallel** oder ein zweiter Auftrag im selben Projekt läuft in eigenem Worktree, ohne den ersten zu stören.
 - **Projekt-Wissen:** `.claude/rules/*.md` (mit `paths:` nur für passende Dateien), `.claude/skills/<name>/SKILL.md`,
   `.claude/commands/<name>.md` als Slash-Befehl („/fix datei.py“, `$ARGUMENTS`), `@datei` im Auftrag gibt die Datei gleich mit.
