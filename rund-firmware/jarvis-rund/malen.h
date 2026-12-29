@@ -32,6 +32,7 @@ void mischen(uint16_t &ziel, uint32_t rgb, int alpha);  // alpha 0..255
 void bogen(Streifen &s, float r, float dicke, float von, float bis, uint32_t rgb, int alpha);
 void drehHin(int dreh, int &x, int &y);  // Punkt im ungedrehten Bild -> Punkt am Display
 void drehWeg(int dreh, int &x, int &y);  // Punkt am Display (Finger) -> Punkt im ungedrehten Bild
+void bildStreifen(Streifen &s, const uint16_t *bild);  // Stück eines fertigen, ungedrehten Bildes gedreht übernehmen
 void linie(Streifen &s, float x0, float y0, float x1, float y1, float dicke, uint32_t rgb, int alpha);
 void rechteck(Streifen &s, int x, int y, int w, int h, int rund, uint32_t rgb, int alpha);
 int textBreite(const Schrift &f, const char *t);

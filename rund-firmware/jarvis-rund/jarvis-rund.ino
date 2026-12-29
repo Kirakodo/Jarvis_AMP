@@ -102,15 +102,8 @@ static void lokalZeigen(const uint16_t *bild) {  // WLAN-Liste oder Tastatur, sc
   { Sperre g; dreh = z.vor.drehung; if (z.hinweis[0] && (int32_t)(z.hinweisBis - millis()) > 0) strlcpy(hin, z.hinweis, sizeof hin); }
   for (int y = 0; y < HOCH; y += STREIFEN) {
     int h = min(STREIFEN, HOCH - y);
-    if (!dreh) memcpy(streifen, bild + y * BREIT, BREIT * h * 2);
-    else
-      for (int j = 0; j < h; j++)
-        for (int i = 0; i < BREIT; i++) {
-          int a = i, b = y + j;
-          drehWeg(dreh, a, b);
-          streifen[j * BREIT + i] = bild[b * BREIT + a];
-        }
     Streifen s = {streifen, y, h, dreh};
+    bildStreifen(s, bild);
     if (hin[0]) hinweisMalen(s, hin);
     lcd->draw16bitRGBBitmap(0, y, streifen, BREIT, h);
   }

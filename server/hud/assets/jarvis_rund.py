@@ -1173,6 +1173,7 @@ class Geraet:
         self.antwort: dict | None = None
         self.verlauf: list = []
         self.gemalt = 0.0
+        self.gemalt_dreh = int(self.z.get("drehung") or 0)  # Drehung, mit der self.seiten gemalt ist
         self.schloss = asyncio.Lock()
         self.update_ab = 0.0
         self.offen: dict | None = None       # geöffnete Seite: id, arg, t (zuletzt benutzt), gemalt
@@ -1204,15 +1205,20 @@ class Geraet:
         self.wecken()
 
     def stufe(self) -> int:
-        """Was die Firmware kann: 1 = nur Bilder, 2 = malt laufende Zeiten selbst, Gesten und Tasten frei belegbar, 3 = Tastatur und WLAN-Liste."""
+        """Was die Firmware kann: 1 = nur Bilder, 2 = malt laufende Zeiten selbst, Gesten und Tasten frei belegbar, 3 = Tastatur und WLAN-Liste,
+        4 = alles selbst Gemalte dreht sich mit."""
         return int(self.info.get("k") or 1)
+
+    def live(self) -> bool:
+        """Malt das Gerät laufende Zeiten selbst? Bei gedrehtem Bild erst ab Stufe 4, vorher stünden sie quer."""
+        return self.stufe() >= (4 if self.z.get("drehung") else 2)
 
     def wisch(self, a: dict) -> list[str]:
         """Das Gerät hat nur eine feste Zahl Bild-Plätze (alte Firmware 9): Uhr doppelt, Menü, geöffnete Seite, Antwort und einer in Reserve."""
         return seiten_liste(a, 3 if self.stufe() < 2 else max(3, min(8, int(self.info.get("pl") or 9) - 6)))
 
     async def seite_daten(self, seite: str, arg: str = "") -> dict:
-        x = {**APPS.zustand(self), "arg": arg, "live": self.stufe() >= 2 and not self.z.get("drehung"), "timer": [], "stufe": self.stufe() if self.online() else 3}
+        x = {**APPS.zustand(self), "arg": arg, "live": self.live(), "timer": [], "stufe": self.stufe() if self.online() else 3}
         if self.klingelt:
             x["klingel"] = self.klingelt
         if SEITE_DATEN:
@@ -1229,6 +1235,8 @@ class Geraet:
             t = jetzt()
             t0 = t.replace(second=0, microsecond=0)
             z, dreh = dict(self.z), int(self.z.get("drehung") or 0)
+            if dreh != self.gemalt_dreh:  # nie gedrehte und ungedrehte Seiten mischen
+                nur = ""
             antwort = self.antwort if self.antwort and time.time() - self.antwort["t"] < 180 else None
             liste = self.wisch(a)
             if self.offen and self.offen["id"] in liste:
@@ -1282,7 +1290,7 @@ class Geraet:
             if self.offen:
                 self.offen["gemalt"] = time.time()
             if neu != self.seiten:
-                self.seiten = neu
+                self.seiten, self.gemalt_dreh = neu, dreh
                 self.wecken()
 
     def befehl(self, was: str, liste: list[str] | None = None) -> str:
@@ -1361,7 +1369,7 @@ class Geraet:
                 await self.zeichnen(nur="uhr")
                 return
             alle_s = APPS.LEBENDIG.get(o["id"], 0)
-            if self.stufe() >= 2 and not self.z.get("drehung") and o["id"] in APPS.LIVE_ZEIT:
+            if self.live() and o["id"] in APPS.LIVE_ZEIT:
                 alle_s = 30
             if alle_s and n - o["gemalt"] >= (alle_s if ruhe < 900 else max(30, alle_s)):
                 await self.zeichnen(nur=o["id"])
@@ -1386,7 +1394,7 @@ class Geraet:
         def tut(k, std):
             return self.befehl(a.get(k) or std, liste)
         bleibt = self.klingelt or (self.offen and self.offen["id"] in BLEIBT and a.get("seiten_bleiben", True))
-        return {"hell": max(2, round(hell)), "laut": self.z["laut"], "zurueck": 0 if bleibt else a.get("zurueck_sek", 30), "drehung": self.z["drehung"],
+        return {"hell": max(2, round(hell)), "laut": self.z["laut"], "zurueck": 0 if bleibt else a.get("zurueck_sek", 30), "drehung": self.gemalt_dreh,
                 "mikro_aus": self.z["mikro_aus"], "wachwort": self.z["wachwort"] and not self.z["dnd"], "schutz": bool(a.get("pixel_schutz", True)),
                 "rand": 0 if nacht and not a.get("nacht_rand") else RAND.index(a.get("rand") or "aus"), "rand_dicke": a.get("rand_dicke", 4),
                 "rand_farbe": f("rand_farbe", ak),
@@ -1589,7 +1597,10 @@ class Geraet:
             elif k == "name" and str(v).strip():
                 self.g["name"] = " ".join(str(v).split())[:30]
         self.merken()
-        self.wecken()
+        if self.z["drehung"] == self.gemalt_dreh:
+            self.wecken()
+        else:  # erst neu malen: Drehung und Bilder gehen zusammen ans Gerät, sonst passt Tippen kurz nicht zum Bild
+            self.gemalt = 0.0
         GEAENDERT()
         if self.online():
             await self.zeichnen()

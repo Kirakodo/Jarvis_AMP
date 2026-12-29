@@ -91,6 +91,34 @@ int main(int argc, char **argv) {
   int fx = 465, fy = 233;  // bei 90 Grad liegt unten am Bild links am Display, wie bei bild.rotate(-90) auf dem Server
   drehWeg(90, fx, fy);
   pruef(fx == 233 && fy == 0, "90 Grad: rechter Rand des Displays ist oben im Bild");
+  // Tastatur gedreht: Bild wie am Gerät, und der Finger trifft die Taste, die man dort sieht
+  for (int d : {0, 90, 180, 270}) {
+    Tastatur t;
+    t.start("Passwort", "", true, false, 63);
+    leer();
+    malen([&](Streifen &s) { t.malen(s); });
+    const std::vector<uint16_t> tasten = bild;
+    leer();
+    malen([&](Streifen &s) { bildStreifen(s, tasten.data()); }, d);
+    int anders = 0;
+    for (int y = 0; y < HOCH; y++) for (int x = 0; x < BREIT; x++) {
+      int a = x, b = y;
+      drehHin(d, a, b);
+      anders += an(a, b) != tasten[y * BREIT + x];
+    }
+    uint32_t ms = 1000;
+    for (auto p : {std::pair<int, int>{50, 154}, {410, 217}, {233, 340}, {290, 403}}) {  // q, ö, Leertaste, OK
+      int x = p.first, y = p.second;
+      drehHin(d, x, y);  // dort liegt die Taste am Display
+      drehWeg(d, x, y);  // das macht das Gerät mit dem Finger
+      t.finger(x, y, true, ms);
+      auto e = t.finger(x, y, false, ms += 60);
+      ms += 100;
+      if ((p.first == 290) != (e == Tastatur::FERTIG)) anders++;
+    }
+    pruef(!anders && !strcmp(t.text, "qö "), ("Tastatur bei " + std::to_string(d) + " Grad: Bild und Finger passen").c_str());
+    if (!ordner.empty()) speichern(ordner + "/tasten_" + std::to_string(d) + ".ppm");
+  }
   // Tastatur: jede Taste im Kreis, tippen, umschalten, lange drücken, löschen
   Tastatur t;
   uint32_t ms = 1000;
