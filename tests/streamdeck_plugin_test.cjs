@@ -20,6 +20,19 @@ const jarvis = http.createServer((q, s) => {
 });
 const rollo = { state: "stop", current_pos: 100 }, fahrten = [];
 const shelly = http.createServer((q, s) => { const u = new URL(q.url, "http://x"); if (u.search) { fahrten.push(u.pathname + u.search); rollo.state = u.searchParams.get("go") === "stop" ? "stop" : "close"; } s.end(JSON.stringify(rollo)); });
+// Stream-Deck-Programm (KI-Schnittstelle): ein veraltetes Store-Programm, ein normales, eins das es nicht mehr gibt
+const net = require("node:net"), W = "C:\\Program Files\\WindowsApps\\", pipe = process.platform === "win32" ? "\\\\.\\pipe\\devsven-test-" + process.pid : path.join(path.dirname(datei), "deck.sock");
+const app = (v, d, id) => ({ app_path: `${W}Claude_${v}_x64__abc\\app\\${d}`, bundle_id: id || "Claude_abc!Claude" }), gesetzt = [];
+const profile = [{ id: "c", name: "Claude", app_path: app("20.9.1.0", "claude.exe").app_path }, { id: "e", name: "Edge", app_path: "C:\\weg\\msedge.exe" }, { id: "s", name: "Standard", app_path: "*" }, { id: "x", name: "Weg", app_path: W + "Weg_1.0_x64__abc\\weg.exe" }];
+const programme = [app("20.10.0.0", "Claude.exe"), app("20.9.9.0", "Claude.exe"), app("20.9.1.0", "claude.exe", app("20.9.1.0", "claude.exe").app_path)];
+const ki = net.createServer(s => { let r = ""; s.on("error", () => {}); s.on("data", d => { r += d; let i; while ((i = r.indexOf("\n")) >= 0) {
+  const j = JSON.parse(r.slice(0, i)), a = j.params && j.params.arguments, n = j.params && j.params.name; r = r.slice(i + 1);
+  if (!("id" in j)) continue;
+  const antwort = result => s.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/x" }) + "\n" + JSON.stringify({ jsonrpc: "2.0", id: j.id, result }) + "\n");
+  if (j.method === "initialize") { antwort({ protocolVersion: j.params.protocolVersion }); continue; }
+  const e = n === "generation_start" ? { generation_id: "g1" } : a.generation_id !== "g1" ? null : n === "device_list" ? { devices: [{ id: "d" }] }
+    : n === "profile_list" ? { profiles: profile } : n === "application_list" ? { applications: programme } : (gesetzt.push(a), profile.find(p => p.id === a.profile_id).app_path = a.app_path, { ok: true });
+  antwort({ content: [{ type: "text", text: e ? JSON.stringify(e) : "generation_id fehlt" }], isError: !e }); } }); });
 let sock; const kam = [], bilder = {};
 const deck = http.createServer().on("upgrade", (q, s) => {
   sock = s; let buf = Buffer.alloc(0);
@@ -36,10 +49,16 @@ const bis = async (f, t) => { for (let i = 0; i < 80; i++) { if (f()) return che
 const zeigt = (ctx, t) => () => (bilder[ctx] || "").includes(">" + t + "<");
 (async () => {
   await new Promise(r => deck.listen(0, "127.0.0.1", r)); await new Promise(r => jarvis.listen(0, "127.0.0.1", r)); await new Promise(r => shelly.listen(0, "127.0.0.1", r));
+  await new Promise(r => ki.listen(pipe, r));
   const adresse = "127.0.0.1:" + shelly.address().port;
   const p = spawn(process.execPath, [process.argv[2], "-port", deck.address().port, "-pluginUUID", "u1", "-registerEvent", "registerPlugin", "-info", "{}"],
-    { stdio: "inherit", env: { ...process.env, SHELLY_TEST: adresse, JARVIS_ADRESSE: "http://127.0.0.1:" + jarvis.address().port, STATUS_HELFER: JSON.stringify([process.execPath, "-e", helfer]) } });
+    { stdio: "inherit", env: { ...process.env, STREAMDECK_PIPE: pipe, STREAMDECK_WARTEN: 200, SHELLY_TEST: adresse, JARVIS_ADRESSE: "http://127.0.0.1:" + jarvis.address().port, STATUS_HELFER: JSON.stringify([process.execPath, "-e", helfer]) } });
   await bis(() => kam.some(j => j.event === "registerPlugin" && j.uuid === "u1"), "meldet sich an");
+  await bis(() => kam.some(j => j.event === "logMessage" && j.payload.message.includes("20.9.1.0 -> 20.10.0.0")), "Claude-Update: Profil neu verknüpft");
+  check(gesetzt.length === 1 && gesetzt[0].profile_id === "c" && gesetzt[0].app_path === app("20.10.0.0", "claude.exe").app_path, "nur Claude, höchste Version, Schreibweise bleibt");
+  const { neuerPfad } = require(path.join(path.dirname(process.argv[2]), "verknuepfung.js"));
+  check(neuerPfad(app("20.10.0.0", "claude.exe").app_path, programme) === null, "aktuelle Verknüpfung bleibt"); check(neuerPfad(app("1.0", "anders.exe").app_path, programme) === null, "andere Datei: nicht geraten");
+  check(neuerPfad(W + "Claude_1.0_x64__fremd\\app\\claude.exe", programme) === null, "anderer Herausgeber: nicht verknüpft");
   da("ton", "ton"); da("laut", "ton", { druck: "lauter" }); da("mik", "mikro"); da("med", "medien"); da("jar", "jarvis", { was: "vorlesen" }); da("li", "ha", { geraet: "light.a", name: "Küche <1>" }); da("pr", "programm", { name: "Spotify" });
   await bis(zeigt("ton", "an, 40 %"), "PC-Ton an"); await bis(zeigt("mik", "an"), "Mikrofon an"); await bis(zeigt("med", "läuft"), "Medien laufen");
   await bis(zeigt("jar", "Stimme an"), "Jarvis-Stimme an"); await bis(zeigt("li", "aus"), "Licht aus"); check(!bilder.li.includes("<1>"), "Name wird sicher geschrieben"); await bis(zeigt("pr", "kein Ton"), "Programm ohne Ton");

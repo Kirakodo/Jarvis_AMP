@@ -1,7 +1,7 @@
 {
   "Name": "DevSven Status",
   "UUID": "com.devsven.status",
-  "Version": "1.1.0.0",
+  "Version": "1.2.1.0",
   "Author": "DevSven",
   "Description": "Tasten, die den echten Stand zeigen: PC-Ton, Mikrofon, Programme, Medien, Rollos, Jarvis und Geräte aus Home Assistant.",
   "Category": "DevSven Status",

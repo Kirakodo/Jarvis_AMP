@@ -1498,6 +1498,9 @@ In `%USERPROFILE%\.openjarvis\`:
   `?act=` kann `mic` (Sprechen), `still`, `stumm`, `zuhoeren`, `neu` (neuer Chat) und `zu` (alle Fenster schließen).
 - Mit dem Plugin **DevSven Status** (`python extras/streamdeck/bauen.py`, Datei doppelklicken) zeigen Tasten den echten Stand: PC-Ton, Mikrofon,
   einzelne Programme, Musik und Video, Jarvis und Geräte aus Home Assistant. PC-Ton und Medien gehen auch ohne Jarvis.
+- Dasselbe Plugin hält das automatische Umschalten am Leben: Zieht ein Store-Programm (z. B. Claude) beim Update in einen neuen Ordner um,
+  verknüpft es das Profil meist nach 5, spätestens nach 30 Minuten neu. Dafür muss im Stream-Deck-Programm unter Einstellungen → KI die Schnittstelle an sein.
+  Umgeschaltet wird nur, wenn das Fenster des Stream-Deck-Programms geschlossen ist.
 - Das Jarvis-Fenster muss offen sein (auch im Mini-Modus oder verdeckt), sonst zeigt die Taste ein Warndreieck.
 - Es gilt dasselbe wie beim Tippen im HUD, auch die Rückfragen. Webseiten und andere Geräte können die Tasten nicht auslösen.
 
