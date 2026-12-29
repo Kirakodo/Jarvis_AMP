@@ -1261,6 +1261,18 @@ einrichten. App und PC-Programm im selben WLAN finden es über die Pi-Brücke. J
 - Findet die Suche nichts: Adresse von Home Assistant im Heimnetz von Hand eintragen. Home Assistant in Docker braucht `network_mode: host`.
 - Programme entfernen: am selben Ort wie der Code.
 
+**6. Filterlisten für AdGuard Home (ab Integration 1.7.0)**
+
+Läuft AdGuard Home als Add-on auf demselben Home Assistant, kann Jarvis drei Listen beisteuern: Werbung bei Streaming-Diensten, Werbung
+auf Erwachsenen-Seiten und Paywalls. Einschalten: Einstellungen → Geräte & Dienste → **Jarvis** → Zahnrad (**Konfigurieren**) →
+**Filterlisten für AdGuard Home** → Haken setzen → **OK**.
+- Jarvis trägt die Listen selbst in AdGuard Home ein (dafür muss die Integration **AdGuard Home** eingerichtet sein). Klappt das nicht,
+  zeigt Home Assistant unter Benachrichtigungen die Links zum Eintragen von Hand.
+- Sie werden jede Woche neu gebaut. Ist eine Quelle nicht erreichbar, bleibt der letzte Stand.
+- Die Adressen gelten nur auf diesem Gerät (`127.0.0.1`) und enthalten einen geheimen Schlüssel.
+- Haken entfernen nimmt die Listen wieder aus AdGuard Home heraus.
+- Per DNS nicht möglich: Werbung vom selben Server wie das Video (z. B. YouTube) und Paywalls, die der Server prüft.
+
 Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD
   (Einstellungen → Zugangsdaten → Home Assistant).

@@ -65,7 +65,8 @@
         "title": "Jarvis",
         "menu_options": {
           "thinkkira": "ThinkKira-Programm oder App koppeln",
-          "verbindung": "Verbindung zu Jarvis ändern"
+          "verbindung": "Verbindung zu Jarvis ändern",
+          "filterlisten": "Filterlisten für AdGuard Home"
         }
       },
       "thinkkira": {
@@ -86,6 +87,13 @@
         },
         "data_description": {
           "bruecke": "Jarvis erreicht ESP-/ThinkKira-Geräte zu Hause über Home Assistant (WLAN, Bluetooth, USB)."
+        }
+      },
+      "filterlisten": {
+        "title": "Filterlisten für AdGuard Home",
+        "description": "Drei Listen: Werbung bei Streaming-Diensten, Werbung auf Erwachsenen-Seiten, Paywalls. Jarvis trägt sie selbst in AdGuard Home ein und frischt sie jede Woche auf. Sie sind nur auf diesem Home Assistant abrufbar.",
+        "data": {
+          "filterlisten": "Listen einschalten"
         }
       }
     },

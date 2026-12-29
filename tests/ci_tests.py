@@ -250,6 +250,8 @@ TESTS: list[dict] = [
     dict(name="ThinkKira-Brücke am Knoten: koppeln, zwei Programme am GAT, Sperre, Update", cmd=[["py", "tests/tk_bruecke_test.py"]], s=60),
     dict(name="ThinkKira-Brücke in Home Assistant: GAT am USB, koppeln, mehrere Programme, Firmware per Kabel", on="linux",
          cmd=[["py", "tests/ha_thinkkira_test.py"]], s=60),
+    dict(name="Filterlisten für AdGuard Home (HA-Integration): bauen, geheime Adresse, auffrischen, eintragen", on="linux",
+         cmd=[["py", "tests/ha_filterlisten_test.py"]], s=5),
     dict(name="ThinkKira-Konsole: help, info, status, update, ältere Firmware", cmd=[["py", "tests/tk_konsole_test.py"]], s=10),
     dict(name="ThinkKira-Programm in Jarvis: Oberfläche, Geräteliste, mehrere Fenster, Update", cmd=[["py", "tests/tk_programm_test.py"]], s=60),
     dict(name="HUD: wiederhergestellte Fenster bleiben nicht leer (Was ist neu & Co.)", cmd=[["py", "tests/fenster_arten_test.py"]], s=1),
