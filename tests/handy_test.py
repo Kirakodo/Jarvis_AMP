@@ -131,6 +131,9 @@ class Samsung:
         c = list(cmd)
         if "detect" in c:
             return (0, json.dumps({"modelName": self.p.get("falsch") or self.p["modell"], "serialNumber": "x"})) if self.modus == "download" else (1, "ERROR")
+        if "print-pit" in c:   # liest nur und startet das Handy danach normal
+            self.modus = "device"
+            return 0, "Releasing device"
         assert c[0] == "adb", c
         if c[1:3] != ["-s", self.serie] and c[1] not in ("devices", "pubkey", "start-server"):
             self.verboten.append(c)
@@ -143,7 +146,7 @@ class Samsung:
             return 0, "List of devices attached\n" + ("" if self.modus in ("download", "aus") else f"{self.serie}\t{self.modus}\n") + self.adb_dazu
         assert c[1:3] == ["-s", self.serie], c
         a = c[3:]
-        if a[0] == "reboot":
+        if a[0] == "reboot" and len(a) > 1:
             self.modus = a[1]
         if a[0] == "install":
             if self.p.pop("fremd_app", None):
@@ -182,6 +185,13 @@ class Samsung:
                 self.p["verschluckt"] = self.p.get("verschluckt", 0) - 1
                 if self.p["verschluckt"] < 0:
                     self.p["schluessel"] = ""
+            if "NETZ_DA" in s:
+                self.p["ohne_netz"] = self.p.get("ohne_netz", 0) - 1
+                return 0, "NETZ_DA" if self.p["ohne_netz"] < 0 and not self.p.get("nie_online") else ""
+            if s == "getprop ro.build.version.sdk":
+                return 0, self.p["sdk"]
+            if s == "cmd wifi status":
+                return 0, "Wifi is enabled"
             if s.startswith("pidof"):
                 return 0, "4711" if any("am start" in x for x in self.shell) else ""
         return 0, ""
@@ -328,6 +338,40 @@ r = s.los("umflashen", ja="SM-G973F")
 check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.versuche == 2, f"Handy verschluckt den Neustart in den Download-Modus: Jarvis schickt ihn nochmal ({s.versuche})")
 
 
+class Abgelehnt(Samsung):
+    """Echtes S10 am 29.12.: Jarvis hatte „entsperrt“ gemerkt, das Handy war aber (wieder) gesperrt und nicht im Internet."""
+    nein, zu, entsperrt = 1, False, 0
+
+    def stream(self, job, log, cmd, *rest):
+        if "RECOVERY" in cmd and self.nein:
+            self.nein -= 1
+            if self.zu:
+                self.p.update(sperre="1", vb="green")
+            raise RuntimeError("RECOVERY aufspielen ging nicht: ERROR: Odin error: LOKE returned general failure (FAIL!) [code: -1]")
+        assert "RECOVERY" not in cmd or (self.p["vb"] == "orange" and self.p.get("ohne_netz", 0) < 0), "gesperrt oder nie im Internet"
+        super().stream(job, log, cmd, *rest)
+
+    def mensch(self, name, hinweis):
+        if name == "Bootloader am Handy entsperren":
+            self.entsperrt += 1
+        super().mensch(name, hinweis)
+
+
+s = Abgelehnt({**S10, "oem": "1", "sperre": "1", "vb": "green"}, tmp / "abg1")
+s.nein = 0
+s.h.merken(serie=s.serie, modell="SM-G973F", offen=True, geprueft=True, online=True)
+r = s.los("umflashen", ja="SM-G973F")
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.entsperrt == 1, "gemerkt „entsperrt“, das Handy sagt „gesperrt“: Jarvis glaubt dem Handy und entsperrt nochmal")
+s = Abgelehnt({**S10, "oem": "1", "sperre": "0", "vb": "orange", "ohne_netz": 3}, tmp / "abg2")
+s.zu = True
+r = s.los("umflashen", ja="SM-G973F", ssid="Netz", passwort="geheim")
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.entsperrt == 1 and s.job["schritte"].count("Lineage-Recovery aufspielen") == 2, "Handy lehnt die Recovery ab: Jarvis startet es neu, entsperrt und spielt sie nochmal auf")
+check(sum("connect-network 'Netz'" in x for x in s.shell) >= 3 and any("connect-network 'Netz' wpa3" in x for x in s.shell), "WLAN klappt nicht gleich: Jarvis probiert es mehrmals, auch WPA3, und wartet auf echtes Internet")
+s = Abgelehnt({**S10, "oem": "1", "sperre": "0", "vb": "orange"}, tmp / "abg3")
+s.nein = 9
+check(raises(lambda: s.los("umflashen", ja="SM-G973F"), "zweimal abgelehnt") and not s.geflasht, "zweimal abgelehnt: ehrliche Meldung, nichts verändert")
+
+
 class Willkommen(Samsung):   # Sven 29.12.: Nach dem Entsperren abgebrochen und neu gestartet, das S10 steht gelöscht auf „Willkommen!“, USB-Debugging ist aus
     hinweise: list = []
     zu = True
@@ -346,7 +390,7 @@ class Willkommen(Samsung):   # Sven 29.12.: Nach dem Entsperren abgebrochen und 
 s = Willkommen({**S10, "oem": "1", "sperre": "0", "vb": "orange"}, tmp / "willkommen")
 s.h.merken(serie=s.serie, modell="SM-G973F", offen=True)
 r = s.los("umflashen", ja="SM-G973F")
-check(r.startswith("Alles gelöscht, Jarvis-Firmware") and not s.zu and s.job["schritte"].index("OEM-Entsperrung nochmal prüfen") < s.job["schritte"].index("In den Download-Modus"),
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and not s.zu and s.job["schritte"].index("Handy geht einmal ins Internet") < s.job["schritte"].index("In den Download-Modus"),
       "Handy steht auf „Willkommen!“: Jarvis sagt, was zu tun ist, prüft die OEM-Entsperrung nach und macht dann von selbst weiter")
 
 
@@ -516,7 +560,7 @@ alle = "\n".join(s.shell)
 check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.getippt[:2] == ["OEM-Entsperrung", "#Aktivieren"] and not s.job.get("weiter"), "S10: Jarvis findet den Schalter „OEM-Entsperrung“ und legt ihn selbst um")
 check("ausgeschaltet" in s.erst and "WLAN" not in s.erst and s.ausgeschaltet == 2, "S10: Jarvis schaltet das Handy selbst aus, WLAN muss niemand eintippen")
 check(s.neu_gestartet == 1 and s.geflasht == [("RECOVERY", True)], "S10: aus dem normalen Download-Modus holt Jarvis es selbst heraus, ohne etwas zu schreiben")
-check("OEM-Entsperrung nochmal prüfen" in s.job["schritte"] and "cmd wifi connect-network 'Netz' wpa2 'geheim'" in alle and alle.index("cmd wifi") > alle.rindex("reboot -p"), "S10: WLAN trägt Jarvis erst nach dem Löschen ein")
+check("Handy geht einmal ins Internet" in s.job["schritte"] and "cmd wifi connect-network 'Netz' wpa2 'geheim'" in alle and alle.index("cmd wifi") > alle.rindex("reboot -p"), "S10: WLAN trägt Jarvis erst nach dem Löschen ein")
 
 for w in ("fehlt", "grau"):
     s = SelbstTipper({**S10, "oem": "0"}, tmp / ("b3" + w))

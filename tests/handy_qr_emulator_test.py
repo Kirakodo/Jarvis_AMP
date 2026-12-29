@@ -73,6 +73,8 @@ while time.time() - t0 < 150 and sh("getprop sys.boot_completed") != "1":
     time.sleep(2)
 time.sleep(8)
 check(sh("settings get secure user_setup_complete; settings get global device_provisioned").split() == ["0", "0"], "Handy steht wie nach dem Löschen da: noch nicht eingerichtet")
+if netz[0]:   # der Assistent gibt den WLAN-Namen in Anführungszeichen weiter, so vergleicht Android ihn
+    code["android.app.extra.PROVISIONING_WIFI_SSID"] = f'"{netz[0]}"'
 sh("logcat -c")
 extras = " ".join(("--ecn" if k.endswith("COMPONENT_NAME") else "--ez" if isinstance(v, bool) else "--es") + f" {k} {shlex.quote(str(v).lower() if isinstance(v, bool) else v)}" for k, v in code.items())
 print(sh("am start -a android.app.action.PROVISION_MANAGED_DEVICE_FROM_TRUSTED_SOURCE " + extras + " --ei android.app.extra.PROVISIONING_TRIGGER 2"), flush=True)

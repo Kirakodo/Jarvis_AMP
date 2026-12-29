@@ -3136,6 +3136,7 @@ Dazwischen wartet es. Chat-Antworten macht es kaum schneller.
 - **Galaxy S6 und Geschwister:** Sobald TWRP läuft, geht alles von selbst: Jarvis überschreibt den ganzen Datenspeicher mit Nullen, prüft das, spielt das System auf und
   baut die Konsole ein. Das System stammt von Hobby-Entwicklern (LineageOS 18.1, Android 11), offiziell gibt es für diese Handys keins mehr.
 - **Jarvis tippt selbst:** Es schaltet „OEM-Entsperrung“ ein, setzt auf Werkseinstellungen zurück, schaltet das Handy aus und holt es aus dem falschen Download-Modus.
+- **Gesperrt oder nie online:** Vor der Recovery prüft Jarvis am Handy, ob es wirklich entsperrt ist und nach dem Löschen im Internet war. Steht rot „Blocked By OEM Lock“ auf dem Handy, ist es noch gesperrt. Ist es entsperrt, auf dem Warnbild „Lauter“ nur **kurz** drücken, lange drücken sperrt es wieder.
   Nur PIN oder Passwort, die Tasten zum Entsperren, den QR-Code nach dem Löschen und die Frage zum USB-Debugging verlangt das Handy von dir selbst.
 - **QR-Code nach dem Löschen:** Steht das Handy auf „Willkommen!“, 6-mal schnell auf dieselbe leere Stelle tippen und den Code aus dem Fenster „Alte Handys“ scannen.
   WLAN, Helfer-App und USB-Debugging richtet das Handy dann selbst ein, du bestätigst nur noch „USB-Debugging zulassen“. Jarvis macht ohne Neustart weiter.

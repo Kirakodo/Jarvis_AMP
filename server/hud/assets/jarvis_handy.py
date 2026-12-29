@@ -49,6 +49,11 @@ QR_TEXT = ("Steht das Handy auf „Willkommen!“: 6-mal schnell auf dieselbe le
 FRAGE = "Fast fertig: Am Handy nur noch die Frage „USB-Debugging zulassen“ bestätigen (Haken bei „Immer von diesem Computer zulassen“). Ist sie nicht zu sehen, das Kabel kurz abziehen und wieder anstecken."
 
 
+def offen(i: dict) -> bool:
+    """Bootloader entsperrt? Der geprüfte Start zählt mehr als der Schalter: grün heißt immer gesperrt."""
+    return i["vb"] == "orange" if i.get("vb") else i.get("sperre") == "0"
+
+
 def apk_zertifikat(b: bytes) -> bytes:
     """Zertifikat, mit dem die App unterschrieben ist (APK-Signatur v2/v3). Bleibt bei jedem Update gleich, anders als die Prüfsumme der Datei."""
     zahl = lambda p, n=4: int.from_bytes(b[p:p + n], "little")  # noqa: E731
@@ -545,13 +550,24 @@ class Handy:
         log("Das Handy war im normalen Download-Modus. Jarvis startet es neu." if c == 0 else f"Neustart aus dem Download-Modus ging nicht: {out[-160:]}")
         return c == 0
 
-    def _wlan(self, log, serie: str, a: dict) -> None:
+    def _online(self, serie: str) -> bool:
+        """Kommt das Handy wirklich ins Internet? „WLAN verbunden“ allein reicht Samsungs Prüfung nicht."""
+        return "NETZ_DA" in self.sh(serie, "(ping -c 1 -W 3 connectivitycheck.gstatic.com >/dev/null 2>&1 || dumpsys connectivity | grep NetworkAgentInfo | grep -qE '[&_ ]VALIDATED|lastValidated.true') && echo NETZ_DA", 30)
+
+    def _wlan(self, log, serie: str, a: dict, mal: int = 1) -> None:
         """Nach dem Löschen: WLAN aus dem Fenster eintragen, ab Android 11 geht das übers Kabel."""
         sdk = self.sh(serie, "getprop ro.build.version.sdk")
         self.sh(serie, "svc wifi enable")
         if a.get("ssid") and sdk.isdigit() and int(sdk) >= 30:
-            r = self.sh(serie, f"cmd wifi connect-network {q(a['ssid'])} " + (f"wpa2 {q(a['passwort'])}" if a.get("passwort") else "open"), 40)
-            log(f"WLAN „{a['ssid']}“: {r[-120:] or 'eingetragen'}")
+            for _ in range(10):   # gleich nach dem Einschalten kennt das Handy noch kein Netz, dann heißt es „Connection failed“
+                if "enabled" in self.sh(serie, "cmd wifi status"):
+                    break
+                time.sleep(self.takt / 2)
+            self.sh(serie, "cmd wifi start-scan")
+            time.sleep(self.takt * 2)
+            art = ("wpa3" if mal % 3 == 0 else "wpa2") + f" {q(a['passwort'])}" if a.get("passwort") else "open"
+            r = self.sh(serie, f"cmd wifi connect-network {q(a['ssid'])} {art}", 40)
+            log(f"WLAN „{a['ssid']}“, Versuch {mal}: {r[-120:] or 'eingetragen'}")
 
     def _qr_bauen(self, log, a: dict, apk: Path) -> None:
         self.qr = ""
@@ -574,31 +590,78 @@ class Handy:
         u = self.usb()
         return bool(u) and not any(x in DOWNLOAD_PIDS for x in u) and not any(s == serie and z != "unauthorized" for s, z in self.liste())
 
-    def _nach_loeschen(self, job: dict, log, serie: str, a: dict, pct: float) -> None:
-        """Samsung nimmt fremde Systeme erst an, wenn der Schalter „OEM-Entsperrung“ nach dem Löschen wieder zu sehen ist (braucht Internet)."""
-        ruhig = "Jarvis prüft das selbst, das Handy bitte nur eingeschaltet lassen."
-        self.d.step(job, log, "OEM-Entsperrung nochmal prüfen", pct, ruhig if self.ist(serie, "device") else self._frisch(job, serie))
-        st = {"naechst": 0.0, "wlan": False}
+    def _wieder_zu(self, log, serie: str) -> bool:
+        """Gemerkt ist „entsperrt“. Sagt das eingeschaltete Handy etwas anderes, gilt das Handy (S10 am 29.12.: „Blocked By OEM Lock“)."""
+        i = self.info(serie) if self.ist(serie, "device") else {}
+        if not (i.get("vb") or i.get("sperre")) or offen(i):
+            return False
+        log("Das Handy ist wieder gesperrt. Jarvis entsperrt es nochmal.")
+        self.merken(offen=False, online=False)
+        return True
+
+    def _bereit(self, job: dict, log, exe: str, serie: str, e: dict, a: dict) -> None:
+        """Entsperrt und nach dem Löschen einmal im Internet gewesen. Erst dann nimmt Samsung die Recovery an."""
+        for _ in range(4):
+            if not self.stand().get("offen") or self._wieder_zu(log, serie):
+                self._entsperren(job, log, exe, serie, e, {}, a)
+            elif self.stand().get("online"):
+                return
+            else:
+                self._nach_loeschen(job, log, exe, serie, a, 51)
+        raise RuntimeError("Das Handy sperrt sich immer wieder. Auf dem Warnbild „Lauter“ nur KURZ drücken, lange drücken sperrt es wieder. Bitte nochmal starten.")
+
+    def _nach_loeschen(self, job: dict, log, exe: str, serie: str, a: dict, pct: float) -> None:
+        """Samsung nimmt fremde Systeme erst an, wenn das Handy nach dem Löschen einmal im Internet war und „OEM-Entsperrung“ wieder zu sehen ist.
+        Ohne Internet lehnt es die Recovery ab („LOKE returned general failure“, echtes S10 am 29.12.). Darum geht es hier erst weiter, wenn es wirklich online war."""
+        im_download = lambda: not self.ist(serie, "device") and any(x in DOWNLOAD_PIDS for x in self.usb())  # noqa: E731
+        if im_download():
+            self.d.step(job, log, "Handy startet neu", pct, "Das Handy muss erst einmal normal starten und ins Internet. Jarvis startet es gerade neu, du musst nichts tun.")
+            self._aus_download(log, exe)
+        ruhig = "Jarvis verbindet das Handy mit dem WLAN und prüft das selbst, das Handy bitte nur eingeschaltet lassen."
+        self.d.step(job, log, "Handy geht einmal ins Internet", pct, ruhig if self.ist(serie, "device") or im_download() else self._frisch(job, serie))
+        st = {"naechst": 0.0, "mal": 0, "online": 0.0, "t0": time.time(), "kg": ""}
 
         def da():
-            if any(x in DOWNLOAD_PIDS for x in self.usb()):   # du hast es schon selbst in den Download-Modus gebracht
-                return True
+            if im_download():
+                if time.time() - st["t0"] > 30 * self.takt:
+                    job["hinweis"] = ("Das Handy steht im Download-Modus, muss aber erst einmal normal starten und ins Internet. "
+                                      "„Leiser“ + „Ein/Aus“ länger als 7 Sekunden halten, bis es neu startet. Jarvis macht dann von selbst weiter.")
+                return False
             if self._willkommen(serie):
                 job["hinweis"] = self._frisch(job, serie)
-            if not self.ist(serie, "device") or time.time() < st["naechst"]:
+            if not self.ist(serie, "device") or time.time() < st["naechst"] or self.sh(serie, "getprop sys.boot_completed") != "1":
                 return False
-            if not st["wlan"]:
-                st["wlan"], job["hinweis"], job["qr"] = True, ruhig, ""
-                self._wlan(log, serie, a)
-            st["naechst"] = time.time() + self.takt * 15
+            job["qr"] = ""
+            if self._wieder_zu(log, serie):
+                return "zu"
+            st["naechst"] = time.time() + self.takt * 8
+            if not self._online(serie):
+                st["online"], st["mal"] = 0.0, st["mal"] + 1
+                job["hinweis"] = ruhig if st["mal"] <= 3 and a.get("ssid") else (
+                    "Das Handy kommt nicht ins Internet, vorher nimmt Samsung kein neues System an. Bitte am Handy: Einstellungen → Verbindungen → WLAN, dein WLAN antippen und das Passwort eingeben. "
+                    "Jarvis merkt es und macht von selbst weiter.")
+                if st["mal"] <= 6:
+                    self._wlan(log, serie, a, st["mal"])
+                return False
+            if not st["online"]:
+                st["online"] = time.time()
+                log("Das Handy ist im Internet.")
+            job["hinweis"] = "Das Handy ist im Internet. Samsung prüft es jetzt, das dauert ein paar Minuten. Bitte eingeschaltet lassen."
+            kg = self.sh(serie, "getprop knox.kg.state")
+            if kg != st["kg"]:
+                st["kg"] = kg
+                log(f"Samsungs Schutz (KG) meldet: {kg[:40]}")
+            seit = time.time() - st["online"]
+            if seit < self.takt * 45 or ("prenormal" in kg.lower() and seit < self.takt * 300):   # etwa 90 Sekunden, höchstens 10 Minuten
+                return False
             r = self._oem_schalter(job, serie)
             if r in ("an", "grau", ""):   # grau = schon entsperrt
                 return True
             job["hinweis"] = ("Bitte am Handy PIN, Muster oder Passwort eingeben." if r == "code" else
-                              "Das Handy muss einmal ins Internet, vorher nimmt Samsung kein neues System an. Bitte am Handy mit dem WLAN verbinden. Jarvis prüft dann von selbst weiter.")
+                              "Das Handy ist im Internet, zeigt „OEM-Entsperrung“ aber noch nicht wieder an. Bitte eingeschaltet im WLAN lassen, Jarvis prüft von selbst weiter.")
             return False
-        self.warte(job, da, 7200, "Das Handy zeigt „OEM-Entsperrung“ noch nicht wieder an. Es muss im WLAN sein. Danach einfach nochmal starten, es geht dann hier weiter.", weiter=True)
-        self.merken(geprueft=True)
+        if self.warte(job, da, 7200, "Das Handy war noch nicht im Internet oder zeigt „OEM-Entsperrung“ noch nicht wieder an. Es muss im WLAN sein. Danach einfach nochmal starten, es geht dann hier weiter.", weiter=True) != "zu":
+            self.merken(online=True)
 
     def helfer_stand(self, serie: str) -> dict:
         """Was die Helfer-App über sich sagt: verbunden, verbindung, wlan, besitzer, gesperrt, zeilen"""
@@ -865,7 +928,7 @@ class Handy:
                 self.adb(serie, "reboot", "download")
         los()
         self.d.step(job, log, "In den Download-Modus", pct, "Das Handy startet in den Download-Modus (blaues Bild, „Downloading“). Klappt das nicht von selbst: " + e["down"]
-                    + " Beim Warnbild einmal kurz „Lauter“ drücken.")
+                    + " Beim Warnbild „Lauter“ nur einmal KURZ drücken. Lange drücken sperrt das Handy wieder und löscht es.")
         t0 = time.time()
 
         def da():
@@ -1175,8 +1238,7 @@ class Handy:
 
     def _entsperren(self, job: dict, log, exe: str, serie: str, e: dict, st: dict, a: dict) -> None:
         """Bootloader entsperren. Jarvis macht alles, was über das Kabel geht. Tasten halten und bestätigen verlangt Samsung am Handy selbst."""
-        offen = lambda x: x.get("sperre") == "0" or x.get("vb") == "orange"  # noqa: E731
-        if st.get("offen"):
+        if st.get("offen") and not self._wieder_zu(log, serie):
             log("Der Bootloader ist schon entsperrt.")
             return
         if not self.ist(serie, "device") and self._aus_download(log, exe):   # vom letzten Versuch noch im Download-Modus
@@ -1258,11 +1320,21 @@ class Handy:
         self.warte(job, wieder, 14400, "Das Handy meldet sich noch nicht. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
 
     def _recovery(self, job: dict, log, exe: str, serie: str, e: dict, dat: dict, a: dict) -> None:
-        if not self.stand().get("geprueft"):   # auch nach Abbruch und Neustart: Sonst wartet Jarvis stumm, während das Handy auf „Willkommen!“ steht (Sven, 29.12.)
-            self._nach_loeschen(job, log, serie, a, 51)
-        wie = self.in_download(job, log, exe, serie, e, 52)
-        self.d.step(job, log, "Lineage-Recovery aufspielen", 54, "")
-        self.flash(job, log, exe, wie, "RECOVERY", dat["recovery"], 54, 57, True)
+        for mal in (1, 2):
+            self._bereit(job, log, exe, serie, e, a)   # auch nach Abbruch und Neustart: Sonst wartet Jarvis stumm, während das Handy auf „Willkommen!“ steht (Sven, 29.12.)
+            wie = self.in_download(job, log, exe, serie, e, 52)
+            self.d.step(job, log, "Lineage-Recovery aufspielen", 54, "")
+            try:
+                self.flash(job, log, exe, wie, "RECOVERY", dat["recovery"], 54, 57, True)
+                break
+            except RuntimeError as exc:
+                if not re.search(r"LOKE|FAIL", str(exc)):
+                    raise
+                self.merken(online=False)
+                if mal == 2:
+                    raise RuntimeError("Das Handy hat die Recovery zweimal abgelehnt, es wurde nichts verändert. Bitte mach ein Foto vom Bildschirm im Download-Modus (Zeilen „KG STATE“, „FRP LOCK“, "
+                                       f"„OEM LOCK“ und roter Text). Steht dort „Blocked By OEM Lock“, ist es noch gesperrt. Steht dort „KG STATE: PRENORMAL“, muss das Handy länger eingeschaltet im WLAN bleiben, manchmal 7 Tage. ({str(exc)[-120:]})") from exc
+                log("Das Handy hat die Recovery abgelehnt: Es ist wieder gesperrt oder war nach dem Löschen noch nicht im Internet. Jarvis startet es normal, prüft beides und versucht es dann nochmal.")
         self.merken(recovery=True)
         self._ins_recovery(job, log, serie, e)
 
