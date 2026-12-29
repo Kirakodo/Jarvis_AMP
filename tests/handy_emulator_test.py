@@ -134,7 +134,6 @@ netz = {"ssid": "AndroidWifi", "passwort": ""} if sdk >= 30 else {}   # so heiß
 check(re.fullmatch(r"[0-9a-f]{8,16}", sh("settings get secure android_id")), "Kennung lesbar, daran merkt Jarvis, dass gelöscht wurde")
 # ---- Jarvis liest den echten Bildschirm und tippt selbst (vor dem Sperren auf die Konsole) ----
 sh("settings put global development_settings_enabled 1; settings put global stay_on_while_plugged_in 0")
-print("   ", sh("su 0 pm enable 'com.android.settings/.Settings$DevelopmentSettingsDashboardActivity'"), flush=True)   # macht sonst das 7-malige Tippen auf die Build-Nummer
 sh_echt = h.sh
 
 
@@ -148,6 +147,17 @@ def sh_zeigen(serie, cmd, timeout=30):   # jeder Griff ans Handy steht im Protok
 
 
 h.sh = sh_zeigen
+if sdk < 26:   # wie der Mensch: 7-mal auf die Build-Nummer. Ohne das schaltet Android 7 die Entwickleroptionen gleich wieder ab
+    h._seite({}, SERIE, "-a android.settings.DEVICE_INFO_SETTINGS")
+    for _ in range(12):
+        k = h._schirm(SERIE)
+        if n := next((n for n in k if n.get("text") == "Build number"), None):
+            x, y = (n["b"][0] + n["b"][2]) // 2, (n["b"][1] + n["b"][3]) // 2
+            sh("; ".join([f"input tap {x} {y}"] * 8))
+            break
+        h._weiter_unten(SERIE, k)
+else:
+    sh("su 0 pm enable 'com.android.settings/.Settings$DevelopmentSettingsDashboardActivity'")
 r = h._oem_schalter({}, SERIE)
 bild("entwickler")
 check(r in ("an", "grau", "fehlt"), f"Entwickleroptionen bis unten gelesen, OEM-Entsperrung: {r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')][:12]}")
