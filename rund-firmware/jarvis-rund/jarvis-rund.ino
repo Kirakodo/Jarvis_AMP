@@ -96,21 +96,21 @@ static void hinweisMalen(Streifen &s, const char *t) {
   rechteck(s, 233 - b / 2, 372, b, 46, 23, 0x0B1624, 235);
   text(s, KLEIN, t, 233, 404, 0xE6F6FF, 255);
 }
-static void drehen(int &x, int &y);
 static void lokalZeigen(const uint16_t *bild) {  // WLAN-Liste oder Tastatur, schon fertig gemalt: nur noch drehen und ans Display
   char hin[64] = "";
-  { Sperre g; if (z.hinweis[0] && (int32_t)(z.hinweisBis - millis()) > 0) strlcpy(hin, z.hinweis, sizeof hin); }
+  int dreh;
+  { Sperre g; dreh = z.vor.drehung; if (z.hinweis[0] && (int32_t)(z.hinweisBis - millis()) > 0) strlcpy(hin, z.hinweis, sizeof hin); }
   for (int y = 0; y < HOCH; y += STREIFEN) {
     int h = min(STREIFEN, HOCH - y);
-    if (!z.vor.drehung) memcpy(streifen, bild + y * BREIT, BREIT * h * 2);
+    if (!dreh) memcpy(streifen, bild + y * BREIT, BREIT * h * 2);
     else
       for (int j = 0; j < h; j++)
         for (int i = 0; i < BREIT; i++) {
           int a = i, b = y + j;
-          drehen(a, b);
+          drehWeg(dreh, a, b);
           streifen[j * BREIT + i] = bild[b * BREIT + a];
         }
-    Streifen s = {streifen, y, h};
+    Streifen s = {streifen, y, h, dreh};
     if (hin[0]) hinweisMalen(s, hin);
     lcd->draw16bitRGBBitmap(0, y, streifen, BREIT, h);
   }
@@ -157,7 +157,7 @@ static void malen() {
 
   for (int y = 0; y < HOCH; y += STREIFEN) {
     int h = min(STREIFEN, HOCH - y);
-    Streifen s = {streifen, y, h};
+    Streifen s = {streifen, y, h, v.drehung};
     if (bild) {
       for (int j = 0; j < h; j++) {
         uint16_t *ziel = streifen + j * BREIT;
@@ -172,15 +172,14 @@ static void malen() {
       notUhr(s, t);
     }
     if (bild && uhr) {
-      float dreh = v.drehung / 360.0f;
       if (v.sekundenZeiger) {
-        float w = (sek / 60 + dreh) * 6.2831853f, sx = sinf(w), sy = -cosf(w);
+        float w = (sek / 60 + v.drehung / 360.0f) * 6.2831853f, sx = sinf(w), sy = -cosf(w);
         linie(s, MITTE + vx - sx * 26, MITTE + vy - sy * 26, MITTE + vx + sx * 178, MITTE + vy + sy * 178, 3, v.zeigerFarbe, 255);
       }
       float r = 229 - v.randDicke / 2.0f;
-      if (v.rand == 1) bogen(s, r, v.randDicke, dreh, dreh + max(0.002f, sek / 60), v.randFarbe, 230);
-      else if (v.rand == 2) bogen(s, r, v.randDicke, dreh, dreh + max(0.004f, (t.tm_min + sek / 60) / 60), v.randFarbe, 230);
-      else if (v.rand == 3) bogen(s, r, v.randDicke, dreh, dreh + max(0.004f, (t.tm_hour % 12 + t.tm_min / 60.0f) / 12), v.randFarbe, 230);
+      if (v.rand == 1) bogen(s, r, v.randDicke, 0, max(0.002f, sek / 60), v.randFarbe, 230);
+      else if (v.rand == 2) bogen(s, r, v.randDicke, 0, max(0.004f, (t.tm_min + sek / 60) / 60), v.randFarbe, 230);
+      else if (v.rand == 3) bogen(s, r, v.randDicke, 0, max(0.004f, (t.tm_hour % 12 + t.tm_min / 60.0f) / 12), v.randFarbe, 230);
       else if (v.rand == 4) bogen(s, r, v.randDicke, 0, 1, v.randFarbe, 110);
     }
     if (bild && live.art) liveMalen(s, live, tv.tv_sec + tv.tv_usec / 1e6);
@@ -233,15 +232,6 @@ static void tun(const char *was) {   // Aktion aus Antippen, Wischen, Taste
   z.neuMalen = 1;
 }
 
-static void drehen(int &x, int &y) {  // Finger auf das (vom Server gedrehte) Bild umrechnen
-  int a = x, b = y;
-  switch (z.vor.drehung) {
-    case 90: x = b; y = 465 - a; break;
-    case 180: x = 465 - a; y = 465 - b; break;
-    case 270: x = 465 - b; y = a; break;
-  }
-}
-
 static uint32_t tippSeit = 0;
 static void getippt(int x, int y) {
   Flaeche f;
@@ -254,7 +244,7 @@ static void getippt(int x, int y) {
         f = z.seiten[i].f[k];
         da = x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h;
       }
-    if (da && z.vor.drehung == 0) { druck = f; druckBis = millis() + 160; }
+    if (da) { druck = f; druckBis = millis() + 160; }
   }
   if (ohneBild && !z.wlan && einr.token.length()) { wlanOeffnen(); return; }
   if (da) { tun(f.id); return; }
@@ -280,7 +270,7 @@ static void fingerTakt() {
   uint32_t t = millis();
   if (da) {
     int px = constrain(x[0], 0, 465), py = constrain(y[0], 0, 465);
-    drehen(px, py);
+    drehWeg(z.vor.drehung, px, py);
     zuletzt = letzteBeruehrung = t;
     if (lokalOffen()) { if (unten) return; warLokal = true; x1 = px; y1 = py; lokalFinger(px, py, true); return; }  // unten: lag schon vor dem Öffnen
     if (warLokal) return;  // eben geschlossen, der Finger liegt noch

@@ -84,6 +84,7 @@ void einrLaden() {
   einr.fp = prefs.getString("fp", "");
   einr.token = prefs.getString("token", "");
   einr.name = prefs.getString("name", "");
+  z.vor.drehung = prefs.getUShort("dreh", 0);  // gilt schon vor der ersten Verbindung (WLAN-Liste, Tastatur)
   nNetze = min<int>(prefs.getUChar("nn", 0), MAX_NETZE);
   for (int i = 0; i < nNetze; i++) {
     char s[4] = {'n', (char)('0' + i)}, w[4] = {'p', (char)('0' + i)};
@@ -107,6 +108,12 @@ void einrSpeichern() {
   prefs.putString("token", einr.token);
   prefs.putString("name", einr.name);
   prefs.end();
+}
+void drehungMerken(int grad) {
+  Preferences p;
+  p.begin("rund", false);
+  p.putUShort("dreh", grad);
+  p.end();
 }
 String geraeteId() {
   static String id;
