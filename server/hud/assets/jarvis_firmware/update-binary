@@ -27,7 +27,7 @@ eigenschaft() { [ -n "$JFW_FSTAB" ] || getprop "$1"; }
 
 # Gerätedatei einer Partition: erst die Tabelle der Recovery, dann der übliche Name
 block() {
-  e=$(grep -v '^#' "$FSTAB" 2>/dev/null | grep "[[:blank:]]$2[[:blank:]]" | tail -n 1 | tr -s '[:blank:]' ' ' | cut -d ' ' -f 1)
+  e=$(grep -v '^#' "$FSTAB" 2>/dev/null | grep "[[:blank:]]$2[[:blank:]]" | tail -n 1 | { read -r x _; echo "$x"; })
   if [ "$DYN" = "true" ]; then
     b="/dev/block/mapper/${e:-$1}$SLOT"
     case "$e" in /*) b="$e$SLOT" ;; esac
@@ -70,7 +70,7 @@ einhaengen system "$B" || halt "System lässt sich nicht beschreiben"
 W="$MNT/system"
 S="$W/system"
 [ -f "$S/build.prop" ] || halt "Hier ist kein passendes System"
-grep -q '^ro\.lineage\.\|^ro\.system\.build\.' "$S/build.prop" || halt "Hier ist kein LineageOS"
+grep -qE '^ro\.(lineage|system\.build)\.' "$S/build.prop" || halt "Hier ist kein LineageOS"
 
 # Eigene Partitionen für product/system_ext nur, wenn das System nicht selbst darauf zeigt
 P="$S/product"
@@ -113,7 +113,7 @@ ablegen "$TMP/jarvis/adb_keys" "$W/adb_keys" 644 adb_keys_file
 # USB-Debugging von Anfang an. Die letzte gelesene Datei gewinnt, darum überall eintragen, wo die Zeile stehen kann.
 for f in "$W/default.prop" "$S/etc/prop.default" "$S/build.prop" "$P/build.prop" "$P/etc/build.prop"; do
   if [ -f "$f" ] && [ ! -L "$f" ]; then
-    grep -v '^persist\.sys\.usb\.config=\|^ro\.setupwizard\.mode=\|^# Jarvis-Firmware' "$f" > "$TMP/p" || continue
+    grep -vE '^(persist\.sys\.usb\.config=|ro\.setupwizard\.mode=|# Jarvis-Firmware)' "$f" > "$TMP/p" || continue
     { echo "# Jarvis-Firmware"; echo "persist.sys.usb.config=adb"; echo "ro.setupwizard.mode=DISABLED"; } >> "$TMP/p"
     cat "$TMP/p" > "$f" || halt "Kein Platz im System"   # Inhalt ersetzen, Rechte und SELinux-Name bleiben
   fi
