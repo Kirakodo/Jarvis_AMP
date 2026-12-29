@@ -320,6 +320,23 @@ class Handy:
         time.sleep(self.takt / 2)
         return self._code(self._schirm(serie))
 
+    @staticmethod
+    def _einst(knoten: list[dict]) -> bool:
+        return any(n.get("package") == "com.android.settings" for n in knoten)
+
+    def _seite(self, job: dict, serie: str, ziel: str) -> bool:
+        """Seite der Einstellungen öffnen und warten, bis sie wirklich da ist. Alte Handys brauchen dafür lange, vorher darf Jarvis nirgends tippen."""
+        out = self.sh(serie, WACH + "; am start -S " + ziel)
+        if re.search(r"Error|Exception", out):
+            return False
+        for _ in range(12):
+            self._halt(job)
+            time.sleep(self.takt)
+            k = self._schirm(serie)
+            if self._code(k) or self._einst(k):
+                return True
+        return False
+
     def _halt(self, job: dict) -> None:
         if job.get("abbrechen") and job.get("abbrechbar"):
             raise self.d.Stop()
@@ -328,15 +345,15 @@ class Handy:
         """Entwickleroptionen öffnen, „OEM-Entsperrung“ suchen und einschalten. an | grau | fehlt | code (PIN nötig) | leer = nicht lesbar"""
         if self._gesperrt(serie):
             return "code"
-        self.sh(serie, WACH + "; am start -S -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key oem_unlock_enable")
-        time.sleep(self.takt)
+        if not self._seite(job, serie, "-a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key oem_unlock_enable"):
+            return ""
         vorher, getippt = None, 0
         for _ in range(40):
             self._halt(job)
             k = self._schirm(serie)
             if self._code(k):
                 return "code"
-            if not k:
+            if not self._einst(k):   # Einstellungen nicht (mehr) vorn: nirgends sonst tippen
                 return ""
             ja = next((n for n in k if n.get("resource-id") == "android:id/button1"), None)
             if ja and getippt:   # „OEM-Entsperrung zulassen?“
@@ -358,7 +375,7 @@ class Handy:
                 continue
             jetzt = [(n.get("text"), n["b"]) for n in k]
             if jetzt == vorher:
-                return "fehlt" if any(n.get("package") == "com.android.settings" for n in k) else ""
+                return "fehlt"
             vorher = jetzt
             self._weiter_unten(serie, k)
         return ""
@@ -415,7 +432,7 @@ class Handy:
             k = self._schirm(serie)
             if self._code(k):
                 return "code"
-            if not k or not any(n.get("package") == "com.android.settings" for n in k):
+            if not self._einst(k):
                 return "los" if knopf == "alles" else ""
             passt = lambda rx, art="": [n for n in k if rx.fullmatch((n.get("text") or n.get("content-desc") or "").strip()) and n.get("enabled") != "false" and n.get("class", "").endswith(art)]  # noqa: E731
             werk = werk or any(WERK.search(n.get("text") or n.get("content-desc") or "") for n in k)
@@ -660,10 +677,8 @@ class Handy:
                 r = "code" if self._gesperrt(serie) else ""
                 if not r:
                     self.pruefen_eigen(serie)
-                    self.sh(serie, WACH)
                     for ziel in ("-n 'com.android.settings/.Settings$FactoryResetActivity'", "-a android.settings.BACKUP_AND_RESET_SETTINGS"):
-                        if not re.search(r"Error|Exception", self.sh(serie, "am start -S " + ziel)):
-                            time.sleep(self.takt)
+                        if self._seite(job, serie, ziel):
                             r = self._zuruecksetzen(job, serie)
                             break
                 v["naechst"] = time.time() + self.takt * (2 if r == "code" else 10)

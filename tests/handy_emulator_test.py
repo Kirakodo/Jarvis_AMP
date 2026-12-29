@@ -134,9 +134,22 @@ netz = {"ssid": "AndroidWifi", "passwort": ""} if sdk >= 30 else {}   # so heiß
 check(re.fullmatch(r"[0-9a-f]{8,16}", sh("settings get secure android_id")), "Kennung lesbar, daran merkt Jarvis, dass gelöscht wurde")
 # ---- Jarvis liest den echten Bildschirm und tippt selbst (vor dem Sperren auf die Konsole) ----
 sh("settings put global development_settings_enabled 1; settings put global stay_on_while_plugged_in 0")
+sh_echt = h.sh
+
+
+def sh_zeigen(serie, cmd, timeout=30):   # jeder Griff ans Handy steht im Protokoll
+    out = sh_echt(serie, cmd, timeout)
+    if "uiautomator" in cmd:
+        print("    Bildschirm:", sorted(set(re.findall(r'package="([^"]*)"', out))), [t for t in re.findall(r' text="([^"]+)"', out)][:14], "" if "<node" in out else out[-200:], flush=True)
+    else:
+        print("    >", cmd[-150:], "|", out[-200:].replace("\n", " "), flush=True)
+    return out
+
+
+h.sh = sh_zeigen
 r = h._oem_schalter({}, SERIE)
 bild("entwickler")
-check(r in ("an", "grau", "fehlt"), f"Entwickleroptionen bis unten gelesen, OEM-Entsperrung: {r!r}")
+check(r in ("an", "grau", "fehlt"), f"Entwickleroptionen bis unten gelesen, OEM-Entsperrung: {r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')][:12]}")
 r = h._oem_schalter({}, SERIE, "^Stay awake$")
 check(r == "an" and sh("settings get global stay_on_while_plugged_in") not in ("0", "null", ""), f"Schalter im echten Android selbst umgelegt ({r!r})")
 
@@ -149,15 +162,14 @@ class NurSehen:   # letzter Knopf: erkennen, aber nicht drücken, sonst ist der 
             self.gesehen.append(t)
 
 
-jh.ALLES_WEG, knopf = NurSehen(), jh.RESET_KNOPF
-r = sh("am start -S -n 'com.android.settings/.Settings$FactoryResetActivity'")
-if re.search("Error|Exception", r):
-    sh("am start -S -a android.settings.BACKUP_AND_RESET_SETTINGS")
-time.sleep(3)
+jh.ALLES_WEG = NurSehen()
+auf = next((z for z in ("-n 'com.android.settings/.Settings$FactoryResetActivity'", "-a android.settings.BACKUP_AND_RESET_SETTINGS") if h._seite({}, SERIE, z)), "")
+print("   ", auf or "keine Seite zum Zurücksetzen", flush=True)
 r = h._zuruecksetzen({}, SERIE)
 bild("zuruecksetzen")
 check(NurSehen.gesehen, f"Zurücksetzen bis zum letzten Knopf durchgetippt ({r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')]})")
 jh.ALLES_WEG = NurSehen.echt
+h.sh = sh_echt
 sh("input keyevent KEYCODE_HOME; settings put global stay_on_while_plugged_in 0")
 
 sh("settings put global device_provisioned 0; settings put secure user_setup_complete 0")   # wie direkt nach dem Umflashen, ohne Einrichtungs-Assistent
