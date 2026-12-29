@@ -206,6 +206,7 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/sim_haus_test.py"], ["py", "tests/sim_leben_test.py"], ["node", "tests/simhaus_test.js"]], s=158),
     dict(name="Listen schön (Aufzählungen im Fließtext werden echte Listen)", cmd=[["node", "tests/jlist_test.js"]], s=1),
     dict(name="Vorlesen beim Bilden (erster Satz sofort, nächste Sätze werden parallel gebaut)", cmd=[["node", "tests/vorlesen_test.js"]], s=2),
+    dict(name="Meldungen: verständlich, beim Öffnen kein rotes Popup, Fehler mit Knopf zum Beheben", cmd=[["node", "tests/meldungen_test.js"]], s=6),
     dict(name="Kein rotes Fehler-Popup während des Server-Updates (echte Fehler bleiben)", cmd=[["node", "tests/update_popup_test.js"]], s=5),
     dict(name="Android-App: Strom im Standby (eine Verbindung, HUD schläft, Server weckt)", cmd=[["py", "tests/app_strom_test.py"]], s=60),
     dict(name="Handy scrollt nicht wackelig (Seite fest, kein Federn, Fenster nicht seitwärts)", cmd=[["node", "tests/noscroll_test.js"]], s=1),

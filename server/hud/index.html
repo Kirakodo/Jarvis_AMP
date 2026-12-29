@@ -1403,6 +1403,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .toast .tp i { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 700 13px/1 var(--sans); font-style: normal;
     background: var(--accent-dim); color: var(--accent); margin-top: -1px; }
   .toast .tp span { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  .toast .tp .tp-tun { margin-top: 8px; white-space: nowrap; }
   .toast .tp b { flex: none; opacity: .55; font-weight: 400; font-size: 18px; line-height: 18px; padding: 0 2px; }
   .toast .tp.ok { border-left-color: var(--ok); } .toast .tp.ok i { background: rgba(75,227,154,.16); color: var(--ok); }
   .toast .tp.err { border-left-color: var(--bad); background: color-mix(in srgb, rgba(var(--panel-rgb), .97) 82%, #ff6b6b); }
@@ -5200,20 +5201,65 @@ const $ = (s, r = document) => r.querySelector(s);
    Fehler bleiben 9 s, Erfolg 3,5 s; Antippen schließt. Gleiche Meldung kurz hintereinander erscheint nur einmal. */
 const TOAST_ERR = /fehl|fehler|error|failed|ungültig|unbekannt|nicht (möglich|erlaubt|verfügbar|gefunden|erreichbar|geklappt|gespeichert|verbunden|geladen|gesetzt)|keine verbindung|kein zugriff|abgelehnt|verweigert|zeitüberschreitung|timeout|abgebrochen|falsch|zu groß|zu klein|nicht genug/i;
 const TOAST_OK = /gespeichert|erledigt|gelernt|installiert|übernommen|gelöscht|entfernt|bereit|kopiert|geändert|angelegt|hinzugefügt|eingetragen|gesendet|verschoben|aktualisiert|gesetzt|zurückgesetzt|verbunden|erstellt|hochgeladen|fertig|✓/i;
-function toast(msg, art) {
-  msg = String(msg == null ? "" : msg).trim(); if (!msg) return;
+/* Sven (29.12.): Fehlermeldungen verständlich, nicht unnötig rot und immer mit einem Knopf zum Beheben.
+   klar: Technik-Englisch in einfache Wörter (gleiche Liste wie _klartext in hud_server.py). art: Eingabe-Hinweise gelb statt rot, selbst Abgebrochenes ist kein Fehler.
+   wieder: derselbe Fehler aus dem Hintergrund nicht ständig neu. tun: passender Knopf. */
+const MELDUNG = (() => {
+  const TECHNIK = [
+    [/(?:\w+Error: )?(?:Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed|Network request failed)/g, "keine Verbindung zum Server"],
+    [/(?:SyntaxError: )?(?:Unexpected token .{0,60}JSON\S*|Unexpected end of JSON input|JSON\.parse: .{0,80}|.{0,40}is not valid JSON)/g, "unerwartete Antwort vom Server"],
+    [/(?:NotAllowedError: )?(?:Permission denied by system|Permission dismissed|The request is not allowed by the user agent.*)/g, "nicht erlaubt"],
+    [/(?:NotFoundError: )?Requested device not found/g, "kein Gerät gefunden"],
+    [/(?:Client|Server) error '(\d{3})[^']*' for url '[^']*'(?:\s*For more information check: \S+)?/g, (_, c) => CODE(+c)],
+    [/\bFehler (50[0234]|429|404)(?: (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out|Too Many Requests|Not Found))?/g, (_, c) => CODE(+c)],
+    [/^(?:Internal Server Error|Bad Gateway|Service Unavailable)$/g, "Das hat im Server nicht geklappt."],
+    [/(?:\w+(?:Error|Exception): )?(?:All connection attempts failed|\[(?:Errno 111|WinError 10061)\][^.,;)]*|Connection refused)/g, "keine Verbindung"],
+    [/(?:\w+(?:Error|Exception): )?(?:\[Errno -?\d+\] )?(?:getaddrinfo failed|Name or service not known|Temporary failure in name resolution|No address associated with hostname)/g, "Adresse nicht gefunden"],
+    [/\b(?:Read|Connect|Write|Pool)Timeout(?:Error)?\b:?|\bTimeoutError\b:?|\bThe (?:read )?operation timed out\b|\b(?:read|connection) timed out\b/gi, "keine Antwort"],
+    [/(?:\w+(?:Error|Exception): )?(?:Server disconnected without sending a response\.?|(?:\[Errno 104\] )?Connection reset by peer|peer closed connection[^.;)]*)/g, "Verbindung abgebrochen"],
+    [/(?:\[Errno 28\] )?No space left on device/g, "der Speicher ist voll"]];
+  function CODE(c) { return c === 401 || c === 403 ? `Anmeldung abgelehnt (${c})` : c === 404 ? "nicht gefunden (404)" : c === 429 ? "gerade zu viele Anfragen (429), bitte kurz warten" : c >= 500 ? `das hat im Server nicht geklappt (${c})` : `Anfrage abgelehnt (${c})`; }
+  const klar = t => { let x = String(t); for (const [re, d] of TECHNIK) x = x.replace(re, d); return x === String(t) ? x : x.charAt(0).toUpperCase() + x.slice(1); };
+  const EINGABE = /^(Bitte (?!neu anmelden)|Erst (ein|die|den|das)|Was soll |Beschreib kurz|Mindestens |(Die|Eine) Gruppe |Die Codes sind nicht gleich)/;
+  const SELBST = /^(Bildschirmfreigabe|YouTube-Anmeldung) abgebrochen/;
+  const art = (t, a) => a !== "err" ? a : SELBST.test(t) ? "info" : t.length < 140 && EINGABE.test(t) ? "warn" : a;
+  /* Wann zuletzt bedient? Danach darf derselbe Fehler immer wieder erscheinen, sonst höchstens alle 10 Minuten */
+  let bedient = 0; const zuletzt = new Map();
+  for (const e of ["pointerdown", "keydown"]) addEventListener(e, () => { bedient = Date.now(); }, true);
+  function wieder(t) {
+    const jetzt = Date.now(), v = zuletzt.get(t) || 0; if (zuletzt.size > 60) zuletzt.clear();
+    if (v && jetzt - v < 600000 && jetzt - bedient > 6000) { console.info("[Meldung, schon gezeigt]", t); return true; }
+    zuletzt.set(t, jetzt); return false;
+  }
+  function tun(t) {
+    if (/neu anmelden|Anmeldung abgelaufen/i.test(t)) return ["Neu anmelden", () => location.reload()];
+    if (!J.ok && /keine Verbindung|nicht erreichbar/i.test(t)) return ["So geht es wieder", () => connHelp()];
+    if (/(Token|Adresse|Schlüssel|Zugangsdaten|Passwort)[^.]{0,60}(fehl|eintragen|eingetragen|ungültig|abgelehnt)|(fehl|noch kein)[^.]{0,40}(Token|Schlüssel|Zugangsdaten)|E-Mail-Konto eingerichtet/i.test(t)) return ["Zugangsdaten öffnen", () => CONN.open(true)];
+    if (!J.ok) return null;
+    return ["Jarvis beheben lassen", () => { try { SHOW.closeAll(); FRONT.clear(); } catch {} try { setMobileTab("chat"); } catch {} send(`Bei mir kam diese Fehlermeldung: „${t.slice(0, 400)}“. Woran liegt das? Behebe es, wenn du kannst, sonst sag mir Schritt für Schritt, was ich tun soll.`); }];
+  }
+  return { klar, art, wieder, tun };
+})();
+/* immer = Ansage vom Server: nie unterdrücken */
+function toast(msg, art, immer) {
+  msg = MELDUNG.klar(String(msg == null ? "" : msg).trim()); if (!msg) return;
   const box = $("#toast"); if (!box) return;
   if (!art) art = TOAST_ERR.test(msg) ? "err" : /…$|\.\.\.$/.test(msg) ? "info" : TOAST_OK.test(msg) ? "ok" : "info";
+  if (!immer) art = MELDUNG.art(msg, art);
   toast.log.push({ t: Date.now(), art }); if (toast.log.length > 20) toast.log.shift();
   if (window.ANPASS && ANPASS.blocked(msg)) return;   // vom Nutzer abbestellt („Zeig mir nicht immer …“)
   if (window.ANPASS) ANPASS.seen(msg, art);
   if (toast.aus && toast.aus()) return;   // Echo/R1: „Meldungen von oben“ ausgeblendet
+  if (!immer && art === "err" && MELDUNG.wieder(msg)) return;
   const same = [...box.children].find(x => x._msg === msg && !x.classList.contains("out"));
   if (same) { clearTimeout(same._t); same._t = setTimeout(() => toast.close(same), same._ms); return; }
   const el = document.createElement("div"); el.className = "tp " + art; el._msg = msg; el.setAttribute("role", art === "err" ? "alert" : "status");
   el.innerHTML = `<i>${{ ok: "✓", err: "!", warn: "!", info: "i" }[art] || "i"}</i><span></span><b aria-label="Schließen">×</b>`;
   el.querySelector("span").textContent = msg;
   el.onclick = () => toast.close(el);
+  const tu = art === "err" ? MELDUNG.tun(msg) : null;   // Fehler immer mit einem Knopf zum Beheben
+  if (tu) { const k = document.createElement("button"); k.type = "button"; k.className = "small-btn tp-tun"; k.dataset.toast = "aus"; k.textContent = tu[0];
+    k.onclick = e => { e.stopPropagation(); toast.close(el); tu[1](); }; el.querySelector("span").append(document.createElement("br"), k); }
   // Laufende Hinweise ("Wird gespeichert…") macht die nächste Meldung überflüssig
   [...box.children].filter(x => x.classList.contains("info") && /…$/.test(x._msg)).forEach(x => toast.close(x));
   box.appendChild(el);
@@ -5619,7 +5665,9 @@ window.AUTO_MSG = (() => {
   // Server-Update läuft (server/wartung.py antwortet mit 503 + jarvis_wartung, danach ist der Port kurz zu): kein roter Fehler, nur ein Hinweis
   const wartung = () => !J.ok && Date.now() - (J.wartung || 0) < 5 * 60000;
   const hinweis = () => toast("Jarvis aktualisiert sich, gleich wieder da. Bitte danach nochmal versuchen.", "warn");
-  async function watch(p, u, method) {
+  /* Beim Öffnen eines Fensters oder Reiters holt sich die Seite selbst Daten. Klappt das nicht, sagt es das Fenster, ein rotes Popup hat Sven nicht ausgelöst */
+  const oeffnen = b => !!(b && b.matches && b.matches('[data-mact], .hub-tabs *, [role="tab"], [data-act$="-tab"]') && document.querySelector("section.dlg:not([hidden])"));
+  async function watch(p, path, method) {
     const t0 = Date.now(), btn = lastBtn, lbl = label(btn);
     if (btn && btn.dataset && btn.dataset.toast === "aus") return;
     if (btn && btn.closest && btn.closest(".composer, #solo-bar, [data-toast=aus]")) return;   // Nachricht an Jarvis: kein „Gesendet“-Popup
@@ -5633,14 +5681,15 @@ window.AUTO_MSG = (() => {
       const bad = !r.ok || (j && (j.ok === false || (j.ok !== true && (has(j.fehler) || has(j.error)))));
       if (bad) {
         if (j && j.jarvis_wartung) { J.wartung = Date.now(); return after(hinweis, true); }
-        if (r.status === 401 || r.status === 403) return after(() => toast("Kein Zugriff (" + r.status + "). Bitte neu anmelden.", "err"), true);
+        if (r.status === 401 || (r.status === 403 && !detail(j))) return after(() => toast("Kein Zugriff (" + r.status + "). Bitte neu anmelden.", "err"), true);
+        if (oeffnen(btn)) return console.info("[Meldung beim Öffnen]", path, detail(j) || r.status);
         const d = detail(j) || (r.ok ? "" : `Fehler ${r.status}${r.statusText ? " " + r.statusText : ""}`) || "Hat nicht geklappt";
         return after(() => { toast(/^(fehler|hat nicht)/i.test(d) ? d : (lbl && !/^[^\wÀ-ɏ]*$/.test(lbl) ? `${lbl}: ${d}` : d), "err"); if (typeof sfx === "function") sfx("error"); }, true);
       }
       if (SAVE_BTN.test(lbl)) after(() => { const m = (j && (j.meldung || j.info)) || (PAST.find(([re]) => re.test(lbl)) || [, "Erledigt"])[1]; toast(typeof m === "string" ? m : "Erledigt", "ok"); });
     } catch (e) {
       if (e && e.name === "AbortError") return;
-      after(() => wartung() ? hinweis() : toast("Keine Verbindung zum Server – nicht gespeichert", "err"), true);
+      after(() => wartung() ? hinweis() : toast(SAVE_BTN.test(lbl) ? "Keine Verbindung zum Server, nicht gespeichert" : "Keine Verbindung zum Server", "err"), true);
     }
   }
   return {
@@ -5905,7 +5954,7 @@ async function startMedia(kind) {
     mediaStream.getVideoTracks()[0].onended = stopMedia;
     if (typeof VISION !== "undefined") VISION.streamStarted();
     return true;
-  } catch (e) { toast(kind === "screen" ? "Bildschirmfreigabe abgebrochen" : "Kamera nicht verfügbar"); return false; }
+  } catch (e) { toast(kind === "screen" ? "Bildschirmfreigabe abgebrochen" : /NotAllowed/.test(e && e.name) ? "Kamera nicht erlaubt. In den Geräte-Einstellungen für Jarvis erlauben." : "Kamera nicht verfügbar"); return false; }
 }
 let mediaKind = "", camFacing = localStorage.getItem("jarvis.camFacing") || "environment";
 function stopMedia() {
@@ -12573,7 +12622,7 @@ onServerEvent = function (e) {
   if (e.type === "announce") {
     // Farbe nach der Stufe vom Server, nicht nach Wörtern im Text („ist aktuell … einzelne Fehler nachreicht“ war rot, Sven 20.12.)
     const lv = String(e.data.level || "info"), tx = String(e.data.text);
-    toast(tx, lv === "warn" ? "warn" : /^(err|error|fehler)$/.test(lv) ? "err" : TOAST_ERR.test(tx.slice(0, 40)) ? "err" : "info");
+    toast(tx, lv === "warn" ? "warn" : /^(err|error|fehler)$/.test(lv) ? "err" : TOAST_ERR.test(tx.slice(0, 40)) ? "err" : "info", true);
     const me = !e.data.speaker || e.data.speaker === DEVICE_ID;
     if (me && !e.data.quiet && !J.quiet && !(typeof ECHO !== "undefined" && ECHO.dnd())) { SFX.play("reminder"); if (settings.voice && !isSpeaking() && !abortCtl) setTimeout(() => speak(e.data.text), 600); }
     if (e.data.source === "GitHub") loadGithub(); if (e.data.source === "Website") loadSites(); if (e.data.source === "System") loadApps();
@@ -29266,7 +29315,7 @@ const ECHO = (() => {
       if (K.on && ev.type === "announce" && ev.data && ev.data.text && !dnd()) { K.meld = true; tick(); }
       // Was sonst nur ans Handy geht (Mail, Einkauf, fertige Arbeit …), hier auch zeigen (Sven 29.12.). Klingelt die Erinnerung schon, reicht das.
       if (K.on && ev.type === "push-neu" && ev.data && ev.data.text && !ev.data.quiet && !dnd() && !(ev.data.kind === "erinnerung" && typeof RING !== "undefined" && RING.item)) {
-        toast(String(ev.data.text), /^(warn|rot|orange)$/.test(ev.data.level) ? "warn" : /^(err|error|alarm|fehler)$/.test(ev.data.level) ? "err" : "info"); K.meld = true; tick(); }
+        toast(String(ev.data.text), /^(warn|rot|orange)$/.test(ev.data.level) ? "warn" : /^(err|error|alarm|fehler)$/.test(ev.data.level) ? "err" : "info", true); K.meld = true; tick(); }
       if (K.on && ev.type === "spot-ansicht") setTimeout(uebernehmen, 50); }; }
   setInterval(tick, 200);
   addEventListener("resize", () => setTimeout(init, 80));
@@ -30369,7 +30418,7 @@ try { renderSheet(); } catch {}
   /* Meldungen (Toast) rund und mittig im Kreis statt eckig am Rand */
   html body.echo .toast { top: 12vmin; left: 50%; right: auto; width: 68vmin; transform: translateX(-50%); }
   html body.echo .toast .tp { border-radius: 7vmin; border-left-width: 0; padding: 2.4vmin 4.4vmin; font-size: 3.6vmin; align-items: center; text-align: center; }
-  html body.echo .toast .tp b { display: none; }
+  html body.echo .toast .tp :is(b, br, .tp-tun) { display: none; }
   html body.echo .toast .tp:not(:last-child) { display: none; }  /* im kleinen Kreis nur die neueste Meldung */
   html body.echo.r1face .toast { top: 3vmin; width: 92vw; }
   /* Einstellungs-Abschnitte als runde Pillen wie in der Uhr */
