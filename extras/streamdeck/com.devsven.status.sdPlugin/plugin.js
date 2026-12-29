@@ -2,8 +2,10 @@
 // PC-Ton, Mikrofon, Programme und Medien kommen direkt aus Windows (jarvis-audio.ps1, laeuft auch ohne Jarvis).
 // Rollos kommen direkt vom Shelly im Heimnetz.
 // Jarvis und Home Assistant kommen ueber das offene Jarvis-Fenster auf diesem PC. Hier liegen keine Zugangsdaten.
+// Ausserdem: Verknuepfungen "Profil gehoert zu Programm" nach Programm-Updates nachziehen (verknuepfung.js).
 "use strict";
 const fs = require("node:fs"), path = require("node:path"), http = require("node:http"), { spawn } = require("node:child_process");
+const { wache } = require("./verknuepfung.js");
 
 const JARVIS = process.env.JARVIS_ADRESSE || "http://127.0.0.1:8765";
 const SYMBOLE = JSON.parse(fs.readFileSync(path.join(__dirname, "symbole.json"), "utf8"));
@@ -183,7 +185,7 @@ function starte({ port, uuid, register }, helfer) {
     return !!r && !r.fehler;
   }
 
-  ws.addEventListener("open", () => ws.send(JSON.stringify({ event: register, uuid })));
+  ws.addEventListener("open", () => { ws.send(JSON.stringify({ event: register, uuid })); wache(message => ws.readyState === 1 && ws.send(JSON.stringify({ event: "logMessage", payload: { message } }))); });
   ws.addEventListener("close", () => { helfer.ende(); process.exit(0); });
   ws.addEventListener("message", async m => {
     let j; try { j = JSON.parse(m.data); } catch { return; }

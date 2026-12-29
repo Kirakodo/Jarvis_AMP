@@ -94,7 +94,7 @@ with zipfile.ZipFile(bauen.bauen(tmp / "paket")) as z:
     z.extractall(tmp / "aus")
 pfad = PLUGIN.name + "/"
 m = json.loads((PLUGIN / "manifest.json").read_text(encoding="utf-8"))
-soll = {m["CodePath"], "symbole.json", "package.json", "jarvis-audio.ps1"} | {a["PropertyInspectorPath"] for a in m["Actions"]}
+soll = {m["CodePath"], "verknuepfung.js", "symbole.json", "package.json", "jarvis-audio.ps1"} | {a["PropertyInspectorPath"] for a in m["Actions"]}
 for b in {m["Icon"], m["CategoryIcon"]} | {a["Icon"] for a in m["Actions"]} | {s["Image"] for a in m["Actions"] for s in a["States"]}:
     soll |= {b + ".png", b + "@2x.png"}
 check(all(pfad + s in namen for s in soll), f"Paket vollständig: {[s for s in soll if pfad + s not in namen] or len(soll)}")
