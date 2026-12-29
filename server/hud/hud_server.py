@@ -77468,13 +77468,25 @@ async def _pi_image(datei: str) -> dict:
     return q
 
 
+class KeinComputer(RuntimeError):
+    """Gerade ist kein PC und kein Raspberry Pi da, an dem etwas per USB stecken könnte."""
+
+
+async def _usb_suche(co) -> dict:
+    """Suche aus einem Fenster: Ist kein PC und kein Raspberry Pi an, ist das ein Hinweis im Fenster und kein Fehler."""
+    try:
+        return await co
+    except KeinComputer as exc:
+        return {"ziele": [], "leer": str(exc)}
+
+
 async def pi_suchen(dev: str) -> dict:
     """SD-Karten an allen PCs mit offenem Jarvis und allen Knoten."""
     pcs = [(k, _knoten_name(k)) for k, v in _devices.items()
            if v.get("mode") == "pc" and v.get("art") != "knoten" and time.time() - v.get("seen", 0) < 20]
     ts = pcs + [(k, _knoten_name(k)) for k in _knoten_ids(voll=True)]
     if not ts:
-        raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis (oder einen Jarvis-Knoten), in dem die SD-Karte steckt.")
+        raise KeinComputer("Dafür brauche ich einen PC mit offenem Jarvis (oder einen Jarvis-Knoten), in dem die SD-Karte steckt.")
     rs = await asyncio.gather(*[_esp_pc_only(dev, "sd_karten", {}, 70, target=t) for t, _n in ts], return_exceptions=True)
     out = []
     for (t, n), r in zip(ts, rs):
@@ -77656,7 +77668,7 @@ async def pi_post(request: Request):
     s = lambda k: str(d.get(k) or "")  # noqa: E731
     try:
         if a == "suchen":
-            return JSONResponse(await pi_suchen(dev))
+            return JSONResponse(await _usb_suche(pi_suchen(dev)))
         if a == "start":
             if not s("karte"):
                 return JSONResponse({"fehler": "Bitte eine Karte auswählen."})
@@ -80147,7 +80159,7 @@ def _r1_targets(dev: str) -> list[tuple[str, str]]:
 async def r1_suchen(dev: str) -> dict:
     ts = _r1_targets(dev)
     if not ts:
-        raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis oder einen Jarvis-Knoten (Raspberry Pi), an dem der R1 per USB steckt.")
+        raise KeinComputer("Dafür brauche ich einen PC mit offenem Jarvis oder einen Jarvis-Knoten (Raspberry Pi), an dem der R1 per USB steckt.")
     rs = await asyncio.gather(*[_esp_pc_only(dev, "r1_check", {}, 45, target=t) for t, _n in ts], return_exceptions=True)
     out = []
     for (t, n), r in zip(ts, rs):
@@ -80170,6 +80182,32 @@ def _flash_uebernehmen(dev: str, srv: dict, watch, ziele: list[dict]) -> None:
             srv.update(ziel=z["id"], job={**x, "t": time.time(), "seen": time.time(), "ziel_name": z["name"], "art": x.get("art") or ""})
             asyncio.get_running_loop().create_task(watch(dev, z["id"]))
             return
+
+
+_flash_gefragt: dict[tuple[str, str], int] = {}
+
+
+def _flash_nachsehen(request, srv: dict, watch, action: str) -> None:
+    """Nach einem Server-Neustart je Computer einmal fragen, ob dort noch etwas läuft. Sucht nichts am USB und meldet nie einen Fehler."""
+    if request is None or srv.get("watch") or ((srv.get("job") or {}).get("fertig") is False):
+        return
+    dev = _device_id(request)
+    for t, n in _r1_targets(dev):
+        k = (action, t)
+        if _flash_gefragt.get(k, 0) >= 3:
+            continue
+        _flash_gefragt[k] = _flash_gefragt.get(k, 0) + 1
+
+        async def frag(t=t, n=n, k=k):
+            try:
+                x = await _esp_pc_only(dev, action, {}, 15, target=t)
+            except (ValueError, RuntimeError, asyncio.TimeoutError) as exc:
+                if any(w in str(exc) for w in ("Kein Auftrag", "Unbekannt")):
+                    _flash_gefragt[k] = 3
+                return
+            _flash_gefragt[k] = 3
+            _flash_uebernehmen(dev, srv, watch, [{"id": t, "name": n, "job": x}])
+        asyncio.get_running_loop().create_task(frag())
 
 
 async def _usb_ziel(dev: str, ziel: str = "") -> str:
@@ -80349,7 +80387,8 @@ def r1_status_text() -> str:
 
 
 @app.get("/j/r1")
-async def r1_get():
+async def r1_get(request: Request = None):
+    _flash_nachsehen(request, _r1_srv, _r1_watch, "r1_job")
     j = _r1_srv.get("job")
     return JSONResponse({"wlan_gemerkt": _geraete_wlan_name(), "job": {k: v for k, v in j.items()} if j else None, "geraet": (_kv_get("r1_geraete", {}) or {}).get("r1"),
                          "risiko": R1_RISIKO, "text": r1_status_text()}, headers={"Cache-Control": "no-store"})
@@ -80366,7 +80405,7 @@ async def r1_post(request: Request):
     a = str(d.get("aktion") or "")
     try:
         if a == "suchen":
-            return JSONResponse(await r1_suchen(dev))
+            return JSONResponse(await _usb_suche(r1_suchen(dev)))
         if a in ("start", "einrichten", "wiederherstellen"):
             return JSONResponse(await r1_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore"}[a],
                                                bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
@@ -82478,7 +82517,7 @@ async def _spot_abbrechen(dev: str) -> dict:
 async def spot_suchen(dev: str) -> dict:
     ts = _r1_targets(dev)
     if not ts:
-        raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis oder einen Jarvis-Knoten (Raspberry Pi), an dem der Spot per USB steckt.")
+        raise KeinComputer("Dafür brauche ich einen PC mit offenem Jarvis oder einen Jarvis-Knoten (Raspberry Pi), an dem der Spot per USB steckt.")
     rs = await asyncio.gather(*[_esp_pc_only(dev, "spot_check", {}, 45, target=t) for t, _n in ts], return_exceptions=True)
     out = [{"id": t, "name": n, **r} if isinstance(r, dict) else {"id": t, "name": n, "fehler": str(r)[:200]} for (t, n), r in zip(ts, rs)]
     _flash_uebernehmen(dev, _spot_srv, _spot_watch, out)
@@ -82624,6 +82663,7 @@ def spot_status_text() -> str:
 @app.get("/j/spot")
 async def spot_get(request: Request):
     _jarvis_url_merken(request)
+    _flash_nachsehen(request, _spot_srv, _spot_watch, "spot_job")
     j = _spot_srv.get("job")
     return JSONResponse({"wlan_gemerkt": _geraete_wlan_name(), "job": dict(j) if j else None, "geraet": (_kv_get("r1_geraete", {}) or {}).get("spot"),
                          "risiko": SPOT_RISIKO, "geste": SPOT_GESTE, "text": spot_status_text(),
@@ -82643,7 +82683,7 @@ async def spot_post(request: Request):
     a = str(d.get("aktion") or "")
     try:
         if a == "suchen":
-            return JSONResponse(await spot_suchen(dev))
+            return JSONResponse(await _usb_suche(spot_suchen(dev)))
         if a in ("start", "einrichten", "wiederherstellen", "update"):
             return JSONResponse(await spot_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore", "update": "update"}[a],
                                                  bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
@@ -83739,6 +83779,8 @@ def _rund_check() -> dict:
         with _tk_raw_mx:
             belegt = bool(_tk_belegt.get(p["port"]))
         st = {} if lauf or belegt else _rund_frage_still(p["port"], "status")
+        if st.get("version"):
+            st["version"] = str(st["version"]).strip('"')  # die Firmware schickt ihre Nummer mit Anführungszeichen
         aus.append({**p, "mac": st.get("id") or p["mac"], "jarvis": st.get("geraet") == "jarvis-rund",
                     **{k: st.get(k) for k in ("name", "version", "ssid", "url", "wlan", "ip", "server", "abgemeldet", "teile", "eingerichtet") if k in st},
                     **({"wlan_warum": _rund_wlan_warum(st)} if st.get("ssid") and not st.get("wlan") else {})})
@@ -83934,7 +83976,7 @@ def _rund_einrichten(job: dict, log, a: dict, port: str, mac: str, p0: float) ->
 def _rund_soll(a: dict, port: str, mac: str) -> None:
     soll = _rund_mac(a.get("mac"))
     if soll and mac and soll != mac:
-        raise RuntimeError(f"An {port} steckt ein anderes Gerät als vorhin geprüft. Nichts geschrieben. Bitte „Neu prüfen“ drücken.")
+        raise RuntimeError(f"An {port} steckt ein anderes Gerät als vorhin geprüft. Nichts geschrieben. Bitte „Am USB suchen“ drücken.")
 
 
 def _rund_flash(job: dict, log, a: dict) -> str:
@@ -84749,7 +84791,7 @@ async def rund_takt(request: Request):
             return int(q.get(k) or 0)
         except ValueError:
             return 0
-    info = {"fw": (q.get("fw") or "")[:20], "ip": (q.get("ip") or "")[:40], "rssi": zahl("rssi"), "heap": zahl("heap"), "psram": zahl("psram"), "an": zahl("an"),
+    info = {"fw": (q.get("fw") or "").strip('"')[:20], "ip": (q.get("ip") or "")[:40], "rssi": zahl("rssi"), "heap": zahl("heap"), "psram": zahl("psram"), "an": zahl("an"),
             "sr": zahl("sr") == 1, "mikro": zahl("mikro") == 1, "codec": zahl("codec") == 1, "k": max(1, min(9, zahl("k"))), "pl": max(0, min(40, zahl("pl"))),
             "seite": (q.get("seite") or "")[:20], "akku": min(100, zahl("akku")) if (q.get("akku") or "").isdigit() else None, "laedt": zahl("laedt") == 1}
     return JSONResponse(await g.takt(zahl("n"), zahl("a"), info), headers=_RUND_KEIN)
@@ -84835,7 +84877,7 @@ def _rund_adresse() -> str:
 async def rund_suchen(dev: str) -> dict:
     ts = _r1_targets(dev)
     if not ts:
-        raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis oder einen Raspberry Pi mit Jarvis, an dem das Display per USB steckt.")
+        raise KeinComputer("Dafür brauche ich einen PC mit offenem Jarvis oder einen Raspberry Pi mit Jarvis, an dem das Display per USB steckt.")
     rs = await asyncio.gather(*[_esp_pc_only(dev, "rund_check", {}, 45, target=t) for t, _n in ts], return_exceptions=True)
     out = [{"id": t, "name": n, **r} if isinstance(r, dict) else {"id": t, "name": n, "fehler": str(r)[:200]} for (t, n), r in zip(ts, rs)]
     _flash_uebernehmen(dev, _rund_srv, _rund_watch, out)
@@ -85049,7 +85091,8 @@ def rund_status_text() -> str:
 
 
 @app.get("/j/rund")
-async def rund_get():
+async def rund_get(request: Request = None):
+    _flash_nachsehen(request, _rund_srv, _rund_watch, "rund_job")
     fw = await _rund_firmware()
     j, up = _rund_srv.get("job"), _rund_adresse()
     return JSONResponse({"geraete": [g.bericht() for g in _rund().GERAETE.values()], "firmware": fw.get("version") or "", "job": dict(j) if j else None,
@@ -85096,7 +85139,7 @@ async def rund_post(request: Request):
     ziel, port = str(d.get("ziel") or ""), str(d.get("port") or "")
     try:
         if a == "suchen":
-            return JSONResponse(await rund_suchen(dev))
+            return JSONResponse(await _usb_suche(rund_suchen(dev)))
         if a in ("pruefen", "usb_finden", "wlan_suche"):
             return JSONResponse(await _esp_pc_only(dev, {"pruefen": "rund_chip", "usb_finden": "rund_finden", "wlan_suche": "rund_wlan_suche"}[a], {"port": port}, 90, target=ziel))
         if a in ("flash", "einrichten", "zurueck"):
@@ -85239,11 +85282,20 @@ def _wege_laufend() -> list[dict]:
     return out
 
 
-async def geraete_wege(dev: str) -> dict:
-    """Alles, was gerade an PC/Knoten steckt oder schon im Heimnetz ist, mit dem besten Weg und den passenden Fenstern."""
+def _wege_orte(ts: list[tuple[str, str]]) -> list[dict]:
+    voll = _knoten_ids(voll=True)
+    return sorted(({"name": n, "knoten": k in voll} for k, n in ts), key=lambda o: not o["knoten"])
+
+
+async def geraete_wege(dev: str, suchen: bool = True) -> dict:
+    """Alles, was gerade an PC/Knoten steckt oder schon im Heimnetz ist, mit dem besten Weg und den passenden Fenstern.
+    suchen=False: nur was gerade läuft und welche Computer da sind, ohne am USB nachzusehen."""
     ts, ger, hinweise = _r1_targets(dev), [], []
     laeuft = _wege_laufend()
     leicht = [_knoten_name(k) for k in _knoten_ids() if k not in _knoten_ids(voll=True)]
+
+    if not suchen:
+        return {"geraete": [], "laeuft": laeuft, "orte": _wege_orte(ts), "hinweise": [], "gesucht": False}
 
     async def still(co, leer):
         try:
@@ -85316,15 +85368,14 @@ async def geraete_wege(dev: str) -> dict:
             ger.append({"art": "handy", "name": h.get("name") or "Handy", **_wege_ort(z), "zustand": HANDY_ZUSTAND.get(h.get("zustand"), "am USB-Kabel"),
                         "text": "Kann im Cluster mitrechnen, ohne dass etwas gelöscht wird." if h.get("app") else h.get("app_grund") or "Umflashen läuft oder wartet.",
                         "mach": [{"n": "Für den Cluster einrichten", "fenster": "handy"}]})
-    orte = [{"name": n, "knoten": k in _knoten_ids(voll=True)} for k, n in ts]
-    orte.sort(key=lambda o: not o["knoten"])
+    orte = _wege_orte(ts)
     if not ts:
         hinweise.append("Gerade ist kein Raspberry Pi mit Jarvis und kein PC an. Zum Umflashen muss das Gerät per USB-Kabel an einem davon stecken.")
     elif not any(g["weg"] in ("knoten", "pc") for g in ger):
         hinweise.append(f"Am USB-Kabel ist nichts zu sehen. Am besten steckst du das Gerät an „{orte[0]['name']}“.")
     if leicht:
         hinweise.append(", ".join(leicht) + (" ist" if len(leicht) == 1 else " sind") + " zu klein zum Umflashen (leichte Version). Dafür braucht es einen Raspberry Pi 3B, 4 oder 5.")
-    return {"geraete": ger, "laeuft": laeuft, "orte": orte, "hinweise": hinweise}
+    return {"geraete": ger, "laeuft": laeuft, "orte": orte, "hinweise": hinweise, "gesucht": True}
 
 
 def _wege_text(d: dict) -> str:
@@ -85336,8 +85387,17 @@ def _wege_text(d: dict) -> str:
 
 @app.post("/j/wege")
 async def wege_post(request: Request):
+    """{"suchen": false} zeigt nur, was gerade läuft (Fenster geht auf), sonst wird am USB nachgesehen."""
     try:
-        return JSONResponse(await geraete_wege(_device_id(request)), headers={"Cache-Control": "no-store"})
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    suchen = not (isinstance(d, dict) and d.get("suchen") is False)
+    if not suchen:
+        for x in ((_r1_srv, _r1_watch, "r1_job"), (_spot_srv, _spot_watch, "spot_job"), (_rund_srv, _rund_watch, "rund_job"), (_handy_srv, _handy_watch, "handy_job")):
+            _flash_nachsehen(request, *x)
+    try:
+        return JSONResponse(await geraete_wege(_device_id(request), suchen), headers={"Cache-Control": "no-store"})
     except (ValueError, RuntimeError) as exc:
         return JSONResponse({"fehler": str(exc)})
 
@@ -85351,7 +85411,7 @@ async def _t_geraete_wege(a, ctx):
     except (RuntimeError, ValueError) as exc:
         return {"fehler": str(exc)}
     auf = str(a.get("oeffnen") or "").strip().lower() in ("ja", "true", "1")
-    return {"meldung": _wege_text(d), "geraete": d["geraete"], **({"_client": {"wege": {"open": True}}} if auf else {})}
+    return {"meldung": _wege_text(d), "geraete": d["geraete"], **({"_client": {"wege": {"open": True, "suchen": True}}} if auf else {})}
 
 
 @_tool("rund_status", "Rundes Display: verbunden, Firmware, Lautstärke, läuft gerade ein Flashen? Auch was am USB-Kabel steckt.", {}, "lesen", group=_RUNDG)
@@ -132783,7 +132843,7 @@ def _pc_do(action: str, args: dict):  # noqa: F811 - alte Handys am USB-Kabel (a
 async def handy_suchen(dev: str) -> dict:
     ts = _r1_targets(dev)
     if not ts:
-        raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis oder einen Raspberry Pi mit Jarvis, an dem das Handy per USB steckt.")
+        raise KeinComputer("Dafür brauche ich einen PC mit offenem Jarvis oder einen Raspberry Pi mit Jarvis, an dem das Handy per USB steckt.")
     rs = await asyncio.gather(*[_esp_pc_only(dev, "handy_check", {}, 45, target=t) for t, _n in ts], return_exceptions=True)
     out = []
     for (t, n), r in zip(ts, rs):
@@ -132953,7 +133013,8 @@ def handy_status_text() -> str:
 
 
 @app.get("/j/handy")
-async def j_handy():
+async def j_handy(request: Request = None):
+    _flash_nachsehen(request, _handy_srv, _handy_watch, "handy_job")
     j, m = _handy_srv.get("job"), _handy_modul()
     return JSONResponse({"job": dict(j) if j else None, "handys": _handy_liste(), "wlan_gemerkt": _geraete_wlan_name(), "nutzen": HANDY_NUTZEN, "risiko": m.RISIKO if m else "", "risiko_leeren": m.RISIKO_LEEREN if m else "",
                          "text": handy_status_text()}, headers={"Cache-Control": "no-store"})
@@ -132971,7 +133032,7 @@ async def j_handy_post(request: Request):
     f = lambda k, n=64: str(d.get(k) or "")[:n]  # noqa: E731
     try:
         if a == "suchen":
-            return JSONResponse(await handy_suchen(dev))
+            return JSONResponse(await _usb_suche(handy_suchen(dev)))
         if a in ("einrichten", "leeren", "umflashen"):
             return JSONResponse(await handy_start(dev, a, f("ziel"), f("serie"), f("ja"), ssid=f("ssid"), passwort=f("passwort", 128)))
         if a in ("weiter", "abbrechen"):

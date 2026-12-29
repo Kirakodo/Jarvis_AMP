@@ -102,7 +102,7 @@ class Seriell:
             chip(gesetzt=d)
         s = z.get("gesetzt") or {}
         an = bool(s) and z["wlan_ok"]
-        self.aus += ("\nJARVIS " + json.dumps({"zu": d["was"], "geraet": "jarvis-rund", "version": "2.0.1", "id": MAC, "name": s.get("name", ""), "ssid": s.get("ssid", ""), "wlan": an,
+        self.aus += ("\nJARVIS " + json.dumps({"zu": d["was"], "geraet": "jarvis-rund", "version": '"2.0.1"', "id": MAC, "name": s.get("name", ""), "ssid": s.get("ssid", ""), "wlan": an,
                      "wlan_status": 3 if an else 4, **({} if an or not z.get("grund") else {"wlan_grund": z["grund"]}), "ip": "192.168.1.77" if an else "", "server": an and z["server_ok"], "abgemeldet": False, "flash_mb": 16, "psram_mb": 8,
                      "teile": {"touch": True, "lautsprecher": True, "mikrofon": True, "wachwort": True}, "netze": z.get("netze", [])}) + "\r\n").encode()
 
@@ -333,7 +333,7 @@ with TestClient(h.app) as c:
     K = {"X-Jarvis-Rund": tok, "X-Jarvis-Device": "rund-" + MAC}
     check(c.get("/j/rund/takt", headers={**K, "X-Jarvis-Device": "rund-000000000000"}).status_code == 401, "Schlüssel gilt nur für sein Display")
     check(c.get("/", headers=K).status_code == 401 and c.get("/j/rund", headers=K).status_code == 401, "Schlüssel öffnet sonst nichts")
-    t = c.get("/j/rund/takt?n=0&a=0&fw=2.0.1&rssi=-55&ip=192.168.1.77&sr=1&mikro=1&codec=1", headers=K)
+    t = c.get("/j/rund/takt?n=0&a=0&fw=%222.0.1%22&rssi=-55&ip=192.168.1.77&sr=1&mikro=1&codec=1", headers=K)
     t0 = t.json()
     check(t.status_code == 200 and "content-length" in t.headers and [s["id"] for s in t0["seiten"]] == ["uhr", "wetter", "heute", "menue"], "Erster Takt: alle Seiten")
     v = t0["vor"]

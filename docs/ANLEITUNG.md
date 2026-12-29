@@ -2405,7 +2405,7 @@ Was der Knoten kann:
 
 1. Gerät per USB an den Raspberry Pi stecken.
 2. In der App: **Geräte → Geräte flashen** (oder „Welche Geräte kann ich flashen?“).
-3. Jarvis zeigt, was wo steckt, und bietet den besten Weg an: Heimnetz, dann Raspberry Pi, dann PC.
+3. **Am USB suchen** drücken. Von selbst sucht Jarvis nie. Es zeigt dann, was wo steckt, und bietet den besten Weg an: Heimnetz, dann Raspberry Pi, dann PC.
 
 | Gerät | Ohne PC |
 |---|---|
@@ -2608,7 +2608,7 @@ So geht es:
 1. Display mit einem USB-C-**Daten**kabel an den PC stecken (Jarvis muss dort offen sein). Ein Raspberry Pi mit Jarvis geht auch.
 2. In Jarvis **Werkzeuge → Geräte → Rundes Display** öffnen.
 3. Unter „WLAN, Server und Name“ nur etwas eintragen, wenn es anders sein soll als gemerkt. Das Display kann nur 2,4 GHz.
-4. **„Jarvis aufspielen“** drücken. Jarvis prüft erst, was da steckt, und fragt dann nach.
+4. **„Am USB suchen“** und dann **„Jarvis aufspielen“** drücken. Jarvis prüft erst, was da steckt, und fragt dann nach.
 5. Kabel stecken lassen, bis „Verbindung prüfen“ fertig ist. Danach reicht jedes USB-Netzteil.
 
 | Am Display | Was passiert |
@@ -2652,7 +2652,7 @@ Notizen, Meldungen, Kameras, Weltuhr, Zähler, Würfel, Lampe, Server, Aussehen,
 - **Timer und Wecker** klingeln am Display mit „Stopp“ und „Noch 5 Minuten“. Ob nur eigene oder alle, stellst du unter Aussehen → „Timer, Wecker und Updates“ ein.
 - **Updates** kommen über WLAN von selbst: zwischen 3 und 5 Uhr, nur wenn das Display seit 30 Minuten nicht benutzt wurde und gleich kein Wecker klingelt. Klappt es nicht, bleibt die alte Firmware. Abschaltbar unter Aussehen, sofort geht es mit „Aktualisieren“ oder „Aktualisiere alles“.
 - **Braucht die neue Firmware:** Wischen auf Funktionen, Taste doppelt, PWR-Taste, Schütteln, Akku-Anzeige, laufende Sekunden bei Timer und Stoppuhr, mehr als drei Seiten neben der Uhr, Tastatur, WLAN-Liste, Wischen durch Meldungen und Listen.
-- **Display wird nicht gefunden:** BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen, dann „Neu prüfen“.
+- **Display wird nicht gefunden:** BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen, dann „Am USB suchen“.
 - **Sicherungen** liegen auf dem PC in `~/.openjarvis/rund/`.
 
 ## ESP-Geräte und ThinkKira
@@ -3198,7 +3198,7 @@ Dazwischen wartet es. Chat-Antworten macht es kaum schneller.
 1. Handy per USB-Datenkabel an einen PC oder Raspberry Pi mit Jarvis stecken.
 2. Am Handy: Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen.
 3. Einstellungen → Entwickleroptionen → „USB-Debugging“ einschalten und die Frage am Handy bestätigen.
-4. Werkzeuge → Geräte → Alte Handys: Jarvis zeigt das Modell von selbst und bietet an, was damit geht.
+4. Werkzeuge → Geräte → Alte Handys → **Am USB suchen**: Jarvis erkennt das Modell und bietet an, was damit geht.
 
 | | Alles löschen + Jarvis-Firmware | Alles löschen, nur Konsole | Einrichten ohne Löschen |
 | --- | --- | --- | --- |
