@@ -54,6 +54,9 @@ PAKETE = {
         "linux-x64": (f"https://github.com/skylot/jadx/releases/download/v{JADX_VERSION}/jadx-{JADX_VERSION}.zip", "545ea2be9c242511bc145755cf4bda2485ade42966e096f8b4d3da2a230e8974"),
     },
 }
+# Neuere Versionen auf Knopfdruck (Fenster Updates): Prüfsumme aus der offiziellen Quelle, dann Probe, erst danach gelten sie (Rea.aktualisieren)
+GITHUB = {"ghidra": ("NationalSecurityAgency/ghidra", r"ghidra_([\d.]+)_PUBLIC_\d{8}\.zip"), "jadx": ("skylot/jadx", r"jadx-([\d.]+)\.zip")}
+NAMEN = {"rea": "REA", "ghidra": "Ghidra", "jadx": "jadx"}
 PLATZ_REA = 900 * 1024 * 1024        # Node + REA beim Auspacken
 PLATZ_GHIDRA = 2600 * 1024 * 1024    # dazu Java + Ghidra
 MAX_AUSGABE = 64 * 1024 * 1024
@@ -97,6 +100,18 @@ DEKOMPILIERBAR = ("pe", "elf", "macho", "esp_app", "esp_flash", "cortexm")
 
 class ReaFehler(RuntimeError):
     pass
+
+
+class ReaPasstNicht(ReaFehler):
+    """Neue Version, die in der Probe nicht mit Jarvis zusammen lief."""
+
+    def __init__(self, version: str, text: str):
+        super().__init__(text)
+        self.version = version
+
+
+def _zahl(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", str(v or "")))
 
 
 def plattform() -> str:
@@ -563,7 +578,32 @@ class Rea:
         self._node_ok: dict = {}
 
     # ---------- Stand ----------
+    def _wunsch(self, was: str) -> dict:
+        """Selbst geholte neuere Version {"version", bei Ghidra/jadx "url" und "sha256"}. {} = es gilt die mit Jarvis gelieferte."""
+        try:
+            x = json.loads(self._lese("soll.json") or "{}").get(was) or {}
+        except ValueError:
+            return {}
+        return x if _zahl(x.get("version")) > _zahl(self.geliefert(was)) else {}
+
+    def _merke_wunsch(self, was: str, x: dict | None) -> None:
+        try:
+            d = json.loads(self._lese("soll.json") or "{}")
+        except ValueError:
+            d = {}
+        d.pop(was, None)
+        (self.basis / "soll.json").write_text(json.dumps({**d, was: x} if x else d), "utf-8")
+
+    @staticmethod
+    def geliefert(was: str) -> str:
+        return {"rea": REA_VERSION, "ghidra": GHIDRA_VERSION, "jadx": JADX_VERSION}[was]
+
+    def _ver(self, was: str) -> str:
+        return self._wunsch(was).get("version") or self.geliefert(was)
+
     def _soll(self) -> str:
+        if w := self._wunsch("rea"):
+            return "npm-" + w["version"]
         return hashlib.sha256(b"".join((self.quelle / f).read_bytes() for f in ("package.json", "package-lock.json"))).hexdigest()[:16]
 
     def _lese(self, name: str) -> str:
@@ -617,13 +657,13 @@ class Rea:
 
     def aktuell(self) -> bool:
         return self.bereit() and self._lese("stand") == self._soll() and (not self.mit_ghidra or
-                                                                         (self.ghidra_bereit() and self._lese("ghidra.stand") == GHIDRA_VERSION and self._lese("java.stand") == JAVA_VERSION
-                                                                          and self.jadx() and self._lese("jadx.stand") == JADX_VERSION))
+                                                                         (self.ghidra_bereit() and self._lese("ghidra.stand") == self._ver("ghidra") and self._lese("java.stand") == JAVA_VERSION
+                                                                          and self.jadx() and self._lese("jadx.stand") == self._ver("jadx")))
 
     def status(self) -> dict:
         b = self.bereit()
-        return {"bereit": b, "version": self._lese("version") if b else "", "ghidra": GHIDRA_VERSION if self.ghidra_bereit() else "", "ghidra_moeglich": self.mit_ghidra,
-                "jadx": JADX_VERSION if self.jadx() else "", "moeglich": self.plattform in PAKETE["node"], "aktuell": self.aktuell(), "plattform": self.plattform}
+        return {"bereit": b, "version": self._lese("version") if b else "", "ghidra": self._ver("ghidra") if self.ghidra_bereit() else "", "ghidra_moeglich": self.mit_ghidra,
+                "jadx": self._ver("jadx") if self.jadx() else "", "moeglich": self.plattform in PAKETE["node"], "aktuell": self.aktuell(), "plattform": self.plattform}
 
     # ---------- Einrichten ----------
     def _ssl(self):
@@ -636,7 +676,8 @@ class Rea:
         return c
 
     def _laden(self, was: str, ziel: Path, fortschritt, von: int, bis: int) -> Path:
-        url, soll = PAKETE[was][self.plattform]
+        w = self._wunsch(was) if was in GITHUB else {}
+        url, soll = (w["url"], w["sha256"]) if w else PAKETE[was][self.plattform]
         letzter: Exception | None = None
         for versuch in range(3):
             try:
@@ -730,13 +771,175 @@ class Rea:
             with tarfile.open(fileobj=Teil(), mode="r|" + name.rsplit(".", 1)[-1]) as t:
                 Rea._tar(t, ziel, vor)
 
-    def _tauschen(self, neu: Path, name: str) -> None:
+    def _tauschen(self, neu: Path, name: str, behalten: bool = False) -> None:
         z, alt = self.basis / name, self.basis / (name + ".alt")
         _weg(alt)
         if z.exists():
             z.rename(alt)
         neu.rename(z)
-        _weg(alt)
+        if not behalten:
+            _weg(alt)
+
+    def _rea_holen(self, p: Path, tmp: Path) -> str:
+        """REA mit allen Paketen nach p laden (Prüfsummen von npm, ohne Installations-Skripte der Pakete). Rückgabe: Version."""
+        p.mkdir()
+        for f in ("package.json", "package-lock.json"):
+            shutil.copyfile(self.quelle / f, p / f)
+        env = self._umgebung(netz=True)
+        env["npm_config_cache"] = str(tmp / "npm")
+        npm = lambda *a: subprocess.run([self.node(), self._npm(self.node()), *a, "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"],  # noqa: E731
+                                        cwd=p, env=env, capture_output=True, timeout=1800, **self._still())
+        r = None
+        if w := self._wunsch("rea"):   # Prüfsummen-Liste für die neuere Version aus der npm-Registry erneuern
+            r = npm("install", "--package-lock-only", "--save-exact", f"rea-agents@{w['version']}")
+        if not r or not r.returncode:
+            r = npm("ci")
+        js = p / "node_modules" / "rea-agents"
+        if r.returncode or not (js / "scripts" / "rea.mjs").is_file():
+            raise ReaFehler("REA konnte ich nicht laden: " + (r.stderr or r.stdout).decode("utf-8", "replace").strip()[-300:])
+        return json.loads((js / "package.json").read_text("utf-8")).get("version", "")
+
+    def _archiv_auspacken(self, was: str, a: Path, z: Path) -> None:
+        z.mkdir()
+        if was == "ghidra":
+            self._zip(a, z, ohne=("docs/",))
+        else:
+            with zipfile.ZipFile(a) as arch:          # ohne gemeinsamen obersten Ordner; extractall hält Pfade im Ziel
+                arch.extractall(z)
+            if (z / "bin" / "jadx").is_file():
+                (z / "bin" / "jadx").chmod(0o755)
+        a.unlink()
+
+    # ---------- Neuere Version holen ----------
+    def _netz(self, url: str) -> dict:
+        op = urllib.request.build_opener(urllib.request.ProxyHandler(), urllib.request.HTTPSHandler(context=self._ssl()))
+        with op.open(urllib.request.Request(url, headers={"User-Agent": "Jarvis-RE-Labor", "Accept": "application/json"}), timeout=30) as r:
+            return json.loads(r.read(20_000_000))
+
+    def neueste(self, was: str) -> dict:
+        """Neueste Version laut offizieller Quelle, mit Prüfsumme."""
+        if was == "rea":
+            return {"version": str(self._netz("https://registry.npmjs.org/rea-agents/latest")["version"])}
+        repo, muster = GITHUB[was]
+        for a in self._netz(f"https://api.github.com/repos/{repo}/releases/latest").get("assets") or []:
+            m, d = re.fullmatch(muster, str(a.get("name"))), str(a.get("digest") or "")
+            url = str(a.get("browser_download_url") or "")
+            if m and re.fullmatch(r"sha256:[0-9a-f]{64}", d) and url.startswith(f"https://github.com/{repo}/releases/download/"):
+                return {"version": m[1], "url": url, "sha256": d[7:]}
+        raise ReaFehler(f"Zur neuesten Version von {NAMEN[was]} gibt es gerade keine Datei mit Prüfsumme.")
+
+    def _probe_stand(self) -> dict:
+        """Was REA an einem kleinen Programm und einer kleinen JavaScript-App erkennt: {Prüfung: Zahl der Ergebnisse}. Vorher und nachher verglichen."""
+        t = Path(tempfile.mkdtemp(prefix="probe-", dir=self._ordner("heim/tmp")))
+        out: dict = {}
+        try:
+            (t / "app").mkdir()
+            (t / "app" / "package.json").write_text('{"name":"probe","version":"1.0.0","main":"main.js"}', "utf-8")
+            (t / "app" / "main.js").write_text('const fs=require("fs");module.exports=()=>fetch("https://example.org/api").then(r=>r.json());\n', "utf-8")
+            prog = next((x for x in ("/usr/bin/true", "/bin/true", "/bin/ls") if Path(x).is_file()), "")
+            for art, d in (("elf", prog), ("js", t / "app")):
+                if d:
+                    e = self.analyse(Path(d), art, "Probe")
+                    out.update({f"{art}: {x['name']}": True for x in e["schritte"] if x["ok"]})
+                    out.update({f"{art}: Tabelle {x['titel']}": True for x in e["tabellen"]})
+            return out
+        finally:
+            _weg(t)
+
+    def _probe(self, was: str, vorher: dict) -> str:
+        """Läuft die neue Version wirklich mit Jarvis? "" = ja, sonst der Grund."""
+        t = Path(tempfile.mkdtemp(prefix="probe-", dir=self._ordner("heim/tmp")))
+        try:
+            if was == "rea":
+                nachher = self._probe_stand()
+                fehlt = [k for k in vorher if k not in nachher]
+                if fehlt:
+                    return "liefert nicht mehr alles: " + ", ".join(fehlt[:4])
+            if was in ("rea", "ghidra") and self.mit_ghidra and self.ghidra() and self.java():
+                if '"healthy":false' in json.dumps(self.rufen("doctor", "--provider", "ghidra", timeout=300, roh=True)).replace(" ", ""):
+                    return "besteht die Selbstprüfung mit Ghidra nicht."
+                self.dekompilieren(Path("/usr/bin/true" if Path("/usr/bin/true").is_file() else "/bin/true"), t / "c", limit=3, timeout=900)
+            if was == "jadx":
+                (t / "Probe.java").write_text('public class Probe { static int doppelt(int x) { return x * 2; } }', "utf-8")
+                subprocess.run([str(Path(self.java()) / "bin" / "javac"), "-d", str(t), str(t / "Probe.java")], check=True, capture_output=True, timeout=120, env=self._umgebung())
+                self.java_quellcode(t / "Probe.class", t / "java", "class", timeout=300)
+                if not any("doppelt" in x.read_text("utf-8", "replace") for x in (t / "java").rglob("*") if x.is_file()):
+                    return "übersetzt ein einfaches Programm nicht richtig zurück."
+            return ""
+        except (ReaFehler, OSError, subprocess.SubprocessError) as exc:
+            return str(exc)[:240]
+        finally:
+            _weg(t)
+
+    def aktualisieren(self, was: str, fortschritt=None) -> str:
+        """Neueste Version von rea, ghidra oder jadx holen, ausprobieren und nur dann behalten. Rückgabe: Version."""
+        fs = fortschritt or (lambda t, p: None)
+        name, ordner = NAMEN[was], "pkg" if was == "rea" else was
+        if not self.bereit() or (was != "rea" and not (self.java() and (self.basis / ordner).is_dir())):
+            raise ReaFehler(f"{name} ist noch nicht eingerichtet.")
+        if not self._schloss.acquire(blocking=False):
+            raise ReaFehler("REA wird gerade eingerichtet, bitte danach nochmal.")
+        try:
+            x, stand = self.neueste(was), "version" if was == "rea" else was + ".stand"
+            ist, wunsch_alt = self._lese(stand), self._wunsch(was)
+            if _zahl(x["version"]) <= _zahl(ist):
+                return ist
+            if shutil.disk_usage(self.basis).free < (PLATZ_GHIDRA if was == "ghidra" else PLATZ_REA):
+                raise ReaFehler(f"Zu wenig freier Platz für {name} {x['version']}.")
+            tmp = self.basis / "laden"
+            _weg(tmp)
+            tmp.mkdir()
+            vorher = {}
+            if was == "rea":
+                fs("Merke, was REA jetzt erkennt", 5)
+                vorher = self._probe_stand()
+            behalten = getauscht = False
+            try:
+                self._merke_wunsch(was, x)
+                fs(f"Lade {name} {x['version']}", 15)
+                neu = tmp / ordner
+                if was == "rea":
+                    self._rea_holen(neu, tmp)
+                else:
+                    self._archiv_auspacken(was, self._laden(was, tmp / f"{was}.zip", fs, 15, 70), neu)
+                if was == "ghidra":
+                    m = re.search(r"^application\.java\.min=(\d+)", self._text(neu / "Ghidra" / "application.properties"), re.M)
+                    if m and int(m[1]) > _zahl(JAVA_VERSION)[0]:
+                        raise ReaPasstNicht(x["version"], f"Ghidra {x['version']} braucht Java {m[1]}, Jarvis bringt Java {_zahl(JAVA_VERSION)[0]} mit.")
+                self._tauschen(neu, ordner, behalten=True)
+                getauscht = True
+                fs(f"Probiere {name} {x['version']} aus", 75)
+                if grund := self._probe(was, vorher):
+                    raise ReaPasstNicht(x["version"], f"{name} {x['version']} {grund}")
+                (self.basis / stand).write_text(x["version"], "utf-8")
+                if was == "rea":
+                    (self.basis / "stand").write_text(self._soll(), "utf-8")
+                behalten = True
+                return x["version"]
+            finally:
+                if not behalten:
+                    self._merke_wunsch(was, wunsch_alt or None)
+                    alt = self.basis / (ordner + ".alt")
+                    if getauscht and alt.exists():
+                        _weg(self.basis / ordner)
+                        alt.rename(self.basis / ordner)
+                _weg(self.basis / (ordner + ".alt"))
+        finally:
+            _weg(self.basis / "laden")
+            self._schloss.release()
+
+    def zurueck(self, was: str) -> str:
+        """Selbst geholte Version verwerfen. Danach lädt einrichten() wieder die mit Jarvis gelieferte. Rückgabe: verworfene Version."""
+        v = self._wunsch(was).get("version", "")
+        self._merke_wunsch(was, None)
+        return v
+
+    @staticmethod
+    def _text(p: Path) -> str:
+        try:
+            return p.read_text("utf-8", "replace")
+        except OSError:
+            return ""
 
     def einrichten(self, fortschritt=None, neu: bool = False) -> dict:
         """Alles Fehlende laden. fortschritt(text, prozent). Schon Vorhandenes bleibt, bis das Neue vollständig da ist."""
@@ -753,7 +956,7 @@ class Rea:
             tmp = self.basis / "laden"
             _weg(tmp)
             tmp.mkdir()
-            gh_fehlt = self.mit_ghidra and not (self.ghidra() and self._lese("ghidra.stand") == GHIDRA_VERSION)
+            gh_fehlt = self.mit_ghidra and not (self.ghidra() and self._lese("ghidra.stand") == self._ver("ghidra"))
             ja_fehlt = self.mit_ghidra and not (self.java() and self._lese("java.stand") == JAVA_VERSION)
             rea_fehlt = not self.rea_js().is_file() or self._lese("stand") != self._soll()
             braucht = (PLATZ_REA if rea_fehlt else 0) + (PLATZ_GHIDRA if gh_fehlt or ja_fehlt else 0)
@@ -776,19 +979,9 @@ class Rea:
                 if not self.node():
                     raise ReaFehler("Node lässt sich hier nicht starten.")
             if rea_fehlt:
-                fs(f"Lade REA {REA_VERSION} (rund 240 MB)", 14)
+                fs(f"Lade REA {self._ver('rea')} (rund 240 MB)", 14)
                 p = tmp / "pkg"
-                p.mkdir()
-                for f in ("package.json", "package-lock.json"):
-                    shutil.copyfile(self.quelle / f, p / f)
-                env = self._umgebung(netz=True)
-                env["npm_config_cache"] = str(tmp / "npm")
-                r = subprocess.run([self.node(), self._npm(self.node()), "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"], cwd=p, env=env,
-                                   capture_output=True, timeout=1800, **self._still())
-                js = p / "node_modules" / "rea-agents"
-                if r.returncode or not (js / "scripts" / "rea.mjs").is_file():
-                    raise ReaFehler("REA konnte ich nicht laden: " + (r.stderr or r.stdout).decode("utf-8", "replace").strip()[-300:])
-                v = json.loads((js / "package.json").read_text("utf-8")).get("version", "")
+                v = self._rea_holen(p, tmp)
                 self._tauschen(p, "pkg")
                 (self.basis / "version").write_text(v, "utf-8")
                 (self.basis / "stand").write_text(self._soll(), "utf-8")
@@ -810,20 +1003,15 @@ class Rea:
                 a = self._laden("ghidra", tmp / "ghidra.zip", fs, 46, 86)
                 fs("Packe Ghidra aus", 88)
                 z = tmp / "ghidra"
-                z.mkdir()
-                self._zip(a, z, ohne=("docs/",))
-                a.unlink()
+                self._archiv_auspacken("ghidra", a, z)
                 self._tauschen(z, "ghidra")
-                (self.basis / "ghidra.stand").write_text(GHIDRA_VERSION, "utf-8")
-            if self.mit_ghidra and not (self.jadx() and self._lese("jadx.stand") == JADX_VERSION):
+                (self.basis / "ghidra.stand").write_text(self._ver("ghidra"), "utf-8")
+            if self.mit_ghidra and not (self.jadx() and self._lese("jadx.stand") == self._ver("jadx")):
                 a = self._laden("jadx", tmp / "jadx.zip", fs, 89, 93)
                 z = tmp / "jadx"
-                z.mkdir()
-                with zipfile.ZipFile(a) as arch:          # ohne gemeinsamen obersten Ordner; extractall hält Pfade im Ziel
-                    arch.extractall(z)
-                (z / "bin" / "jadx").chmod(0o755)
+                self._archiv_auspacken("jadx", a, z)
                 self._tauschen(z, "jadx")
-                (self.basis / "jadx.stand").write_text(JADX_VERSION, "utf-8")
+                (self.basis / "jadx.stand").write_text(self._ver("jadx"), "utf-8")
             if self.mit_ghidra and (gh_fehlt or ja_fehlt or rea_fehlt):
                 fs("Prüfe Ghidra", 94)
                 d = self.rufen("doctor", "--provider", "ghidra", timeout=300, roh=True)

@@ -22,6 +22,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />  <!-- Echo/R1: WLAN selbst neu verbinden (WlanWaechter) -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- App-Update direkt in der App (neue jarvis.apk über die alte installieren) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

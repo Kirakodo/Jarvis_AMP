@@ -5,6 +5,7 @@ Aufruf: python tests/rea_test.py (kein Netz, kein REA nötig).
 """
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import os
@@ -144,6 +145,53 @@ shutil.copy2(tmp / "app.asar", tmp / "prog/resources/app.asar")
 check(M.programm_dateien(str(tmp / "prog"))[0]["name"].endswith("app.asar"), "Electron-Programm: app.asar zuerst")
 (tmp / "geheim.txt").write_text("x")
 check(all(wirft(M.stueck, str(p), 0, 9) for p in (tmp / "geheim.txt", "app.asar", tmp / "gibtsnicht.exe")), "PC gibt nur Programmdateien heraus, keine Dokumente")
+
+# ---------- Neuere Versionen: Prüfsumme, Probe, Weg zurück ----------
+U = M.Rea(tmp / "reaup", tmp / "assets/rea", ghidra=True)
+for n, st in (("pkg", "version"), ("ghidra", "ghidra.stand"), ("jadx", "jadx.stand"), ("java", "java.stand")):
+    (U.basis / n).mkdir(parents=True)
+    (U.basis / n / "alt").write_text("alt")
+    (U.basis / st).write_text({"pkg": M.REA_VERSION, "ghidra": M.GHIDRA_VERSION, "jadx": M.JADX_VERSION, "java": M.JAVA_VERSION}[n])
+U.bereit, U.java = lambda: True, lambda: "java"
+netz = {}
+U._netz = lambda url: netz[url.split("/")[-1 if "npmjs" in url else -3]]
+b = io.BytesIO()
+with zipfile.ZipFile(b, "w") as z:
+    z.writestr("bin/jadx", "neu")
+(tmp / "neu.zip").write_bytes(b.getvalue())
+summe = "sha256:" + hashlib.sha256(b.getvalue()).hexdigest()
+gh = lambda repo, name, digest=summe, basis="https://github.com/": {"assets": [{"name": name, "digest": digest, "browser_download_url": f"{basis}{repo}/releases/download/v/{name}"}]}  # noqa: E731
+netz["jadx"] = gh("skylot/jadx", "jadx-99.1.0.zip")
+netz["latest"] = {"version": "99.0.0"}
+check(U.neueste("jadx")["version"] == "99.1.0" and U.neueste("rea") == {"version": "99.0.0"}, "Neueste Versionen aus der offiziellen Quelle")
+for schlecht in (gh("skylot/jadx", "jadx-99.1.0.zip", None), gh("skylot/jadx", "jadx-99.1.0.zip", basis="https://boese.example/")):
+    netz["jadx"] = schlecht
+    check("Prüfsumme" in wirft(U.neueste, "jadx"), "Ohne Prüfsumme oder von fremder Adresse: nichts geladen")
+netz["jadx"] = gh("skylot/jadx", "jadx-99.1.0.zip")
+urteil = {"t": "übersetzt nichts."}
+
+
+def lade(was, ziel, *a, **k):
+    w = U._wunsch(was)
+    check(w["sha256"] == summe[7:], f"{was}: geladen wird mit der neuen Prüfsumme")
+    shutil.copyfile(tmp / "neu.zip", ziel)
+    return ziel
+
+
+U._laden, U._probe = lade, lambda was, vorher: urteil["t"]
+try:
+    U.aktualisieren("jadx")
+    check(False, "Probe schlägt fehl")
+except M.ReaPasstNicht as exc:
+    check(exc.version == "99.1.0" and (U.basis / "jadx/alt").exists() and not U._wunsch("jadx") and U._ver("jadx") == M.JADX_VERSION and not (U.basis / "jadx.alt").exists(),
+          f"Probe schlägt fehl: die alte Version steht wieder da ({exc})")
+urteil["t"] = ""
+check(U.aktualisieren("jadx") == "99.1.0" and (U.basis / "jadx/bin/jadx").exists() and U._ver("jadx") == "99.1.0" and U._lese("jadx.stand") == "99.1.0", "Probe gut: neue Version gilt")
+check(M.Rea(U.basis, tmp / "assets/rea")._ver("jadx") == "99.1.0", "und bleibt es nach einem Neustart")
+check(U.zurueck("jadx") == "99.1.0" and U._ver("jadx") == M.JADX_VERSION and U._lese("jadx.stand") != U._ver("jadx"), "Weg zurück: einrichten() holt danach die gelieferte Version")
+netz["ghidra"] = gh("NationalSecurityAgency/ghidra", "ghidra_99.0_PUBLIC_20270101.zip")
+U._archiv_auspacken = lambda was, a, z: ((z / "Ghidra").mkdir(parents=True), (z / "Ghidra/application.properties").write_text("application.java.min=99\n"))
+check("braucht Java 99" in wirft(U.aktualisieren, "ghidra") and (U.basis / "ghidra/alt").exists(), "Ghidra mit zu neuem Java wird nicht benutzt")
 
 # ---------- im HUD, REA nachgebaut ----------
 ANALYSE = {"version": "7.2.0", "t": time.time(), "dauer": 1.0, "art": "pe", "name": "x", "fakten": [["Sprache", "C++"]], "befunde": ["Schutz an: ASLR.", "Nicht digital signiert."],

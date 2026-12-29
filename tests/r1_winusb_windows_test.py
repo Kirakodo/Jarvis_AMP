@@ -79,16 +79,20 @@ r = subprocess.run(["powershell", "-NoProfile", "-Command",
 check(r.stdout.strip() == "0", f"Rückbau entfernt das Zertifikat ({r.stdout.strip()})")
 check(not h._r1_ase_ok(), "Rückbau stellt die Treiber-Rangfolge wieder her")
 
-# Entwicklermodus-Weg: dasselbe Paket ohne 20FF (Start-Modus bleibt beim Windows-eigenen usbser, nur Fastboot bekommt WinUSB)
+# Entwicklermodus-Weg (Knopf „COM wie Rabbit-Tool“): WinUSB nur für Fastboot + Start-Modus (0E8D:2000/20FF) mit Microsoft usbser als COM
 try:
-    h._r1_winusb_einrichten(job, log, 0, 100, ohne_20ff=True)
-    check(True, "_r1_winusb_einrichten(ohne_20ff) lief ohne Fehler durch")
+    h._r1_winusb_einrichten(job, log, 0, 100, art="com")
+    check(True, "_r1_winusb_einrichten(com) lief ohne Fehler durch")
 except Exception as e:  # noqa: BLE001
-    check(False, f"_r1_winusb_einrichten(ohne_20ff): {e}")
+    check(False, f"_r1_winusb_einrichten(com): {e}")
 print(tl.read_text(encoding="utf-8", errors="replace") if tl.is_file() else "(kein treiber.log)")
-check(h._r1_winusb_ok(True) and not h._r1_winusb_ok(), "Paket ohne 20FF erkannt (und nicht mit dem mtk-Paket verwechselt)")
+drv = subprocess.run([pnp, "/enum-drivers"], capture_output=True, text=True, errors="replace").stdout.lower()
+check("jarvis_r1_com.inf" in drv and "jarvis_r1_winusb.inf" in drv, "Windows hat beide Pakete angenommen (COM usbser + Fastboot WinUSB)")
+check(h._r1_winusb_ok("com") and not h._r1_winusb_ok(), "COM-Paket erkannt (und nicht mit dem mtk-Paket verwechselt)")
+check(h._r1_check()["treiber"] is True, "Fenster: Treiber vorhanden (COM-Weg)")
 h._r1_ps_admin(h.R1_WIN_WINUSB_ZURUECK, "zurueck.ps1")
-check(not h._r1_winusb_ok(True), "Rückbau entfernt auch das Paket ohne 20FF")
+drv = subprocess.run([pnp, "/enum-drivers"], capture_output=True, text=True, errors="replace").stdout.lower()
+check(not h._r1_winusb_ok("com") and "jarvis_r1_com.inf" not in drv, "Rückbau entfernt auch das COM-Paket")
 
 print()
 print("FEHLER: " + "; ".join(fehler) if fehler else "Alles OK.")

@@ -855,7 +855,7 @@ Das Team arbeitet nacheinander, nicht gleichzeitig: der Server rechnet immer nur
 **Grenzen:** Lokale Modelle schaffen kleine, klar beschriebene Änderungen gut. Bei großen Umbauten, sehr großen Dateien und kniffligen Fehlern ist eine
 Bezahl-KI deutlich besser und schneller. Ohne Grafikkarte dauert ein Auftrag eher Minuten bis Stunden als Sekunden.
 
-**Installation und Sicherheit:** kommt mit dem Update (Schritt 12/12, ca. 350 MB, `jarvis/ruflo`), feste Version mit Prüfsummen, ohne Installations-Skripte.
+**Installation und Sicherheit:** kommt mit dem Update (Schritt 12/12, ca. 350 MB, `jarvis/ruflo`), geprüfte Version mit Prüfsummen (neuere im Fenster **Updates**), ohne Installations-Skripte.
 Ruflo öffnet keinen Port, bekommt keine Schlüssel und kann nur die Werkzeuge nutzen, die Jarvis freigibt (keine Befehle, kein Netz, kein GitHub).
 Dateien ändert allein Jarvis. Aus mit `JARVIS_RUFLO=0`.
 
@@ -2492,6 +2492,7 @@ Fenster **Echo Spot** → Reiter **Android oder TECHO5**:
 Am PC im Fenster **Echo Spot** (bzw. **Rabbit R1**) → Reiter **Ansicht**. Jede Änderung übernimmt das Gerät sofort, am Gerät selbst musst du nichts tun.
 - **Lichtring (Rand):** an/aus, Stil (Jarvis mit drehenden HUD-Segmenten, Alexa als glatter Ring, nur Segmente, Welle, Lichtpunkte), Verhalten beim Warten (aus, dezent, immer an), Breite, Helligkeit, Tempo, Glühen, Bewegung, gelber Ring bei Meldungen und eine Farbe je Zustand (hört zu, denkt, spricht, Mikrofon aus, Meldung, wartet, Lautstärke). Links in der Vorschau zeigt „Ring zeigen“ den Ring in jedem Zustand.
 - **Gerät (wie Alexa):** Nicht stören, Mikrofon aus, Bildschirm-Helligkeit, Lautstärke, Statuszeile, Schnellmenü per Wischen, Zurück per Wischen.
+- **Meldungen von oben einblenden** (Gruppe „Aufgaben & Meldungen“): aus = keine Hinweis-Fenster mehr am Gerät. Jarvis sagt Meldungen weiter an (still macht „Nicht stören“), der gelbe Ring bleibt. Geht auch am Gerät (Einstellungen → Meldungen von oben) und per Sprache: „Blende die Benachrichtigungen am Echo Spot aus“.
 - Was du am Gerät umstellst (z. B. Nicht stören), steht danach auch am PC. Beim R1 ist der Ring eckig und pulsiert statt zu drehen.
 - Per Sprache geht es auch, z. B. „Mach den Ring am Echo rot, wenn er zuhört“ oder „Stell den Ring auf Alexa-Stil“.
 - Lichtring am Rand im Jarvis-Stil: Cyan = Jarvis hört zu, denkt oder spricht. Rot = Mikrofon aus. Gelb = neue Meldung (antippen löscht sie). Farben und Stil stellst du am PC ein (siehe unten).
@@ -2501,6 +2502,10 @@ Am PC im Fenster **Echo Spot** (bzw. **Rabbit R1**) → Reiter **Ansicht**. Jede
 - Mute-Taste kurz = Mikrofon aus/an (wie bei Alexa), doppelt = Schnellmenü. Lässt sich unter Echo Spot → Tasten ändern.
 - Nicht stören: keine Töne und keine Ansagen. Wecker und Timer klingeln trotzdem. Ein laufender Timer steht oben am Rand.
 - Die Uhrzeit des Geräts wird beim Einrichten fest auf Europe/Berlin gestellt.
+
+### WLAN weg
+
+Geht das WLAN verloren, verbinden sich Echo Spot und R1 selbst wieder: nach 20 Sekunden der erste Versuch, bei jedem dritten wird das WLAN kurz aus- und eingeschaltet, danach immer weiter (höchstens 5 Minuten Pause). War beim Einschalten noch kein Netz da, lädt sich Jarvis, sobald der Server erreichbar ist.
 
 ### Updates am Echo
 
@@ -2519,10 +2524,12 @@ wie du an die USB-Buchse kommst und wie der Start-Modus geht. Per Sprache: „Wi
 | Echo Dot (2. Gen., RS03QR) | alles automatisch, ohne Bildschirm als Sprach-Lautsprecher (ungetestet) | Micro-USB hinten (= Strombuchse) | Kabel ab, Punkt-Taste halten, Kabel an, los bei grünem Ring |
 | Echo Dot (3. Gen., nur D9N29T) | automatisch, aber **USB-Kabel anlöten** | keine Buchse, Testpunkte auf der Platine | Kabel an, 1–2 s später Aktionstaste bis Ring grün |
 | Echo Show 5 (1. Gen.), Show 8 (1. und 2. Gen.) | einmal selbst entsperren (XDA-Paket), ab TWRP macht Jarvis den Rest | Micro-USB hinten | siehe Fenster |
+| Echo Input (2018) | nur entsperren/Root, kein Image → keine Jarvis-App (ungetestet) | Micro-USB | Kabel ab, Aktionstaste halten, Kabel an, weiter halten bis Licht grün |
+| Echo Link (2018) | nur entsperren/Root, kein Image → keine Jarvis-App (ungetestet) | Micro-USB innen auf der Platine, Gehäuse öffnen | siehe Fenster |
 | Echo (2. Gen.) | nur entsperren/Root, kein Image → keine Jarvis-App | siehe Fenster | Punkt-Taste wie Dot 2 |
 
 Nicht möglich (kein Entsperren oder kein Image): Echo 1./3./4. Gen., Echo Plus, Dot 3 ab 2019 (C78MP8), Dot mit Uhr, Dot 4/5,
-Pop, Flex, Input, Studio, Link, Sub, Show 1./2. Gen., Show 5 (3. Gen.), Show 8 (3./4. Gen.), Show 10/11/15/21, Spot (2. Gen., 2024), Hub.
+Pop, Flex, Studio, Link Amp, Sub, Show 1./2. Gen., Show 5 (3. Gen.), Show 8 (3./4. Gen.), Show 10/11/15/21, Spot (2. Gen., 2024), Hub.
 
 **Sicherung:** liegt auf dem Gerät, an dem der Spot beim Umflashen steckte, im Ordner `~/.openjarvis/spot/sicherung/`.
 
@@ -2567,6 +2574,8 @@ So geht es:
 
 - **Aussehen:** Knopf „Aussehen“ oder Designer → Rundes Display. Die Vorschau ist genau das Bild, das das Display bekommt.
 - **Neues WLAN oder neue Server-Adresse:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
+- **Meldungen ausblenden:** Aussehen → „Meldungen von oben einblenden“ aus, oder „Blende die Benachrichtigungen auf dem runden Display aus“. Dann leuchtet das Display bei neuen Meldungen nicht auf und zeigt keinen Text.
+- **WLAN weg:** Das Display verbindet sich von selbst neu und startet dafür bei Bedarf sein Funkteil neu.
 - **Updates** kommen danach über WLAN (Knopf „Aktualisieren“).
 - **Display wird nicht gefunden:** BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen, dann „Neu prüfen“.
 - **Sicherungen** liegen auf dem PC in `~/.openjarvis/rund/`.
@@ -3314,11 +3323,24 @@ die übrigen Python-Pakete, Node (neueste Version der Reihe 24, fest mit `JARVIS
 laufen, steht im HUD unter **Einstellungen → Updates → Bausteine**, oder per Sprache: „Welche Versionen laufen auf dem Server?“.
 lego, scrcpy und Weltblick kommen mindestens in der getesteten Version mit, die neueste holst du im Fenster **Updates**. Vorher läuft
 eine Probe, und bei lego und scrcpy bleibt die vorherige Version als Ersatz liegen. Ganz festhalten geht mit `JARVIS_LEGO_VERSION` und
-`JARVIS_WELTBLICK_REF`. Bewusst fest bleiben firebreak (Echo Spot), llama.cpp, Ruflo, REA, Ghidra und TripoSR mit `transformers<4.50`.
+`JARVIS_WELTBLICK_REF`. Nur TripoSR bleibt bei `transformers<4.50`, mit neueren läuft es nicht.
+
+Auch firebreak (Echo), llama.cpp (KI-Cluster), Ruflo, faster-whisper, REA, Ghidra und jadx erneuerst du im Fenster **Updates**. Jarvis bringt
+eine geprüfte Version mit, die neuere muss erst eine Probe bestehen:
+
+| Baustein | Probe | Weg zurück |
+|---|---|---|
+| firebreak | alle Befehle, ohne Gerät. Eine neue Hauptversion (z. B. 3.0) nimmt Jarvis erst nach einem Umbau mit deinem Ja | Knopf, oder von selbst, wenn sie am PC nicht läuft |
+| llama.cpp | auf dem Server und danach auf jedem Gerät | Knopf, oder von selbst überall, wenn sie irgendwo nicht startet |
+| Ruflo | startet und hat alle Werkzeuge, die Jarvis benutzt | Knopf |
+| faster-whisper | erkennt mit deinem Sprachmodell | Knopf (mit Neustart) |
+| REA, Ghidra, jadx | untersuchen ein kleines Testprogramm. Gilt für den Server, PCs behalten die mitgelieferte REA-Version | Knopf |
+
+Der Knopf heißt „Zurück zu …“. Per Sprache: „Nimm wieder die alte Version von Ghidra“.
 
 Passt eine neue Version nicht zu Jarvis, bleibt die alte und Jarvis baut sich um: Die Jarvis-Code-KI bekommt den Auftrag und öffnet einen
 Pull Request, der immer auf dein Ja wartet. Das passiert von selbst (Schalter unten im Fenster Updates) oder mit dem Knopf „Jarvis anpassen“,
-auch bei fest gehaltenen Bausteinen. Per Sprache: „Passe Jarvis an Ruflo an“. „Neues einbauen“ nach einem Update lässt Jarvis nützliche neue
+auch bei neuen Hauptversionen. Per Sprache: „Passe Jarvis an Ruflo an“. „Neues einbauen“ nach einem Update lässt Jarvis nützliche neue
 Funktionen einbauen. Beides braucht den GitHub-Zugang (Einstellungen → Zugangsdaten → GitHub).
 Große Teile, die nur einmal geladen werden (COLMAP, Crucible, PrusaSlicer, ADB, PyTorch), erneuert das Update nicht von
 selbst. Das geht im Fenster **Updates**.
@@ -3346,8 +3368,7 @@ Der Fortschritt läuft im Fenster mit, auch wenn du es schließt. Schlägt ein D
 Per Sprache, ohne Fenster: „Prüfe alle Bausteine auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Crucible“,
 „Wie weit ist das Update der Bausteine?“.
 
-„fest“ heißt: Jarvis bleibt absichtlich bei dieser Version, der Grund steht daneben. Gibt es dort eine neuere, zeigt das
-Fenster sie an. Erneuert wird sie erst mit einem Jarvis-Update, nach einem Test.
+„passt noch nicht“ heißt: Die neue Version ist in der Probe durchgefallen, der Grund steht daneben und die alte läuft weiter.
 
 ## Cyber-Protokoll
 

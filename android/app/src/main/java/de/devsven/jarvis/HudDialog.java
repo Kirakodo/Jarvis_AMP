@@ -25,9 +25,10 @@ final class HudDialog {
 
     private HudDialog() {}
 
-    static void show(Activity a, String tag, String title, String text, String input,
+    /** Rückgabe: das offene Fenster (null, wenn die App gerade schließt), damit es sich von selbst schließen lässt. */
+    static Dialog show(Activity a, String tag, String title, String text, String input,
                      String ok, String cancel, boolean danger, Done cb) {
-        if (a.isFinishing()) { cb.done(false, null); return; }
+        if (a.isFinishing()) { cb.done(false, null); return null; }
         Dialog d = new Dialog(a);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         d.setCancelable(cancel != null);
@@ -117,6 +118,7 @@ final class HudDialog {
             if (input != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
         }
         d.show();
+        return d;
     }
 
     private static TextView button(Activity a, String label, boolean primary, int color) {

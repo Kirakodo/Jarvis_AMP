@@ -211,7 +211,10 @@ assert a[:2] == ["-m", "firebreak"], a
 a = a[2:]
 log("firebreak " + " ".join(a))
 cmd = a[0]
-# wie das echte firebreak 1.12.0: --device nur bei „short“, sonst argparse-Fehler (Exit 2) vor jedem Schreiben
+if cmd == "reboot":
+    assert st().get("restored"), "Neustart nur nach dem Zurückspielen"
+    put(neugestartet=True); sys.exit(0)
+# wie das echte firebreak 2.0.0: --device nur bei „short“ und den drei Geräten mit gleichem Boot-ROM, sonst argparse-Fehler (Exit 2) vor jedem Schreiben
 if "--device" in a and cmd != "short":
     print("usage: firebreak [-h] [--credits] [--no-update-check] [--verbose] [--version] COMMAND ...")
     print(f"firebreak: error: {cmd} takes no --device"); sys.exit(2)
@@ -230,6 +233,7 @@ if cmd == "unlock" and os.environ.get("FAKE_FB_WARTEN"):
         print(z); sys.stdout.flush()
     time.sleep(30); sys.exit(1)
 if cmd == "unlock":
+    assert "--no-factory-reset" in a, "unlock würde vor der Sicherung alles löschen"
     print("Unplug the USB cable and the power cable. Plug the power cable back in while you hold all three buttons on top: volume up,"
           " volume down and mute. Let go when the screen shows FASTBOOT mode, then plug the USB cable back in."); sys.stdout.flush()
     t0 = time.time()
@@ -256,9 +260,11 @@ if cmd == "backup":
 if cmd == "restore":
     put(mode="fireos", restored=a[1], installed=False); print("✓ restored"); sys.exit(0)
 if cmd == "stock":
+    assert "--end-in-fireos" in a, a
     put(mode="fireos", stock=True, installed=False); print("✓ Fire OS 5.5.6.9-9181 installed"); sys.exit(0)
 print("unknown"); sys.exit(2)
 """, encoding="utf-8")
+(SPOT_DIR / "fb" / "jarvis-geprueft").write_text("2.0.0", encoding="utf-8")
 for f in (fake / "bin" / "adb", fake / "bin" / "fastboot", SPOT_DIR / "fb" / "bin" / "python"):
     f.chmod(0o755)
 os.environ["PATH"] = str(fake / "bin") + os.pathsep + os.environ.get("PATH", "")
@@ -458,6 +464,7 @@ h._pc_do("spot_restore", {"sicherung": bd[0].name})
 j = wait_job(30)
 L = flog()
 check(j.get("ok") is True and "firebreak restore " + str(bd[0]) in L and "adb reboot recovery" in L, f"aus der Sicherung zurück: {j.get('meldung')}")
+check(state().get("neugestartet") and "Alexa" in j.get("meldung", ""), "startet danach von selbst Fire OS (firebreak 2 lässt ihn sonst in TWRP)")
 LOG.unlink()
 state(mode="lineage")
 h._pc_do("spot_restore", {"sicherung": ""})
@@ -465,6 +472,50 @@ j = wait_job(30)
 check(j.get("ok") is True and "firebreak stock" in flog() and state().get("stock"), f"frisch von Amazon zurück: {j.get('meldung')}")
 h._pc_do("spot_restore", {"sicherung": "../x"})
 check("Ungültig" in wait_job(10).get("meldung", ""), "Pfad im Namen abgelehnt")
+
+
+# ------------------------------------------------------------------ 3b) firebreak-Versionen (Fenster Updates)
+check([h._spot_fb_gueltig(v) for v in ("2.0.1", "2.1.0", "2.0.0", "1.13.0", "3.0.0", "2.1.0; x", "")] == [True, True, False, False, False, False, False],
+      "nur neuere Versionen derselben Hauptversion")
+_fp = tmp / "fbprobe"
+_fp.write_text("#!" + sys.executable + """
+import os, sys
+a = sys.argv[3:]
+if a == ["--version"]:
+    print("firebreak", os.environ.get("FB_V", "2.1.0")); sys.exit(0)
+w = {"unlock": "[--force] [--no-factory-reset] [--no-update-check]", "twrp": "[--force]", "backup": "[--force] DIRECTORY", "restore": "[--force] DIRECTORY",
+     "stock": "[--force] [--end-in-fireos]", "reboot": ""}
+print("usage: firebreak", a[0], w[a[0]].replace(os.environ.get("FB_OHNE", "@"), "") + "\\n\\nText über --no-factory-reset")
+""", encoding="utf-8")
+_fp.chmod(0o755)
+check(h._spot_fb_probe(_fp, "2.1.0") == "", "Probe: passt")
+os.environ["FB_OHNE"] = "[--no-factory-reset]"
+check("unlock --no-factory-reset" in h._spot_fb_probe(_fp, "2.1.0"), "Probe: ohne „nichts löschen“ wird die Version nicht benutzt (Erwähnung im Text zählt nicht)")
+os.environ.pop("FB_OHNE")
+check("startet nicht" in h._spot_fb_probe(_fp, "2.2.0"), "Probe: andere Version als bestellt")
+_auf = []
+_lauf0 = h._spot_fb_lauf
+h._spot_fb_lauf = lambda job, log, args, opts, *x: (_auf.append([*args, *opts]), (0, []))[1]
+for _m in ("rook", "cupcake", "sapphire", "donut"):
+    h._spot_fb({"modell": _m}, print, ["unlock"], 0, 1)
+h._spot_fb_lauf = _lauf0
+check([("--device" in x and x[x.index("--device") + 1]) for x in _auf] == [False, "cupcake", "sapphire", "donut"] and all("--no-factory-reset" in x and "--force" in x for x in _auf),
+      f"gleiches Boot-ROM: firebreak bekommt den Namen des gewählten Geräts, sonst nicht ({_auf})")
+_ein, _ein0, _ist0, _ok0 = [], h._spot_fb_einrichten, h._spot_fb_ist, h._spot_fb_ok
+h._spot_fb_ist, h._spot_fb_ok = lambda: _ein[-1] if _ein and _ein[-1] == h.SPOT_FB_VER else "", lambda: True
+
+
+def _einr(ver):
+    if ver != h.SPOT_FB_VER:
+        raise h.BausteinPasstNicht(ver, f"firebreak {ver} startet nicht.")
+    _ein.append(ver)
+
+
+h._spot_fb_einrichten, h._spot_fb_wunsch[0] = _einr, "2.4.0"
+_job = {}
+h._spot_tools(_job, lambda *x: None, 0, 5)
+check(_ein == [h.SPOT_FB_VER] and _job["passt_nicht"]["version"] == "2.4.0" and h._spot_fb_soll() == h.SPOT_FB_VER, f"neue Version geht am PC nicht: Jarvis nimmt die geprüfte und meldet es ({_ein}, {_job})")
+h._spot_fb_einrichten, h._spot_fb_ist, h._spot_fb_ok, h._spot_fb_wunsch[0] = _ein0, _ist0, _ok0, ""
 
 
 # ------------------------------------------------------------------ 4) Server
@@ -642,6 +693,13 @@ r = h.spot_ansicht_set({"ring_stil": "segmente", "ring_farbe_mikro": "#ff00ff", 
 check(r["ansicht"]["ring_stil"] == "segmente" and r["ansicht"]["ring_farbe_mikro"] == "#ff00ff" and r["ansicht"]["echo_dnd"] is True
       and r["ansicht"]["ring_breite"] != 999 and h.spot_ansicht_get("spot")["ansicht"]["ring_stil"] == "jarvis",
       f"Ring/Gerät je Gerät (R1 eigene Werte), Grenzen geprüft ({r['ansicht']['ring_breite']})")
+r = h.spot_ansicht_set({"popups": "aus"}, geraet="r1")
+check(r["ansicht"]["popups"] is False and h.spot_ansicht_get("spot")["ansicht"]["popups"] is True and "toast.aus = popupsAus" in html
+      and 'z("popups", "Meldungen von oben"' in html, "Meldungen von oben je Gerät ausblendbar (PC, Sprache, am Gerät)")
+wlan = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "WlanWaechter.java").read_text(encoding="utf-8")
+check('android.permission.CHANGE_WIFI_STATE' in (ROOT / "android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
+      and '!"spot".equals(art) && !"r1".equals(art)' in wlan and "WlanWaechter.start(this)" in java and "selbstWeiter()" in java,
+      "App verbindet verlorenes WLAN selbst neu (nur Echo/R1) und lädt Jarvis, sobald der Server da ist")
 check('form()' in html and '<rect class="a"' in html and "body.echo.r1face { --eq-w: 100vw" in html, "R1: eckiger Ring und Fenster in voller Größe")
 check("JarvisApp.setGeraet(true)" in html and "public void setGeraet(boolean on)" in java and "geraetArt()" in java, "HUD schaltet die App in den Geräte-Modus (api 21)")
 bes = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "Besitzer.java").read_text(encoding="utf-8")

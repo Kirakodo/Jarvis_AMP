@@ -16935,6 +16935,29 @@ async def mp_aktualisieren() -> None:
     _kv_set("mp_ver", ver)
 
 
+def _bst_eigen(bid: str) -> dict:
+    """Im Fenster Updates geholte Version eines Bausteins, den Jarvis sonst mit fester Version mitbringt: {"version", …} oder {}."""
+    try:
+        x = (_kv_get("bst_eigen", {}) or {}).get(bid)
+    except sqlite3.Error:   # Datenbank noch nicht angelegt (erster Start): es gilt die mitgelieferte Version
+        return {}
+    return x if isinstance(x, dict) and x.get("version") else {}
+
+
+def _bst_eigen_set(bid: str, wert: dict | None) -> None:
+    d = dict(_kv_get("bst_eigen", {}) or {})
+    d.pop(bid, None)
+    _kv_set("bst_eigen", {**d, bid: wert} if wert else d)
+
+
+def _bst_eigen_weg(bid: str, grund: str) -> None:
+    """Die selbst geholte Version hat auf einem Gerät nicht funktioniert: überall wieder die mitgelieferte, das Fenster nennt den Grund."""
+    v = _bst_eigen(bid).get("version")
+    if v:
+        _bst_eigen_set(bid, None)
+        _bst_passt_nicht(bid, v, grund)
+
+
 class BausteinPasstNicht(RuntimeError):
     """Neue Version eines Bausteins, die ohne Umbau nicht zu Jarvis passt (Fenster Updates bietet dann „Jarvis anpassen“ an)."""
 
@@ -77768,7 +77791,7 @@ def _r1_check() -> dict:
     st = _r1_state(quick=True)
     return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
-            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": ((_r1_winusb_ok() or _r1_winusb_ok(True)) and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "winusb": _r1_winusb_ok(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""), "fremd": st.get("fremd") or [],
+            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": ((_r1_winusb_ok() or _r1_winusb_ok("com")) and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "winusb": _r1_winusb_ok(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""), "fremd": st.get("fremd") or [],
             "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
             "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "frage", "meldung", "art")}
             if _r1_pc["job"] else None}
@@ -77796,20 +77819,39 @@ def _r1_preloader_port(pids: tuple = ("2000", "20FF")) -> str:
     return ""
 
 
+def _r1_preloader_coms() -> list[tuple[str, str]]:
+    """[(COM-Anschluss, Kennung „2000“/„20FF“)] aller MediaTek-Start-Modus-Anschlüsse."""
+    try:
+        from serial.tools import list_ports  # noqa: PLC0415
+    except ImportError:
+        return []
+    out = []
+    for p in list_ports.comports():
+        if m := _re.search(r"0E8D:(2000|20FF)\b", (p.hwid or "").upper()):
+            out.append((p.device, m.group(1)))
+    return out
+
+
 def _r1_com_fastboot(port: str) -> str:
-    """FASTBOOT über den COM-Anschluss des Start-Modus senden: sofort und nach „READY“ nochmal (der Start-Modus wartet nur kurz).
-    Rückgabe: was der R1 geantwortet hat (Text, kann leer sein). Fehler beim Öffnen gehen als Ausnahme nach oben."""
+    """Wie r1_escape/mtkbootcmd.py und das Rabbit Flash Tool: auf „READY“ vom Start-Modus warten, dann „FASTBOOT“ senden.
+    Kommt kein READY, trotzdem einmal senden. Rückgabe: Antwort des Geräts (Text, kann leer sein). Öffnen-Fehler gehen nach oben."""
     import serial as _ser  # noqa: PLC0415
     with _ser.Serial(port, 115200, timeout=0.05, write_timeout=1) as s:
-        s.write(b"FASTBOOT")
-        got, t0 = b"", time.time()
-        while time.time() - t0 < 1.5 and b"READY" not in got:
+        got, t0, blind = b"", time.time(), False
+        while time.time() - t0 < 2.5:
             got += s.read(64)
-        if b"READY" in got:
-            s.write(b"FASTBOOT")
-            t1 = time.time()
-            while time.time() - t1 < 0.5:
-                got += s.read(64)
+            if b"READY" in got:
+                s.write(b"FASTBOOT")
+                t1 = time.time()
+                while time.time() - t1 < 0.5:
+                    got += s.read(64)
+                break
+            if not blind and time.time() - t0 > 1.0:  # READY kam vielleicht schon vor dem Öffnen: einmal blind senden, weiter lauschen
+                s.write(b"FASTBOOT")
+                blind = True
+        else:
+            if not blind:
+                s.write(b"FASTBOOT")
         return got.decode("latin-1", "replace").strip()
 
 
@@ -78052,13 +78094,12 @@ def _r1_echo_text(echos: list[dict]) -> str:
 def _r1_echo_merken(job: dict, log) -> None:
     """Sven (28.12.): Umflashen MUSS auch über die Dockingstation gehen, an der der Echo mit hängt. Ein Echo am USB ist kein Abbruch:
     Der Geräteschutz schickt jeden Befehl nur an den erkannten R1 (FASTBOOT nur an PID 20FF, adb/fastboot nur an seine Nummer)."""
-    if job.get("echo_gesagt"):
-        return
     try:
         e = _r1_echos()
     except Exception:  # noqa: BLE001
         e = []
-    if e:
+    job.setdefault("echo_serien", set()).update(str(x["serie"]) for x in e if x.get("serie"))
+    if e and not job.get("echo_gesagt"):
         job["echo_gesagt"] = _r1_echo_text(e)
         log("Am USB hängt auch: " + job["echo_gesagt"] + ". Jarvis fasst ihn nicht an, es geht nur an den R1.")
 
@@ -78547,20 +78588,31 @@ R1_ZADIG = ("Sicherer Weg ohne MediaTek-Treiber (Speicherintegrität bleibt an):
             "5) In Jarvis nochmal „R1 zum Jarvis-Gerät machen“. Jarvis erkennt WinUSB selbst und nimmt dann diesen Weg.")
 
 
-def _r1_winusb_ok(ohne_20ff: bool = False) -> bool:
-    """Windows: Ist dem Preloader (0E8D:2000) per Zadig der Microsoft-Treiber WinUSB zugewiesen? Dann geht mtkclient direkt per USB
-    (libusb über WinUSB, kein COM-Anschluss, kein UsbDk, Speicherintegrität darf an bleiben)."""
+def _r1_winusb_ok(art: str | bool = "mtk") -> bool:
+    """Windows: Ist das Jarvis-Treiberpaket für den R1 da? art „mtk“: WinUSB am Start-Modus (0E8D:2000/20FF, mtkclient/USB direkt).
+    art „com“ (Entwicklermodus-Weg): Start-Modus mit dem Microsoft-Treiber usbser als COM-Anschluss, WinUSB nur für Fastboot."""
     if os.name != "nt":
         return False
+    art = "com" if art is True else "mtk" if art is False else art
+    infs = []
     for f in (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "INF").glob("oem*.inf"):
         try:
             b = f.read_bytes()[:200000]
             t = (b.decode("utf-16", "ignore") if b[:2] in (b"\xff\xfe", b"\xfe\xff") else b.decode("latin-1")).lower()
         except OSError:
             continue
-        # 20FF = Preloader-Kennung des Rabbit R1 (ältere Jarvis-INF hatte nur 2000) -> fehlt sie, richtet Jarvis WinUSB neu ein
-        # ohne_20ff (Entwicklermodus-Weg): der Start-Modus des R1 bleibt beim Windows-eigenen usbser (COM), nur Fastboot bekommt WinUSB
-        if "vid_0e8d&pid_2000" in t and ("vid_0e8d&pid_20ff" in t) != ohne_20ff and "vid_18d1&pid_4ee0" in t and "winusb" in t:
+        infs.append(t)
+    com_inf = any("jarvis_r1_winusb" in t and "usbser" in t and "vid_0e8d&pid_2000" in t for t in infs)
+    if (art == "com") != com_inf:
+        return False
+    for t in infs:
+        # 0BB4:0C01 (ältere Pakete) traf am 28.12. auch Svens Echo Spot -> solche Pakete gelten als veraltet und werden ersetzt
+        if "vid_0bb4&pid_0c01" in t or "vid_18d1&pid_4ee0" not in t or "winusb" not in t:
+            continue
+        if art == "com" and "jarvis_r1_winusb" in t and "vid_0e8d&pid_20ff" not in t and "vid_0e8d&pid_2000" not in t:
+            return _r1_ase_ok()
+        # 20FF = weitere Start-Modus-Kennung des R1 (ältere Jarvis-INF hatte nur 2000) -> fehlt sie, richtet Jarvis WinUSB neu ein
+        if art == "mtk" and "vid_0e8d&pid_2000" in t and "vid_0e8d&pid_20ff" in t:
             return _r1_ase_ok()
     return False
 
@@ -78610,7 +78662,7 @@ $ErrorActionPreference = 'Continue'
 $t = Join-Path $env:TEMP 'jarvis-r1-winusb'; Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
 $log = Join-Path $t 'treiber.log'; Set-Content -Path $log -Value "R1-WinUSB $(Get-Date -Format s)"
-$sdk = '__SDK__'; $pnp = "$env:SystemRoot\System32\pnputil.exe"; $ohne = $__OHNE20FF__
+$sdk = '__SDK__'; $pnp = "$env:SystemRoot\System32\pnputil.exe"; $art = '__ART__'; $ohne = ($art -eq 'com')
 if (Get-Service UsbDk -ErrorAction SilentlyContinue) {
   $uc = Join-Path $env:ProgramFiles 'UsbDk Runtime Library\UsbDkController.exe'
   if (Test-Path $uc) { & $uc -u 2>&1 | ForEach-Object { "$_" } | Add-Content $log }
@@ -78618,11 +78670,11 @@ if (Get-Service UsbDk -ErrorAction SilentlyContinue) {
   $f = @((Get-ItemProperty $k -ErrorAction SilentlyContinue).UpperFilters | Where-Object { $_ -and $_ -ne 'UsbDk' })
   if ($f.Count) { Set-ItemProperty $k UpperFilters $f -Type MultiString } else { Remove-ItemProperty $k UpperFilters -ErrorAction SilentlyContinue }
   & sc.exe delete UsbDk 2>&1 | ForEach-Object { "$_" } | Add-Content $log; Add-Content $log "UsbDk entfernt" }
-Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','VID_0E8D&PID_20FF','usb2ser' -Quiet) } | ForEach-Object {
+Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','VID_0E8D&PID_20FF','usb2ser','jarvis_r1_winusb' -Quiet) } | ForEach-Object {
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Out-Null; Add-Content $log "alter Treiber entfernt: $($_.Name)" }
 Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_(0003|2000|2001|201D|20FF|3000)' | ForEach-Object {
   $sv = [string]($_ | Get-PnpDeviceProperty DEVPKEY_Device_Service -ErrorAction SilentlyContinue).Data
-  if ($ohne -and $_.InstanceId -match 'PID_20FF' -and $sv -ieq 'WINUSB') { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "R1-Start-Modus zurück zu Windows (usbser): $($_.InstanceId)" }
+  if ($ohne -and $_.InstanceId -match 'PID_(20FF|2000)' -and $sv -ine 'usbser') { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "Start-Modus bekommt den COM-Treiber (usbser): $($_.InstanceId) (vorher: $sv)" }
   elseif ($sv -ieq 'WINUSB' -and [string]$_.Problem -ne 'CM_PROB_FAILED_START') { Add-Content $log "Anschluss hat schon WinUSB, bleibt: $($_.InstanceId)" }
   else { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "alter Anschluss entfernt: $($_.InstanceId) ($sv)" } }
 # Windows zieht sonst den Windows-eigenen Treiber (usbser, Microsoft-signiert) dem lokal signierten WinUSB vor, auch wenn unserer genau passt.
@@ -78652,7 +78704,6 @@ DriverVer   = 12/20/2026,1.0.0.0
 %NameFb% = Fb_Install, USB\VID_18D1&PID_4EE0
 %NameFb% = Fb_Install, USB\VID_18D1&PID_D00D
 %NameFb% = Fb_Install, USB\VID_0E8D&PID_201C
-%NameFb% = Fb_Install, USB\VID_0BB4&PID_0C01
 %Name% = USB_Install, USB\VID_0E8D&PID_0003
 %Name% = USB_Install, USB\VID_0E8D&PID_2000
 %Name% = USB_Install, USB\VID_0E8D&PID_2001
@@ -78664,7 +78715,6 @@ DriverVer   = 12/20/2026,1.0.0.0
 %NameFb% = Fb_Install, USB\VID_18D1&PID_4EE0
 %NameFb% = Fb_Install, USB\VID_18D1&PID_D00D
 %NameFb% = Fb_Install, USB\VID_0E8D&PID_201C
-%NameFb% = Fb_Install, USB\VID_0BB4&PID_0C01
 %Name% = USB_Install, USB\VID_0E8D&PID_0003
 %Name% = USB_Install, USB\VID_0E8D&PID_2000
 %Name% = USB_Install, USB\VID_0E8D&PID_2001
@@ -78706,10 +78756,62 @@ Anbieter = "Jarvis"
 Name     = "MediaTek PreLoader (Jarvis WinUSB)"
 NameFb   = "Rabbit R1 Fastboot (Jarvis WinUSB)"
 '@
-if ($ohne) { $inf = ($inf -split "`n" | Where-Object { $_ -notmatch 'PID_20FF' }) -join "`n"; Add-Content $log "ohne 20FF (Start-Modus bleibt bei usbser)" }
+# Entwicklermodus-Weg: nur Fastboot bekommt WinUSB, kein MediaTek-Start-Modus (R1 20FF -> usbser/COM, 2000 = auch Echo -> unberührt)
+if ($ohne) { $inf = ($inf -split "`n" | Where-Object { $_ -notmatch 'USB_Install, USB\\VID_0E8D' }) -join "`n"; Add-Content $log "WinUSB nur für Fastboot" }
 Set-Content -Path (Join-Path $t 'jarvis_r1_winusb.inf') -Value $inf -Encoding ASCII
+# Entwicklermodus-Weg: Start-Modus des R1 (0E8D:2000/20FF) als COM-Anschluss mit dem Microsoft-Treiber usbser.sys
+# (wie r1_escape/mtkbootcmd.py und das Rabbit Flash Tool; usbser läuft mit Speicherintegrität, kein MediaTek-Treiber)
+$com = @'
+[Version]
+Signature   = "$Windows NT$"
+Class       = Ports
+ClassGuid   = {4D36E978-E325-11CE-BFC1-08002BE10318}
+Provider    = %Anbieter%
+CatalogFile = jarvis_r1_winusb.cat
+DriverVer   = 12/29/2026,1.0.0.0
+
+[Manufacturer]
+%Anbieter% = Geraete,NTamd64,NTarm64
+
+[Geraete.NTamd64]
+%NameCom% = Com_Install, USB\VID_0E8D&PID_2000
+%NameCom% = Com_Install, USB\VID_0E8D&PID_20FF
+
+[Geraete.NTarm64]
+%NameCom% = Com_Install, USB\VID_0E8D&PID_2000
+%NameCom% = Com_Install, USB\VID_0E8D&PID_20FF
+
+[Com_Install]
+Include   = mdmcpq.inf,usb.inf
+CopyFiles = FakeModemCopyFileSection
+AddReg    = Com_AddReg
+
+[Com_AddReg]
+HKR,,DevLoader,,*ntkern
+HKR,,NTMPDriver,,usbser.sys
+HKR,,EnumPropPages32,,"MsPorts.dll,SerialPortPropPageProvider"
+
+[Com_Install.Services]
+Include    = mdmcpq.inf
+AddService = usbser, 0x00000002, Com_Service
+
+[Com_Service]
+DisplayName    = %Dienst%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\usbser.sys
+LoadOrderGroup = Base
+
+[Strings]
+Anbieter = "Jarvis"
+NameCom  = "MediaTek PreLoader COM (Jarvis, usbser)"
+Dienst   = "USB Serial (Microsoft usbser)"
+'@
+if ($ohne) { Set-Content -Path (Join-Path $t 'jarvis_r1_com.inf') -Value $com -Encoding ASCII; Add-Content $log "Start-Modus: COM-Treiber usbser" }
 $os = '2:6.1,2:6.2,2:6.3,2:10.0'
 $cdf = "[CatalogHeader]`r`nName=jarvis_r1_winusb.cat`r`nResultDir=$t`r`nPublicVersion=0x0000001`r`nEncodingType=0x00010001`r`nCATATTR1=0x10010001:OSAttr:$os`r`n`r`n[CatalogFiles]`r`n<hash>jarvis_r1_winusb.inf=$t\jarvis_r1_winusb.inf`r`n<hash>jarvis_r1_winusb.infATTR1=0x10010001:OSAttr:$os`r`n"
+if ($ohne) { $cdf += "<hash>jarvis_r1_com.inf=$t\jarvis_r1_com.inf`r`n<hash>jarvis_r1_com.infATTR1=0x10010001:OSAttr:$os`r`n" }
 Set-Content -Path (Join-Path $t 'r1.cdf') -Value $cdf -Encoding ASCII
 & (Join-Path $sdk 'makecat.exe') -v (Join-Path $t 'r1.cdf') 2>&1 | ForEach-Object { "$_" } | Add-Content $log
 if (-not (Test-Path (Join-Path $t 'jarvis_r1_winusb.cat'))) { Add-Content $log "makecat fehlgeschlagen"; exit 2 }
@@ -78727,6 +78829,10 @@ $vorher = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name)
 & $pnp /add-driver (Join-Path $t 'jarvis_r1_winusb.inf') /install 2>&1 | ForEach-Object { "$_" } | Add-Content $log
 $c = $LASTEXITCODE; Add-Content $log "pnputil $c"
 if ($c -ne 0 -and $c -ne 259 -and $c -ne 3010) { exit 4 }
+if ($ohne) {
+  & $pnp /add-driver (Join-Path $t 'jarvis_r1_com.inf') /install 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+  $c = $LASTEXITCODE; Add-Content $log "pnputil com $c"
+  if ($c -ne 0 -and $c -ne 259 -and $c -ne 3010) { exit 6 } }
 $neu = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name | Where-Object { $vorher -notcontains $_ })
 Set-Content -Path (Join-Path $t 'neu.txt') -Value ($neu -join "`n")
 & $pnp /scan-devices 2>&1 | Out-Null
@@ -78764,7 +78870,7 @@ def _r1_sdk_tools(job: dict, log, p0: float, p1: float) -> Path:
     return d
 
 
-def _r1_winusb_einrichten(job: dict, log, p0: float, p1: float, ohne_20ff: bool = False) -> None:
+def _r1_winusb_einrichten(job: dict, log, p0: float, p1: float, art: str = "mtk") -> None:
     """WinUSB für den R1 selbst einrichten (statt Zadig). Nur mit Zustimmung, USB-Gegenprüfung, Rückbau bei Störung."""
     sdk = _r1_sdk_tools(job, log, p0, p0 + (p1 - p0) * 0.4)
     vorher = _r1_usb_stand()
@@ -78773,14 +78879,14 @@ def _r1_winusb_einrichten(job: dict, log, p0: float, p1: float, ohne_20ff: bool 
     log("Richte den Microsoft-Treiber WinUSB für den R1 ein (wie Zadig, läuft mit Speicherintegrität) …")
     ok = _r1_dir() / "winusb-r1.ok"
     ok.unlink(missing_ok=True)
-    _r1_ps_admin(R1_WIN_WINUSB.replace("__SDK__", str(sdk)).replace("__OK__", str(ok)).replace("__OHNE20FF__", "true" if ohne_20ff else "false"),
+    _r1_ps_admin(R1_WIN_WINUSB.replace("__SDK__", str(sdk)).replace("__OK__", str(ok)).replace("__ART__", "com" if art == "com" else "mtk"),
                  "winusb-r1.ps1")
     job["hinweis"] = ""
     tlog = Path(os.environ.get("TEMP") or _tempfile.gettempdir()) / "jarvis-r1-winusb" / "treiber.log"
     for z in (tlog.read_text(encoding="utf-8", errors="replace").splitlines() if tlog.is_file() else [])[-12:]:
         if z.strip():
             log("  " + z.strip())
-    if not ok.is_file() or not _r1_winusb_ok(ohne_20ff):
+    if not ok.is_file() or not _r1_winusb_ok(art):
         raise RuntimeError("Der USB-Treiber WinUSB für den R1 ist nicht eingerichtet (Abfrage abgelehnt? Details im Protokoll). "
                            "Bitte nochmal umflashen und bei Windows „Ja“ wählen.")
     bad: list[str] = []
@@ -78857,7 +78963,7 @@ def _r1_win_treiber(job: dict, log, p0: float, p1: float) -> None:
     log("Treiber bereit, alle USB-Geräte gehen weiter.", p1)
 
 
-def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok: bool = False, pruefen: bool = True, dev: bool = False) -> None:
+def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok: bool = False, pruefen: bool = True, art: str = "mtk") -> None:
     """mtkclient, pyserial, pyusb, adb/fastboot und (Windows) UsbDk einrichten (mtk=False: ohne mtkclient, z. B. Echo Spot).
     pruefen=False: nur adb, das geht auch an Computern, die den R1 nicht umflashen können (z. B. Windows mit ARM-Prozessor)."""
     c = _r1_check() if pruefen else {"hinderung": ""}
@@ -78899,8 +79005,9 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok
         (_r1_dir() / "treiber-zustimmung.ok").write_text(time.strftime("%Y-%m-%d %H:%M"), encoding="utf-8")
     treiber_ok = treiber_ok or (mtk and _r1_treiber_zustimmung())
     job["treiber_ok"] = treiber_ok
-    if os.name == "nt" and mtk and dev and _r1_winusb_ok(True) and not _r1_usbdk():
-        log("Treiber für den Entwicklermodus-Weg bereit: Start-Modus über den Windows-eigenen Treiber (COM), Fastboot über WinUSB.")
+    dev = art == "com"
+    if os.name == "nt" and mtk and dev and _r1_winusb_ok("com") and not _r1_usbdk():
+        log("Treiber bereit: Start-Modus als COM-Anschluss (Microsoft usbser), Fastboot über WinUSB.")
     elif os.name == "nt" and mtk and not dev and _r1_winusb_ok() and not _r1_usbdk():
         log("WinUSB-Treiber für den R1 gefunden: Jarvis spricht den R1 direkt per USB an, ohne MediaTek-Treiber.")
     elif os.name == "nt" and mtk:
@@ -78910,9 +79017,9 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok
                                "Zustimmung: im Fenster „R1 zum Jarvis-Gerät machen“ wählen und mit „Umflashen“ bestätigen. "
                                "Danach fragt Jarvis an diesem PC nicht mehr.")
         if dev:  # Sven 28.12.: WinUSB startete am Start-Modus zu langsam (NotImplementedError) -> dort Windows-eigener usbser
-            log("Entwicklermodus-Weg: Der Start-Modus des R1 bekommt wieder den schnellen Windows-eigenen Treiber (COM), "
-                "nur Fastboot behält WinUSB.")
-        _r1_winusb_einrichten(job, log, p0 + (p1 - p0) * 0.7, p0 + (p1 - p0) * 0.98, ohne_20ff=dev)
+            log("Der Start-Modus des R1 bekommt den Microsoft-Treiber usbser (COM-Anschluss wie beim Rabbit Flash Tool), "
+                "Fastboot bekommt WinUSB.")
+        _r1_winusb_einrichten(job, log, p0 + (p1 - p0) * 0.7, p0 + (p1 - p0) * 0.98, art=art)
         job["treiber_neu"] = True
     log("Werkzeuge bereit.", p1)
 
@@ -79460,60 +79567,172 @@ def _r1_flash_mtk(job: dict, log, d: Path, backup: bool, an: str) -> Path | None
     return bdir
 
 
+def _r1_usb_instanzen() -> set[str]:
+    """Gerade vorhandene USB-Geräte laut Betriebssystem als „USB\\VID_xxxx&PID_yyyy\\SERIE“ (groß). Schnell, nur lesen."""
+    out: set[str] = set()
+    try:
+        if os.name == "nt":
+            import ctypes  # noqa: PLC0415
+            cm = ctypes.WinDLL("cfgmgr32")
+            n = ctypes.c_ulong(0)
+            if cm.CM_Get_Device_ID_List_SizeW(ctypes.byref(n), "USB", 0x101) == 0:
+                buf = ctypes.create_unicode_buffer(n.value + 1)
+                if cm.CM_Get_Device_ID_ListW("USB", buf, n.value, 0x101) == 0:
+                    out = {i.upper() for i in buf[:n.value].split("\0") if i}
+        elif Path("/sys/bus/usb/devices").is_dir():
+            for d in Path("/sys/bus/usb/devices").iterdir():
+                try:
+                    v, pr = (d / "idVendor").read_text().strip(), (d / "idProduct").read_text().strip()
+                except OSError:
+                    continue
+                try:
+                    se = (d / "serial").read_text().strip()
+                except OSError:
+                    se = d.name
+                out.add(f"USB\\VID_{v}&PID_{pr}\\{se}".upper())
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _r1_mtk_usb_ids(inst: set[str] | None = None) -> set[str]:
+    """Gerade vorhandene MediaTek-USB-Geräte (VID 0E8D), z. B. „0E8D:20FF“."""
+    out: set[str] = set()
+    for i in (_r1_usb_instanzen() if inst is None else inst):
+        if m := _re.match(r"USB\\VID_0E8D&PID_([0-9A-F]{4})(?![&\\]MI_)", i, _re.I):
+            out.add("0E8D:" + m.group(1).upper())
+    return out
+
+
+def _r1_echo_wache(job: dict, inst: set[str] | None = None) -> str:
+    """Darf Jarvis an MediaTek 0E8D:2000 senden? Diese Kennung hat auch der Echo Spot im Start-Modus.
+    Nur wenn jeder Echo, den Jarvis in diesem Lauf am USB gesehen hat, gerade noch normal (mit seiner Seriennummer) am USB hängt:
+    dann kann das neue 2000-Gerät nicht der Echo sein. Rückgabe: "" = frei, sonst der Grund."""
+    serien = job.get("echo_serien") or set()
+    if not serien:
+        return ""
+    inst = _r1_usb_instanzen() if inst is None else inst
+    if not inst:
+        return "USB-Liste nicht lesbar"
+    fehlt = [x for x in serien if not any(i.endswith("\\" + x.upper()) for i in inst)]
+    return ("Echo nicht mehr normal am USB (" + ", ".join(sorted(fehlt)) + ")") if fehlt else ""
+
+
 R1_DEV_HINWEIS = ("R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen, bis der Bildschirm dunkel ist, wieder einstecken. "
                   "Jarvis schaltet ihn dann selbst in den Fastboot-Modus. Zeigt er nur die Lade-Animation: nochmal abziehen und einstecken.")
 R1_PRELOADER_PID = 0x20FF  # Start-Modus des Rabbit R1 (Echo/andere MediaTek-Geräte: 2000) -> nur an diese Kennung FASTBOOT senden
 
 
-def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
-    """Entwicklermodus-Weg: R1 per adb in den Bootloader (fastboot) schicken oder warten, bis er dort ist (Rabbit Flash Tool)."""
+R1_FANG = {  # Wege in den Fastboot-Modus (Knöpfe im R1-Fenster, nacheinander testbar)
+    "auto": "Automatisch (COM, dann USB direkt)",
+    "com": "COM-Anschluss wie das Rabbit Flash Tool",
+    "usb": "USB direkt (WinUSB/libusb)",
+    "browser": "Offizielles Rabbit Flash Tool im Browser",
+    "fastboot": "R1 ist schon im Fastboot-Modus",
+}
+R1_FLASH_TOOL_URL = "https://rabbit-hmi-oss.github.io/flashing/"
+
+
+def _r1_fang_einmal(job: dict, log, fang: str, merk: dict) -> bool:
+    """Ein Blick (~0,03 s) nach dem Start-Modus des R1 und, wenn er da ist, FASTBOOT senden. True = gesendet.
+    20FF = nur der R1. 2000 = R1 oder Echo im Start-Modus -> nur mit Echo-Wache (_r1_echo_wache)."""
+    inst = _r1_usb_instanzen()
+    ids = _r1_mtk_usb_ids(inst)
+    if neu := ids - merk["gesehen"]:
+        merk["gesehen"] |= neu
+        log("USB neu: " + ", ".join(sorted(neu)) + (" (Start-Modus)" if neu & {"0E8D:20FF", "0E8D:2000"} else " (anderer MediaTek-Modus, wird nicht angefasst)"))
+    merk["gesehen"] &= ids
+    if "0E8D:2000" not in ids:
+        merk["alt2000"] = False
+    if not ids & {"0E8D:20FF", "0E8D:2000"}:
+        return False
+    pids = ["20FF"]
+    if "0E8D:2000" in ids:
+        if grund := ("schon vor dem Start da, erst nach neuem Einstecken" if merk.get("alt2000") else _r1_echo_wache(job, inst)):
+            if merk.get("wache") != grund:
+                merk["wache"] = grund
+                log(f"0E8D:2000 nicht angefasst: {grund}. Das könnte der Echo im Start-Modus sein.")
+        else:
+            pids.append("2000")
+    if fang in ("auto", "com"):
+        for port, pid in _r1_preloader_coms():
+            if pid not in pids:
+                continue
+            merk["n"] += 1
+            try:
+                antw = _r1_com_fastboot(port)
+                log(f"Start-Modus 0E8D:{pid} an {port}: FASTBOOT gesendet" + (f", Antwort: {antw[:40]}" if antw else ", keine Antwort") + ".")
+                return True
+            except Exception as exc:  # noqa: BLE001
+                msg = f"{port} {type(exc).__name__}: {str(exc)[:140]}"
+                if msg != merk["fehler"]:
+                    merk["fehler"] = msg
+                    log("Start-Modus erkannt, COM-Anschluss ging nicht: " + msg)
+        if fang == "com":
+            if not merk.get("kein_com") and time.time() - merk.setdefault("seit", time.time()) > 0.8:
+                merk["kein_com"] = True
+                tr = [x for x in _r1_com_treiber() if _re.search(r"PID_(20FF|2000)", str(x.get("id", "")).upper())] if os.name == "nt" else []
+                log("Start-Modus da, aber kein COM-Anschluss. Treiber: " + ("; ".join(
+                    f"{x.get('id')} = {x.get('dienst') or 'keiner'}" + (f" ({x.get('problem')})" if x.get("problem") else "") for x in tr[:4]) or "keiner gefunden"))
+            return False
+    if fang in ("auto", "usb"):
+        udev = _r1_preloader_usb()
+        if udev is not None and f"{udev.idProduct:04X}" in pids:
+            merk["n"] += 1
+            try:
+                _r1_usb_fastboot(udev, senden_ohne_ready=True)
+                log(f"Start-Modus 0E8D:{udev.idProduct:04X} per USB direkt: FASTBOOT gesendet.")
+                return True
+            except Exception as exc:  # noqa: BLE001
+                msg = f"{type(exc).__name__}: {str(exc)[:140]}"
+                if msg != merk["fehler"]:
+                    merk["fehler"] = msg
+                    log("Start-Modus erkannt, FASTBOOT per USB ging nicht: " + msg)
+                    if os.name == "nt" and not job.get("pl_treiber_gesagt"):
+                        job["pl_treiber_gesagt"] = True
+                        tr = [x for x in _r1_com_treiber() if _re.search(r"PID_(20FF|2000)", str(x.get("id", "")).upper())]
+                        log("Treiber am Start-Modus: " + ("; ".join(f"{x.get('id')} = {x.get('dienst') or 'keiner'}"
+                                                                   + (f" ({x.get('problem')})" if x.get("problem") else "") for x in tr[:4]) or "keiner gefunden"))
+    return False
+
+
+def _r1_dev_fastboot(job: dict, log, wait: float = 1800, fang: str = "auto") -> None:
+    """Entwicklermodus-Weg: R1 in den Fastboot-Modus bringen. fang = welcher Weg (R1_FANG), Sven testet sie nacheinander."""
+    fang = fang if fang in R1_FANG else "auto"
     t0, gesagt, gesendet, versuche, z, m = time.time(), "", 0.0, 0, _ziel("r1"), _geraeteschutz()
-    fehler_pl, n_pl = "", 0
-    job["hinweis"] = R1_DEV_HINWEIS
-    log("Warte auf den R1. Jarvis fängt ihn beim Einstecken im Start-Modus ab und schaltet ihn selbst in den Fastboot-Modus "
-        "(wie das Rabbit Flash Tool, nur aus Jarvis). Läuft rabbitOS mit USB-Debugging, geht es auch per adb.")
+    merk: dict = {"gesehen": _r1_mtk_usb_ids(), "fehler": "", "n": 0}
+    merk["alt2000"] = "0E8D:2000" in merk["gesehen"]
+    _r1_echo_merken(job, log)  # Echos am USB merken, bevor der R1 kommt (Wache für 0E8D:2000)
+    log(f"Weg in den Fastboot-Modus: {R1_FANG[fang]}.")
+    if fang == "browser":
+        job["hinweis"] = ("Am PC öffnet sich das Rabbit Flash Tool (Chrome/Edge). Dort den R1 verbinden und bis zum Fastboot-Modus gehen, "
+                          "nichts anderes flashen. Ist er im Fastboot-Modus: den Browser-Tab schließen, Jarvis macht weiter.")
+        try:
+            import webbrowser  # noqa: PLC0415
+            webbrowser.open(R1_FLASH_TOOL_URL)
+            log("Rabbit Flash Tool geöffnet: " + R1_FLASH_TOOL_URL)
+        except Exception as exc:  # noqa: BLE001
+            log(f"Browser ging nicht auf ({exc}). Bitte selbst öffnen: {R1_FLASH_TOOL_URL}")
+    elif fang == "fastboot":
+        job["hinweis"] = "R1 im Fastboot-Modus anstecken. Jarvis wartet und macht dann weiter."
+    else:
+        job["hinweis"] = R1_DEV_HINWEIS
+        log("Warte auf den R1. Jarvis fängt ihn beim Einstecken im Start-Modus ab und schaltet ihn selbst in den Fastboot-Modus.")
+    if merk["gesehen"]:
+        log("MediaTek schon vorher am USB (wird nicht angefasst, bis es neu erscheint): " + ", ".join(sorted(merk["gesehen"])))
     while time.time() - t0 < wait:
         if job.get("abbrechen") and job.get("abbrechbar", True):
             raise _R1Stop()
-        # ~2 s lang alle 0,03 s nach dem Start-Modus des R1 schauen (er zeigt ihn nur kurz), dann einmal adb/fastboot fragen
+        # ~2 s lang alle 0,03 s nach dem Start-Modus schauen (er zeigt sich nur kurz), dann einmal adb/fastboot fragen
         t1 = time.time()
-        while time.time() - t1 < 2:
-            port = _r1_preloader_port(("20FF",))
-            if port:
-                n_pl += 1
-                try:
-                    antw = _r1_com_fastboot(port)
-                    log(f"R1 im Start-Modus erkannt ({port}): FASTBOOT gesendet" + (f", Antwort: {antw[:40]}" if antw else "") + ".")
-                    job["hinweis"] = "Gleich im Fastboot-Modus …"
-                    time.sleep(1.5)
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    msg = f"{port} {type(exc).__name__}: {str(exc)[:140]}"
-                    if msg != fehler_pl:
-                        fehler_pl = msg
-                        log("Start-Modus erkannt, COM-Anschluss ging nicht: " + msg)
-                time.sleep(0.03)
-                continue
-            udev = _r1_preloader_usb()
-            if udev is not None and udev.idProduct == R1_PRELOADER_PID:
-                n_pl += 1
-                try:
-                    _r1_usb_fastboot(udev, senden_ohne_ready=True)
-                    log("R1 im Start-Modus erkannt: FASTBOOT gesendet.")
-                    job["hinweis"] = "Gleich im Fastboot-Modus …"
-                    time.sleep(1.5)
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    msg = f"{type(exc).__name__}: {str(exc)[:140]}"
-                    if msg != fehler_pl:
-                        fehler_pl = msg
-                        log("Start-Modus erkannt, FASTBOOT ging nicht: " + msg)
-                        if os.name == "nt" and not job.get("pl_treiber_gesagt"):  # einmal: welcher Treiber hängt am Start-Modus (kein COM?)
-                            job["pl_treiber_gesagt"] = True
-                            tr = [x for x in _r1_com_treiber() if "PID_20FF" in str(x.get("id", "")).upper()]
-                            log("Treiber am Start-Modus: " + ("; ".join(f"{x.get('id')} = {x.get('dienst') or 'keiner'}"
-                                                                       + (f" ({x.get('problem')})" if x.get("problem") else "") for x in tr[:4]) or "keiner gefunden"))
+        while fang not in ("browser", "fastboot") and time.time() - t1 < 2:
+            if _r1_fang_einmal(job, log, fang, merk):
+                job["hinweis"] = "Gleich im Fastboot-Modus …"
+                time.sleep(1.5)
+                break
             time.sleep(0.03)
+        if fang in ("browser", "fastboot"):
+            time.sleep(2)
         st = _r1_state()
         zs = st["zustand"]
         _r1_echo_merken(job, log)  # ein Echo am USB (z. B. an der Dockingstation) bleibt unberührt, kein Abbruch
@@ -79548,8 +79767,10 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             c, out = _r1_adb("reboot", "bootloader", timeout=30)
             if c != 0:
                 log("adb reboot bootloader: " + out.strip()[-200:])
-    raise RuntimeError("Der R1 kam nicht in den Fastboot-Modus" + (f" (Start-Modus {n_pl}-mal gesehen, letzter Fehler: {fehler_pl})" if n_pl else
-                       " (Start-Modus nie gesehen: Datenkabel? anderer USB-Anschluss?)")
+    n_pl, fehler_pl = merk["n"], merk["fehler"]
+    raise RuntimeError(f"Der R1 kam nicht in den Fastboot-Modus (Weg: {R1_FANG[fang]}" + (f", Start-Modus {n_pl}-mal gesehen, letzter Fehler: {fehler_pl})" if n_pl else
+                       ")" if fang in ("browser", "fastboot") else
+                       ", Start-Modus nie abgefangen: Datenkabel? anderer USB-Anschluss? nächsten Knopf probieren)")
                        + (f". Am USB war nur zu sehen: {job['echo_gesagt']}, der bleibt unberührt" if job.get("echo_gesagt") else "")
                        + ". Bitte das Protokoll an Claude schicken.")
 
@@ -79558,7 +79779,9 @@ def _r1_flash(job: dict, log, a: dict) -> str:
     d = _r1_dir()
     backup = bool(a.get("sicherung"))
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
-    _r1_tools(job, log, 1, 6, treiber_ok=bool(a.get("treiber_ok")), dev=str(a.get("weg") or "") == "entwickler")
+    dev = str(a.get("weg") or "") == "entwickler"
+    fang = str(a.get("fang") or "auto") if dev else ""
+    _r1_tools(job, log, 1, 6, treiber_ok=bool(a.get("treiber_ok")), art="mtk" if not dev or fang == "usb" else "com")
     _r1_echo_merken(job, log)
     need = 5.0 + (R1_BACKUP_GB if backup else 0) - (3.5 if (d / "base" / "system.img").is_file() else 0)
     if _r1_free_gb(d) < need:
@@ -79582,7 +79805,7 @@ def _r1_flash(job: dict, log, a: dict) -> str:
                 "offiziellen Rabbit Flash Tool.")
         job["sicherung"], job["weg_dev"] = False, True
         _r1_step(job, log, "In den Fastboot-Modus", 54, R1_DEV_HINWEIS)
-        _r1_dev_fastboot(job, log)
+        _r1_dev_fastboot(job, log, fang=fang)
         job["hinweis"] = ""
         job["abbrechbar"] = False
     else:
@@ -79820,7 +80043,7 @@ def _geraete_wlan_name() -> str:
 
 
 async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
-                   url: str = "", name: str = "", treiber_ok: bool = False, weg: str = "auto") -> dict:
+                   url: str = "", name: str = "", treiber_ok: bool = False, weg: str = "auto", fang: str = "auto") -> dict:
     j = _r1_srv.get("job")
     if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
         raise RuntimeError(f"Am R1 läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
@@ -79840,7 +80063,8 @@ async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: s
             up = PREFS_UPSTREAM or ""
         ssid, passwort = _geraete_wlan(ssid, passwort)
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
-                "treiber_ok": bool(treiber_ok), "weg": weg if weg in ("auto", "entwickler", "mtk") else "auto"}
+                "treiber_ok": bool(treiber_ok), "weg": weg if weg in ("auto", "entwickler", "mtk") else "auto",
+                "fang": fang if fang in R1_FANG else "auto"}
         args["url"] = up
         args["fp"] = _r1_server_fp(up)
         action = "r1_flash" if art == "flash" else "r1_einrichten"
@@ -79949,7 +80173,8 @@ async def r1_post(request: Request):
             return JSONResponse(await r1_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore"}[a],
                                                bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
                                                str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
-                                               treiber_ok=d.get("treiber_ok") is True, weg=str(d.get("weg") or "auto")))
+                                               treiber_ok=d.get("treiber_ok") is True, weg=str(d.get("weg") or "auto"),
+                                               fang=str(d.get("fang") or "auto")))
         if a == "usbdk_entfernen":
             return JSONResponse(await _esp_pc_only(dev, "r1_usbdk_entfernen", {}, 30, target=str(d.get("ziel") or "")))
         if a == "abbrechen":
@@ -79992,12 +80217,14 @@ async def _t_r1_usbdk_entfernen(a, ctx):
        "einrichten. LÖSCHT den R1 und ersetzt rabbitOS. sicherung=true (Standard, empfohlen) sichert vorher alles (~11 GB) für ein Zurück. "
        "ziel nur, wenn der Nutzer ein bestimmtes Gerät nennt (z. B. Knoten-Name).",
        {"sicherung": ("text", False, "ja|nein, Standard ja"), "ziel": ("text", False, ""),
-        "weg": ("text", False, "auto|entwickler (offizieller Rabbit-Entwicklermodus: per adb/fastboot, ohne Start-Modus und ohne Sicherung)|mtk")},
+        "weg": ("text", False, "auto|entwickler (offizieller Rabbit-Entwicklermodus: per adb/fastboot, ohne Start-Modus und ohne Sicherung)|mtk"),
+        "fang": ("text", False, "nur bei weg=entwickler, wie er in den Fastboot-Modus kommt: auto|com|usb|browser|fastboot")},
        "kritisch", group=_R1G)
 async def _t_r1_umflashen(a, ctx):
     sich = str(a.get("sicherung") or "ja").strip().lower() not in ("nein", "false", "0", "aus", "ohne")
     try:
-        r = await r1_start((ctx or {}).get("dev", ""), "flash", sich, str(a.get("ziel") or ""), weg=str(a.get("weg") or "auto").strip().lower())
+        r = await r1_start((ctx or {}).get("dev", ""), "flash", sich, str(a.get("ziel") or ""), weg=str(a.get("weg") or "auto").strip().lower(),
+                           fang=str(a.get("fang") or "auto").strip().lower())
     except (RuntimeError, ValueError) as exc:
         return {"fehler": str(exc)}
     return {**r, "_client": {"r1": {"open": True}}}
@@ -80073,7 +80300,11 @@ _CLIENT_KEYS = (*_CLIENT_KEYS, "r1")
 #      über „firebreak stock“ (frisches Fire OS von Amazon, mit Alexa).
 #   3. LineageOS-18.1-Image für den Spot (lineageos-echo-kiosk-satellite, Release „rook-…“, Prüfsumme aus dem Release) per TWRP.
 #   4. Jarvis-Schicht wie beim R1 (App als Startbildschirm/Assistent, WLAN, Server, Einmal-Anmeldung), Kiosk-Installer des Images aus.
-SPOT_FB = "firebreak==1.12.0"
+SPOT_FB_VER = "2.0.0"   # damit geprüft. Neuere derselben Hauptversion holt der Knopf im Fenster Updates (nach einer Probe)
+# Was Jarvis von firebreak braucht: Befehl -> Wörter, die in seiner Hilfe stehen müssen. Fehlt eins, wird die Version nicht benutzt.
+SPOT_FB_BRAUCHT = {"unlock": ("--force", "--no-factory-reset", "--no-update-check"), "twrp": ("--force",), "backup": ("--force", "DIRECTORY"),
+                   "restore": ("--force", "DIRECTORY"), "stock": ("--force", "--end-in-fireos"), "reboot": ()}
+SPOT_FB_TEILEN = ("donut", "cupcake", "sapphire")   # gleiches Boot-ROM: firebreak braucht den Namen und prüft ihn vor dem Schreiben am Gerät nach
 SPOT_IMG_REPOS = ["jxlarrea/lineageos-echo-kiosk-satellite", "jfarcher/lineageos-echo-kiosk-satellite"]
 SPOT_IMG_FEST = {"tag": "rook-2026.11.1",
                  "url": "https://github.com/jfarcher/lineageos-echo-kiosk-satellite/releases/download/rook-2026.11.1/"
@@ -80124,7 +80355,7 @@ SPOT_LIBUSB = "https://github.com/libusb/libusb/releases/download/v1.0.30/libusb
 # weg: auto   = Jarvis entsperrt selbst (firebreak) und spielt LineageOS 18.1 + Jarvis-App auf
 #      selbst = einmal selbst entsperren (XDA-Paket, Anleitung), ab TWRP macht Jarvis den Rest (LineageOS + App)
 #      root   = firebreak entsperrt/rootet, aber es gibt kein LineageOS-Image -> die Jarvis-App läuft dort nicht
-# Quellen: firebreak 1.12.0 (Geräte, Start-Gesten), lineageos-echo-kiosk-satellite (Images, docs/unlocking.md), AFTVnews/iFixit (Spot).
+# Quellen: firebreak 2.0.0 (Geräte, Start-Gesten), lineageos-echo-kiosk-satellite (Images, docs/unlocking.md), AFTVnews/iFixit (Spot).
 _XDA = "https://xdaforums.com/t/"
 ECHO_MODELLE: dict[str, dict] = {
     "rook": {"name": "Echo Spot (1. Gen., 2017)", "kurz": "Echo Spot", "erkennen": ("AEORK", "ROOK"), "weg": "auto", "bild": "rund",
@@ -80162,6 +80393,19 @@ ECHO_MODELLE: dict[str, dict] = {
               "start": "USB-Kabel abziehen. Die Aktionstaste (die mit dem Punkt) gedrückt halten, das Kabel wieder einstecken und loslassen, "
                        "wenn der Ring grün wird.",
               "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/"},
+    "cupcake": {"name": "Echo Input (2018)", "kurz": "Echo Input", "erkennen": ("AEOCK", "CUPCAKE"), "weg": "root", "bild": "keins",
+                "label": "Flache Scheibe ohne Lautsprecher.",
+                "usb": "Micro-USB-Datenkabel vom Echo Input direkt an den PC/Knoten, ohne Hub.",
+                "start": "USB-Kabel abziehen. Die Aktionstaste (Kreis oben) gedrückt halten, das Kabel wieder einstecken und weiter halten, bis das "
+                         "Licht in der Mitte grün bleibt.",
+                "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-input-2018-cupcake.4797603/"},
+    "sapphire": {"name": "Echo Link (2018)", "kurz": "Echo Link", "erkennen": ("AEOSP", "SAPPHIRE", "Echo[ _]Link(?![ _]Amp)"), "weg": "root", "bild": "keins",
+                 "label": "Verstärker-Vorstufe mit großem Drehknopf. Nicht der Echo Link Amp.",
+                 "usb": "Die Micro-USB-Buchse sitzt innen auf der Platine: Gehäuse öffnen und dort ein Datenkabel anstecken. Strom bekommt er weiter vom "
+                        "eigenen Netzteil.",
+                 "start": "Netzstecker ziehen und wieder einstecken. ERST etwa eine Sekunde danach die Aktionstaste hinten rund fünf Sekunden gedrückt halten, "
+                          "bis das Licht durch die Farben läuft. Zu früh gedrückt landet er im falschen Modus: dann einfach nochmal.",
+                 "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/"},
     "checkers": {"name": "Echo Show 5 (1. Gen., 2019)", "kurz": "Echo Show 5 (1. Gen.)", "erkennen": ("AEOCH", "CHECKERS"), "weg": "selbst", "bild": "breit",
                  "label": "Modell H23K37 (steht unten).",
                  "usb": "Micro-USB-Buchse hinten neben der Strombuchse, frei zugänglich.",
@@ -80189,8 +80433,8 @@ ECHO_MODELLE: dict[str, dict] = {
 }
 # Ehrlich: für diese Echos gibt es (Stand Dez. 2026) kein Entsperren bzw. kein Android-Image, mit dem Jarvis drauf könnte
 ECHO_NEIN = ("Echo (1. Gen.)", "Echo (3. und 4. Gen.)", "Echo Plus (1. und 2. Gen.)", "Echo Dot (3. Gen., ab 2019, Modell C78MP8)",
-             "Echo Dot mit Uhr", "Echo Dot (4. und 5. Gen.)", "Echo Dot Max", "Echo Pop", "Echo Flex", "Echo Input", "Echo Studio",
-             "Echo Link / Link Amp / Sub", "Echo Show (1. und 2. Gen.)", "Echo Show 5 (3. Gen.)", "Echo Show 8 (3. und 4. Gen.)",
+             "Echo Dot mit Uhr", "Echo Dot (4. und 5. Gen.)", "Echo Dot Max", "Echo Pop", "Echo Flex", "Echo Studio",
+             "Echo Link Amp / Sub", "Echo Show (1. und 2. Gen.)", "Echo Show 5 (3. Gen.)", "Echo Show 8 (3. und 4. Gen.)",
              "Echo Show 10, 11, 15, 21", "Echo Spot (2. Gen., 2024)", "Echo Hub")
 ECHO_WEG = {"auto": "Jarvis macht alles selbst (entsperren, LineageOS, Jarvis-App)",
             "selbst": "Einmal selbst entsperren (Anleitung), danach macht Jarvis den Rest",
@@ -80231,9 +80475,77 @@ def _spot_fb_py() -> Path:
     return v / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+_spot_fb_wunsch = [""]          # am PC/Knoten: Version, die der Server mit dem Auftrag schickt (Fenster Updates)
+
+
+def _spot_fb_gueltig(ver: str) -> bool:
+    """Darf diese Version statt der mitgelieferten laufen? Nur neuere derselben Hauptversion: 2.0 hat z. B. geändert, was „unlock“ löscht."""
+    if not _re.fullmatch(r"\d+\.\d+(\.\d+)?", str(ver or "")):
+        return False
+    a, b = ([int(x) for x in v.split(".")] for v in (ver, SPOT_FB_VER))
+    return a[0] == b[0] and a > b
+
+
+def _spot_fb_soll() -> str:
+    """Diese firebreak-Version soll laufen. Server: aus dem Fenster Updates, PC/Knoten: vom Server mitgeschickt, sonst die mitgelieferte."""
+    v = _spot_fb_wunsch[0] or str(_bst_eigen("firebreak").get("version") or "")
+    return v if _spot_fb_gueltig(v) else SPOT_FB_VER
+
+
+def _spot_fb_ist() -> str:
+    """Eingerichtete und geprüfte Version, "" = keine. Ältere Einrichtungen (vor 2.0) haben den Vermerk nicht und werden erneuert."""
+    try:
+        return (_spot_dir(False) / "fb" / "jarvis-geprueft").read_text(encoding="utf-8").strip() if _spot_fb_py().is_file() else ""
+    except OSError:
+        return ""
+
+
 def _spot_fb_ok() -> bool:
-    py = _spot_fb_py()
-    return py.is_file() and _r1_run([str(py), "-c", "import firebreak"], 30)[0] == 0
+    return bool(_spot_fb_ist()) and _r1_run([str(_spot_fb_py()), "-c", "import firebreak"], 30)[0] == 0
+
+
+def _spot_fb_probe(py: Path, ver: str) -> str:
+    """Kennt diese firebreak-Version alles, was Jarvis braucht? Fragt nur Version und Hilfe ab, kein Gerät. "" = passt, sonst der Grund."""
+    code, out = _r1_run([str(py), "-m", "firebreak", "--version"], 60)
+    if code != 0 or ver not in out.split():
+        return f"firebreak {ver} startet nicht."
+    for cmd, wörter in SPOT_FB_BRAUCHT.items():
+        code, out = _r1_run([str(py), "-m", "firebreak", cmd, "--help"], 60)
+        fehlt = [w for w in wörter if w not in out.split("\n\n", 1)[0]] if code == 0 else [""]   # nur die Aufruf-Zeile zählt
+        if fehlt:
+            return f"firebreak {ver} kennt „{(cmd + ' ' + fehlt[0]).strip()}“ nicht."
+    return ""
+
+
+def _spot_fb_einrichten(ver: str) -> None:
+    """firebreak in eine eigene neue Umgebung holen, prüfen und erst dann gegen die alte tauschen."""
+    uv = [_esp_uv()] if _esp_uv() else []
+    if not uv:
+        err = _pip_install("uv", timeout=600)
+        if err:
+            raise RuntimeError("uv (für firebreak) ließ sich nicht installieren: " + err[-200:])
+        uv = [_sys.executable, "-m", "uv"]
+    d = _spot_dir()
+    neu, alt = d / "fb.neu", d / "fb.alt"
+    _shutil.rmtree(neu, ignore_errors=True)
+    py = neu / _spot_fb_py().relative_to(d / "fb")
+    try:
+        for cmd, t in (([*uv, "venv", "--python", "3.12", "--python-preference", "only-managed", "--allow-existing", str(neu)], 900),
+                       ([*uv, "pip", "install", "--python", str(py), "--quiet", f"firebreak=={ver}"], 900)):
+            code, out = _r1_run(cmd, t)
+            if code != 0:
+                raise RuntimeError("firebreak ließ sich nicht einrichten: " + out[-240:])
+        grund = _spot_fb_probe(py, ver)
+        if grund:
+            raise BausteinPasstNicht(ver, grund)
+        (neu / "jarvis-geprueft").write_text(ver, encoding="utf-8")
+        _shutil.rmtree(alt, ignore_errors=True)
+        if (d / "fb").exists():
+            (d / "fb").rename(alt)
+        neu.rename(d / "fb")
+        _shutil.rmtree(alt, ignore_errors=True)
+    finally:
+        _shutil.rmtree(neu, ignore_errors=True)
 
 
 def _spot_backups() -> list[dict]:
@@ -80402,24 +80714,21 @@ def _spot_tools(job: dict, log, p0: float, p1: float) -> None:
     _r1_tools(job, log, p0, p0 + (p1 - p0) * 0.4, mtk=False)
     _spot_udev(log)
     _spot_win_drivers(job, log, p0 + (p1 - p0) * 0.4, p0 + (p1 - p0) * 0.6)
-    if _spot_fb_ok():
-        log("firebreak bereit.", p1)
-        return
-    log("Richte firebreak ein (eigene Python-3.12-Umgebung) …", p0 + (p1 - p0) * 0.6)
-    uv = [_esp_uv()] if _esp_uv() else []
-    if not uv:
-        err = _pip_install("uv", timeout=600)
-        if err:
-            raise RuntimeError("uv (für firebreak) ließ sich nicht installieren: " + err[-200:])
-        uv = [_sys.executable, "-m", "uv"]
-    venv = _spot_dir() / "fb"
-    for cmd, t in (([*uv, "venv", "--python", "3.12", "--python-preference", "only-managed", "--allow-existing", str(venv)], 900),
-                   ([*uv, "pip", "install", "--python", str(_spot_fb_py()), "--quiet", SPOT_FB], 900)):
-        code, out = _r1_run(cmd, t)
-        if code != 0:
-            raise RuntimeError("firebreak ließ sich nicht einrichten: " + out[-240:])
-    if not _spot_fb_ok():
-        raise RuntimeError("firebreak ist installiert, startet aber nicht.")
+    soll = _spot_fb_soll()
+    if _spot_fb_ist() != soll or not _spot_fb_ok():
+        log(f"Richte firebreak {soll} ein (eigene Python-3.12-Umgebung) …", p0 + (p1 - p0) * 0.6)
+        try:
+            _spot_fb_einrichten(soll)
+        except Exception as exc:  # noqa: BLE001
+            if soll == SPOT_FB_VER:
+                raise
+            # Die selbst geholte Version geht hier nicht: mit der mitgelieferten weiter und dem Server Bescheid geben
+            log(f"{exc} Jarvis nimmt firebreak {SPOT_FB_VER}.")
+            if isinstance(exc, BausteinPasstNicht):
+                job["passt_nicht"] = {"id": "firebreak", "version": soll, "text": str(exc)}
+            _spot_fb_wunsch[0] = SPOT_FB_VER
+            if _spot_fb_ist() != SPOT_FB_VER or not _spot_fb_ok():
+                _spot_fb_einrichten(SPOT_FB_VER)
     log("firebreak bereit.", p1)
 
 
@@ -80451,7 +80760,7 @@ def _spot_fb_weg() -> dict:
     """Gelernt: welche Optionen welcher firebreak-Befehl nicht annimmt (Datei neben firebreak, gilt nur für diese Version)."""
     try:
         d = _json.loads((_spot_dir() / "fb-optionen.json").read_text(encoding="utf-8"))
-        return d.get("weg", {}) if d.get("version") == SPOT_FB else {}
+        return d.get("weg", {}) if d.get("version") == _spot_fb_ist() else {}
     except Exception:
         return {}
 
@@ -80479,6 +80788,10 @@ def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: flo
     """firebreak laufen lassen (nicht interaktiv: --force), Aufforderungen als Hinweis, Ausgabe ins Protokoll.
     Lehnt firebreak eine Option ab (andere Version, geänderte Befehle), merkt Jarvis sich das, nimmt sie weg und startet
     den Befehl neu. Das ist sicher: argparse bricht ab, bevor firebreak irgendetwas schreibt."""
+    if args[0] == "unlock":  # seit 2.0 löscht „unlock“ sonst alles, noch bevor Jarvis die Sicherung machen kann
+        args = [*args, "--no-factory-reset"]
+    if job.get("modell") in SPOT_FB_TEILEN:
+        args = [*args, "--device", job["modell"]]
     opts = _spot_fb_opts(args[0])
     ssl_geheilt = False
     for _versuch in range(len(SPOT_FB_OPTS) + 2):
@@ -80496,13 +80809,13 @@ def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: flo
         gel = _spot_fb_weg()
         gel[args[0]] = sorted(set(gel.get(args[0]) or []) | set(weg))
         try:
-            (_spot_dir() / "fb-optionen.json").write_text(_json.dumps({"version": SPOT_FB, "weg": gel}), encoding="utf-8")
+            (_spot_dir() / "fb-optionen.json").write_text(_json.dumps({"version": _spot_fb_ist(), "weg": gel}), encoding="utf-8")
         except OSError:
             pass
         log(f"Selbst behoben: firebreak {args[0]} kennt {', '.join(weg)} nicht. Jarvis nimmt das weg und startet neu "
             "(es wurde noch nichts geschrieben).")
         try:
-            fact_add(f"firebreak ({SPOT_FB}) nimmt beim Befehl „{args[0]}“ die Option {', '.join(weg)} nicht an. Jarvis lässt sie "
+            fact_add(f"firebreak ({_spot_fb_ist()}) nimmt beim Befehl „{args[0]}“ die Option {', '.join(weg)} nicht an. Jarvis lässt sie "
                      "beim Echo-Spot-Umflashen weg (selbst erkannt und behoben).", "fakt", "Echo Spot",
                      f"spot:fb:{args[0]}", "ok", unique_ref=True)
         except Exception:
@@ -80919,6 +81232,7 @@ def _spot_restore(job: dict, log, a: dict) -> str:
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _spot_tools(job, log, 1, 8)
     st = _spot_state()
+    job["modell"] = st.get("modell") or ""
     if st["zustand"] == "adb":  # nur ein erkannter Echo am Kabel
         _ziel_binden("echo", st)
         _r1_adb("reboot", "recovery", timeout=30)
@@ -80928,10 +81242,15 @@ def _spot_restore(job: dict, log, a: dict) -> str:
         if not (bdir / "jarvis-info.json").is_file():
             raise RuntimeError("Diese Sicherung gibt es auf diesem Gerät nicht.")
         _r1_step(job, log, "Sicherung zurückschreiben", 10, "Spot am Strom und per USB verbunden lassen.")
-        _spot_fb(job, log, ["restore", str(bdir)], 10, 98, timeout=4 * 3600, fehler="Wiederherstellen")
+        _spot_fb(job, log, ["restore", str(bdir)], 10, 96, timeout=4 * 3600, fehler="Wiederherstellen")
+        try:
+            _spot_fb(job, log, ["reboot"], 96, 98, timeout=600, fehler="Neustart")   # firebreak lässt ihn sonst im TWRP stehen
+        except RuntimeError as exc:
+            log(str(exc))
+            return "Der alte Stand ist zurück (Fire OS mit Alexa). Bitte den Echo einmal kurz vom Strom nehmen, dann startet er."
         return "Der alte Stand ist zurück (Fire OS mit Alexa). Der Spot startet neu."
     _r1_step(job, log, "Fire OS von Amazon aufspielen", 10, "Spot am Strom und per USB verbunden lassen.")
-    _spot_fb(job, log, ["stock"], 10, 98, timeout=4 * 3600, fehler="Fire OS aufspielen")
+    _spot_fb(job, log, ["stock", "--end-in-fireos"], 10, 98, timeout=4 * 3600, fehler="Fire OS aufspielen")
     return "Fire OS mit Alexa ist wieder drauf (frisch, wie neu). Der Spot startet neu und will eingerichtet werden."
 
 
@@ -81712,6 +82031,8 @@ def _spot_android(job: dict, log, a: dict) -> str:
 
 
 def _spot_pc_do(action: str, a: dict) -> dict:
+    if "fb" in a:
+        _spot_fb_wunsch[0] = str(a["fb"] or "")
     if action == "spot_check":
         return _spot_check()
     if action == "spot_flash":
@@ -81994,6 +82315,7 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
                   "t5_wlan": "spot_t5_wlan", "t5_einrichten": "spot_t5_einrichten"}.get(art, "spot_einrichten")
         if action in ("spot_techo5", "spot_android", "spot_t5_einrichten"):
             args.update(ja=bool(ja), name=name or "Echo")
+    args["fb"] = _spot_fb_soll()
     r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
     if r.get("fehler"):
         raise RuntimeError(r["fehler"])
@@ -82063,6 +82385,8 @@ async def _spot_watch(dev: str, target: str) -> None:
             last_hint = x.get("hinweis") or ""
             if x.get("fertig"):
                 ok = bool(x.get("ok"))
+                if (n := x.get("passt_nicht") or {}).get("id") == "firebreak":
+                    _bst_eigen_weg("firebreak", str(n.get("text") or ""))
                 announce(("Echo Spot: " if ok else "Echo Spot – Fehler: ") + str(x.get("meldung") or ""), "info" if ok else "warn",
                          push_too=True, source="Echo Spot")
                 if ok:
@@ -82380,6 +82704,8 @@ SPOT_SCHEMA: dict[str, tuple] = {
     "ring_tempo": ("zahl", 100, (25, 300)), "ring_glanz": ("bool", True), "ring_animation": ("bool", True), "ring_meldungen": ("bool", True),
     "ring_farbe_hoert": ("farbe", ""), "ring_farbe_denkt": ("farbe", ""), "ring_farbe_spricht": ("farbe", ""), "ring_farbe_mikro": ("farbe", ""),
     "ring_farbe_meldung": ("farbe", ""), "ring_farbe_ruhe": ("farbe", ""), "ring_farbe_lautstaerke": ("farbe", ""),
+    # Meldungen, die von oben ins Bild kommen (Sven 28.12.): Echo/R1 = Hinweis-Fenster, rundes Display = Text und Aufleuchten
+    "popups": ("bool", True),
     # Gerät (am PC einstellbar, das Gerät übernimmt es sofort; am Gerät geändert, steht es auch hier)
     "echo_dnd": ("bool", False), "echo_mikro_aus": ("bool", False), "echo_helligkeit": ("zahl", 80, (5, 100)), "echo_lautstaerke": ("zahl", 50, (0, 100)),
     "echo_statuszeile": ("bool", True), "echo_schnellmenue": ("bool", True), "echo_zurueck_wischen": ("bool", True),
@@ -82592,7 +82918,7 @@ def spot_ansicht_vorlage(name: str, geraet: str = "spot") -> dict:
     """Vorlage = Standard + ihre Werte (HA-Werte, Farbe, Gruß und eigene Texte bleiben)."""
     g = _ag(geraet)
     cur = spot_ansicht_get(g)["ansicht"]
-    keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis")}
+    keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis", "popups")}
     c = _kv_get(ANSICHT_GERAETE[g][0], {}) or {}
     _kv_set(ANSICHT_GERAETE[g][0], {**c, "ansicht": {}})
     return spot_ansicht_set({**SPOT_VORLAGEN[name][1], **keep}, geraet=g)
@@ -82930,7 +83256,8 @@ _SPOT_FELD = {"visi": "visi_platz", "visi platz": "visi_platz", "visi aussehen":
               "schriftart": "schrift", "schriftgröße": "schrift_groesse", "textgröße": "schrift_groesse", "akzentfarbe": "farbe", "textfarbe": "text_farbe",
               "hintergrundfarbe": "hintergrund_farbe", "ring": "rand", "rahmen": "rand", "seiten": "karussell", "wechseln": "karussell",
               "eigener text": "text", "notiz": "text", "countdown": "countdown_datum", "pixelschutz": "pixel_schutz", "einbrennschutz": "pixel_schutz",
-              "meldung": "meldungen", "animationen": "animation", "mondphase": "mond", "wochentage": "woche", "jahresfortschritt": "jahr",
+              "meldung": "meldungen", "benachrichtigungen": "popups", "benachrichtigung": "popups", "popup": "popups", "meldungen von oben": "popups",
+              "hinweise": "popups", "einblendungen": "popups", "animationen": "animation", "mondphase": "mond", "wochentage": "woche", "jahresfortschritt": "jahr",
               "spruch des tages": "spruch", "zeitzone": "zone", "zweite zeitzone": "zone", "hintergrundbild": "hintergrund_bild", "bild": "hintergrund_bild",
               "uhrfarbe": "uhr_farbe", "kreisfarbe": "kreis_farbe", "kreisstil": "kreis_stil", "einheit": "wetter_einheit", "luftfeuchte": "wetter_feuchte",
               "kontrast": "kontrast", "schriftstärke": "schrift_dicke", "ringfarbe": "rand_farbe", "doppeltippen": "doppeltippen", "lange drücken": "lange_druecken",
@@ -82962,6 +83289,7 @@ def _spot_feld(name: str) -> str:
        "hintergrund_bild (https), hintergrund_abdunkeln, uhr_farbe, uhr_verlauf, uhr_schatten, zeiger_stil, analog_rahmen, analog_datum, kreis_stil (punkt|ring|welle|kern|visi = Jarvis als Gesicht), "
        "kreis_farbe, wetter_einheit (c|f), wetter_feuchte, termine_heute_fett, termine_zeichen, nacht_wochenende_bis, nacht_uhr_groesse, tageszeit_farbe, "
        "kontrast, textschatten, breite, abstand, trennlinien, wischen, doppeltippen, lange_druecken; je Baustein <baustein>_farbe und <baustein>_groesse. "
+       "popups (an/aus) = Benachrichtigungen/Meldungen, die von oben ins Bild kommen, ein- oder ausblenden (Jarvis sagt sie weiter an). "
        "vorlage = eine ganze Vorlage (standard|nachttisch|kueche|minimal|analog|info|smarthome|wecker|sternenhimmel|polarlicht|wortuhr|buero|retro|familie|ozean). Ohne alles: aktuelle Ansicht sagen.",
        {"einstellung": ("text", False, ""), "wert": ("text", False, ""), "vorlage": ("text", False, ""),
         "geraet": ("text", False, "spot (Echo Spot, Standard), r1 (Rabbit R1) oder rund (rundes AMOLED-Display): gleiche Einstellungen, eigene Werte")}, "normal", group=_SPOTG)
@@ -83611,7 +83939,7 @@ def announce(text: str, level: str = "info", push_too: bool = False, source: str
     if _rund_da() and source != RUND_NAME:
         _rund_meld.update(t=time.time(), text=" ".join(str(text or "").split())[:200])
         a = spot_ansicht_get("rund")["ansicht"]
-        if a["ring_meldungen"]:
+        if a["ring_meldungen"] and a["popups"]:
             for g in _rund().GERAETE.values():
                 if g.online() and not g.z["dnd"]:
                     g.auftrag("meldung")
@@ -86348,7 +86676,7 @@ TOOL_BEREICHE = [
      "Alte Handys am USB-Kabel erkennen, für den Cluster einrichten, mit LineageOS umflashen"),
     ("r1", "Rabbit R1", ("r1_", "adb", "fastboot"), ("rabbit", "r1", "adb", "fastboot", "flash"),
      "Rabbit R1 zum Jarvis-Gerät umflashen, Status, Wiederherstellen; adb/fastboot"),
-    ("spot", "Echo Spot", ("spot_",), ("echo spot", "echo-spot", "alexa", "lineage", "umflash", "zifferblatt", "rabbit", "r1 ", "rundes display", "runden display", "runde display"),
+    ("spot", "Echo Spot", ("spot_",), ("echo spot", "echo-spot", "am echo", "vom echo", "dem echo", "alexa", "lineage", "umflash", "zifferblatt", "rabbit", "r1 ", "rundes display", "runden display", "runde display"),
      "Amazon Echo Spot zum Jarvis-Gerät umflashen (statt Alexa), Status, zurück zu Alexa"),
     ("rund", "Rundes Display", ("rund_",), ("rundes display", "runden display", "runde display", "amoled", "esp-display", "esp display", "waveshare", "rundes esp"),
      "Rundes AMOLED-Display (ESP32-S3) mit Jarvis flashen, einrichten, Aussehen, Lautstärke, etwas ansagen oder zeigen"),
@@ -125230,6 +125558,9 @@ async def j_cluster_holen(request: Request):
                                 "tempo": dict((_kv_get("cluster_tempo", {}) or {}).get(hid) or {}),
                                 "zahl": dict((_kv_get("cluster_zahl", {}) or {}).get(hid) or {})}
         event(f"Cluster: {str(st.get('name'))[:40]} rechnet mit ({st.get('kerne')} Kerne)")
+    pf = (st.get("turbo") or {}).get("programm_fehler") or {}
+    if pf.get("version") and (pf["version"], pf.get("auftrag")) == ((e := _bst_eigen("llamacpp")).get("version"), e.get("t")):   # die neue llama.cpp-Version läuft dort nicht
+        _bst_eigen_weg("llamacpp", f"{str(st.get('name'))[:40]}: {str(pf.get('text') or '')[:240]}")
     h.update(t=time.time(), status=st, annehmen=b.get("annehmen") or {}, name=cfg.get("name") or str(st.get("name") or "PC")[:40])
     if int(st.get("ts") or 0) > int(cfg.get("ts") or 0) or not cfg:   # am Gerät umgestellt: gilt
         cfg = _clu_cfg_geraet(hid, an=bool(st.get("an")), anteil=int(st.get("anteil") or 50), ts=int(st.get("ts") or 0), art=st.get("art"),
@@ -125255,6 +125586,7 @@ async def j_cluster_holen(request: Request):
         cfg = clu_cfg()["geraete"].get(hid) or cfg
         neu = int(cfg.get("ts") or 0) > int(st.get("ts") or 0)
     return {"jobs": jobs, "einst": {k: cfg.get(k) for k in ("an", "anteil", "ts")}, "befehl": h.pop("befehl", ""), "wunsch": await _clu_wunsch(),
+            "llama": _bst_eigen("llamacpp"),
             **({"app": _handy_app()} if hid.startswith("hd-") else {})}
 
 
@@ -131707,17 +132039,100 @@ async def _bst_up_cli() -> None:
         await _ca_installieren(c, "server", "")
 
 
+async def _bst_up_firebreak() -> None:
+    """Neue firebreak-Version auf dem Server ausprobieren und für alle PCs und Knoten vormerken. Es wird kein Gerät angefasst."""
+    ver = await asyncio.to_thread(_bst().neueste, {"art": "pypi", "paket": "firebreak"})
+    if not _spot_fb_gueltig(ver):
+        if _bst().neuer(ver, SPOT_FB_VER):
+            raise BausteinPasstNicht(ver, f"firebreak {ver} ist eine neue Hauptversion. Dort kann sich ändern, was auf dem Echo gelöscht wird, das muss Jarvis erst kennen.")
+        raise RuntimeError("Keine neuere Version gefunden.")
+    if g := _bst_flash():
+        raise RuntimeError(g)
+    await asyncio.to_thread(_spot_fb_einrichten, ver)
+    _bst_eigen_set("firebreak", {"version": ver, "t": int(time.time())})
+
+
+async def _bst_up_llama() -> None:
+    """Neue llama.cpp-Version samt Prüfsummen für alle Cluster-Geräte vormerken. Jedes Gerät probiert sie selbst noch einmal aus."""
+    c = _clu_modul()
+    if not c:
+        raise RuntimeError("Der Cluster-Baustein fehlt. Bitte Jarvis aktualisieren.")
+    d = _json.loads((await asyncio.to_thread(_bst().hole, "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"))[1])
+    ver = str(d.get("tag_name") or "")
+    dateien, fehlt = c.llama_dateien(ver, d.get("assets") or [])
+    if fehlt:
+        raise BausteinPasstNicht(ver, f"llama.cpp {ver} gibt es nicht für alle Geräte mit Prüfsumme (es fehlt: {', '.join(fehlt)}).")
+    x = c.llama_gueltig({"version": ver, "dateien": dateien, "t": int(time.time())})
+    if not x:
+        raise RuntimeError("Keine neuere Version gefunden.")
+    if _sys.platform == "linux" and _platform.machine() in ("x86_64", "amd64"):
+        n, summe = dateien["linux/vulkan"][0]
+        t = Path(_tempfile.mkdtemp(prefix="llama-", dir=DATA_DIR))
+        try:
+            grund = await asyncio.to_thread(_bst_llama_probe, c, n, summe, ver, t)
+        finally:
+            _shutil.rmtree(t, ignore_errors=True)
+        if grund:
+            raise BausteinPasstNicht(ver, grund)
+    _bst_eigen_set("llamacpp", x)
+
+
+def _bst_llama_probe(c, name: str, summe: str, ver: str, t: Path) -> str:
+    """Die Fassung für diesen Server laden, Prüfsumme vergleichen, starten und die Schalter nachsehen."""
+    h = _hashlib.sha256()
+    with httpx.stream("GET", f"{c._LL_BASIS}{ver}/{name}", timeout=60, follow_redirects=True) as r, (t / name).open("wb") as f:
+        r.raise_for_status()
+        for b in r.iter_bytes(1 << 20):
+            h.update(b)
+            f.write(b)
+    if h.hexdigest() != summe:
+        raise RuntimeError("Die Prüfsumme stimmt nicht, die bisherige Version bleibt.")
+    c.Turbo._auspacken(t / name, name, t / "p")
+    return c.llama_probe(t / "p" / "llama-server", ver)
+
+
+async def _bst_up_ruflo() -> None:
+    if _code_runs or RUFLO.busy:
+        raise RuntimeError("Gerade läuft ein Programmier-Auftrag, danach geht es.")
+    f = await _bst_install(["ruflo"])
+    await RUFLO.stop()       # der nächste Aufruf startet die neue Version
+    if f.get("ruflo"):
+        raise RuntimeError(f["ruflo"])
+
+
+def _bst_up_rea(was: str):
+    async def up() -> None:
+        if any(j.get("status") == "läuft" for j in _rea_jobs.values()):
+            raise RuntimeError("Das RE-Labor arbeitet gerade, danach geht es.")
+        j = _rea_jobs["einrichten"] = {"was": "einrichten", "status": "läuft", "text": "Neue Version", "prozent": 0}   # solange startet dort nichts anderes
+
+        def fs(t, p):
+            j.update(text=t, prozent=p)
+            _bst_text(was, t)
+        try:
+            v = await asyncio.to_thread(_rea().aktualisieren, was, fs)
+            j.update(status="fertig", prozent=100, text=f"{_rea_mod().NAMEN[was]} {v} ist bereit.")
+        except Exception as exc:
+            j.update(status="fertig", prozent=100, text="Die bisherige Version bleibt.")
+            if isinstance(exc, _rea_mod().ReaPasstNicht):
+                raise BausteinPasstNicht(exc.version, str(exc)) from None
+            raise
+    return up
+
+
 def _bst_eintraege() -> list[dict]:
     """Alle Bausteine mit Weg und Funktion für die installierte Version."""
     m, r = _bst(), _bst_wurzel()
-    fest_da = {"firebreak": lambda: SPOT_FB.split("==")[-1], "mediapipe": _mp_ver,
-               "llamacpp": lambda: next(iter(_re.findall(r"/download/(b\d+)/", m.lies(HERE / "assets" / "jarvis_cluster.py"))), ""),
+    fest_da = {"firebreak": _spot_fb_soll, "mediapipe": _mp_ver,
+               "llamacpp": lambda: str(_bst_eigen("llamacpp").get("version") or getattr(_clu_modul(), "LL_VER", "")),
                "rea": lambda: rea_status().get("version") or "", "ghidra": lambda: rea_status().get("ghidra") or ""}
+    ups = {"mediapipe": mp_aktualisieren, "firebreak": _bst_up_firebreak, "llamacpp": _bst_up_llama, "ruflo": _bst_up_ruflo,
+           "rea": _bst_up_rea("rea"), "ghidra": _bst_up_rea("ghidra")}
     out = [{"id": "jarvis", "name": "Jarvis-Server", "gruppe": "Grundlage", "weg": "start", "info": "alles, was Kirakodo/Jarvis_AMP liefert",
             "installiert": lambda: _vname(_current_version()), "quelle": {"art": "jarvis"}}]
     for e in m.LISTE:
-        if e["id"] == "mediapipe":
-            e = {**e, "update": mp_aktualisieren}
+        if e["id"] in ups:
+            e = {**e, "update": ups[e["id"]]}
         out.append({**e, "installiert": fest_da.get(e["id"]) or (lambda b=e["id"]: m.installiert(b, r))})
     out += [
         {"id": "strix", "name": "Strix", "gruppe": "KI", "weg": "hud", "info": "Sicherheitstests", "quelle": {"art": "pypi", "paket": "strix-agent"},
@@ -131737,8 +132152,9 @@ def _bst_eintraege() -> list[dict]:
         out.append({"id": "jadx", "name": "jadx", "gruppe": "RE-Labor", "weg": "hud", "info": "Android-Apps lesbar machen", "quelle": {"art": "github", "repo": "skylot/jadx"},
                     "installiert": _bst_jadx_lib, "update": _bst_up_jadx})
     else:
-        out.append({"id": "jadx", "name": "jadx", "gruppe": "RE-Labor", "weg": "fest", "info": "Android-Apps lesbar machen", "quelle": {"art": "github", "repo": "skylot/jadx"},
-                    "fest": "Feste Prüfsumme, kommt mit REA.", "installiert": lambda: rea_status().get("jadx") or ""})
+        out.append({"id": "jadx", "name": "jadx", "gruppe": "RE-Labor", "weg": "hud", "info": "Android-Apps lesbar machen", "quelle": {"art": "github", "repo": "skylot/jadx"},
+                    "probe": "Übersetzt vorher ein kleines Testprogramm zurück.", "umbau": "server/hud/assets/jarvis_rea.py (java_quellcode); tests/rea_test.py",
+                    "installiert": lambda: rea_status().get("jadx") or "", "update": _bst_up_rea("jadx")})
     da = {e["id"] for e in out}
     for x in BAUSTEINE_EXTRA:
         if isinstance(x, dict) and _re.fullmatch(r"[a-z0-9]{2,24}", str(x.get("id") or "")) and x["id"] not in da and callable(x.get("installiert")):
@@ -131829,14 +132245,58 @@ async def _bst_selbst_anpassen(ids: list[str]) -> None:
                 print(f"[Bausteine] {i} anpassen: {exc!r}", flush=True)
 
 
-def _bst_zurueck(bid: str) -> dict:
-    """Von Hand geholte Version verwerfen, die mit Jarvis gelieferte gilt wieder."""
-    if bid != "mediapipe" or _mp_ver() == MP_VER:
+def _bst_zurueck_ver(bid: str) -> str:
+    """Zu welcher Version der Knopf „Zurück“ führt, "" = es läuft die mit Jarvis gelieferte."""
+    m, w = _bst(), _bst_wurzel()
+    if bid == "mediapipe":
+        return MP_VER if _mp_ver() != MP_VER else ""
+    if bid == "firebreak":
+        return SPOT_FB_VER if _spot_fb_soll() != SPOT_FB_VER else ""
+    if bid == "llamacpp":
+        return getattr(_clu_modul(), "LL_VER", "") if _bst_eigen(bid) else ""
+    if bid in ("rea", "ghidra", "jadx"):
+        r = _rea()
+        return r.geliefert(bid) if r._wunsch(bid) and not (bid == "jadx" and _bst_jadx_lib()) else ""
+    if bid == "ruflo" and m.lies(w / "ruflo" / "eigene"):
+        return str((_json.loads(m.lies(w / "app" / "server" / "ruflo" / "package.json") or "{}").get("dependencies") or {}).get("@claude-flow/cli") or "")
+    if bid == "whisper" and (t := _re.search(r"^faster-whisper==(\S+)", m.lies(w / "tools" / "whisper.alt"), _re.M)):
+        return t[1]
+    return ""
+
+
+async def _bst_zurueck(bid: str, dev: str = "") -> dict:
+    """Selbst geholte Version verwerfen, die geprüfte davor gilt wieder. Die verworfene bietet das Fenster nicht noch einmal an."""
+    ziel = await asyncio.to_thread(_bst_zurueck_ver, bid)
+    if not ziel:
         return {"fehler": "Dafür gibt es keinen Weg zurück."}
-    v = _mp_ver()
-    _kv_set("mp_ver", "")
-    _bst_passt_nicht(bid, v, f"MediaPipe {v} hat bei dir nicht funktioniert.")
-    return {"ok": True, "meldung": f"MediaPipe läuft wieder mit {MP_VER}. Offene Fenster einmal neu laden."}
+    if _bst_job and not _bst_job.get("fertig"):
+        return {"fehler": "Es läuft gerade eine Aktualisierung, danach geht es."}
+    z = next(x for x in (await asyncio.to_thread(bausteine_stand))["zeilen"] if x["id"] == bid)
+    name, v, meldung = z["name"], z["voll"], ""
+    if bid == "mediapipe":
+        _kv_set("mp_ver", "")
+        meldung = f"MediaPipe läuft wieder mit {MP_VER}. Offene Fenster einmal neu laden."
+    elif bid in ("firebreak", "llamacpp"):
+        _bst_eigen_set(bid, None)
+        meldung = f"{name} läuft wieder mit {ziel}. PCs und Knoten holen sie beim nächsten Mal von selbst."
+    elif bid in ("rea", "ghidra", "jadx"):
+        if any(j.get("status") == "läuft" for j in _rea_jobs.values()):
+            return {"fehler": "Das RE-Labor arbeitet gerade, danach geht es."}
+        await asyncio.to_thread(_rea().zurueck, bid)
+        await rea_einrichten()
+        meldung = f"Ich hole {name} {ziel} zurück, das dauert ein paar Minuten."
+    else:   # ruflo, whisper: install.sh holt die alte Version, dafür liegt dieser Zettel bereit
+        if bid == "whisper" and not _srv_supported():
+            return {"fehler": "Dafür ist die Instanz zu alt. Einmal in AMP auf Update und dann Restart klicken."}
+        zettel = DATA_DIR / f"{bid}.zurueck"
+        zettel.write_text(ziel, encoding="utf-8")
+        r = await bausteine_aktualisieren([bid], dev, zurueck=ziel)
+        if r.get("fehler"):
+            zettel.unlink(missing_ok=True)
+            return r
+        meldung = f"{name} geht zurück auf {ziel}." + (" Jarvis startet dafür neu und ist ein paar Minuten weg." if r.get("neustart") else "")
+    _bst_passt_nicht(bid, v, f"{name} {v} hat bei dir nicht funktioniert.")
+    return {"ok": True, "meldung": meldung}
 
 
 # ---------------- Stand ----------------
@@ -131890,7 +132350,11 @@ def _bst_zeile(e: dict, gemerkt: dict) -> dict:
     else:
         z["status"] = "aktuell" if g.get("t") and art else "unbekannt"
     z["probe"], z["notizen"] = e.get("probe") or "", m.notizen(q, ist, neu) if z["status"] == "update" or z.get("neuer") else ""
-    z["zurueck"] = MP_VER if e["id"] == "mediapipe" and ist and ist != MP_VER else ""
+    try:
+        z["zurueck"] = _bst_zurueck_ver(e["id"]) if ist and (e.get("weg") != "start" or _srv_supported()) else ""
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Bausteine] {e['id']} zurück: {exc!r}", flush=True)
+        z["zurueck"] = ""
     passt = _bst_passt(e["id"])
     if passt and passt["version"] not in (_bst_ver(neu), _bst_ver(ist)):   # inzwischen gibt es eine andere Version: neuer Versuch
         passt = {}
@@ -132012,7 +132476,7 @@ def _bst_flash() -> str:
     return ""
 
 
-async def bausteine_aktualisieren(ids: list | None = None, dev: str = "") -> dict:
+async def bausteine_aktualisieren(ids: list | None = None, dev: str = "", zurueck: str = "") -> dict:
     """ids leer = alle mit Update. Startet einen Gedanken und kommt sofort zurück."""
     if IS_PC:
         return {"fehler": "Das geht nur auf dem Server."}
@@ -132027,6 +132491,8 @@ async def bausteine_aktualisieren(ids: list | None = None, dev: str = "") -> dic
             if i not in da:
                 return {"fehler": f"Den Baustein „{str(i)[:40]}“ kenne ich nicht."}
         z = [da[i] for i in dict.fromkeys(ids)]
+        if zurueck:   # Weg zurück: geht auch, wenn die Version gerade aktuell ist
+            z = [{**z[0], "knopf": "Zurück", "neu": zurueck}]
         if len(z) == 1 and not z[0]["knopf"]:
             x = z[0]
             if x["status"] == "fest":
@@ -132277,6 +132743,10 @@ async def _bst_pruefen_sagen(warten: float = 20) -> str:
     return "Ich prüfe gerade alles auf Updates und sage dir gleich das Ergebnis."
 
 
+# „Nimm wieder die alte Version von Ghidra“, „Setz Ruflo auf die vorige Version zurück“
+_R_BST_ZURUECK = _re.compile(r"^\s*(?:jarvis[,!]?\s+)?(?:bitte\s+)?(?:nimm|nutze|hol|setz\w*|stell\w*|geh)\s+(?:bitte\s+)?(?:wieder\s+)?"
+                             r"(?:(?:auf\s+)?die\s+(?:alte|vorige|vorherige|letzte)\s+version\s+von\s+(.{2,30}?)(?:\s+zurück)?|"
+                             r"(?:bei\s+)?(.{2,30}?)\s+(?:wieder\s+)?auf\s+die\s+(?:alte|vorige|vorherige|letzte)\s+version(?:\s+zurück)?)\s*[.!]?\s*$", _re.I)
 _bst_prev_phase2 = phase2_intent
 
 
@@ -132291,6 +132761,9 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Bausteine prüfen 
             elif (x := _R_BST_ANPASSEN.match(t) or _R_BST_NEUES.match(t)) and (bid := _bst_find_still(next(g for g in x.groups() if g))):
                 r = await bausteine_anpassen(bid, dev, "umbau" if _R_BST_ANPASSEN.match(t) else "neues")
                 say = r.get("fehler") or r["meldung"]
+            elif (x := _R_BST_ZURUECK.match(t)) and (bid := _bst_find_still(x.group(1) or x.group(2))):
+                r = await _bst_zurueck(bid, dev)
+                say = r.get("fehler") or r["meldung"]
             elif _R_BST_ALLE.match(t) or ((x := _R_BST_EINER.match(t)) and (bid := _bst_find_still(x.group(1)))):
                 r = await bausteine_aktualisieren(None if _R_BST_ALLE.match(t) else [bid], dev)
                 say = r.get("fehler") or r["meldung"]
@@ -132303,9 +132776,9 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Bausteine prüfen 
 
 @_tool("bausteine", "Fremde Bausteine von Jarvis (Ollama, OpenJarvis, Piper, Node, COLMAP, PrusaSlicer, Strix, OmniVoice, yt-dlp, ADB …) auf Updates prüfen und "
        "aktualisieren, alle oder einen. aktion = stand | pruefen | aktualisieren | anpassen (Jarvis an eine Version anpassen, die noch nicht passt oder fest ist) | "
-       "neues (neue Funktionen eines aktualisierten Bausteins einbauen) | fenster. name = Baustein (leer = alle mit Update). Manche starten Jarvis kurz neu, "
+       "neues (neue Funktionen eines aktualisierten Bausteins einbauen) | zurueck (vorige Version eines Bausteins) | fenster. name = Baustein (leer = alle mit Update). Manche starten Jarvis kurz neu, "
        "das steht in der Antwort. Für Jarvis samt PC und App: alles_aktualisieren.",
-       {"aktion": ("text", True, "stand, pruefen, aktualisieren, anpassen, neues oder fenster"), "name": ("text", False, "z. B. Ollama")}, "normal")
+       {"aktion": ("text", True, "stand, pruefen, aktualisieren, anpassen, neues, zurueck oder fenster"), "name": ("text", False, "z. B. Ollama")}, "normal")
 async def _t_bausteine(a, ctx):
     if IS_PC:
         return {"fehler": "Läuft nur auf dem Server."}
@@ -132320,6 +132793,9 @@ async def _t_bausteine(a, ctx):
             if not bid:
                 return {"fehler": "Für welchen Baustein? Bitte den Namen angeben."}
             return await bausteine_anpassen(bid, (ctx or {}).get("dev", ""), "neues" if akt.startswith("neu") else "umbau")
+        if akt.startswith(("zur", "alt", "vor")):
+            bid = _bst_find(a.get("name") or "")
+            return await _bst_zurueck(bid, (ctx or {}).get("dev", "")) if bid else {"fehler": "Für welchen Baustein? Bitte den Namen angeben."}
         if akt.startswith(("akt", "upd", "ern", "inst", "jetzt")):
             bid = ""
             if str(a.get("name") or "").strip() and _pc_norm(a["name"]) not in ("alle", "alles"):
@@ -132360,7 +132836,7 @@ async def j_bst_post(request: Request):
             return JSONResponse(r, status_code=409 if r.get("fehler") else 200)
         if b.get("aktion") in ("anpassen", "neues", "zurueck"):
             bid = str(b.get("id") or "")
-            r = _bst_zurueck(bid) if b["aktion"] == "zurueck" else await bausteine_anpassen(bid, request.headers.get("x-jarvis-device", ""), "neues" if b["aktion"] == "neues" else "umbau")
+            r = await _bst_zurueck(bid, request.headers.get("x-jarvis-device", "")) if b["aktion"] == "zurueck" else await bausteine_anpassen(bid, request.headers.get("x-jarvis-device", ""), "neues" if b["aktion"] == "neues" else "umbau")
             return JSONResponse(r, status_code=409 if r.get("fehler") else 200)
         if b.get("aktion") == "selbst":
             _kv_set(_BST_SELBST, bool(b.get("an")))
@@ -132385,7 +132861,7 @@ _BST_HTML = _CA_HTML.split("</style>")[0].replace("<title>Programm-Steuerung", "
 <div class="mut" id="msg" style="margin-top:8px" role="status"></div></section>
 <section class="card" id="lauf" hidden></section><div id="liste" class="wrap" style="padding:0;width:100%"></div>
 <section class="card"><h2>Gut zu wissen</h2><div class="mut">„Neustart“ heißt: Jarvis ist dafür ein paar Minuten weg und kommt von selbst wieder. Klappt ein Update nicht, bleibt die alte Version.<br>
-„Fest“ heißt: Diese Version ist mit Absicht festgehalten, der Grund steht dabei.<br>„Jarvis anpassen“ heißt: Jarvis baut sich für die neue Version um und testet es. Eingebaut wird es erst, wenn du den Pull Request freigibst.<br>Per Sprache: „Prüf alles auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Ollama“, „Passe Jarvis an Ruflo an“.</div>
+Neue Versionen werden erst ausprobiert. Läuft eine danach trotzdem nicht gut, bringt „Zurück zu …“ die vorige wieder.<br>„Jarvis anpassen“ heißt: Jarvis baut sich für die neue Version um und testet es. Eingebaut wird es erst, wenn du den Pull Request freigibst.<br>Per Sprache: „Prüf alles auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Ollama“, „Passe Jarvis an Ruflo an“.</div>
 <label class="row" style="margin-top:10px;flex-wrap:nowrap"><input type="checkbox" id="selbst"><span>Passt eine neue Version nicht, baut Jarvis sich von selbst um</span></label><div class="mut" id="tok" hidden>Dafür fehlt noch der GitHub-Zugang (Einstellungen, Zugangsdaten, GitHub).</div></section></div>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));

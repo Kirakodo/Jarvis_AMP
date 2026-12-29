@@ -5206,6 +5206,7 @@ function toast(msg, art) {
   toast.log.push({ t: Date.now(), art }); if (toast.log.length > 20) toast.log.shift();
   if (window.ANPASS && ANPASS.blocked(msg)) return;   // vom Nutzer abbestellt („Zeig mir nicht immer …“)
   if (window.ANPASS) ANPASS.seen(msg, art);
+  if (toast.aus && toast.aus()) return;   // Echo/R1: „Meldungen von oben“ ausgeblendet
   const same = [...box.children].find(x => x._msg === msg && !x.classList.contains("out"));
   if (same) { clearTimeout(same._t); same._t = setTimeout(() => toast.close(same), same._ms); return; }
   const el = document.createElement("div"); el.className = "tp " + art; el._msg = msg; el.setAttribute("role", art === "err" ? "alert" : "status");
@@ -26864,7 +26865,14 @@ const FLASHSCHUTZ = {
   fremd: z => (z.fremd || []).length ? `<p class="hint">Wird nicht angefasst: ${z.fremd.map(f => `${escapeHtml(f.name)} (${escapeHtml(f.weg)})`).join(", ")}</p>` : "",
 };
 const R1 = (() => {
-  const S = { d: null, z: null, busy: false, sich: true, dev: localStorage.getItem("r1_dev") === "1", ziel: "", poll: 0 };
+  const S = { d: null, z: null, busy: false, sich: true, dev: localStorage.getItem("r1_dev") === "1", fang: localStorage.getItem("r1_fang") || "auto", ziel: "", poll: 0 };
+  /* Wege in den Fastboot-Modus (Entwicklermodus): Sven testet sie der Reihe nach, bis einer geht */
+  const FANG = [
+    ["com", "1 · COM wie Rabbit-Tool", "Jarvis gibt dem Start-Modus den Microsoft-Treiber usbser (COM-Anschluss), wartet auf „READY“ und sendet „FASTBOOT“. So machen es das Rabbit Flash Tool und r1_escape."],
+    ["usb", "2 · USB direkt", "Jarvis spricht den Start-Modus ohne COM direkt per USB an (WinUSB)."],
+    ["browser", "3 · Rabbit Flash Tool", "Jarvis öffnet am PC das offizielle Rabbit Flash Tool (Chrome/Edge). Dort bis zum Fastboot-Modus gehen, nichts flashen, dann Tab schließen. Jarvis macht ab Fastboot weiter."],
+    ["fastboot", "4 · Schon im Fastboot", "Der R1 ist schon im Fastboot-Modus (z. B. über das Rabbit-Tool). Jarvis wartet nur und macht weiter."],
+    ["auto", "Automatisch", "COM und USB direkt abwechselnd."]];
   const E = s => escapeHtml(String(s ?? ""));
   const post = async b => { try { return await jantwort(await jpost("/j/r1", b)); } catch (e) { return { fehler: e.message }; } };
   const ZU = { keins: "R1 nicht erkannt (aus ist normal)", preloader: "R1 im Start-Modus", fastboot: "R1 im Fastboot-Modus", fastbootd: "R1 im Fastboot-Modus",
@@ -26932,6 +26940,9 @@ const R1 = (() => {
       h += GK.sec("WO STECKT DER R1?", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : GK.grid(zl.map(zielCard), S.busy ? "Frage PC und Raspberry Pi …" : "Kein PC und kein Raspberry Pi mit Jarvis an. Jarvis am PC öffnen, dann „Neu prüfen“."))
         + `<label class="r1-chk"><input type="checkbox" id="r1-sich" ${S.sich ? "checked" : ""} data-act="r1-sich"> <span><b>Vorher komplett sichern</b> (empfohlen, ca. 11 GB, ~20 Min.). Nur damit kommst du zurück zum Original.</span></label>
         <label class="r1-chk"><input type="checkbox" id="r1-dev" ${S.dev ? "checked" : ""} data-act="r1-dev"> <span><b>Entwicklermodus ist frei</b> („bootloader unlock“ in OS3 an). Jarvis schaltet den R1 selbst in den Fastboot-Modus, du steckst ihn nur ab und wieder an, wenn Jarvis es sagt. Keine Sicherung.</span></label>
+        ${S.dev ? `<div class="r1-h">WEG IN DEN FASTBOOT-MODUS · der Reihe nach testen, bis einer geht</div>
+        <div class="gk-row r1-fang">${FANG.map(([f, t]) => GK.btn((S.fang === f ? "● " : "") + t, "r1-fang", { f }, S.fang === f ? "on" : "", S.busy ? "disabled" : "")).join("")}</div>
+        <p class="hint">${E((FANG.find(x => x[0] === S.fang) || FANG[4])[2])} Jeder Knopf startet das Umflashen sofort mit diesem Weg. Ein Echo am selben USB bleibt unberührt.</p>` : ""}
         <details class="r1-wl" ${!d.wlan_gemerkt && /WLAN bitte/.test((d.job && (d.job.ergebnis || d.job.meldung || d.job.text)) || "") ? "open" : ""}><summary>WLAN für den R1${d.wlan_gemerkt ? ": „" + E(d.wlan_gemerkt) + "“ (gemerkt)" : " (sonst nimmt Jarvis das WLAN des PCs/Knotens)"}</summary>
           <div class="wn-row"><input type="text" id="r1-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="r1-pw" placeholder="Passwort" autocomplete="off"></div>
           <p class="hint">Einmal eintragen reicht: Jarvis merkt sich das WLAN (nur auf deinem Server) und nimmt es für alle weiteren Geräte. Leer lassen = gemerktes WLAN bzw. das WLAN des PCs.</p></details>`);
@@ -26956,7 +26967,7 @@ const R1 = (() => {
       treiber_ok = await treiberFrage(ziel, art, tz);
       if (treiber_ok === null) return;
     }
-    const r = await post({ aktion: art, ziel, sicherung: S.sich && !S.dev, weg: S.dev ? "entwickler" : "auto", ssid: ($("#r1-ssid")?.value || "").trim(), passwort: $("#r1-pw")?.value || "", treiber_ok });
+    const r = await post({ aktion: art, ziel, sicherung: S.sich && !S.dev, weg: S.dev ? "entwickler" : "auto", fang: S.dev ? S.fang : "", ssid: ($("#r1-ssid")?.value || "").trim(), passwort: $("#r1-pw")?.value || "", treiber_ok });
     if (r.fehler) return toast(r.fehler, "err");
     toast(r.meldung || "Läuft", "ok");
     await load(false); tick();
@@ -26991,8 +27002,9 @@ const R1 = (() => {
     if (a === "r1-reload") return load(true);
     if (a === "r1-ziel") { S.ziel = b.value; return render(); }
     if (a === "r1-sich") { S.sich = b.checked; return; }
-    if (a === "r1-dev") { S.dev = b.checked; try { localStorage.setItem("r1_dev", S.dev ? "1" : "0"); } catch (_) {} return; }
+    if (a === "r1-dev") { S.dev = b.checked; try { localStorage.setItem("r1_dev", S.dev ? "1" : "0"); } catch (_) {} return render(); }
     if (b.dataset.z && (a === "r1-start" || a === "r1-setup")) S.ziel = b.dataset.z;
+    if (a === "r1-fang") { S.fang = b.dataset.f || "auto"; try { localStorage.setItem("r1_fang", S.fang); } catch (_) {} render(); return start("start"); }
     if (a === "r1-start") return start("start");
     if (a === "r1-setup") return start("einrichten");
     if (a === "r1-usbdk-weg") {
@@ -27059,6 +27071,8 @@ try { renderSheet(); } catch {}
   :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-h { margin: 14px 0 6px; font-size: 13.5px; opacity: .85; }
   :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-chk { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 6px; }
   :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-chk span { min-width: 0; }
+  #r1-dlg .r1-fang { flex-wrap: wrap; }
+  #r1-dlg .r1-fang .small-btn.on { border-color: var(--accent, #22d3ee); color: var(--accent, #22d3ee); }
   :is(#r1-dlg, #rund-dlg, #handy-dlg) details { margin: 8px 0; }
   :is(#r1-dlg, #rund-dlg, #handy-dlg) summary { cursor: pointer; }
   :is(#r1-dlg, #rund-dlg, #handy-dlg) .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
@@ -27650,7 +27664,7 @@ const SPOT = (() => {
     ring_tempo: "Ring-Tempo (%)", ring_glanz: "Ring leuchtet (Glühen)", ring_animation: "Ring bewegt sich", ring_meldungen: "Neue Meldung = gelber Ring",
     ring_farbe_hoert: "Farbe: hört zu", ring_farbe_denkt: "Farbe: denkt", ring_farbe_spricht: "Farbe: spricht", ring_farbe_mikro: "Farbe: Mikrofon aus",
     ring_farbe_meldung: "Farbe: neue Meldung", ring_farbe_ruhe: "Farbe: wartet", ring_farbe_lautstaerke: "Farbe: Lautstärke",
-    echo_dnd: "Nicht stören", echo_mikro_aus: "Mikrofon aus", echo_helligkeit: "Bildschirm-Helligkeit (%)", echo_lautstaerke: "Lautstärke (%)",
+    popups: "Meldungen von oben einblenden", echo_dnd: "Nicht stören", echo_mikro_aus: "Mikrofon aus", echo_helligkeit: "Bildschirm-Helligkeit (%)", echo_lautstaerke: "Lautstärke (%)",
     echo_statuszeile: "Statuszeile oben (Timer, Nicht stören)", echo_schnellmenue: "Von oben wischen = Schnellmenü", echo_zurueck_wischen: "Vom linken Rand wischen = zurück", woche_farbe: "Farbe Wochentage", mond_farbe: "Farbe Mondphase",
     jahr_farbe: "Farbe Jahresfortschritt", spruch_farbe: "Farbe Spruch", zone_farbe: "Farbe Zeitzone", rand_farbe: "Ringfarbe",
     hintergrund_bild: "Hintergrundbild (https-Link)", hintergrund_abdunkeln: "Bild abdunkeln (%)", hintergrund_tempo: "Hintergrund-Bewegung (Sek.)",
@@ -27692,7 +27706,7 @@ const SPOT = (() => {
     ["Wetter", ["wetter", "wetter_details", "wetter_einheit", "wetter_ort", "wetter_feuchte", "wetter_farbe", "wetter_groesse", "wetter_symbol_groesse"]],
     ["Termine", ["termine", "termine_anzahl", "termine_tage", "termine_ort", "termine_countdown", "termine_ganztags", "termine_heute_fett", "termine_trenner",
       "termine_zeichen", "termine_farbe", "termine_groesse"]],
-    ["Aufgaben & Meldungen", ["aufgaben", "aufgaben_anzahl", "aufgaben_farbe", "aufgaben_groesse", "meldungen", "meldung_min", "meldung_zeilen", "meldung_farbe"]],
+    ["Aufgaben & Meldungen", ["aufgaben", "aufgaben_anzahl", "aufgaben_farbe", "aufgaben_groesse", "popups", "meldungen", "meldung_min", "meldung_zeilen", "meldung_farbe"]],
     ["Jarvis-Kreis", ["kreis", "kreis_stil", "kreis_groesse", "kreis_farbe", "kreis_puls", "kreis_leuchten"]],
     ["Visi (Jarvis als Gesicht)", ["visi_platz", "visi_aussehen", "visi_ausschnitt", "visi_deckkraft", "visi_gefuehle", "visi_nacht", "visi_blick"]],
     ["Home Assistant", ["ha", "ha_namen", "ha_spalten", "ha_farbe", "ha_groesse"]],
@@ -28730,6 +28744,9 @@ const ECHO = (() => {
   const A = () => { try { return (typeof SPOTFACE !== "undefined" && SPOTFACE.cfg && SPOTFACE.cfg()) || {}; } catch { return {}; } };
   const wert = (k, alt) => { const a = A(); return a[k] === undefined || a[k] === null ? alt : a[k]; };
   const dnd = () => !!(K.on && wert("echo_dnd", !!settings.echoDnd));
+  /** Hinweis-Fenster, die von oben kommen (Sven 28.12.), ausgeblendet? Ton, Ansage und gelber Ring bleiben. */
+  const popupsAus = () => !!(K.on && wert("popups", true) === false);
+  toast.aus = popupsAus;
   const mikroAus = () => !!(K.on && wert("echo_mikro_aus", !!settings.echoMikroAus));
   /** Änderung am Gerät geht an den Server: dann zeigt das Fenster am PC denselben Stand (und umgekehrt). */
   async function merk(patch) {
@@ -28949,6 +28966,7 @@ const ECHO = (() => {
         if (k === "zu") esZu();
         else if (k === "dnd") setDnd(!dnd());
         else if (k === "mic") setMikro(!mikroAus());
+        else if (k === "popups") { const aus = !popupsAus(); if (aus) document.querySelectorAll("#toast > *").forEach(toast.close); merk({ popups: !aus }); }
         else if (k === "ring") merk({ ring: a.ring === false });
         else if (k === "stil") merk({ ring_stil: nx(STILE, a.ring_stil || "jarvis") });
         else if (k === "ruhe") merk({ ring_ruhe: nx(RUHE, a.ring_ruhe || "aus") });
@@ -28991,6 +29009,7 @@ const ECHO = (() => {
     const html = `<div class="es-k"><button class="es-zu" data-es="zu" aria-label="Zurück">${ic("zurueck")}</button><div class="es-l">
       <h2 class="es-titel">Einstellungen</h2>
       ${z("dnd", "Nicht stören", "mond", "#a78bfa", sw(dnd()), "Keine Töne, Wecker klingeln")}
+      ${z("popups", "Meldungen von oben", "sprech", "#fbbf24", sw(!popupsAus()), popupsAus() ? "Ausgeblendet" : "Hinweise erscheinen kurz")}
       ${z("mic", "Zuhören (Mikrofon)", "mic", "#ff7b7b", sw(!mikroAus()), mikroAus() ? "Aus: Jarvis hört nicht zu, roter Ring" : "Jarvis hört auf „Jarvis“")}
       ${app(20) ? sl("hell", "Helligkeit", "sonne", "#fbbf24", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
       ${app(19) ? sl("vol", "Lautstärke", "laut", "#34d399", audioMedien(), 0, 100) : ""}
@@ -29066,7 +29085,7 @@ const ECHO = (() => {
   window.jarvisVol = vol;
   /** App api 22: unbekannte eingebaute Taste am Spot = Mute. Den Code merken und in den Einstellungen zeigen (für die Fehlersuche). */
   window.jarvisKeyCode = (code, name) => { try { localStorage.setItem("jarvis.echo.mutecode", `${name} (${code})`); } catch {} };
-  return { aktiv: () => K.on, dnd, mikroAus, setMikro, setDnd, q, es, vol, pv, geraetApp };
+  return { aktiv: () => K.on, dnd, popupsAus, mikroAus, setMikro, setDnd, q, es, vol, pv, geraetApp };
 })();
 /* ================= ECHO_OHR: am Echo/R1 hört Jarvis immer (Sven 20.12.: „Jarvis hört mich auf dem Echo nicht“) =================
    Das Wachwort-Mikrofon ist am Echo das einzige Ohr. Alle 5 s prüfen: läuft es, kommen Töne an (nicht nur Nullen, die Android

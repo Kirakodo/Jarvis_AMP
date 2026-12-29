@@ -187,6 +187,7 @@ public class BackgroundService extends Service {
         f.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(display, f);  // nur vom System, keine anderen Apps
         foreground(false, false);
+        WlanWaechter.start(this);  // Echo/R1: verlorenes WLAN selbst neu verbinden
         Push.start(this);  // Benachrichtigungen vom eigenen Server (Long-Poll)
         DiagHost.start(this);  // Diagnose aus der Ferne (vom PC/Handy/HUD)
         PushJob.schedule(this);
