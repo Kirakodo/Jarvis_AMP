@@ -131450,18 +131450,104 @@ def _handy_fremd(i: dict) -> bool:
     return bool(echo_modell(t) or _re.search(r"rabbit|\br1\b|gsi|\bphh|k65v1|amazon|lenovo_echo", t, _re.I))
 
 
+# Windows-eigener Treiber WinUSB für alte Handys, die Windows in der Recovery oder im Download-Modus nicht kennt. Gleicher Weg wie beim R1
+# (eigenes Zertifikat nur für diesen PC), aber ohne dessen Aufräumen: Hier wird nichts entfernt, ein vorhandener Herstellertreiber hat Vorrang.
+# Bewusst eine eigene Vorlage, damit Änderungen am R1-Treiber hier nichts verstellen.
+HANDY_WIN_WINUSB = r"""# Windows PowerShell 5.1 mit eigenen Modulpfaden (ein geerbter PowerShell-7-Pfad versteckt PKI und das Laufwerk Cert:)
+$env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+Import-Module "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\Microsoft.PowerShell.Security" -ErrorAction SilentlyContinue
+Import-Module "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\PKI" -ErrorAction SilentlyContinue
+trap { Add-Content (Join-Path (Join-Path $env:TEMP 'jarvis-handy-usb') 'treiber.log') "Fehler: $_"; continue }
+$ErrorActionPreference = 'Continue'
+$t = Join-Path $env:TEMP 'jarvis-handy-usb'; Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
+$log = Join-Path $t 'treiber.log'; Set-Content -Path $log -Value "Handy-WinUSB $(Get-Date -Format s)"
+$sdk = '__SDK__'; $pnp = "$env:SystemRoot\System32\pnputil.exe"
+$inf = @'
+[Version]
+Signature   = "$Windows NT$"
+Class       = USBDevice
+ClassGuid   = {88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider    = %Anbieter%
+CatalogFile = jarvis_handy_usb.cat
+DriverVer   = 12/20/2026,1.0.0.0
+
+[Manufacturer]
+%Anbieter% = Geraete,NTamd64,NTarm64
+
+[Geraete.NTamd64]
+%NameFb% = Fb_Install, USB\VID_18D1&PID_D001
+%NameFb% = Fb_Install, USB\Class_FF&SubClass_42&Prot_01
+%Name% = USB_Install, USB\VID_04E8&PID_685D
+
+[Geraete.NTarm64]
+%NameFb% = Fb_Install, USB\VID_18D1&PID_D001
+%NameFb% = Fb_Install, USB\Class_FF&SubClass_42&Prot_01
+%Name% = USB_Install, USB\VID_04E8&PID_685D
+
+[USB_Install]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[USB_Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[USB_Install.HW]
+AddReg = Dev_AddReg
+
+[Dev_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{4B5A7C61-9E2D-4F3B-8A61-0C3D52A7E8F1}"
+
+; Fastboot (Entwicklermodus-Weg): WinUSB mit der Android-Schnittstelle, die fastboot.exe sucht
+[Fb_Install]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[Fb_Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[Fb_Install.HW]
+AddReg = Fb_AddReg
+
+[Fb_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{F72FE0D4-CBCB-407d-8814-9ED673D0DD6B}"
+
+[Strings]
+Anbieter = "Jarvis"
+Name     = "Samsung Download-Modus (Jarvis WinUSB)"
+NameFb   = "Altes Handy, USB-Debugging (Jarvis WinUSB)"
+'@
+Set-Content -Path (Join-Path $t 'jarvis_handy_usb.inf') -Value $inf -Encoding ASCII
+$os = '2:6.1,2:6.2,2:6.3,2:10.0'
+$cdf = "[CatalogHeader]`r`nName=jarvis_handy_usb.cat`r`nResultDir=$t`r`nPublicVersion=0x0000001`r`nEncodingType=0x00010001`r`nCATATTR1=0x10010001:OSAttr:$os`r`n`r`n[CatalogFiles]`r`n<hash>jarvis_handy_usb.inf=$t\jarvis_handy_usb.inf`r`n<hash>jarvis_handy_usb.infATTR1=0x10010001:OSAttr:$os`r`n"
+Set-Content -Path (Join-Path $t 'handy.cdf') -Value $cdf -Encoding ASCII
+& (Join-Path $sdk 'makecat.exe') -v (Join-Path $t 'handy.cdf') 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+if (-not (Test-Path (Join-Path $t 'jarvis_handy_usb.cat'))) { Add-Content $log "makecat fehlgeschlagen"; exit 2 }
+$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Jarvis Handy USB (nur dieser PC)' -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddYears(20)
+if (-not $cert) { Add-Content $log "Zertifikat nicht erstellt: $($Error[0])"; exit 5 }
+$cer = Join-Path $t 'jarvis-handy.cer'; Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+& (Join-Path $sdk 'signtool.exe') sign /sm /s My /sha1 $cert.Thumbprint /fd sha256 (Join-Path $t 'jarvis_handy_usb.cat') 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+$sc = $LASTEXITCODE
+Remove-Item -Path "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
+Set-Content -Path (Join-Path $t 'zert.txt') -Value $cert.Thumbprint
+if ($sc -ne 0) { Add-Content $log "signtool $sc"; exit 3 }
+$vorher = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name)
+& $pnp /add-driver (Join-Path $t 'jarvis_handy_usb.inf') /install 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+$c = $LASTEXITCODE; Add-Content $log "pnputil $c"
+if ($c -ne 0 -and $c -ne 259 -and $c -ne 3010) { exit 4 }
+$neu = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name | Where-Object { $vorher -notcontains $_ })
+Set-Content -Path (Join-Path $t 'neu.txt') -Value ($neu -join "`n")
+& $pnp /scan-devices 2>&1 | Out-Null
+Set-Content -Path '__OK__' -Value 'ok'
+"""
+
+
 def _handy_win_skript(sdk, ok) -> str:
-    """Windows-eigener Treiber WinUSB für alte Handys, die Windows in der Recovery oder im Download-Modus nicht kennt. Gleicher Weg wie beim R1
-    (eigenes Zertifikat nur für diesen PC), aber ohne dessen Aufräumen: Hier wird nichts entfernt, ein vorhandener Herstellertreiber hat Vorrang."""
-    s = R1_WIN_WINUSB.replace("jarvis_r1_winusb", "jarvis_handy_usb").replace("jarvis-r1-winusb", "jarvis-handy-usb").replace("CN=Jarvis R1 USB", "CN=Jarvis Handy USB")
-    a, b = s.index("if (Get-Service UsbDk"), s.index("$inf = @'")
-    s = s[:a] + s[b:]
-    ids = "%NameFb% = Fb_Install, USB\\VID_18D1&PID_D001\n%NameFb% = Fb_Install, USB\\Class_FF&SubClass_42&Prot_01\n%Name% = USB_Install, USB\\VID_04E8&PID_685D\n\n"
-    a, b = s.index("[Geraete.NTamd64]"), s.index("[USB_Install]")
-    s = s[:a] + "[Geraete.NTamd64]\n" + ids + "[Geraete.NTarm64]\n" + ids + s[b:]
-    s = _re.sub(r'(?m)^Name     = .*$', 'Name     = "Samsung Download-Modus (Jarvis WinUSB)"', s)
-    s = _re.sub(r'(?m)^NameFb   = .*$', 'NameFb   = "Altes Handy, USB-Debugging (Jarvis WinUSB)"', s)
-    return s.replace("__SDK__", str(sdk)).replace("__OK__", str(ok)).replace("__OHNE20FF__", "false")
+    return HANDY_WIN_WINUSB.replace("__SDK__", str(sdk)).replace("__OK__", str(ok))
 
 
 _HANDY_WIN_ZURUECK = r"""$t = Join-Path $env:TEMP 'jarvis-handy-usb'; $pnp = "$env:SystemRoot\System32\pnputil.exe"
