@@ -530,22 +530,21 @@ hud_watch &
 disown   # sonst schreibt bash beim Stoppen "Killed hud_watch" in die Konsole
 if [[ $REAL_CERT == 1 ]]; then acme_renew_loop & PIDS+=($!); svc $! "Zertifikat-Erneuerung" ""; fi
 
-# Modell schon beim Start in den Speicher laden, damit die erste Antwort nicht warten muss
-step 3/5 "Modell $MODEL in den Arbeitsspeicher laden"
+# 3) OpenJarvis-Server und Piper (nur lokal). Vor dem Modell: beide starten, während das Modell lädt, statt erst danach.
+step 3/5 "OpenJarvis (Kern) und Piper (Stimme) starten"
+oj_serve() { cd openjarvis && exec .venv/bin/jarvis serve --host 127.0.0.1 --port 8000 --engine ollama --model "$MODEL" --agent "$AGENT"; }
+dienst "OpenJarvis (Kern)" data/logs/openjarvis.log oj_serve
+
+dienst "Piper (Stimme)" data/logs/tts.log tts/.venv/bin/python -I app/server/tts/tts_server.py
+
+# 4) Modell schon beim Start in den Speicher laden, damit die erste Antwort nicht warten muss
+step 4/5 "Modell $MODEL in den Arbeitsspeicher laden"
 preload() { openjarvis/.venv/bin/python -I -c "
 import json, sys, urllib.request
 d = json.dumps({'model': sys.argv[2], 'prompt': '', 'keep_alive': sys.argv[3]}).encode()
 urllib.request.urlopen(urllib.request.Request(sys.argv[1] + '/api/generate', d, {'Content-Type': 'application/json'}), timeout=300).read()
 " "$OLLAMA_HOST" "$MODEL" "$OLLAMA_KEEP_ALIVE" >/dev/null 2>&1; }
 busy "Modell $MODEL vorladen" preload || echo "WARNUNG: Modell konnte nicht vorgeladen werden."
-
-# 4) OpenJarvis-Server (nur lokal)
-step 4/5 "OpenJarvis (Kern) und Piper (Stimme) starten"
-oj_serve() { cd openjarvis && exec .venv/bin/jarvis serve --host 127.0.0.1 --port 8000 --engine ollama --model "$MODEL" --agent "$AGENT"; }
-dienst "OpenJarvis (Kern)" data/logs/openjarvis.log oj_serve
-
-# 5) Piper-Sprachdienst (nur lokal)
-dienst "Piper (Stimme)" data/logs/tts.log tts/.venv/bin/python -I app/server/tts/tts_server.py
 
 upd_watch
 
