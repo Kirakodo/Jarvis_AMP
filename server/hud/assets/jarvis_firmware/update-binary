@@ -11,6 +11,7 @@ ZIP="$3"
 TMP="${JFW_TMP:-/tmp}/jfw"
 MNT="${JFW_MNT:-/mnt/jfw}"
 FSTAB="${JFW_FSTAB:-/etc/recovery.fstab}"
+DEV="${JFW_DEV:-/dev/block}"
 
 sag() { echo "ui_print $1" > "$OUTFD"; echo "ui_print" > "$OUTFD"; }
 
@@ -25,16 +26,27 @@ halt() { sag "JARVIS-FEHLER: $1"; ende; exit 1; }
 
 eigenschaft() { [ -n "$JFW_FSTAB" ] || getprop "$1"; }
 
-# Gerätedatei einer Partition: erst die Tabelle der Recovery, dann der übliche Name
+# Gerätedatei einer Partition: erst die Tabelle der Recovery, dann die üblichen Namen
 block() {
-  e=$(grep -v '^#' "$FSTAB" 2>/dev/null | grep "[[:blank:]]$2[[:blank:]]" | tail -n 1 | { read -r x _; echo "$x"; })
-  if [ "$DYN" = "true" ]; then
-    b="/dev/block/mapper/${e:-$1}$SLOT"
-    case "$e" in /*) b="$e$SLOT" ;; esac
-  else
-    b="${e:-/dev/block/bootdevice/by-name/$1}$SLOT"
+  e=""
+  if [ -f "$FSTAB" ]; then
+    while read -r a b c rest; do
+      case "$a" in "#"*) continue ;; esac
+      if [ "$b" = "$2" ]; then e="$a"                                        # Gerät, Ordner, Dateisystem
+      elif [ "$a" = "$2" ]; then case "$c" in /*) e="$c" ;; esac; fi        # TWRP: Ordner, Dateisystem, Gerät
+    done < "$FSTAB"
   fi
-  if [ -e "$b" ]; then echo "$b"; fi
+  if [ "$DYN" = "true" ]; then
+    b="$DEV/mapper/${e:-$1}$SLOT"
+    case "$e" in /*) b="$e$SLOT" ;; esac
+    if [ -e "$b" ]; then echo "$b"; fi
+    return 0
+  fi
+  g="$1"
+  [ "$g" = system ] && g=SYSTEM   # ältere Samsungs schreiben die Namen groß
+  for b in "$e$SLOT" "$DEV/bootdevice/by-name/$1$SLOT" "$DEV/by-name/$1$SLOT" "$DEV/platform"/*/by-name/"$1$SLOT" "$DEV/platform"/*/by-name/"$g$SLOT"; do
+    if [ -n "$b" ] && [ -e "$b" ]; then echo "$b"; return 0; fi
+  done
 }
 
 einhaengen() {   # Name, Gerätedatei
