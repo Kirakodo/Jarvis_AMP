@@ -37,7 +37,7 @@ jobs:
       - name: Zeichen-Code am PC prüfen
         run: |
           set -e
-          g++ -std=c++17 -O1 -Wall -o "$RUNNER_TEMP/malen_test" rund-firmware/test/malen_test.cpp rund-firmware/jarvis-rund/malen.cpp
+          g++ -std=c++17 -O1 -Wall -o "$RUNNER_TEMP/malen_test" rund-firmware/test/malen_test.cpp rund-firmware/jarvis-rund/malen.cpp rund-firmware/jarvis-rund/tastatur.cpp
           "$RUNNER_TEMP/malen_test"
       - uses: actions/cache@v4
         with:

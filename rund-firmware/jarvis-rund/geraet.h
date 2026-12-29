@@ -18,11 +18,18 @@ struct Einrichtung { String ssid, pw, url, fp, token, name; };
 extern Einrichtung einr;
 void einrLaden();
 void einrSpeichern();
+// ---- Gemerkte WLANs: das stärkste, das da ist, gewinnt. einr.ssid/pw = das zuletzt gewählte (auch für ältere Firmware).
+constexpr int MAX_NETZE = 8;
+struct WlanNetz { char ssid[33], pw[65]; };
+int netzeHolen(WlanNetz *ziel);  // Kopie, gibt die Anzahl zurück
+bool netzMerken(const char *ssid, const char *pw, bool gleich);  // neu oder geändertes Passwort; gleich = sofort dorthin wechseln
+void netzVergessen(const char *ssid);
+void netzWaehlen(const char *ssid);
 String geraeteId();  // MAC, z. B. "a1b2c3d4e5f6"
 
 // ---- Was der Server vorgibt
 struct Flaeche { int16_t x, y, w, h; char id[48]; };
-constexpr int STUFE = 2;  // was diese Firmware kann (der Server richtet sich danach): 2 = laufende Zeiten, Gesten und Tasten frei belegbar
+constexpr int STUFE = 3;  // was diese Firmware kann (der Server richtet sich danach): 2 = laufende Zeiten, Gesten und Tasten frei belegbar, 3 = Tastatur und WLAN-Liste
 constexpr int MAX_FLAECHEN = 24, MAX_SEITEN = 16;
 struct Seite {
   char id[16], v[20], v2[20];  // v = Bild jetzt, v2 = nächstes Bild ab Zeitpunkt ab2
@@ -60,7 +67,10 @@ struct Zustand {
   volatile bool online = false, wlan = false, zeitDa = false, abgemeldet = false;
   volatile uint32_t neuMalen = 1, letzterServer = 0;
   volatile uint8_t wlanGrund = 0;  // warum das WLAN nicht geht (wifi_err_reason_t), 0 = verbunden oder noch kein Versuch zu Ende
-  volatile uint8_t wlanSuche = 0;  // 1 = USB sucht gerade nach Netzen, 2 = Suche fertig, neu verbinden
+  volatile uint32_t wlanStand = 0; // zählt jede Änderung an der WLAN-Liste
+  char wlanName[33] = "", wlanWunsch[33] = "";  // verbunden mit / als Nächstes dorthin
+  volatile bool wlanZeigen = false;             // Jarvis möchte die WLAN-Liste öffnen
+  volatile uint8_t wlanSuche = 0;  // 1 = jemand sucht gerade nach Netzen, 2 = Suche fertig, neu verbinden
   char zeigt[16] = "uhr";          // Seite, die gerade zu sehen ist
   volatile int8_t akku = -1;       // Prozent, -1 = kein Akku
   volatile bool laedt = false;
@@ -85,6 +95,7 @@ const char *wlanText();     // eine Zeile fürs Display: was mit dem WLAN los is
 bool arbeitMelden(const char *ev, const char *id, int wert = 0);  // Ereignis an den Server
 bool arbeitSprechen();      // zuhören, senden, Antwort abspielen
 bool arbeitTon(const char *id);
+bool arbeitEingabe(const char *ziel, const char *text);  // am Gerät getippter Text
 void arbeitStopp();         // laufende Sprach-Runde beenden
 bool arbeitLaeuft();
 
@@ -106,6 +117,16 @@ extern volatile bool wachGehoert;
 void usbStart();
 void usbTakt();
 bool i2cDa(uint8_t adr);
+
+// ---- Eigene Seiten des Geräts: WLAN-Liste und Tastatur (lokal.cpp)
+void wlanOeffnen();
+void eingabeOeffnen(const char *was, bool zahl);
+bool lokalOffen();
+bool lokalNeu();
+void lokalZu();
+void lokalTakt();
+void lokalFinger(int x, int y, bool unten);
+const uint16_t *lokalBild();  // ganzes Bild, nullptr = nichts offen
 
 // ---- Akku, PWR-Taste und Bewegung (teile.cpp)
 void teileStart();
