@@ -185,6 +185,7 @@ public class MainActivity extends Activity {
         }
         neuesWeb();
         if (geraet()) immersive(true);  // Spot/R1: nie Android-Leisten
+        WlanWaechter.start(this);
         if (geraet()) { Besitzer.sperren(this); Besitzer.mikroFrei(this); Besitzer.raender(web); }  // kein Android am Rand, Mikro ohne Nachfrage
         if (state != null) web.restoreState(state);
         if (state == null || web.getUrl() == null) handle(getIntent(), true);
@@ -520,7 +521,8 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                 if (r.isForMainFrame()) {
                     showError("Jarvis ist gerade nicht erreichbar.\n\n" + base + "\n" + e.getDescription()
-                            + "\n\nLäuft die Jarvis-Instanz in AMP?");
+                            + (geraet() ? "\n\nIch versuche es von selbst weiter." : "\n\nLäuft die Jarvis-Instanz in AMP?"));
+                    if (geraet()) selbstWeiter();
                 }
             }
 
@@ -997,13 +999,41 @@ public class MainActivity extends Activity {
     private void showError(String msg) {
         if (errorShown || isFinishing()) return;
         errorShown = true;
-        HudDialog.show(this, "J.A.R.V.I.S · VERBINDUNG", "Jarvis nicht erreichbar", msg, null, "Nochmal", "Verbindung ändern", false, (ok, v) -> {
+        fehlerFenster = HudDialog.show(this, "J.A.R.V.I.S · VERBINDUNG", "Jarvis nicht erreichbar", msg, null, "Nochmal", "Verbindung ändern", false, (ok, v) -> {
             errorShown = false;
-            if (web == null) return;
-            if (ok) web.loadUrl(base + "/?app=1");
+            fehlerFenster = null;
+            if (web == null || vonSelbst) return;
+            if (ok) { ui.removeCallbacks(erreichbar); web.loadUrl(base + "/?app=1"); }
             else startActivity(new Intent(this, SetupActivity.class));
         });
     }
+
+    private android.app.Dialog fehlerFenster;
+    private boolean vonSelbst;
+
+    /**
+     * Echo/R1 (Sven 28.12.): War beim Laden kein WLAN da (z. B. nach einem Stromausfall startet der Router langsamer), blieb die
+     * Fehlermeldung stehen, bis jemand „Nochmal“ tippte. Jetzt alle 5 s nachsehen und Jarvis laden, sobald der Server antwortet.
+     */
+    private void selbstWeiter() {
+        ui.removeCallbacks(erreichbar);
+        ui.postDelayed(erreichbar, 5000);
+    }
+
+    private final Runnable erreichbar = () -> new Thread(() -> {
+        boolean da = WlanWaechter.serverDa(this);
+        ui.post(() -> {
+            if (web == null || isFinishing() || isDestroyed()) return;
+            if (!da) { selbstWeiter(); return; }
+            vonSelbst = true;
+            if (fehlerFenster != null) try { fehlerFenster.dismiss(); } catch (Exception ignored) { }
+            ui.post(() -> {  // erst nach dem Schließen (die Rückmeldung des Fensters kommt über dieselbe Warteschlange)
+                vonSelbst = false;
+                errorShown = false;
+                if (web != null) web.loadUrl(base + "/?app=1&leise=1");
+            });
+        });
+    }, "jarvis-erreichbar").start();
 
     private void notifyUser(String title, String text) {
         if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) {

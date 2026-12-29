@@ -489,7 +489,7 @@ final class Diagnose {
             case "wlanneu": {
                 WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
                 boolean ok;
-                try { ok = wm != null && wm.disconnect() && wm.reconnect(); } catch (Exception e) { ok = false; }
+                try { ok = wm != null && (jarvisGeraet(ctx) ? WlanWaechter.neu(wm) : wm.disconnect() && wm.reconnect()); } catch (Exception e) { ok = false; }
                 if (ok) return ok("WLAN wird neu verbunden (ein paar Sekunden).");
                 if (jarvisGeraet(ctx)) return new JSONObject().put("ok", false).put("meldung", "Android lässt das hier nicht zu. Über USB vom PC: Punkt „Einrichtung vom PC“ › „WLAN vom PC übernehmen“ (🔌).");
                 open(ctx, new Intent(Settings.ACTION_WIFI_SETTINGS));

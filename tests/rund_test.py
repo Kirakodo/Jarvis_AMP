@@ -418,6 +418,23 @@ with TestClient(h.app) as c:
     async def tool(name, **a):
         return await h.TOOLS[name]["fn"](a, {"dev": "pc-1"})
     lauf = lambda co: c.portal.call(_warte, co)  # noqa: E731 - in der Schleife des Servers
+
+    # „Meldungen von oben“ aus (Sven 28.12.): kein Aufleuchten, kein Text auf der Uhr
+    def leuchtet(text):
+        g = h._rund().GERAETE[MAC]
+        vor = len([x for x in g.auftraege if x["was"] == "meldung"])
+
+        async def los():
+            h.announce(text)
+        lauf(los())
+        return len([x for x in g.auftraege if x["was"] == "meldung"]) > vor
+    c.get("/j/rund/takt?n=0", headers=K2)
+    check(leuchtet("Post ist da"), "Meldung lässt das Display aufleuchten")
+    r = lauf(tool("spot_ansicht", geraet="rund", einstellung="Benachrichtigungen", wert="aus"))
+    check("popups ist jetzt aus" in r.get("meldung", "") and not leuchtet("Noch eine Meldung"), "Sprache: Benachrichtigungen aus, Display bleibt ruhig " + str(r)[:120])
+    c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "vorlage": "familie"})
+    check(h.spot_ansicht_get("rund")["ansicht"]["popups"] is False, "Neue Vorlage schaltet die Meldungen nicht wieder ein")
+    h.spot_ansicht_set({"popups": True}, geraet="rund")
     check("Flur" in lauf(tool("rund_status"))["antwort"], "Sprache: Status")
     check("50 %" in lauf(tool("rund_einstellen", was="Lautstärke", wert="50"))["meldung"] and "65 %" in lauf(tool("rund_einstellen", was="lautstärke", wert="lauter"))["meldung"], "Sprache: Lautstärke und lauter")
     check("Mikrofon aus" in lauf(tool("rund_einstellen", was="mikrofon", wert="aus"))["meldung"] and h._rund().GERAETE[MAC].z["mikro_aus"] is True, "Sprache: Mikrofon aus")

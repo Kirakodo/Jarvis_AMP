@@ -82534,6 +82534,8 @@ SPOT_SCHEMA: dict[str, tuple] = {
     "ring_tempo": ("zahl", 100, (25, 300)), "ring_glanz": ("bool", True), "ring_animation": ("bool", True), "ring_meldungen": ("bool", True),
     "ring_farbe_hoert": ("farbe", ""), "ring_farbe_denkt": ("farbe", ""), "ring_farbe_spricht": ("farbe", ""), "ring_farbe_mikro": ("farbe", ""),
     "ring_farbe_meldung": ("farbe", ""), "ring_farbe_ruhe": ("farbe", ""), "ring_farbe_lautstaerke": ("farbe", ""),
+    # Meldungen, die von oben ins Bild kommen (Sven 28.12.): Echo/R1 = Hinweis-Fenster, rundes Display = Text und Aufleuchten
+    "popups": ("bool", True),
     # Gerät (am PC einstellbar, das Gerät übernimmt es sofort; am Gerät geändert, steht es auch hier)
     "echo_dnd": ("bool", False), "echo_mikro_aus": ("bool", False), "echo_helligkeit": ("zahl", 80, (5, 100)), "echo_lautstaerke": ("zahl", 50, (0, 100)),
     "echo_statuszeile": ("bool", True), "echo_schnellmenue": ("bool", True), "echo_zurueck_wischen": ("bool", True),
@@ -82746,7 +82748,7 @@ def spot_ansicht_vorlage(name: str, geraet: str = "spot") -> dict:
     """Vorlage = Standard + ihre Werte (HA-Werte, Farbe, Gruß und eigene Texte bleiben)."""
     g = _ag(geraet)
     cur = spot_ansicht_get(g)["ansicht"]
-    keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis")}
+    keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis", "popups")}
     c = _kv_get(ANSICHT_GERAETE[g][0], {}) or {}
     _kv_set(ANSICHT_GERAETE[g][0], {**c, "ansicht": {}})
     return spot_ansicht_set({**SPOT_VORLAGEN[name][1], **keep}, geraet=g)
@@ -83084,7 +83086,8 @@ _SPOT_FELD = {"visi": "visi_platz", "visi platz": "visi_platz", "visi aussehen":
               "schriftart": "schrift", "schriftgröße": "schrift_groesse", "textgröße": "schrift_groesse", "akzentfarbe": "farbe", "textfarbe": "text_farbe",
               "hintergrundfarbe": "hintergrund_farbe", "ring": "rand", "rahmen": "rand", "seiten": "karussell", "wechseln": "karussell",
               "eigener text": "text", "notiz": "text", "countdown": "countdown_datum", "pixelschutz": "pixel_schutz", "einbrennschutz": "pixel_schutz",
-              "meldung": "meldungen", "animationen": "animation", "mondphase": "mond", "wochentage": "woche", "jahresfortschritt": "jahr",
+              "meldung": "meldungen", "benachrichtigungen": "popups", "benachrichtigung": "popups", "popup": "popups", "meldungen von oben": "popups",
+              "hinweise": "popups", "einblendungen": "popups", "animationen": "animation", "mondphase": "mond", "wochentage": "woche", "jahresfortschritt": "jahr",
               "spruch des tages": "spruch", "zeitzone": "zone", "zweite zeitzone": "zone", "hintergrundbild": "hintergrund_bild", "bild": "hintergrund_bild",
               "uhrfarbe": "uhr_farbe", "kreisfarbe": "kreis_farbe", "kreisstil": "kreis_stil", "einheit": "wetter_einheit", "luftfeuchte": "wetter_feuchte",
               "kontrast": "kontrast", "schriftstärke": "schrift_dicke", "ringfarbe": "rand_farbe", "doppeltippen": "doppeltippen", "lange drücken": "lange_druecken",
@@ -83116,6 +83119,7 @@ def _spot_feld(name: str) -> str:
        "hintergrund_bild (https), hintergrund_abdunkeln, uhr_farbe, uhr_verlauf, uhr_schatten, zeiger_stil, analog_rahmen, analog_datum, kreis_stil (punkt|ring|welle|kern|visi = Jarvis als Gesicht), "
        "kreis_farbe, wetter_einheit (c|f), wetter_feuchte, termine_heute_fett, termine_zeichen, nacht_wochenende_bis, nacht_uhr_groesse, tageszeit_farbe, "
        "kontrast, textschatten, breite, abstand, trennlinien, wischen, doppeltippen, lange_druecken; je Baustein <baustein>_farbe und <baustein>_groesse. "
+       "popups (an/aus) = Benachrichtigungen/Meldungen, die von oben ins Bild kommen, ein- oder ausblenden (Jarvis sagt sie weiter an). "
        "vorlage = eine ganze Vorlage (standard|nachttisch|kueche|minimal|analog|info|smarthome|wecker|sternenhimmel|polarlicht|wortuhr|buero|retro|familie|ozean). Ohne alles: aktuelle Ansicht sagen.",
        {"einstellung": ("text", False, ""), "wert": ("text", False, ""), "vorlage": ("text", False, ""),
         "geraet": ("text", False, "spot (Echo Spot, Standard), r1 (Rabbit R1) oder rund (rundes AMOLED-Display): gleiche Einstellungen, eigene Werte")}, "normal", group=_SPOTG)
@@ -83765,7 +83769,7 @@ def announce(text: str, level: str = "info", push_too: bool = False, source: str
     if _rund_da() and source != RUND_NAME:
         _rund_meld.update(t=time.time(), text=" ".join(str(text or "").split())[:200])
         a = spot_ansicht_get("rund")["ansicht"]
-        if a["ring_meldungen"]:
+        if a["ring_meldungen"] and a["popups"]:
             for g in _rund().GERAETE.values():
                 if g.online() and not g.z["dnd"]:
                     g.auftrag("meldung")
@@ -86502,7 +86506,7 @@ TOOL_BEREICHE = [
      "Alte Handys am USB-Kabel erkennen, für den Cluster einrichten, mit LineageOS umflashen"),
     ("r1", "Rabbit R1", ("r1_", "adb", "fastboot"), ("rabbit", "r1", "adb", "fastboot", "flash"),
      "Rabbit R1 zum Jarvis-Gerät umflashen, Status, Wiederherstellen; adb/fastboot"),
-    ("spot", "Echo Spot", ("spot_",), ("echo spot", "echo-spot", "alexa", "lineage", "umflash", "zifferblatt", "rabbit", "r1 ", "rundes display", "runden display", "runde display"),
+    ("spot", "Echo Spot", ("spot_",), ("echo spot", "echo-spot", "am echo", "vom echo", "dem echo", "alexa", "lineage", "umflash", "zifferblatt", "rabbit", "r1 ", "rundes display", "runden display", "runde display"),
      "Amazon Echo Spot zum Jarvis-Gerät umflashen (statt Alexa), Status, zurück zu Alexa"),
     ("rund", "Rundes Display", ("rund_",), ("rundes display", "runden display", "runde display", "amoled", "esp-display", "esp display", "waveshare", "rundes esp"),
      "Rundes AMOLED-Display (ESP32-S3) mit Jarvis flashen, einrichten, Aussehen, Lautstärke, etwas ansagen oder zeigen"),

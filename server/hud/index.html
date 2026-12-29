@@ -5206,6 +5206,7 @@ function toast(msg, art) {
   toast.log.push({ t: Date.now(), art }); if (toast.log.length > 20) toast.log.shift();
   if (window.ANPASS && ANPASS.blocked(msg)) return;   // vom Nutzer abbestellt („Zeig mir nicht immer …“)
   if (window.ANPASS) ANPASS.seen(msg, art);
+  if (toast.aus && toast.aus()) return;   // Echo/R1: „Meldungen von oben“ ausgeblendet
   const same = [...box.children].find(x => x._msg === msg && !x.classList.contains("out"));
   if (same) { clearTimeout(same._t); same._t = setTimeout(() => toast.close(same), same._ms); return; }
   const el = document.createElement("div"); el.className = "tp " + art; el._msg = msg; el.setAttribute("role", art === "err" ? "alert" : "status");
@@ -27643,7 +27644,7 @@ const SPOT = (() => {
     ring_tempo: "Ring-Tempo (%)", ring_glanz: "Ring leuchtet (Glühen)", ring_animation: "Ring bewegt sich", ring_meldungen: "Neue Meldung = gelber Ring",
     ring_farbe_hoert: "Farbe: hört zu", ring_farbe_denkt: "Farbe: denkt", ring_farbe_spricht: "Farbe: spricht", ring_farbe_mikro: "Farbe: Mikrofon aus",
     ring_farbe_meldung: "Farbe: neue Meldung", ring_farbe_ruhe: "Farbe: wartet", ring_farbe_lautstaerke: "Farbe: Lautstärke",
-    echo_dnd: "Nicht stören", echo_mikro_aus: "Mikrofon aus", echo_helligkeit: "Bildschirm-Helligkeit (%)", echo_lautstaerke: "Lautstärke (%)",
+    popups: "Meldungen von oben einblenden", echo_dnd: "Nicht stören", echo_mikro_aus: "Mikrofon aus", echo_helligkeit: "Bildschirm-Helligkeit (%)", echo_lautstaerke: "Lautstärke (%)",
     echo_statuszeile: "Statuszeile oben (Timer, Nicht stören)", echo_schnellmenue: "Von oben wischen = Schnellmenü", echo_zurueck_wischen: "Vom linken Rand wischen = zurück", woche_farbe: "Farbe Wochentage", mond_farbe: "Farbe Mondphase",
     jahr_farbe: "Farbe Jahresfortschritt", spruch_farbe: "Farbe Spruch", zone_farbe: "Farbe Zeitzone", rand_farbe: "Ringfarbe",
     hintergrund_bild: "Hintergrundbild (https-Link)", hintergrund_abdunkeln: "Bild abdunkeln (%)", hintergrund_tempo: "Hintergrund-Bewegung (Sek.)",
@@ -27685,7 +27686,7 @@ const SPOT = (() => {
     ["Wetter", ["wetter", "wetter_details", "wetter_einheit", "wetter_ort", "wetter_feuchte", "wetter_farbe", "wetter_groesse", "wetter_symbol_groesse"]],
     ["Termine", ["termine", "termine_anzahl", "termine_tage", "termine_ort", "termine_countdown", "termine_ganztags", "termine_heute_fett", "termine_trenner",
       "termine_zeichen", "termine_farbe", "termine_groesse"]],
-    ["Aufgaben & Meldungen", ["aufgaben", "aufgaben_anzahl", "aufgaben_farbe", "aufgaben_groesse", "meldungen", "meldung_min", "meldung_zeilen", "meldung_farbe"]],
+    ["Aufgaben & Meldungen", ["aufgaben", "aufgaben_anzahl", "aufgaben_farbe", "aufgaben_groesse", "popups", "meldungen", "meldung_min", "meldung_zeilen", "meldung_farbe"]],
     ["Jarvis-Kreis", ["kreis", "kreis_stil", "kreis_groesse", "kreis_farbe", "kreis_puls", "kreis_leuchten"]],
     ["Visi (Jarvis als Gesicht)", ["visi_platz", "visi_aussehen", "visi_ausschnitt", "visi_deckkraft", "visi_gefuehle", "visi_nacht", "visi_blick"]],
     ["Home Assistant", ["ha", "ha_namen", "ha_spalten", "ha_farbe", "ha_groesse"]],
@@ -28723,6 +28724,9 @@ const ECHO = (() => {
   const A = () => { try { return (typeof SPOTFACE !== "undefined" && SPOTFACE.cfg && SPOTFACE.cfg()) || {}; } catch { return {}; } };
   const wert = (k, alt) => { const a = A(); return a[k] === undefined || a[k] === null ? alt : a[k]; };
   const dnd = () => !!(K.on && wert("echo_dnd", !!settings.echoDnd));
+  /** Hinweis-Fenster, die von oben kommen (Sven 28.12.), ausgeblendet? Ton, Ansage und gelber Ring bleiben. */
+  const popupsAus = () => !!(K.on && wert("popups", true) === false);
+  toast.aus = popupsAus;
   const mikroAus = () => !!(K.on && wert("echo_mikro_aus", !!settings.echoMikroAus));
   /** Änderung am Gerät geht an den Server: dann zeigt das Fenster am PC denselben Stand (und umgekehrt). */
   async function merk(patch) {
@@ -28942,6 +28946,7 @@ const ECHO = (() => {
         if (k === "zu") esZu();
         else if (k === "dnd") setDnd(!dnd());
         else if (k === "mic") setMikro(!mikroAus());
+        else if (k === "popups") { const aus = !popupsAus(); if (aus) document.querySelectorAll("#toast > *").forEach(toast.close); merk({ popups: !aus }); }
         else if (k === "ring") merk({ ring: a.ring === false });
         else if (k === "stil") merk({ ring_stil: nx(STILE, a.ring_stil || "jarvis") });
         else if (k === "ruhe") merk({ ring_ruhe: nx(RUHE, a.ring_ruhe || "aus") });
@@ -28984,6 +28989,7 @@ const ECHO = (() => {
     const html = `<div class="es-k"><button class="es-zu" data-es="zu" aria-label="Zurück">${ic("zurueck")}</button><div class="es-l">
       <h2 class="es-titel">Einstellungen</h2>
       ${z("dnd", "Nicht stören", "mond", "#a78bfa", sw(dnd()), "Keine Töne, Wecker klingeln")}
+      ${z("popups", "Meldungen von oben", "sprech", "#fbbf24", sw(!popupsAus()), popupsAus() ? "Ausgeblendet" : "Hinweise erscheinen kurz")}
       ${z("mic", "Zuhören (Mikrofon)", "mic", "#ff7b7b", sw(!mikroAus()), mikroAus() ? "Aus: Jarvis hört nicht zu, roter Ring" : "Jarvis hört auf „Jarvis“")}
       ${app(20) ? sl("hell", "Helligkeit", "sonne", "#fbbf24", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
       ${app(19) ? sl("vol", "Lautstärke", "laut", "#34d399", audioMedien(), 0, 100) : ""}
@@ -29059,7 +29065,7 @@ const ECHO = (() => {
   window.jarvisVol = vol;
   /** App api 22: unbekannte eingebaute Taste am Spot = Mute. Den Code merken und in den Einstellungen zeigen (für die Fehlersuche). */
   window.jarvisKeyCode = (code, name) => { try { localStorage.setItem("jarvis.echo.mutecode", `${name} (${code})`); } catch {} };
-  return { aktiv: () => K.on, dnd, mikroAus, setMikro, setDnd, q, es, vol, pv, geraetApp };
+  return { aktiv: () => K.on, dnd, popupsAus, mikroAus, setMikro, setDnd, q, es, vol, pv, geraetApp };
 })();
 /* ================= ECHO_OHR: am Echo/R1 hört Jarvis immer (Sven 20.12.: „Jarvis hört mich auf dem Echo nicht“) =================
    Das Wachwort-Mikrofon ist am Echo das einzige Ohr. Alle 5 s prüfen: läuft es, kommen Töne an (nicht nur Nullen, die Android
