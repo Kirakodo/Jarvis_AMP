@@ -132,6 +132,34 @@ print(f"Android {sh('getprop ro.build.version.release')} (SDK {sdk}), {modell}",
 netz = {"ssid": "AndroidWifi", "passwort": ""} if sdk >= 30 else {}   # so heißt das WLAN im Emulator, ältere haben keins
 
 check(re.fullmatch(r"[0-9a-f]{8,16}", sh("settings get secure android_id")), "Kennung lesbar, daran merkt Jarvis, dass gelöscht wurde")
+# ---- Jarvis liest den echten Bildschirm und tippt selbst (vor dem Sperren auf die Konsole) ----
+sh("settings put global development_settings_enabled 1; settings put global stay_on_while_plugged_in 0")
+r = h._oem_schalter({}, SERIE)
+bild("entwickler")
+check(r in ("an", "grau", "fehlt"), f"Entwickleroptionen bis unten gelesen, OEM-Entsperrung: {r!r}")
+r = h._oem_schalter({}, SERIE, "^Stay awake$")
+check(r == "an" and sh("settings get global stay_on_while_plugged_in") not in ("0", "null", ""), f"Schalter im echten Android selbst umgelegt ({r!r})")
+
+
+class NurSehen:   # letzter Knopf: erkennen, aber nicht drücken, sonst ist der Emulator leer
+    gesehen, echt = [], jh.ALLES_WEG
+
+    def fullmatch(self, t):
+        if self.echt.fullmatch(t):
+            self.gesehen.append(t)
+
+
+jh.ALLES_WEG, knopf = NurSehen(), jh.RESET_KNOPF
+r = sh("am start -S -n 'com.android.settings/.Settings$FactoryResetActivity'")
+if re.search("Error|Exception", r):
+    sh("am start -S -a android.settings.BACKUP_AND_RESET_SETTINGS")
+time.sleep(3)
+r = h._zuruecksetzen({}, SERIE)
+bild("zuruecksetzen")
+check(NurSehen.gesehen, f"Zurücksetzen bis zum letzten Knopf durchgetippt ({r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')]})")
+jh.ALLES_WEG = NurSehen.echt
+sh("input keyevent KEYCODE_HOME; settings put global stay_on_while_plugged_in 0")
+
 sh("settings put global device_provisioned 0; settings put secure user_setup_complete 0")   # wie direkt nach dem Umflashen, ohne Einrichtungs-Assistent
 text, job = richte_ein("A" * 40, firmware=True, **netz)
 check("mit Jarvis verbunden" in text and "nur noch die Konsole" in text and not job["offen"], "eingerichtet und wirklich verbunden")
