@@ -205,6 +205,67 @@ check(r["text"].startswith("S0") and "P" not in r["text"], "PC fällt mitten in 
 o_pc.stirb = False
 h._clu_helfer[hid]["pause"] = 0
 
+# ---- Deine Frage geht vor: Hintergrund-Arbeit auf dem PC hört auf und beginnt danach neu ----
+async def neben(tun):
+    tok = h._KI_NEBENBEI.set(True)
+    try:
+        return await tun
+    finally:
+        h._KI_NEBENBEI.reset(tok)
+
+
+async def vorrang(hinten):
+    a = asyncio.create_task(neben(hinten))
+    await asyncio.sleep(0.8)
+    lief, t0 = o_pc.gleich, time.time()
+    chat = [x async for x in h._ollama_stream(M, [{"role": "user", "content": "Hallo"}], 20, 0.5, 30)]
+    t1, frueh = time.time() - t0, a.done()
+    return lief, chat, t1, frueh, await a
+
+
+async def bild_hinten():
+    async with h.httpx.AsyncClient(timeout=60) as c:
+        return (await h._ollama_post(c, "/api/chat", {"model": M, "messages": [{"role": "user", "content": "x"}], "stream": False, "options": {"num_predict": 20}}, live=False)).json()["message"]["content"]
+ganz = "".join(f"P{i} " for i in range(20))
+for was, tun in (("gestreamt", lambda: h._ai_local_once([{"role": "user", "content": "Tagebuch"}], 20, 0.5)), ("am Stück", bild_hinten)):
+    bis(lambda: not h._clu_jobs, 10)
+    h._clu_helfer[hid]["tempo"][M], o_pc.tps, weg = 100.0, 10, o_pc.abgebrochen
+    lief, chat, t1, frueh, r = run(vorrang(tun()))
+    r = r["text"] + " " if isinstance(r, dict) else r
+    check(lief == 1 and "".join(chat) == ganz and not frueh and bis(lambda: o_pc.abgebrochen > weg, 5), f"Hintergrund ({was}) macht der Chat-Antwort Platz ({t1:.1f} s)")
+    check(r == ganz, f"und kommt danach vollständig und ohne doppelte Teile ({r[:30]!r})")
+h._clu_helfer[hid]["tempo"][M], o_pc.tps = 100.0, 100
+check(bis(lambda: not h._clu_jobs, 5), "kein Auftrag bleibt liegen")
+
+# ---- Gescannte Seiten: Handy zuerst, Bild-KI nur, wo sie besser ist ----
+BRIEF = """Sehr geehrte Damen und Herren, wir berichten über den Aufenthalt des Patienten in
+unserer Klinik. Die Aufnahme erfolgte wegen starker Schmerzen im rechten Knie nach einem
+Sturz auf der Treppe. Bei der Untersuchung zeigte sich eine leichte Schwellung, die in
+den folgenden Tagen gut zurück ging. Der Patient wurde mit einer Schiene versorgt und
+kann das Bein wieder voll belasten. Wir bitten um eine Kontrolle in der Praxis nach zwei
+Wochen und danken für die gute Zusammenarbeit mit Ihnen."""
+TABELLE = "\n".join(f"Leukozyten\n{i},4\n4,0 - 10,0\nG/l" for i in range(30))
+check(h._scan_fliesstext(BRIEF) and not h._scan_fliesstext(TABELLE) and not h._scan_fliesstext("Rechnung 5") and not h._scan_fliesstext("lhr Wnsch qe rtz ulm Kfd oo nn eerr tt " * 12),
+      "Brief gilt als sauber gelesen, Tabelle, Einzeiler und Wortsalat nicht")
+alt3, bildki, handytext = (h._clu_handys, h._clu_ocr, h.vision_describe), [], [BRIEF]
+
+
+async def f_ocr(img, mime, nur_handy=False):
+    return handytext[0]
+
+
+async def f_bild(*a, **kw):
+    bildki.append(1)
+    return "Bild-KI", "lokal:x"
+h._clu_handys, h._clu_ocr, h.vision_describe = lambda: 3, f_ocr, f_bild
+check(run(h._scan_page(b"x", "image/png")) == (BRIEF, "Texterkennung am Handy") and not bildki, "Brief: das Handy reicht, keine Bild-KI")
+handytext[0] = TABELLE
+check(run(h._scan_page(b"x", "image/png"))[0] == "Bild-KI" and bildki, "Tabelle: weiter die Bild-KI")
+h._clu_handys = lambda: 0
+handytext[0] = BRIEF
+check(run(h._scan_page(b"x", "image/png"))[0] == "Bild-KI", "ohne Handy bleibt alles wie bisher")
+h._clu_handys, h._clu_ocr, h.vision_describe = alt3
+
 # ---- Deine Programme gehen vor ----
 tok = {}
 

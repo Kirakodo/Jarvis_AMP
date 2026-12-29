@@ -42,7 +42,24 @@ final class Netz {
         this.fabrik = fp == null || fp.isEmpty() ? null : fabrik(fp.replaceAll("[^0-9A-Fa-f]", "").toLowerCase(Locale.ROOT));
     }
 
+    /**
+     * Schickt daten ab. Eine offen gehaltene Leitung kann der Server inzwischen geschlossen haben, das merkt man erst beim Schreiben:
+     * Dann sofort neu versuchen (höchstens so oft, wie Leitungen offen sein können), statt Jarvis für nicht erreichbar zu halten.
+     */
     JSONObject post(String pfad, JSONObject daten, int lesenMs) throws Exception {
+        for (int n = 0; ; n++) {
+            long t0 = System.nanoTime();
+            try {
+                return einmal(pfad, daten, lesenMs);
+            } catch (Fehler | java.net.ConnectException | java.net.SocketTimeoutException | javax.net.ssl.SSLHandshakeException e) {
+                throw e;
+            } catch (IOException e) {
+                if (n >= 5 || System.nanoTime() - t0 > 1_000_000_000L) throw e;
+            }
+        }
+    }
+
+    private JSONObject einmal(String pfad, JSONObject daten, int lesenMs) throws Exception {
         HttpURLConnection c = auf(pfad, lesenMs);
         try {
             byte[] b = daten.toString().getBytes(StandardCharsets.UTF_8);

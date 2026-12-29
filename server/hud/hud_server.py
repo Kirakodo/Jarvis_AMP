@@ -1907,9 +1907,25 @@ def _stt_nur_sprache(segs: list, x: np.ndarray, hotword: str) -> str:
     return text
 
 
-def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:
+def _ton_lesen(raw: bytes, rate: int = 16000) -> np.ndarray:
+    """Aufnahme (wav, webm, ogg …) als float32. faster-whisper 1.2.1 ruft av.open mit „metadata_errors“ auf, das kennt PyAV ab 19 nicht
+    mehr: Dann schlug jede Spracherkennung mit HTTP 500 fehl (Svens PC, 29.12.). Die Angabe ist entbehrlich und fällt dann weg."""
     from faster_whisper import decode_audio
-    x = decode_audio(io.BytesIO(raw), sampling_rate=16000).astype(np.float32)
+    try:
+        x = decode_audio(io.BytesIO(raw), sampling_rate=rate)
+    except TypeError as exc:
+        if "metadata_errors" not in str(exc):
+            raise
+        import av
+        alt = av.open
+        av.open = lambda *a, metadata_errors=None, **kw: alt(*a, **kw)
+        print("[stt] neues PyAV: Aufnahmen werden ohne „metadata_errors“ gelesen", flush=True)
+        x = decode_audio(io.BytesIO(raw), sampling_rate=rate)
+    return x.astype(np.float32)
+
+
+def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:
+    x = _ton_lesen(raw)
     if x.size == 0:
         return {"text": "", "peak": 0.0}
     # Brummen unter ~100 Hz entfernen
@@ -3676,7 +3692,7 @@ async def _ai_local_once(messages: list, max_tokens: int, temperature: float, js
     """Eine Antwort vom Server-Modell. Gestreamt, damit klar ist, ob es schreibt: Hintergrund-Arbeit bekommt viel Zeit und macht
     Platz, sobald du etwas fragst. Wartest du, und eine Internet-KI darf einspringen, gibt es eine Obergrenze (_ki_fristen)."""
     m = model or LOCAL_MODEL
-    hinter = _KI_TASK.get() == "hintergrund"
+    hinter = _KI_TASK.get() == "hintergrund" or _KI_NEBENBEI.get()
     erste, gesamt = _ki_fristen()
     kalt = not hinter and erste < 300 and await _ki_kalt(m)
     if kalt and _KI_TASK.get() != "schnell":
@@ -10550,16 +10566,42 @@ async def _text_lesen(img: bytes, mime: str) -> str:
             t.cancel()
 
 
-async def _scan_page(img: bytes, mime: str) -> tuple[str, str]:
+_SCAN_WORTE = set("der die das und ist in zu den dem des mit von für auf im ein eine einer nicht bei nach wird wurde sie wir ich am an als aus "
+                  "oder auch sich bis zur zum the and of to is for with on that this by from".split())
+
+
+def _scan_fliesstext(t: str) -> bool:
+    """Sauber gelesener Fließtext (Brief, Bericht)? Dann bringt die viel langsamere Bild-KI nichts mehr. Tabellen, Formulare, Preislisten
+    (kurze Zeilen, viele Zahlen) und Handschrift (Wortsalat) bekommt weiter die Bild-KI, weil sie dort Zeilen und Spalten zusammenhält."""
+    zeilen = [z.split() for z in t.splitlines() if z.strip()]
+    w = [x.strip(".,;:!?()[]\"'„“”-–/") for z in zeilen for x in z]
+    if len(w) < 60:
+        return False
+    kurz = sum(len(z) <= 2 for z in zeilen) / len(zeilen)
+    echt = sum(bool(_re.fullmatch(r"[A-Za-zÄÖÜäöüßéèêàç]+(?:[-/.'’][A-Za-zÄÖÜäöüßéèêàç]+)*", x)) for x in w) / len(w)
+    haeufig = sum(x.lower() in _SCAN_WORTE for x in w) / len(w)
+    return len(w) / len(zeilen) >= 5 and kurz <= 0.25 and echt >= 0.8 and haeufig >= 0.15
+
+
+async def _scan_page(img: bytes, mime: str, sem: asyncio.Semaphore | None = None) -> tuple[str, str]:
+    """sem begrenzt nur die Bild-KI, die Handys lesen nebenher weiter."""
     if mime not in _WEB_IMG or len(img) > 4_500_000:  # Bild-KIs nehmen nur JPEG/PNG/WEBP/GIF bis ~5 MB
         conv = await asyncio.to_thread(_img_to_jpeg, img)
         if conv:
             img, mime = conv, "image/jpeg"
-    txt, how = ("", "")
+    txt, how, handy = "", "", ""
     if mime in _WEB_IMG:
-        txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000, detail=True)
+        if _clu_handys():   # ein Handy liest eine Seite in unter 1 s, die Bild-KI braucht oft über eine Minute
+            try:
+                handy = await asyncio.wait_for(_clu_ocr(img, mime, nur_handy=True), 15)
+            except asyncio.TimeoutError:
+                pass
+            if _scan_fliesstext(handy):
+                return handy, "Texterkennung am Handy"
+        async with sem or _contextlib.nullcontext():
+            txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000, detail=True)
     if not txt:
-        txt = await _text_lesen(img, mime)
+        txt = handy or await _text_lesen(img, mime)
         how = "Texterkennung" if txt else ""
     return txt, how
 
@@ -10573,14 +10615,15 @@ async def _pdf_scan_text(path: Path) -> tuple[str, str]:
     texts: list[str] = [""] * n
     hows: set[str] = set()
     done = 0
-    sem = asyncio.Semaphore(SCAN_PARALLEL + _clu_plaetze())  # mit starken Helfern im Cluster mehr Seiten gleichzeitig
+    n_ki = SCAN_PARALLEL + _clu_plaetze()
+    sem, sem_ki = asyncio.Semaphore(n_ki + 2 * _clu_handys()), asyncio.Semaphore(n_ki)  # mit starken Helfern im Cluster mehr Seiten gleichzeitig
     _file_step(f"Gescannt: {n} Seite{'n' if n > 1 else ''} gefunden, Texterkennung startet")
 
     async def one(i: int) -> None:
         nonlocal done
         async with sem:
             im = await asyncio.to_thread(_pdf_page_image, path, i + 1)
-            txt, how = await _scan_page(*im) if im else ("", "")
+            txt, how = await _scan_page(*im, sem_ki) if im else ("", "")
         if how:
             hows.add(_PROV_NAMES.get(how, how))
         texts[i] = (f"--- Seite {i + 1} ---\n" if n > 1 else "") + (txt or "[Seite nicht lesbar]")
@@ -27037,8 +27080,7 @@ def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:  # noqa: F811 - Stimm
     r = _stt_run_prev(raw, hotword)
     if r.get("text"):
         try:
-            from faster_whisper import decode_audio  # noqa: PLC0415
-            vp = _voiceprint_arr(decode_audio(io.BytesIO(raw), sampling_rate=16000).astype(np.float32))
+            vp = _voiceprint_arr(_ton_lesen(raw))
             if vp:
                 r["vp"] = vp
         except Exception as exc:  # noqa: BLE001
@@ -61867,7 +61909,11 @@ async def _sim_ai(s: dict, msgs: list, n: int = 220, temp: float = 0.9) -> dict:
     if s.get("lern") and _siml_wolke(model or LOCAL_MODEL):
         return {"text": "", "source": "", "error": f"{model or LOCAL_MODEL} rechnet im Internet. In eine Lern-Simulation darf nur ein Modell, das auf dem Server läuft."}
     if not model or model == LOCAL_MODEL:
-        return await ai_chat(msgs, max_tokens=n, temperature=temp, external=False, timeout=60, json_mode=True)
+        tok = _KI_NEBENBEI.set(True)   # deine Fragen gehen immer vor
+        try:
+            return await ai_chat(msgs, max_tokens=n, temperature=temp, external=False, timeout=60, json_mode=True)
+        finally:
+            _KI_NEBENBEI.reset(tok)
     if model in _sim_pull and not _sim_pull[model].done():
         await asyncio.shield(_sim_pull[model])
     body = {"model": model, "messages": msgs, "stream": False, "format": "json", "think": False, "options": {"temperature": temp, "num_predict": n}}
@@ -84018,8 +84064,7 @@ async def _rund_stimme(text: str) -> bytes:
         audio = r.content
 
     def pcm() -> bytes:
-        from faster_whisper import decode_audio  # noqa: PLC0415
-        x = decode_audio(io.BytesIO(audio), sampling_rate=int(16000 / pitch)).astype(np.float32)
+        x = _ton_lesen(audio, int(16000 / pitch))
         spitze = float(np.max(np.abs(x))) if x.size else 0.0
         if spitze > 0.01:
             x = x * min(3.0, 0.92 / spitze)
@@ -93780,8 +93825,7 @@ async def ue_stt(file: UploadFile, sprache: str = Form(""), paar: str = Form("")
     raw = await file.read()
     _stt_opts_set(sens, gain)
     try:
-        from faster_whisper import decode_audio  # noqa: PLC0415
-        x = await asyncio.to_thread(lambda: decode_audio(io.BytesIO(raw), sampling_rate=16000).astype(np.float32))
+        x = await asyncio.to_thread(_ton_lesen, raw)
         pair = [c for c in (paar or "").split(",") if c in UE_LANGS][:2] or None
         lang = sprache if sprache in UE_LANGS else ""
         r = await asyncio.to_thread(_ue_stt_pcm, x, lang, pair)
@@ -121116,6 +121160,9 @@ async def _ki_kalt(modell: str) -> bool:
         return False
 
 
+_KI_NEBENBEI: contextvars.ContextVar[bool] = contextvars.ContextVar("jarvis_ki_nebenbei", default=False)  # niemand wartet darauf (Simulationen)
+
+
 class _KiVorrang(Exception):
     """Hintergrund-Arbeit macht Platz, weil gerade jemand auf eine Antwort wartet."""
 
@@ -121167,7 +121214,7 @@ def _ki_ersatz_da() -> bool:
 def _ki_fristen() -> tuple[float, float]:
     """(Sekunden bis zum ersten Wort, Sekunden insgesamt) für das Server-Modell."""
     t = _KI_TASK.get()
-    if t == "hintergrund":
+    if t == "hintergrund" or _KI_NEBENBEI.get():
         return 600.0, 1800.0
     if _KI_NUR_LOKAL.get():  # keine Internet-KI darf einspringen, aber jemand wartet (muss unter _MEM_WARTEN bleiben, kaltes Modell +60 s)
         return 240.0, 280.0
@@ -125595,6 +125642,7 @@ class _CluJob:
         self.q: asyncio.Queue = asyncio.Queue()
         self.t = self.puls = time.time()
         self.geholt = self.stop = False
+        self.weich = False   # Hintergrund-Arbeit, die für eine Antwort an dich aufhört und danach neu beginnt
         _clu_jobs[self.id] = self
         h["warte"].append(self)
         h["ev"].set()
@@ -125622,6 +125670,8 @@ class _CluJob:
                 continue
             if a == "weg":
                 raise _CluWeg(d)
+            if a == "vorrang":
+                raise _KiVorrang()
             yield a, d
             if a == "fertig":
                 return
@@ -125846,6 +125896,28 @@ def _clu_merke_tempo(h: dict, m: str, d: dict, fest: bool = False) -> None:
 
 
 # ---------------- KI-Fragen: Server oder Helfer ----------------
+CLU_VORRANG_MAX = 3   # so oft weicht dieselbe Hintergrund-Arbeit aus, danach läuft sie durch
+
+
+def _clu_vorrang(job: _CluJob) -> None:
+    """Du wartest auf diese Antwort: Hintergrund-Arbeit auf demselben Gerät hört auf. Zwei Antworten gleichzeitig teilen sich die Grafikkarte,
+    deine käme sonst nur halb so schnell (am 29.12. war Svens PC fast 40 % der Zeit mit Hintergrund-Arbeit belegt)."""
+    for j in list(_clu_jobs.values()):
+        if j is not job and j.h is job.h and j.weich and not j.live:
+            j.weich = False
+            j.q.put_nowait(("vorrang", None))
+
+
+async def _clu_ruhe(h: dict):
+    """Wartet (mit Lebenszeichen), bis auf dem Gerät 2 s lang keine Antwort für dich mehr läuft, höchstens 5 Minuten."""
+    t0 = ruhig = time.time()
+    while time.time() - ruhig < 2 and time.time() - t0 < 300:
+        await asyncio.sleep(0.25)
+        if any(j.live and j.h is h for j in list(_clu_jobs.values())):
+            ruhig = time.time()
+        yield ""
+
+
 class _CluStrom:
     """Sieht für den Aufrufer aus wie die gestreamte Antwort von Ollama. Fällt der Helfer aus, rechnet der Server neu."""
     status_code, fern = 200, True
@@ -125858,8 +125930,30 @@ class _CluStrom:
         return b""
 
     def aiter_lines(self):
-        self.gen = self._zeilen()
+        self.gen = self._mit_vorrang()
         return self.gen
+
+    async def _mit_vorrang(self):
+        for n in range(CLU_VORRANG_MAX + 1):
+            self.job.weich = self.sammeln and not self.job.live and n < CLU_VORRANG_MAX
+            z = self._zeilen()
+            try:
+                async for x in z:
+                    yield x
+                return
+            except _KiVorrang:
+                self.job.ende()
+            finally:
+                await z.aclose()
+            async for x in _clu_ruhe(self.job.h):
+                yield x
+            h = await _clu_waehle_warten(self.body["model"], False, True, self.body)
+            if not h:
+                break
+            self.modell = _clu_welches(h, self.body["model"], self.body)
+            self.job = _CluJob(h, "ki", {"pfad": "/api/chat", "body": _clu_body(self.body, self.modell)})
+        async for x in self._am_server():
+            yield x
 
     async def _zeilen(self):
         gesammelt: list[str] = []
@@ -125890,6 +125984,10 @@ class _CluStrom:
             _clu_weg(self.job, exc)
             if raus:
                 raise httpx.ReadError("Der Helfer im Cluster ist mitten in der Antwort ausgefallen") from None
+        async for z in self._am_server():
+            yield z
+
+    async def _am_server(self):
         self.fern, self.modell = False, self.body["model"]
         await _schutz_warten(self.job.live)
         async with self.c.stream("POST", OLLAMA + "/api/chat", json=self.body) as r:
@@ -126005,13 +126103,15 @@ async def _clu_strom(c, body: dict, live: bool, sammeln: bool):
             _clu["lokal"] -= 1
         return
     job = _CluJob(h, "ki", {"pfad": "/api/chat", "body": _clu_body(body, _clu_welches(h, body["model"], body))}, live=live)
+    if live:
+        _clu_vorrang(job)
     r = _CluStrom(c, job, body, sammeln)
     try:
         yield r
     finally:
-        job.ende()
         if r.gen is not None:
             await r.gen.aclose()
+        r.job.ende()
 
 
 async def _clu_digests() -> dict:
@@ -126037,9 +126137,13 @@ async def _clu_post(c, pfad: str, body: dict, live: bool, **kw):
                           and x["status"]["modelle"][_clu_modell(m)] == soll and (x["status"].get("gpus") or _clu["lokal"])), None)
         else:
             h = await _clu_waehle_warten(m, live, True, body)
-    if h:
+    weicht = 0
+    while h:
         z_m = _clu_welches(h, m, body) if pfad == "/api/chat" else m
         job, t0 = _CluJob(h, "ki", {"pfad": pfad, "body": _clu_body(body, z_m) if pfad == "/api/chat" else body}, live=live), time.time()
+        if live:
+            _clu_vorrang(job)
+        job.weich = not live and weicht < CLU_VORRANG_MAX
         grenze = kw.get("timeout") or c.timeout.read or 300.0
         text, letzte = [], {}
         try:
@@ -126056,10 +126160,21 @@ async def _clu_post(c, pfad: str, body: dict, live: bool, **kw):
                     return httpx.Response(200, json=antwort, request=httpx.Request("POST", OLLAMA + pfad))
                 if time.time() - t0 > (min(grenze, 120.0 if z_m in _clu_turbo(h) else 60.0) if live and not text else grenze):
                     raise _CluWeg("dauert zu lange")
+        except _KiVorrang:
+            job.ende()
+            weicht += 1
+            async for _ in _clu_ruhe(h):
+                pass
+            if pfad == "/api/chat":
+                h = await _clu_waehle_warten(m, live, True, body)
+            elif not _clu_da(h) or _clu_platz(h, "ki") < 1:
+                h = None
+            continue
         except (_CluWeg, ValueError) as exc:
             _clu_weg(job, exc)
         finally:
             job.ende()
+        break
     await _schutz_warten(live)
     _clu["lokal"] += 1
     try:
@@ -126085,14 +126200,23 @@ async def _clu_text(h: dict, art: str, kopf: dict, daten: bytes, grenze: float) 
     raise _CluWeg("ohne Antwort")
 
 
-async def _clu_ocr(img: bytes, mime: str) -> str:
+def _clu_handys() -> int:
+    """So viele alte Handys lesen gerade Text aus Bildern."""
+    return sum(h["status"].get("art") == "handy" and bool(h["status"].get("ocr")) for h in _clu_bereit())
+
+
+async def _clu_ocr(img: bytes, mime: str, nur_handy: bool = False) -> str:
     _clu["ocr"] += 1
     try:   # Alte Handys zuerst, reihum: Sie haben sonst nichts zu tun, der PC gehört deinen Programmen. Der Pi hilft erst bei mehreren Seiten.
         ab = {"handy": 0, "pc": 1}
-        h = next((x for x in sorted(_clu_bereit(), key=lambda x: (ab.get(x["status"].get("art"), 2), x.get("ocr_t", 0))) if x["status"].get("ocr")
-                  and _clu_platz(x, "ocr") > 0 and (x["status"].get("art") in ab or _clu["ocr"] > 2)), None)
-        if not h:
-            return ""
+        while True:
+            h = next((x for x in sorted(_clu_bereit(), key=lambda x: (ab.get(x["status"].get("art"), 2), x.get("ocr_t", 0))) if x["status"].get("ocr")
+                      and _clu_platz(x, "ocr") > 0 and (x["status"].get("art") == "handy" if nur_handy else x["status"].get("art") in ab or _clu["ocr"] > 2)), None)
+            if h:
+                break
+            if not nur_handy or not _clu_handys():
+                return ""
+            await asyncio.sleep(0.1)   # alle Handys lesen gerade: kurz anstehen lohnt sich (der Aufrufer begrenzt die Zeit)
         h["ocr_t"] = time.time()
         return await _clu_text(h, "ocr", {"mime": mime}, img, 120.0)
     except _CluWeg:
@@ -139752,7 +139876,8 @@ if __name__ == "__main__":
     import inspect as _inspect
     if "timeout_graceful_shutdown" in _inspect.signature(uvicorn.Config).parameters:
         tls_kw["timeout_graceful_shutdown"] = 3  # offene Handy-/Live-Verbindungen nicht ewig abwarten
-    config = uvicorn.Config(app, host=HOST, port=PORT, log_level=os.environ.get("JARVIS_LOG_LEVEL", "warning"),
+    # Helfer im Cluster fragen etwa alle 8 s: Die Vorgabe (5 s) schloss ihnen die Leitung unter der Hand weg („Server nicht erreichbar“)
+    config = uvicorn.Config(app, host=HOST, port=PORT, timeout_keep_alive=75, log_level=os.environ.get("JARVIS_LOG_LEVEL", "warning"),
                             forwarded_allow_ips="127.0.0.1", **tls_kw)
     config.load()
     # Zwei Zertifikate auf einem Port: Wer den Namen des echten Zertifikats aufruft (Handy-App), bekommt es.

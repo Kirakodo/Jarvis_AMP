@@ -84,6 +84,7 @@ TESTS: list[dict] = [
     dict(name="Agenten-Kern (Planen, Selbstprüfung, Erfahrungen, Abläufe, Ziele, Sprache)", cmd=[["py", "tests/agent_kern_test.py"]], s=69),
     dict(name="Meeting-Modus (Themen, Info-Karten)", cmd=[["py", "tests/meeting_test.py"]], s=49),
     dict(name="Bild-, Video- und Datei-Analyse schneller (verkleinern, KI-Reihenfolge, sofort fertig)", cmd=[["py", "tests/bild_tempo_test.py"]], s=67),
+    dict(name="Aufnahmen lesen mit neuestem PyAV (Spracherkennung brach mit HTTP 500 ab)", cmd=[["py", "tests/ton_test.py"]], s=15),
     dict(name="Mikrofon-Empfindlichkeit (leise Sprache, Vortrag)", cmd=[["py", "tests/mikrofon_test.py"], ["node", "tests/stille_test.js"]], s=49),
     dict(name="Tasten am PC (Stream Deck: nur dieser PC, keine Webseiten, HUD führt aus)", cmd=[["py", "tests/taste_test.py"]], s=48),
     dict(name="Stream-Deck-Plugin: echter Stand auf den Tasten, schalten, Paket, Audio-Helfer", cmd=[["py", "tests/streamdeck_plugin_test.py"]], s=60),
