@@ -134,6 +134,7 @@ netz = {"ssid": "AndroidWifi", "passwort": ""} if sdk >= 30 else {}   # so heiß
 check(re.fullmatch(r"[0-9a-f]{8,16}", sh("settings get secure android_id")), "Kennung lesbar, daran merkt Jarvis, dass gelöscht wurde")
 # ---- Jarvis liest den echten Bildschirm und tippt selbst (vor dem Sperren auf die Konsole) ----
 sh("settings put global development_settings_enabled 1; settings put global stay_on_while_plugged_in 0")
+print("   ", sh("su 0 pm enable 'com.android.settings/.Settings$DevelopmentSettingsDashboardActivity'"), flush=True)   # macht sonst das 7-malige Tippen auf die Build-Nummer
 sh_echt = h.sh
 
 
@@ -163,9 +164,7 @@ class NurSehen:   # letzter Knopf: erkennen, aber nicht drücken, sonst ist der 
 
 
 jh.ALLES_WEG = NurSehen()
-auf = next((z for z in ("-n 'com.android.settings/.Settings$FactoryResetActivity'", "-a android.settings.BACKUP_AND_RESET_SETTINGS") if h._seite({}, SERIE, z)), "")
-print("   ", auf or "keine Seite zum Zurücksetzen", flush=True)
-r = h._zuruecksetzen({}, SERIE)
+r = h._alles_loeschen({}, SERIE)
 bild("zuruecksetzen")
 check(NurSehen.gesehen, f"Zurücksetzen bis zum letzten Knopf durchgetippt ({r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')]})")
 jh.ALLES_WEG = NurSehen.echt

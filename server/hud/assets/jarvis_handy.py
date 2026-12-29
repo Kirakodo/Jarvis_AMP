@@ -47,6 +47,9 @@ WERK = re.compile(r"Werkseinstellung|Werksreset|factory (data )?reset|erase all 
 ALLES_WEG = re.compile(r"(Alles|Alle|Alle Daten) löschen|(Delete|Erase) (all|everything|all data)", re.I)
 RESET_KNOPF = re.compile(r"(Handy |Telefon |Smartphone |Gerät )?zurücksetzen|Reset( phone| device)?|Alle Daten löschen|Erase all data", re.I)
 RESET_ZEILE = re.compile(r"(Auf )?Werkseinstellungen( zurücksetzen)?|Zurücksetzen auf Werkseinstellungen|Alle Daten löschen( \(.*\))?|Factory data reset|Erase all data( \(.*\))?", re.I)
+# Menüs auf dem Weg dorthin, wenn Android keinen direkten Sprung kennt (Samsung: Allgemeine Verwaltung → Zurücksetzen, sonst System → Optionen zum Zurücksetzen)
+RESET_WEG = re.compile(r"Allgemeine Verwaltung|General management|System|Erweitert|Advanced|Zurücksetzen|Reset|(Optionen zum Zurücksetzen|Reset options)|Sichern (&|und) zurücksetzen|Backup (&|and) reset", re.I)
+RESET_SEITEN = ("-n 'com.android.settings/.Settings$FactoryResetActivity'", "-a android.settings.BACKUP_AND_RESET_SETTINGS", "-a android.settings.SETTINGS")
 PROPS = {"hersteller": "ro.product.manufacturer", "modell": "ro.product.model", "geraet": "ro.product.device", "name": "ro.product.marketname", "android": "ro.build.version.release",
          "sdk": "ro.build.version.sdk", "abi": "ro.product.cpu.abi", "oneui": "ro.build.version.oneui", "sperre": "ro.boot.flash.locked", "vb": "ro.boot.verifiedbootstate",
          "oem": "sys.oem_unlock_allowed", "boot": "ro.boot.bootloader", "lineage": "ro.lineage.version", "serie": "ro.serialno"}
@@ -345,7 +348,7 @@ class Handy:
         """Entwickleroptionen öffnen, „OEM-Entsperrung“ suchen und einschalten. an | grau | fehlt | code (PIN nötig) | leer = nicht lesbar"""
         if self._gesperrt(serie):
             return "code"
-        if not self._seite(job, serie, "-a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key oem_unlock_enable"):
+        if not self._seite(job, serie, "-a com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key oem_unlock_enable"):
             return ""
         vorher, getippt = None, 0
         for _ in range(40):
@@ -424,10 +427,16 @@ class Handy:
             log("Das Handy meldet: OEM-Entsperrung ist noch aus.")
             job["hinweis"], st["naechst"] = aus, time.time() + self.takt * 15
 
+    def _alles_loeschen(self, job: dict, serie: str) -> str:
+        for ziel in RESET_SEITEN:
+            if self._seite(job, serie, ziel) and (r := self._zuruecksetzen(job, serie)):
+                return r
+        return ""
+
     def _zuruecksetzen(self, job: dict, serie: str) -> str:
-        """Auf der offenen Seite „Auf Werkseinstellungen zurücksetzen“ alles bestätigen. los | code (PIN nötig) | leer = kommt nicht weiter"""
-        vorher, zeile, knopf, werk = None, False, False, False
-        for _ in range(25):
+        """Von der offenen Seite der Einstellungen bis „Alles löschen“ durchtippen. los | code (PIN nötig) | leer = kommt nicht weiter"""
+        vorher, zeile, knopf, werk, menues = None, False, False, False, set()
+        for _ in range(50):
             self._halt(job)
             k = self._schirm(serie)
             if self._code(k):
@@ -444,6 +453,10 @@ class Handy:
                 knopf = knopf or "ja"
             elif not zeile and not knopf and (n := passt(RESET_ZEILE)) and len([x for x in k if x.get("text")]) > 1 and vorher is not None:
                 zeile = True
+                self._tippen(serie, n[-1])
+            elif not werk and (n := [x for x in passt(RESET_WEG) if (x.get("text") or "").strip() and x["text"].strip().lower() not in menues]):
+                menues.add(n[-1]["text"].strip().lower())
+                vorher = None
                 self._tippen(serie, n[-1])
             else:
                 jetzt = [(n.get("text"), n["b"]) for n in k]
@@ -677,10 +690,7 @@ class Handy:
                 r = "code" if self._gesperrt(serie) else ""
                 if not r:
                     self.pruefen_eigen(serie)
-                    for ziel in ("-n 'com.android.settings/.Settings$FactoryResetActivity'", "-a android.settings.BACKUP_AND_RESET_SETTINGS"):
-                        if self._seite(job, serie, ziel):
-                            r = self._zuruecksetzen(job, serie)
-                            break
+                    r = self._alles_loeschen(job, serie)
                 v["naechst"] = time.time() + self.takt * (2 if r == "code" else 10)
                 if r == "code":
                     job["hinweis"] = "Bitte am Handy PIN, Muster oder Passwort eingeben, dann geht es weiter. Fragt es nach dem Samsung-Konto, dessen Passwort eingeben." + danach

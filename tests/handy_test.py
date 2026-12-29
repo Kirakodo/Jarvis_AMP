@@ -321,6 +321,7 @@ class Bildschirm:
         z = {"start": ["Uhr"],
              "entwickler": [f"Option {n}" for n in range(9)] + ([] if self.schalter == "fehlt" else [("OEM-Entsperrung", self.p["oem"] == "1")]) + [f"Option {n}" for n in range(9, 14)],
              "frage": ["OEM-Entsperrung zulassen?", "#Abbrechen", "#Aktivieren"], "code": ["PIN eingeben", "!"],
+             "haupt": [f"Menü {n}" for n in range(8)] + ["Allgemeine Verwaltung", "Menü 9"], "verwaltung": ["Allgemeine Verwaltung", "Datum und Uhrzeit", "Zurücksetzen"],
              "liste": ["Zurücksetzen", "Alle Einstellungen zurücksetzen", "Netzwerkeinstellungen zurücksetzen", "Auf Werkseinstellungen zurücksetzen"],
              "reset": ["Auf Werkseinstellungen zurücksetzen", "Alle Daten werden gelöscht"] + [f"App {n}" for n in range(9)] + ["#Zurücksetzen"], "alles": ["Alle Daten auf Werkseinstellungen?", "#Alles löschen"]}
         return z[self.seite][self.oben:self.oben + 6]
@@ -348,6 +349,10 @@ class Bildschirm:
         elif z == "#Aktivieren":
             self.p["oem"] = "1"
             self.auf("entwickler")
+        elif z == "Allgemeine Verwaltung" and self.seite == "haupt":
+            self.auf("verwaltung")
+        elif z == "Zurücksetzen" and self.seite == "verwaltung":
+            self.auf("liste")
         elif z == "Auf Werkseinstellungen zurücksetzen" and self.seite == "liste":
             self.auf("reset")
         elif z == "#Zurücksetzen":
@@ -367,14 +372,18 @@ class Bildschirm:
         if s.startswith("input tap"):
             self.tipp(int(s.split()[3]))
         elif s.startswith("input swipe"):
-            self.oben = max(0, min(self.oben + 3, {"entwickler": 9 if self.schalter != "fehlt" else 8, "reset": 6}.get(self.seite, 0)))
+            self.oben = max(0, min(self.oben + 3, {"entwickler": 9 if self.schalter != "fehlt" else 8, "reset": 6, "haupt": 4}.get(self.seite, 0)))
         elif "APPLICATION_DEVELOPMENT_SETTINGS" in s:
             self.auf("entwickler")
         elif "FactoryResetActivity" in s:
             if self.p.get("nur_liste"):
                 return "Error: Activity class does not exist"
             self.auf("reset")
+        elif s.endswith("android.settings.SETTINGS"):
+            self.auf("haupt")
         elif "BACKUP_AND_RESET" in s:
+            if self.p.get("nur_liste") == "haupt":
+                return "Error: Intent does not match any activities"
             self.auf("liste")
         elif s == "reboot -p":
             self.modus, self.ausgeschaltet = "aus", getattr(self, "ausgeschaltet", 0) + 1
@@ -490,8 +499,8 @@ s = OhneBild({**S10, "oem": "0"}, tmp / "b7")
 r = s.los("umflashen", ja="SM-G973F")
 check(s.gesehen[0] == "OEM-Entsperrung einschalten" and "Entwickleroptionen" in s.gesehen[1] and r.startswith("Alles gelöscht"), "Bildschirm nicht lesbar: Anleitung für den Menschen, „Erledigt, weiter“ zählt nicht, solange der Schalter aus ist")
 
-for w in ({}, {"nur_liste": "1"}):
-    s = SelbstTipper({**S10, "modell": "SM-A556B", "android": "15", "sdk": "35", **w}, tmp / f"b8{len(w)}")
+for n, w in enumerate(({}, {"nur_liste": "1"}, {"nur_liste": "haupt"})):
+    s = SelbstTipper({**S10, "modell": "SM-A556B", "android": "15", "sdk": "35", **w}, tmp / f"b8{n}")
     r = s.los("leeren", ja="SM-A556B")
     check(r.startswith("Alles gelöscht") and s.getippt[-2:] == ["#Zurücksetzen", "#Alles löschen"] and "Netzwerkeinstellungen zurücksetzen" not in s.getippt,
           f"Alles löschen: Jarvis tippt sich selbst durch ({s.getippt})")
