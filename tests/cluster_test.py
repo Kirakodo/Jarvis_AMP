@@ -202,8 +202,76 @@ check(o_pc.n["/api/embed"] == v + 1, "anderer Modell-Stand auf dem PC: Vektoren 
 o_pc.stirb = True
 r = run(h._ai_local_once([{"role": "user", "content": "Hallo"}], 10, 0.5))
 check(r["text"].startswith("S0") and "P" not in r["text"], "PC fällt mitten in der Antwort aus: der Server antwortet vollständig")
+
+
+async def chat():
+    ctx = {"dev": "test", "text": "Hallo", "no_external": True, "base_system": "Du bist Jarvis."}
+    return [e async for e in h.agent_events([{"role": "system", "content": "Du bist Jarvis."}, {"role": "user", "content": "Hallo"}], ctx)]
+h._clu_helfer[hid]["pause"], o_pc.tps = 0, 10   # langsam genug, dass ein Teil schon im Chat steht
+ev = run(chat())
+o_pc.tps = 100
+t = "".join(e.get("text", "") for e in ev if e["t"] == "delta")
+check(t.startswith("P0 ") and "S0 " in t and "S19" in t and ev[-1]["t"] == "done" and "S19" in ev[-1]["text"],
+      f"PC geht aus, während die Antwort schon im Chat steht: der Server schreibt sie fertig ({t[:40]}… {t[-12:]})")
 o_pc.stirb = False
 h._clu_helfer[hid]["pause"] = 0
+
+
+async def ausgeschaltet():
+    """Der PC meldet sich nicht mehr, gilt aber noch 25 s als da: nur die erste Frage wartet auf ihn."""
+    g = {**h._clu_helfer[hid], "id": "pc-0000000000", "warte": [], "ev": asyncio.Event(), "t": time.time() - 10, "pause": 0}
+    job = h._CluJob(g, "ki", {})
+    try:
+        async for _ in job.ereignisse():
+            pass
+    except h._CluWeg:
+        pass
+    finally:
+        job.ende()
+    return g["pause"] > time.time() + 10
+check(run(ausgeschaltet()), "ausgeschalteter PC: die nächste Frage geht gleich an den Server")
+
+
+async def nahtlos():
+    """Zwei Geräte fallen nacheinander aus, die Fortsetzung wiederholt jeweils das Ende: nichts fehlt, nichts steht doppelt da."""
+    teile = [["Der Zug nach Berlin ", "fährt um acht Uhr ab"], ["fährt um acht Uhr ab und ", "kommt gegen Mittag "], ["an."]]
+    fragen = []
+
+    async def stueck_alt(model, messages, *a):
+        fragen.append(messages)
+        n = len(fragen)
+        for x in teile[n - 1]:
+            yield x
+        if n < 3:
+            raise h._CluMitten("weg")
+    alt, h._ollama_stueck = h._ollama_stueck, stueck_alt
+    try:
+        return "".join([x async for x in h._ollama_stream(M, [{"role": "user", "content": "Wann?"}], 20, 0.5, 30)]), fragen
+    finally:
+        h._ollama_stueck = alt
+t, fr = run(nahtlos())
+check(t == "Der Zug nach Berlin fährt um acht Uhr ab und kommt gegen Mittag an." and len(fr) == 3 and fr[2][1]["content"] == "Der Zug nach Berlin fährt um acht Uhr ab und kommt gegen Mittag ",
+      f"zwei Ausfälle nacheinander: Antwort ganz und ohne Doppeltes ({t})")
+
+
+async def lesen(kaputt, nur_handy):
+    """Drei Handys; kaputt = wie viele beim Lesen ausfallen."""
+    dran = []
+
+    async def text(g, art, kopf, daten, grenze):
+        dran.append(g["id"])
+        if len(dran) <= kaputt:
+            raise h._CluWeg("Akku leer")
+        return "gelesen"
+    hs = [{"id": f"hd-{i}", "status": {"art": "handy", "ocr": True}, "ocr_t": i} for i in range(3)]
+    alt = h._clu_bereit, h._clu_platz, h._clu_text
+    h._clu_bereit, h._clu_platz, h._clu_text = lambda: hs, lambda *a, **k: 1, text
+    try:
+        return await asyncio.wait_for(h._clu_ocr(b"x", "image/png", nur_handy=nur_handy), 5), dran
+    finally:
+        h._clu_bereit, h._clu_platz, h._clu_text = alt
+check(run(lesen(2, True)) == ("gelesen", ["hd-0", "hd-1", "hd-2"]), "Handy fällt beim Lesen aus: das nächste liest die Seite")
+check(run(lesen(3, True))[0] == "" and run(lesen(3, False))[0] == "", "alle Handys fallen aus: der Server ist dran, nichts hängt")
 
 # ---- Deine Frage geht vor: Hintergrund-Arbeit auf dem PC hört auf und beginnt danach neu ----
 async def neben(tun):
@@ -212,6 +280,22 @@ async def neben(tun):
         return await tun
     finally:
         h._KI_NEBENBEI.reset(tok)
+
+
+async def lern_schleife():
+    """Lernen und Gedächtnis ordnen (alle 5 Minuten von selbst) zählt als Hintergrund, nicht als Frage von dir."""
+    war, alt = asyncio.get_running_loop().create_future(), h.learn_once
+
+    async def lernt():
+        war.set_result(h._KI_NEBENBEI.get())
+    h.learn_once = lernt
+    t = asyncio.create_task(h._learn_loop(0))
+    try:
+        return await asyncio.wait_for(war, 5)
+    finally:
+        h.learn_once = alt
+        t.cancel()
+check(run(lern_schleife()) is True, "Gedächtnis ordnen läuft im Hintergrund und bremst deinen Chat nicht")
 
 
 async def vorrang(hinten):
