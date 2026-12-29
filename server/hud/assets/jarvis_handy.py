@@ -13,6 +13,7 @@ am USB-Kabel sieht (nie über WLAN), und nie ein Handy mit SIM-Karte oder normal
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -710,7 +711,8 @@ class Handy:
         c, out = self.adb(serie, "push", str(paket), "/tmp/jarvis.zip", timeout=300)
         if c != 0:
             raise RuntimeError("Das Paket kam nicht aufs Handy: " + out[-200:])
-        out = self.sh(serie, "cd /tmp && rm -rf jb && unzip -o -q jarvis.zip META-INF/com/google/android/update-binary -d jb && sh jb/META-INF/com/google/android/update-binary 3 1 /tmp/jarvis.zip; "
+        # | cat: adb gibt einen Socket als Ausgabe, /proc/self/fd/1 lässt sich aber nur bei einer Pipe öffnen
+        out = self.sh(serie, "cd /tmp && rm -rf jb && mkdir jb && unzip -o -q /tmp/jarvis.zip META-INF/com/google/android/update-binary -d jb && sh jb/META-INF/com/google/android/update-binary 3 1 /tmp/jarvis.zip | cat; "
                       "rm -rf /tmp/jb /tmp/jarvis.zip", 300)
         for z in out.splitlines():
             if z.startswith("ui_print ") and z[9:].strip():
@@ -734,6 +736,7 @@ class Handy:
         raise RuntimeError("Der Speicher ist noch in Benutzung. Am Handy in TWRP auf „Mount“ tippen, dort „Disable MTP“ und den Haken bei „Data“ wegnehmen, dann hier nochmal starten.")
 
     def _nullen(self, job: dict, log, serie: str, teil: str, p0: float, p1: float) -> None:
+        # Das dd in TWRP kennt kein conv=. Auf einer Partition braucht es das auch nicht, dort lässt sich nichts abschneiden.
         dev, stueck = self.sh(serie, f"readlink -f {teil}").strip(), 512
         m = re.search(r"^(\d{6,})$", self.sh(serie, f"blockdev --getsize64 {dev}"), re.M)
         if not m:
@@ -744,13 +747,14 @@ class Handy:
         for n, (bs, ab, zahl) in enumerate(teile):
             if job.get("abbrechen") and job.get("abbrechbar"):
                 raise self.d.Stop()
-            out = self.sh(serie, f"dd if=/dev/zero of={dev} bs={bs} seek={ab} count={zahl} conv=notrunc 2>&1; r=$?; sync; echo RC=$r", 600)
+            out = self.sh(serie, f"dd if=/dev/zero of={dev} bs={bs} seek={ab} count={zahl} 2>&1; r=$?; sync; echo RC=$r", 600)
             if "RC=0" not in out:
                 raise RuntimeError("Beim Überschreiben des Speichers kam ein Fehler: " + out[-200:])
             log(f"{min(gross, (ab + zahl) * bs) / 1e9:.1f} von {gross / 1e9:.1f} GB überschrieben", p0 + (p1 - p0) * (n + 1) / len(teile))
         self.sh(serie, "echo 3 > /proc/sys/vm/drop_caches")   # sonst liest die Prüfung nur aus dem Arbeitsspeicher
+        null = hashlib.md5(bytes(1 << 20)).hexdigest()   # Prüfsumme statt Zählen: eine leere Antwort gilt so nie als gelöscht
         for ab in sorted({0, mb // 3, mb // 2, max(0, mb - 1)}):
-            if self.sh(serie, f"dd if={dev} bs=1048576 skip={ab} count=1 2>/dev/null | tr -d '\\000' | wc -c", 60).split()[-1:] != ["0"]:
+            if self.sh(serie, f"dd if={dev} bs=1048576 skip={ab} count=1 2>/dev/null | md5sum", 60).split()[:1] != [null]:
                 raise RuntimeError("Nach dem Überschreiben stehen noch Daten im Speicher. Bitte nochmal starten.")
 
     def _system(self, job: dict, log, serie: str, t: str, rom: str, version: str) -> None:
@@ -760,7 +764,10 @@ class Handy:
         # 20480 Bytes am Ende bleiben frei, dort legt Android den Schlüssel der Verschlüsselung ab
         self.sh(serie, "twrp format data", 300)
         if " /data " not in self.sh(serie, "cat /proc/mounts"):
-            self.sh(serie, f"n=$(blockdev --getsize64 {data}); mke2fs -F -t ext4 -b 4096 {data} $(( (n - 20480) / 4096 )); mount -t ext4 {data} /data", 300)
+            gross = self.sh(serie, f"blockdev --getsize64 {data}").split()[-1:] or [""]   # hier rechnen: die Shell in TWRP kann nur bis 2 GB
+            if not gross[0].isdigit():
+                raise RuntimeError("Die Größe des Speichers ist nicht lesbar. Bitte nochmal starten, es geht dann hier weiter.")
+            self.sh(serie, f"mke2fs -F -t ext4 -b 4096 {data} {(int(gross[0]) - 20480) // 4096}; mount -t ext4 {data} /data", 300)
         self.sh(serie, f"mke2fs -F -t ext4 -b 4096 {cache}; mount -t ext4 {cache} /cache", 120)
         if "GEHT" not in self.sh(serie, f"grep -qE '^({data}|{t}USERDATA) /data ' /proc/mounts && echo x > /data/.jarvis && rm /data/.jarvis && echo GEHT"):
             raise RuntimeError("Der leere Speicher ließ sich nicht neu anlegen. Bitte nochmal starten, es geht dann hier weiter.")
@@ -769,9 +776,9 @@ class Handy:
         if ist.split()[-1:] != [str(soll)]:
             raise RuntimeError("Das System kam nicht vollständig aufs Handy. Bitte nochmal starten, es geht dann hier weiter.")
         # Der Installer schreibt BOOT ganz zum Schluss. Vorher geleert, beweist ein gültiger Kopf danach, dass er bis zum Ende lief.
-        self.sh(serie, f"dd if=/dev/zero of={t}BOOT bs=4096 count=256 conv=notrunc; sync", 60)
+        self.sh(serie, f"dd if=/dev/zero of={t}BOOT bs=4096 count=256; sync", 60)
         # Erst über TWRP. Nimmt TWRP den Befehl nicht an, startet Jarvis den Installer aus dem Paket selbst.
-        for cmd in ("twrp install /data/jarvis-system.zip", "cd /tmp && unzip -o -q /data/jarvis-system.zip META-INF/com/google/android/update-binary -d js1 && chmod 755 js1/META-INF/com/google/android/update-binary "
+        for cmd in ("twrp install /data/jarvis-system.zip", "cd /tmp && mkdir -p js1 && unzip -o -q /data/jarvis-system.zip META-INF/com/google/android/update-binary -d js1 && chmod 755 js1/META-INF/com/google/android/update-binary "
                     "&& js1/META-INF/com/google/android/update-binary 3 1 /data/jarvis-system.zip; rm -rf /tmp/js1"):
             job["abbrechbar"] = False
             try:

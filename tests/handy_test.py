@@ -12,6 +12,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -414,6 +415,7 @@ class S6(Samsung):
         if "twrp format data" in x:
             self.null = (self.ordner / "dev" / "userdata").read_bytes()
         vor = f"""blockdev() {{ stat -Lc %s "$2"; }}; umount() {{ for u; do sed -i "\\# $u #d" {o}/mounts; done; }}; mke2fs() {{ :; }}; sync() {{ :; }}
+dd() {{ case "$*" in *conv=*) echo "dd: conv option disabled" >&2; return 1; esac; command dd "$@" conv=notrunc; }}
 mount() {{ [ "$5" = /data ] || [ "$4" = /data ] && echo "{o}/dev/userdata /data ext4 rw 0 0" >> {o}/mounts; :; }}
 twrp() {{ [ "$1" = format ] && echo "{o}/dev/userdata /data ext4 rw 0 0" >> {o}/mounts; :; }}
 """
@@ -432,6 +434,9 @@ if os.name != "nt":
     alle = "\n".join(s.shell)
     check(r.startswith("Alles gelöscht, Jarvis-Firmware") and "nur noch die Konsole" in r and s.geflasht == [("RECOVERY", True)], r)
     check(s.null is not None and not s.null.strip(b"\0") and len(s.null) == (9 << 20) + 5 * 4096, "S6: der ganze Speicher steht vor dem Neuaufbau auf Null, bis zum letzten Byte")
+    fwtext = (ROOT / "server/hud/assets/jarvis_firmware/update-binary").read_text(encoding="utf-8")
+    check(not re.search(r"\bdd [^\n]*conv=|\| tr |\$\(\(", alle) and not re.search(r"grep [^\n]*\\\||\| tr ", fwtext) and "/tmp/jarvis.zip | cat;" in alle,
+          "S6: nur Befehle, die das abgespeckte dd/grep/sh in TWRP kann (Svens Lauf 29.12.: „conv option disabled“)")
     check((s.ordner / "dev" / "efs").read_bytes() == s.efs and "EFS" not in alle, "S6: Bereich mit der IMEI wird nie angefasst")
     check(all(u.startswith("https://github.com/fakemanoan/") and len(y) == 64 for u, y in s.geladen if "helfer.apk" not in u) and len(s.geladen) == 3, "S6: nur die festen, geprüften Dateien")
     check(alle.index("if=/dev/zero") < alle.index("twrp format data") < alle.index("svc wifi enable") <= alle.index("cmd wifi"), "S6: WLAN erst nach dem Löschen")
