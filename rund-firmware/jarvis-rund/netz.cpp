@@ -160,11 +160,27 @@ static Leitung takt, arbeit;
 
 // ---------------------------------------------------------------- Bilder
 struct Platz { char v[20]; uint16_t *px; uint32_t zuletzt; };
-constexpr int PLAETZE = 9;
+constexpr int PLAETZE = 14, PLAETZE_START = 9;
 static Platz plaetze[PLAETZE];
 
 void bilderStart() {
-  for (auto &p : plaetze) { p.v[0] = 0; p.zuletzt = 0; p.px = (uint16_t *)ps_malloc(BREIT * HOCH * 2); }
+  for (int i = 0; i < PLAETZE; i++) {
+    plaetze[i].v[0] = 0;
+    plaetze[i].zuletzt = 0;
+    plaetze[i].px = i < PLAETZE_START ? (uint16_t *)ps_malloc(BREIT * HOCH * 2) : nullptr;
+  }
+}
+void bilderMehr() {  // 1,6 MB bleiben frei: für gepackte Bilder, TLS und das Wachwort
+  for (int i = PLAETZE_START; i < PLAETZE && ESP.getFreePsram() > BREIT * HOCH * 2 + 1600000; i++) {
+    uint16_t *p = (uint16_t *)ps_malloc(BREIT * HOCH * 2);
+    Sperre s;
+    plaetze[i].px = p;
+  }
+}
+int bilderPlaetze() {
+  int n = 0;
+  for (auto &p : plaetze) n += p.px != nullptr;
+  return n;
 }
 const uint16_t *bildDa(const char *v) {  // nur unter Sperre aufrufen
   if (!v || !*v) return nullptr;
@@ -173,10 +189,8 @@ const uint16_t *bildDa(const char *v) {  // nur unter Sperre aufrufen
   return nullptr;
 }
 static Seite *neueSeiten = nullptr;  // Liste, die gerade geladen wird
-static bool gebraucht(const char *v) {
-  for (int i = 0; i < MAX_SEITEN; i++)
-    for (const Seite *l : {(const Seite *)z.seiten, (const Seite *)neueSeiten})
-      if (l && (!strcmp(l[i].v, v) || !strcmp(l[i].v2, v))) return true;
+static bool inListe(const Seite *l, const char *v) {
+  for (int i = 0; l && i < MAX_SEITEN; i++) if (!strcmp(l[i].v, v) || !strcmp(l[i].v2, v)) return true;
   return false;
 }
 static bool bildHolen(const char *v) {
@@ -191,11 +205,11 @@ static bool bildHolen(const char *v) {
   if (!roh) return false;
   Platz *ziel = nullptr;
   {
-    Sperre s;  // zuerst freie Plätze, dann alte Bilder, die keine Seite mehr braucht, sonst das am längsten nicht gezeigte
+    Sperre s;  // zuerst freie Plätze, dann Bilder, die keine Seite mehr braucht, dann solche nur aus der alten Liste, sonst das am längsten nicht gezeigte
     int bester = -1;
     for (auto &p : plaetze) {
       if (!p.px || (p.v[0] && millis() - p.zuletzt < 1500)) continue;
-      int rang = !p.v[0] ? 2 : !gebraucht(p.v) ? 1 : 0;
+      int rang = !p.v[0] ? 3 : inListe(neueSeiten, p.v) ? 0 : inListe(z.seiten, p.v) ? 1 : 2;
       if (rang > bester || (rang == bester && p.zuletzt < ziel->zuletzt)) { bester = rang; ziel = &p; }
     }
     if (ziel) ziel->v[0] = 0;
@@ -252,6 +266,13 @@ static void vorgaben(cJSON *c) {
   kopie(v.tippen, txt(c, "tippen", v.tippen));
   kopie(v.doppelt, txt(c, "doppelt", v.doppelt));
   kopie(v.lang, txt(c, "lang", v.lang));
+  kopie(v.taste, txt(c, "taste", v.taste));
+  kopie(v.tasteDoppelt, txt(c, "taste_doppelt", v.tasteDoppelt));
+  kopie(v.tasteLang, txt(c, "taste_lang", v.tasteLang));
+  kopie(v.ein, txt(c, "ein", v.ein));
+  kopie(v.einLang, txt(c, "ein_lang", v.einLang));
+  kopie(v.schuetteln, txt(c, "schuetteln", v.schuetteln));
+  v.schuettelKraft = zahl(c, "schuettel_kraft", v.schuettelKraft);
   if (cJSON *r = cJSON_GetObjectItemCaseSensitive(c, "ring")) {
     v.ringAn = zahl(r, "an", 1);
     v.ringRuhe = zahl(r, "ruhe", 0);
@@ -287,6 +308,15 @@ static void seitenLesen(cJSON *liste) {
     kopie(s.rechts, txt(e, "rechts"));
     kopie(s.hoch, txt(e, "hoch"));
     kopie(s.runter, txt(e, "runter"));
+    cJSON *l = cJSON_GetObjectItemCaseSensitive(e, "l");
+    if (cJSON_GetArraySize(l) >= 5) {
+      s.live = cJSON_GetArrayItem(l, 0)->valuedouble;
+      s.liveVon = cJSON_GetArrayItem(l, 1)->valuedouble;
+      s.liveBis = cJSON_GetArrayItem(l, 2)->valuedouble;
+      s.liveY = cJSON_GetArrayItem(l, 3)->valuedouble;
+      cJSON *c = cJSON_GetArrayItem(l, 4);
+      s.liveFarbe = cJSON_IsString(c) && c->valuestring[0] == '#' ? strtoul(c->valuestring + 1, nullptr, 16) : 0x22D3EE;
+    }
     cJSON *f;
     cJSON_ArrayForEach(f, cJSON_GetObjectItemCaseSensitive(e, "f")) {
       if (s.n >= MAX_FLAECHEN || cJSON_GetArraySize(f) < 5) break;
@@ -367,11 +397,13 @@ static void auftraege(cJSON *liste) {
 }
 
 static bool taktEinmal() {
-  char pfad[260];
-  snprintf(pfad, sizeof pfad, "/j/rund/takt?n=%lu&a=%lu&fw=%s&rssi=%d&ip=%s&heap=%lu&psram=%lu&sr=%d&mikro=%d&codec=%d&an=%lu",
+  char pfad[360], akku[32] = "", da[16];
+  { Sperre s; kopie(da, z.zeigt); }
+  if (z.akku >= 0) snprintf(akku, sizeof akku, "&akku=%d&laedt=%d", z.akku, z.laedt);
+  snprintf(pfad, sizeof pfad, "/j/rund/takt?n=%lu&a=%lu&fw=%s&rssi=%d&ip=%s&heap=%lu&psram=%lu&sr=%d&mikro=%d&codec=%d&an=%lu&k=%d&pl=%d&seite=%s%s",
            (unsigned long)stand, (unsigned long)auftragNr, RUND_VERSION, WiFi.RSSI(), WiFi.localIP().toString().c_str(),
            (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getFreePsram(), tonStatus.sr, tonStatus.mikro, tonStatus.codec,
-           (unsigned long)(millis() / 1000));
+           (unsigned long)(millis() / 1000), STUFE, bilderPlaetze(), da, akku);
   int st = takt.anfrage("GET", pfad, nullptr, 0, "", 45000);
   if (st == 401 || st == 403) {
     takt.leeren();
@@ -406,6 +438,30 @@ static bool taktEinmal() {
   return true;
 }
 
+// Der Chip nennt bei jedem Fehlversuch einen Grund. Den merken: fürs Display und für die Prüfung am PC.
+static void wlanEreignis(arduino_event_id_t ev, arduino_event_info_t info) {
+  if (ev == ARDUINO_EVENT_WIFI_STA_GOT_IP) { z.wlanGrund = 0; return; }
+  uint8_t g = info.wifi_sta_disconnected.reason;
+  if (ev != ARDUINO_EVENT_WIFI_STA_DISCONNECTED || g == WIFI_REASON_ASSOC_LEAVE || g == z.wlanGrund) return;  // LEAVE = selbst getrennt
+  z.wlanGrund = g;
+  z.neuMalen = 1;
+}
+const char *wlanText() {
+  switch (z.wlanGrund) {
+    case 0: return "Ich suche das WLAN …";
+    case WIFI_REASON_NO_AP_FOUND: return "WLAN nicht gefunden";
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_MIC_FAILURE:
+    case WIFI_REASON_AUTH_FAIL: return "WLAN-Passwort falsch?";
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD: return "WLAN-Sicherheit passt nicht";
+  }
+  static char t[40];
+  snprintf(t, sizeof t, "WLAN geht nicht (Grund %d)", z.wlanGrund);
+  return t;
+}
+
 // WLAN neu verbinden. ganz = Funkteil aus und wieder an: hilft, wenn sich der Chip nach einem Router-Neustart festgefahren hat.
 static void wlanNeu(bool ganz) {
   takt.zu();
@@ -427,6 +483,8 @@ static void netzTask(void *) {
   String verbunden;
   for (;;) {
     if (!einr.ssid.length() || !einr.url.length()) { z.wlan = z.online = false; vTaskDelay(500); continue; }
+    if (z.wlanSuche == 1) { vTaskDelay(100); continue; }  // während eines Verbindungsversuchs kann der Chip nicht suchen
+    if (z.wlanSuche == 2) { z.wlanSuche = 0; if (WiFi.status() != WL_CONNECTED) verbunden = ""; }
     String soll = einr.ssid + "\n" + einr.pw;
     if (soll != verbunden) {
       versuche++;
@@ -616,6 +674,8 @@ void netzStart() {
   mbedtls_platform_set_calloc_free(psCalloc, heap_caps_free);
   arbeitQ = xQueueCreate(12, sizeof(Auftrag));
   WiFi.persistent(false);
+  WiFi.onEvent(wlanEreignis, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  WiFi.onEvent(wlanEreignis, ARDUINO_EVENT_WIFI_STA_GOT_IP);
   WiFi.mode(WIFI_STA);
   WiFi.setHostname((String("jarvis-rund-") + geraeteId().substring(8)).c_str());
   WiFi.setAutoReconnect(true);

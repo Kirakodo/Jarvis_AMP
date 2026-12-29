@@ -51,6 +51,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Einrichtung per QR-Code auf „Willkommen!“: Ab Android 12 fragt das System so nach, wie das Handy verwaltet wird. Nur das System darf das aufrufen. -->
+        <activity
+            android:name=".Einrichtung"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.app.action.GET_PROVISIONING_MODE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.app.action.ADMIN_POLICY_COMPLIANCE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".Dienst"
             android:exported="false"
@@ -73,6 +89,7 @@
             <meta-data android:name="android.app.device_admin" android:resource="@xml/besitzer" />
             <intent-filter>
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+                <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
             </intent-filter>
         </receiver>
 

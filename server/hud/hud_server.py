@@ -26870,6 +26870,8 @@ async def _t_alles_aktualisieren(a, ctx):
         return {"server_installiert": _vname(cur) or "unbekannt", "neuester_stand": _vname(latest) or "unbekannt",
                 "server_update_da": bool(latest) and cur != latest, "neueste_app": v or "unbekannt",
                 "hinweis": "Den Stand von PC und App prüft das Gerät selbst (Einstellungen → Updates)."}
+    if _rund_da():
+        asyncio.create_task(rund_alle_update())
     return {"ok": True, "text": "Ich prüfe alles und aktualisiere der Reihe nach: erst den Server, dann dieses Gerät. "
                                 "Den Fortschritt siehst du oben.", "_client": {"update_all": "start"}}
 
@@ -82801,14 +82803,57 @@ _SPOT_JA = ("1", "ja", "an", "true", "ein", "on", "zeigen", "anzeigen", "yes")
 
 # Rundes Display (Waveshare ESP32-S3 AMOLED 1,75 Zoll, Sven 25.12.): dieselben Einstellungen, soweit das Display sie kann.
 # Gemalt wird auf dem Server (assets/jarvis_rund.py), das Gerät zeigt nur das fertige Bild.
-_RUND_OHNE = {"start", "karussell", "karussell_sek", "karussell_effekt", "blinken", "kreis_puls", "spruch", "spruch_farbe", "termine_ort", "termine_heute_fett",
-              "termine_trenner", "ha_spalten", "hintergrund_bild", "hintergrund_abdunkeln", "hintergrund_tempo", "textschatten", "trennlinien", "wischen", "animation"}
-_RUND_TIPP = ("sprechen", "seite", "menue", "nichts")
-_RUND_ANDERS = {"tippen": ("wahl", "sprechen", _RUND_TIPP), "doppeltippen": ("wahl", "seite", _RUND_TIPP), "lange_druecken": ("wahl", "menue", _RUND_TIPP),
-                "hintergrund": ("wahl", "verlauf", ("schwarz", "verlauf", "farbe", "sterne", "aurora", "ringe", "raster", "sonnenuntergang", "ozean")),
+_RUND_OHNE = {"start", "karussell_effekt", "blinken", "kreis_puls", "spruch", "spruch_farbe", "termine_ort", "termine_heute_fett",
+              "termine_trenner", "ha_spalten", "hintergrund_tempo", "textschatten", "trennlinien", "wischen", "animation"}
+# Sven (29.12.): „mehr Seiten, mehr Design-Optionen, Tastenbelegung, was bei Tippen, Doppeltippen und Wischen in jede Richtung passiert“
+_RUND_APPS = ("timer", "wecker", "stoppuhr", "fokus", "musik", "licht", "szenen", "vorhersage", "sonne", "kalender", "einkauf", "aufgaben", "notizen", "meldungen",
+              "kamera", "welt", "zaehler", "wuerfel", "lampe", "system", "design", "geraet")
+_RUND_SEITEN = ("wetter", "heute", "zuhause", *_RUND_APPS)
+_RUND_TIPP = ("sprechen", "seite", "vorige", "uhr", "menue", "apps", *_RUND_SEITEN, "mikro", "dnd", "stumm", "lauter", "leiser", "heller", "dunkler", "wetter_sagen",
+              "ueberblick_sagen", "zeit_sagen", "musik_pause", "musik_weiter", "licht_aus", "naechste_vorlage", "befehl_1", "befehl_2", "befehl_3", "nichts")
+_RUND_BEDIENUNG = {
+    "tippen": ("wahl", "sprechen", _RUND_TIPP), "doppeltippen": ("wahl", "seite", _RUND_TIPP), "lange_druecken": ("wahl", "menue", _RUND_TIPP),
+    "wisch_links": ("wahl", "seite", _RUND_TIPP), "wisch_rechts": ("wahl", "vorige", _RUND_TIPP),
+    "wisch_hoch": ("wahl", "apps", _RUND_TIPP), "wisch_runter": ("wahl", "menue", _RUND_TIPP),
+    "taste_kurz": ("wahl", "sprechen", _RUND_TIPP), "taste_doppelt": ("wahl", "apps", _RUND_TIPP), "taste_lang": ("wahl", "mikro", _RUND_TIPP),
+    "ein_kurz": ("wahl", "uhr", _RUND_TIPP), "ein_lang": ("wahl", "nichts", _RUND_TIPP),
+    "schuetteln": ("wahl", "nichts", _RUND_TIPP), "schuettel_kraft": ("wahl", "mittel", ("leicht", "mittel", "fest")),
+    "befehl_1": ("text", "", 120), "befehl_2": ("text", "", 120), "befehl_3": ("text", "", 120),
+    # Seiten
+    "seiten": ("auswahl", ["wetter", "heute", "zuhause"], tuple(x for x in _RUND_SEITEN if x != "lampe"), 8),
+    "apps": ("auswahl", [*_RUND_APPS, "wetter", "heute", "zuhause"], (*_RUND_APPS, "wetter", "heute", "zuhause"), 30),
+    "menue_knoepfe": ("auswahl", ["mikro", "sprechen", "dnd", "timer", "apps", "musik"], ("mikro", "sprechen", "dnd", "stumm", "apps", *_RUND_SEITEN), 6),
+    "seiten_bleiben": ("bool", True), "welt_zonen": ("text", "America/New_York, Europe/London, Asia/Tokyo, Australia/Sydney", 300), "licht_nur": ("ha", [], 30),
+    "fokus_min": ("zahl", 25, (5, 90)), "fokus_pause": ("zahl", 5, (1, 30)),
+    "klingeln": ("wahl", "eigene", ("alle", "eigene", "aus")), "klingelton": ("wahl", "glocke", ("glocke", "sanft", "digital", "tief")),
+    "firmware_auto": ("bool", True),
+}
+_RUND_ANDERS = {**_RUND_BEDIENUNG,
+                "hintergrund": ("wahl", "verlauf", ("schwarz", "verlauf", "farbe", "sterne", "aurora", "nebel", "ringe", "kreuz", "raster", "punkte", "waben", "wellen", "strahlen",
+                                                    "matrix", "sonnenuntergang", "ozean", "bild")),
+                "uhr": ("wahl", "digital", ("digital", "analog", "wort", "stapel", "boegen", "orbit", "hud", "binaer", "aus")),
+                "uhr_stil": ("wahl", "duenn", (*SPOT_SCHEMA["uhr_stil"][2], "zweifarbig")),
+                "analog_stil": ("wahl", "striche", (*SPOT_SCHEMA["analog_stil"][2], "viertel", "taucher", "bunt")),
+                "karten": ("wahl", "glas", ("glas", "voll", "umriss", "schlicht")), "karten_ecken": ("zahl", 100, (0, 200)),
+                "seiten_hintergrund": ("wahl", "verlauf", ("verlauf", "wie_uhr", "schwarz")),
                 "kreis_stil": ("wahl", "punkt", ("punkt", "ring", "welle", "kern")),
                 "reihenfolge": ("liste", [x for x in SPOT_BAUSTEINE if x != "spruch"], tuple(x for x in SPOT_BAUSTEINE if x != "spruch"))}
-RUND_SCHEMA = {k: _RUND_ANDERS.get(k, v) for k, v in SPOT_SCHEMA.items() if k not in _RUND_OHNE and not k.startswith(("visi_", "echo_"))}
+RUND_SCHEMA = {**{k: v for k, v in SPOT_SCHEMA.items() if k not in _RUND_OHNE and not k.startswith(("visi_", "echo_"))}, **_RUND_ANDERS}
+RUND_VORLAGEN = {**SPOT_VORLAGEN,
+                 "reaktor": ("Jarvis-Reaktor", {"uhr": "hud", "hintergrund": "schwarz", "karten": "umriss", "seiten_hintergrund": "schwarz"}),
+                 "ringe3": ("Drei Ringe", {"uhr": "boegen", "hintergrund": "schwarz"}),
+                 "planeten": ("Planeten", {"uhr": "orbit", "hintergrund": "sterne", "seiten_hintergrund": "wie_uhr"}),
+                 "plakat": ("Plakat", {"uhr": "stapel", "uhr_stil": "fett", "hintergrund": "schwarz", "karten": "voll"}),
+                 "binaer": ("Binär", {"uhr": "binaer", "hintergrund": "schwarz", "schrift": "mono"}),
+                 "taucher": ("Taucheruhr", {"uhr": "analog", "analog_stil": "taucher", "zeiger_stil": "breit", "sekunden": True, "hintergrund": "ozean", "analog_datum": True}),
+                 "regenbogen": ("Regenbogen", {"uhr": "analog", "analog_stil": "bunt", "zeiger_stil": "schmal", "hintergrund": "schwarz", "sekunden": True}),
+                 "matrix": ("Matrix", {"uhr_stil": "fett", "schrift": "mono", "hintergrund": "matrix", "karten": "umriss", "karten_ecken": 0}),
+                 "nebel": ("Nebel", {"uhr_stil": "zweifarbig", "hintergrund": "nebel", "seiten_hintergrund": "wie_uhr"}),
+                 "waben": ("Waben", {"uhr_stil": "neon", "hintergrund": "waben", "rand": "minuten", "seiten_hintergrund": "wie_uhr"})}
+
+
+def _ansicht_vorlagen(geraet: str = "spot") -> dict:
+    return RUND_VORLAGEN if geraet == "rund" else SPOT_VORLAGEN
 
 
 def _ansicht_schema(geraet: str = "spot") -> dict:
@@ -82871,7 +82916,11 @@ def _spot_wert(k: str, v, schema: dict | None = None):
             return False, None
     if art == "ha":
         items = v if isinstance(v, list) else _re.split(r"[,\s]+", str(v or ""))
-        return True, [x for x in (str(i).strip() for i in items) if _re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", x)][:6]
+        return True, [x for x in (str(i).strip() for i in items) if _re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", x)][:schema[k][2] if len(schema[k]) > 2 else 6]
+    if art == "auswahl":  # frei gewählte Einträge in eigener Reihenfolge, auch gar keiner
+        items = v if isinstance(v, list) else _re.split(r"[,;\s]+", str(v or "").lower().replace("ü", "ue").replace("ö", "oe").replace("ä", "ae"))
+        wahl = list(dict.fromkeys(x for x in (str(i).strip().lower() for i in items) if x in schema[k][2]))[:schema[k][3]]
+        return bool(wahl or not v or v == "keine"), wahl
     if art == "liste":
         items = v if isinstance(v, list) else _re.split(r"[,\s]+", str(v or ""))
         seen: list = []
@@ -82924,7 +82973,7 @@ def _ag(geraet: str | None) -> str:
 
 def _tasten_namen(geraet: str = "spot") -> dict:
     g = _ag(geraet)
-    return {} if g == "rund" else R1_TASTEN if g == "r1" else SPOT_TASTEN  # rundes Display: Taste fest (kurz = sprechen, lang = Mikrofon)
+    return {} if g == "rund" else R1_TASTEN if g == "r1" else SPOT_TASTEN  # rundes Display: Tasten stehen in der Ansicht (taste_kurz, ein_kurz …)
 
 
 def spot_ansicht_get(geraet: str = "spot") -> dict:
@@ -82967,10 +83016,11 @@ def spot_ansicht_vorlage(name: str, geraet: str = "spot") -> dict:
     """Vorlage = Standard + ihre Werte (HA-Werte, Farbe, Gruß und eigene Texte bleiben)."""
     g = _ag(geraet)
     cur = spot_ansicht_get(g)["ansicht"]
-    keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis", "popups")}
+    keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis", "popups",
+                                *(("hintergrund_bild", *_RUND_BEDIENUNG) if g == "rund" else ()))}  # beim runden Display bleiben Belegung und Seiten
     c = _kv_get(ANSICHT_GERAETE[g][0], {}) or {}
     _kv_set(ANSICHT_GERAETE[g][0], {**c, "ansicht": {}})
-    return spot_ansicht_set({**SPOT_VORLAGEN[name][1], **keep}, geraet=g)
+    return spot_ansicht_set({**_ansicht_vorlagen(g)[name][1], **keep}, geraet=g)
 
 
 @app.get("/j/spot/ansicht")
@@ -82978,9 +83028,9 @@ async def spot_ansicht_api(geraet: str = "spot"):
     g = _ag(geraet)
     return JSONResponse({**spot_ansicht_get(g), "geraet": g, "geraet_name": ANSICHT_GERAETE[g][1], "tasten_namen": _tasten_namen(g), "aktionen": SPOT_AKTIONEN,
                          "std": {"ansicht": _ansicht_std(g), "tasten": SPOT_TASTEN_STD},
-                         "schema": {k: {"art": v[0], "std": v[1], **({"opts": list(v[2])} if v[0] in ("wahl", "liste") else {}),
+                         "schema": {k: {"art": v[0], "std": v[1], **({"opts": list(v[2])} if v[0] in ("wahl", "liste", "auswahl") else {}), **({"hoechstens": v[3]} if v[0] == "auswahl" else {}), **({"laenge": v[2]} if v[0] == "text" else {}),
                                         **({"min": v[2][0], "max": v[2][1]} if v[0] == "zahl" else {})} for k, v in _ansicht_schema(g).items()},
-                         "vorlagen": {k: n for k, (n, _) in SPOT_VORLAGEN.items()}},
+                         "vorlagen": {k: n for k, (n, _) in _ansicht_vorlagen(g).items()}},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -82997,7 +83047,7 @@ async def spot_ansicht_post(request: Request):
         _kv_set(ANSICHT_GERAETE[g][0], {})
         neu = spot_ansicht_set(geraet=g)
     elif d.get("vorlage"):
-        if str(d["vorlage"]) not in SPOT_VORLAGEN:
+        if str(d["vorlage"]) not in _ansicht_vorlagen(g):
             return JSONResponse({"fehler": "Unbekannte Vorlage"})
         neu = spot_ansicht_vorlage(str(d["vorlage"]), g)
     else:
@@ -83310,15 +83360,22 @@ _SPOT_FELD = {"visi": "visi_platz", "visi platz": "visi_platz", "visi aussehen":
               "spruch des tages": "spruch", "zeitzone": "zone", "zweite zeitzone": "zone", "hintergrundbild": "hintergrund_bild", "bild": "hintergrund_bild",
               "uhrfarbe": "uhr_farbe", "kreisfarbe": "kreis_farbe", "kreisstil": "kreis_stil", "einheit": "wetter_einheit", "luftfeuchte": "wetter_feuchte",
               "kontrast": "kontrast", "schriftstärke": "schrift_dicke", "ringfarbe": "rand_farbe", "doppeltippen": "doppeltippen", "lange drücken": "lange_druecken",
-              "effekt": "karussell_effekt", "breite": "breite", "abstand": "abstand"}
+              "effekt": "karussell_effekt", "breite": "breite", "abstand": "abstand",
+              # nur rundes Display
+              "links wischen": "wisch_links", "nach links wischen": "wisch_links", "rechts wischen": "wisch_rechts", "nach rechts wischen": "wisch_rechts",
+              "hoch wischen": "wisch_hoch", "nach oben wischen": "wisch_hoch", "runter wischen": "wisch_runter", "nach unten wischen": "wisch_runter",
+              "taste": "taste_kurz", "taste doppelt": "taste_doppelt", "taste lang": "taste_lang", "ein-taste": "ein_kurz", "wischseiten": "seiten",
+              "schnellmenü": "menue_knoepfe", "schnellmenue": "menue_knoepfe", "schütteln": "schuetteln", "weltuhr": "welt_zonen", "kartenstil": "karten", "karten-stil": "karten",
+              "ecken": "karten_ecken", "seitenhintergrund": "seiten_hintergrund", "firmware": "firmware_auto", "automatische updates": "firmware_auto",
+              "alle funktionen": "apps", "arbeitszeit": "fokus_min", "pausenzeit": "fokus_pause", "lampen": "licht_nur"}
 
 
 def _spot_feld(name: str) -> str:
     n = str(name or "").strip().lower()
-    if n in SPOT_SCHEMA:
+    if n in SPOT_SCHEMA or n in RUND_SCHEMA:
         return n
     n2 = n.replace("ü", "ue").replace("ö", "oe").replace("ä", "ae").replace(" ", "_").replace("-", "_")
-    return n2 if n2 in SPOT_SCHEMA else _SPOT_FELD.get(n, "")
+    return n2 if n2 in SPOT_SCHEMA or n2 in RUND_SCHEMA else _SPOT_FELD.get(n, "")
 
 
 @_tool("spot_ansicht", "Aussehen von Jarvis auf dem Echo Spot, Rabbit R1 (geraet=r1) oder runden Display (geraet=rund) ändern oder abfragen (rundes Zifferblatt, sehr viele Einstellungen). "
@@ -83339,29 +83396,37 @@ def _spot_feld(name: str) -> str:
        "kreis_farbe, wetter_einheit (c|f), wetter_feuchte, termine_heute_fett, termine_zeichen, nacht_wochenende_bis, nacht_uhr_groesse, tageszeit_farbe, "
        "kontrast, textschatten, breite, abstand, trennlinien, wischen, doppeltippen, lange_druecken; je Baustein <baustein>_farbe und <baustein>_groesse. "
        "popups (an/aus) = Benachrichtigungen/Meldungen, die von oben ins Bild kommen, ein- oder ausblenden (Jarvis sagt sie weiter an). "
-       "vorlage = eine ganze Vorlage (standard|nachttisch|kueche|minimal|analog|info|smarthome|wecker|sternenhimmel|polarlicht|wortuhr|buero|retro|familie|ozean). Ohne alles: aktuelle Ansicht sagen.",
+       "vorlage = eine ganze Vorlage (standard|nachttisch|kueche|minimal|analog|info|smarthome|wecker|sternenhimmel|polarlicht|wortuhr|buero|retro|familie|ozean). "
+       "NUR rundes Display (geraet=rund): uhr auch stapel|boegen|orbit|hud|binaer; hintergrund auch nebel|kreuz|punkte|waben|wellen|strahlen|matrix|bild; analog_stil auch viertel|taucher|bunt; "
+       "karten (glas|voll|umriss|schlicht), karten_ecken, seiten_hintergrund (verlauf|wie_uhr|schwarz); Belegung: tippen, doppeltippen, lange_druecken, wisch_links, wisch_rechts, wisch_hoch, "
+       "wisch_runter, taste_kurz, taste_doppelt, taste_lang (BOOT-Taste), ein_kurz, ein_lang (PWR-Taste), schuetteln = " + "|".join(_RUND_TIPP) + "; befehl_1 bis befehl_3 = eigener Satz an Jarvis; "
+       "seiten (Seiten neben der Uhr, mit Komma), menue_knoepfe (höchstens 6), apps, seiten_bleiben, welt_zonen, licht_nur, fokus_min, fokus_pause, klingeln (alle|eigene|aus), "
+       "klingelton (glocke|sanft|digital|tief), firmware_auto (Firmware nachts selbst aktualisieren); Vorlagen auch reaktor|ringe3|planeten|plakat|binaer|taucher|regenbogen|matrix|nebel|waben. "
+       "Ohne alles: aktuelle Ansicht sagen.",
        {"einstellung": ("text", False, ""), "wert": ("text", False, ""), "vorlage": ("text", False, ""),
         "geraet": ("text", False, "spot (Echo Spot, Standard), r1 (Rabbit R1) oder rund (rundes AMOLED-Display): gleiche Einstellungen, eigene Werte")}, "normal", group=_SPOTG)
 async def _t_spot_ansicht(a, ctx):
     g = _ag(a.get("geraet")); gn = ANSICHT_GERAETE[g][1]
     v = str(a.get("vorlage") or "").strip().lower().replace("ü", "ue")
     if v:
-        if v not in SPOT_VORLAGEN:
-            return {"fehler": "Unbekannte Vorlage. Möglich: " + ", ".join(SPOT_VORLAGEN)}
+        if v not in _ansicht_vorlagen(g):
+            v = next((k for k, (n, _x) in _ansicht_vorlagen(g).items() if _norm_de(n) == _norm_de(v)), v)
+        if v not in _ansicht_vorlagen(g):
+            return {"fehler": "Unbekannte Vorlage. Möglich: " + ", ".join(_ansicht_vorlagen(g))}
         spot_ansicht_vorlage(v, g)
-        return {"meldung": f"{gn} zeigt jetzt die Vorlage „{SPOT_VORLAGEN[v][0]}“."}
+        return {"meldung": f"{gn} zeigt jetzt die Vorlage „{_ansicht_vorlagen(g)[v][0]}“."}
     k = _spot_feld(a.get("einstellung"))
     if not k:
         if a.get("einstellung"):
             return {"fehler": f"Die Einstellung „{a.get('einstellung')}“ kenne ich nicht.", "einstellungen": list(_ansicht_schema(g))}
-        return {"geraet": gn, "ansicht": spot_ansicht_get(g)["ansicht"], "vorlagen": {x: n for x, (n, _) in SPOT_VORLAGEN.items()}}
+        return {"geraet": gn, "ansicht": spot_ansicht_get(g)["ansicht"], "vorlagen": {x: n for x, (n, _) in _ansicht_vorlagen(g).items()}}
     schema = _ansicht_schema(g)
     if k not in schema:
         return {"fehler": f"„{k}“ gibt es auf dem {gn} nicht.", "einstellungen": list(schema)}
     ok, _w = _spot_wert(k, a.get("wert", ""), schema)
     if not ok:
         sch = schema[k]
-        return {"fehler": f"„{a.get('wert')}“ passt nicht zu {k}." + (f" Möglich: {', '.join(sch[2])}." if sch[0] == "wahl" else "")
+        return {"fehler": f"„{a.get('wert')}“ passt nicht zu {k}." + (f" Möglich: {', '.join(sch[2])}." if sch[0] in ("wahl", "auswahl") else "")
                 + (f" Bereich {sch[2][0]}–{sch[2][1]}." if sch[0] == "zahl" else "")}
     neu = spot_ansicht_set({k: a.get("wert", "")}, geraet=g)["ansicht"]
     w = neu[k]
@@ -83374,14 +83439,46 @@ _SPOT_TASTE_NAMEN = {"rad hoch": "laut", "rad rauf": "laut", "rad runter": "leis
                      "mute": "mute", "stumm": "mute", "aus": "mute", "power": "mute"}
 
 
-@_tool("spot_taste", "Festlegen, was eine Taste am Echo Spot oder Rabbit R1 (geraet=r1) tut. taste: lauter|leiser|mute, art: kurz|lang|doppelt, aktion: lauter|leiser|stumm|sprechen|ansicht|seite|nacht|chat|termine|wetter|nichts|befehl. "
+_RUND_GRIFFE = {"links": "wisch_links", "rechts": "wisch_rechts", "hoch": "wisch_hoch", "oben": "wisch_hoch", "runter": "wisch_runter", "unten": "wisch_runter", "schuettel": "schuetteln"}
+
+
+def _rund_taste(a: dict) -> dict:
+    """Tasten und Gesten des runden Displays belegen. Ein eigener Satz kommt auf einen freien Platz befehl_1 bis befehl_3."""
+    um = lambda x: str(x or "").strip().lower().replace("ü", "ue").replace("ö", "oe").replace("ä", "ae")  # noqa: E731
+    cur, t, art, akt, bef = spot_ansicht_get("rund")["ansicht"], um(a.get("taste")), um(a.get("art")) or "kurz", um(a.get("aktion")).replace(" ", "_"), str(a.get("befehl") or "").strip()
+    griffe = [k for k, v in _RUND_BEDIENUNG.items() if v[0] == "wahl" and v[2] is _RUND_TIPP]
+    if not t and not akt and not bef:
+        return {"geraet": "Rundes Display", "belegung": {k: cur[cur[k]] or cur[k] if cur[k].startswith("befehl_") else cur[k] for k in griffe}}
+    art = {"lange": "lang", "gedrueckt": "lang", "zweimal": "doppelt", "doppel": "doppelt", "einmal": "kurz"}.get(art, art)
+    k = t if t in griffe else next((v for w, v in _RUND_GRIFFE.items() if w in t), None)
+    if not k and "tipp" in t:
+        k = {"doppelt": "doppeltippen", "lang": "lange_druecken"}.get("doppelt" if "doppel" in t else art, "tippen")
+    if not k:
+        k = ("ein_" if any(w in t for w in ("pwr", "power", "ein", "an/aus")) else "taste_") + art
+    if k not in griffe:
+        return {"fehler": "Diese Taste oder Geste gibt es am runden Display nicht. Möglich: " + ", ".join(griffe) + "."}
+    neu = {}
+    if bef:
+        belegt = {cur[g] for g in griffe if g != k}
+        platz = next((p for p in ("befehl_1", "befehl_2", "befehl_3") if cur[p] == bef), None) or next((p for p in ("befehl_1", "befehl_2", "befehl_3") if not cur[p] or p not in belegt), None)
+        if not platz:
+            return {"fehler": "Alle drei eigenen Befehle am runden Display sind belegt. Erst eine Taste oder Geste davon umstellen."}
+        neu[platz], akt = bef[:120], platz
+    if akt not in _RUND_TIPP:
+        return {"fehler": "Unbekannte Aktion. Möglich: " + ", ".join(_RUND_TIPP) + " oder ein eigener Befehl."}
+    spot_ansicht_set({**neu, k: akt}, geraet="rund")
+    return {"meldung": f"Rundes Display: {k} macht jetzt {('„' + bef + '“') if bef else akt}." + (" Das braucht die neue Firmware auf dem Display." if k in ("taste_doppelt", "ein_kurz", "ein_lang", "schuetteln")
+                                                                                              and any(g.stufe() < 2 for g in _rund().GERAETE.values()) else "")}
+
+
+@_tool("spot_taste", "Festlegen, was eine Taste am Echo Spot oder Rabbit R1 (geraet=r1) tut. Beim runden Display (geraet=rund): taste: boot|pwr|tippen|wisch_links|wisch_rechts|wisch_hoch|wisch_runter|schuetteln, aktion wie bei spot_ansicht. Sonst taste: lauter|leiser|mute, art: kurz|lang|doppelt, aktion: lauter|leiser|stumm|sprechen|ansicht|seite|nacht|chat|termine|wetter|nichts|befehl. "
        "Bei befehl steht in befehl der Satz, den Jarvis dann ausführt (z. B. „Mach das Licht im Wohnzimmer an“). Ohne taste: Belegung sagen.",
        {"taste": ("text", False, ""), "art": ("text", False, "kurz"), "aktion": ("text", False, ""), "befehl": ("text", False, ""),
-        "geraet": ("text", False, "spot oder r1 (Rabbit R1: Rad hoch = lauter, Rad runter = leiser, Seitentaste = mute)")}, "normal", group=_SPOTG)
+        "geraet": ("text", False, "spot, rund oder r1 (Rabbit R1: Rad hoch = lauter, Rad runter = leiser, Seitentaste = mute)")}, "normal", group=_SPOTG)
 async def _t_spot_taste(a, ctx):
     g = _ag(a.get("geraet")); gn, tn = ANSICHT_GERAETE[g][1], _tasten_namen(g)
     if not tn:
-        return {"fehler": f"Beim {gn} ist die Taste fest: kurz = mit Jarvis sprechen, lang = Mikrofon aus/an. Was Tippen tut, stellst du unter Aussehen ein."}
+        return _rund_taste(a)
     t = _SPOT_TASTE_NAMEN.get(str(a.get("taste") or "").strip().lower())
     if not t:
         cur = spot_ansicht_get(g)["tasten"]
@@ -83411,7 +83508,8 @@ _RUND_PATH = HERE / "assets" / "jarvis_rund.py"
 _rund_mod: list = [None]
 _rund_pc: dict = {"job": None}
 _rund_srv: dict = {"ziel": "", "job": None, "watch": False}
-_rund_meld: dict = {"t": 0.0, "text": ""}
+_rund_meld: dict = {"t": 0.0, "text": "", "alle": []}
+_rund_puffer: dict = {}  # Daten der geöffneten Seiten, kurz gemerkt
 _rund_fw: dict = {"t": 0.0, "d": {}}
 RUND_NAME = "Rundes Display"
 RUND_RELEASE = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/rund-display/"
@@ -83445,7 +83543,7 @@ def _rund_frage(port: str, was: str, warten: float = 5.0, **k) -> dict:
     try:
         while time.time() < ende:
             if time.time() >= naechste:
-                naechste = time.time() + (1.2 if was != "setzen" else 99)  # setzen startet neu, nie doppelt schicken
+                naechste = time.time() + {"setzen": 99, "wlan": 9}.get(was, 1.2)  # setzen startet neu, nie doppelt schicken; die WLAN-Suche dauert ein paar Sekunden
                 s.write(zeile)
             buf += s.read(512)
             *zeilen, buf = buf.split(b"\n")
@@ -83495,7 +83593,8 @@ def _rund_check() -> dict:
             belegt = bool(_tk_belegt.get(p["port"]))
         st = {} if lauf or belegt else _rund_frage_still(p["port"], "status")
         aus.append({**p, "mac": st.get("id") or p["mac"], "jarvis": st.get("geraet") == "jarvis-rund",
-                    **{k: st.get(k) for k in ("name", "version", "ssid", "url", "wlan", "ip", "server", "abgemeldet", "teile", "eingerichtet") if k in st}})
+                    **{k: st.get(k) for k in ("name", "version", "ssid", "url", "wlan", "ip", "server", "abgemeldet", "teile", "eingerichtet") if k in st},
+                    **({"wlan_warum": _rund_wlan_warum(st)} if st.get("ssid") and not st.get("wlan") else {})})
     return {"os": "windows" if os.name == "nt" else _sys.platform, "knoten": HEADLESS or (Path.home() / ".openjarvis" / "knoten-id").exists(),
             "job": {k: _rund_pc["job"].get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung", "art")} if _rund_pc["job"] else None,
             "server": PREFS_UPSTREAM, "displays": aus, "zustand": "jarvis" if any(x["jarvis"] for x in aus) else "da" if aus else "keins",
@@ -83620,6 +83719,23 @@ def _rund_hallo(mac: str, port: str, warten: float = 60) -> tuple[str, dict]:
     return port, {}
 
 
+def _rund_wlan_warum(st: dict, netze: list | None = None) -> str:
+    """Warum das Display nicht ins WLAN kommt: erst was es selbst sieht (netze), dann der Grund vom Chip, bei alter Firmware der grobe Status."""
+    ssid, grund = str(st.get("ssid") or ""), int(st.get("wlan_grund") or 0)
+    namen = list(dict.fromkeys(str(n.get("ssid") or "") for n in netze or [] if n.get("ssid")))
+    if namen and ssid not in namen:
+        gleich = next((n for n in namen if n.strip().casefold() == ssid.strip().casefold()), "")
+        return (f"Das WLAN heißt „{gleich}“, eingetragen ist „{ssid}“. Groß- und Kleinschreibung zählt." if gleich else
+                f"Das Display sieht das WLAN „{ssid}“ nicht. Es kann nur 2,4 GHz. Es sieht: " + ", ".join(f"„{n}“" for n in namen[:6]) + ".")
+    if grund in (14, 15, 202, 204) or (not grund and st.get("wlan_status") == 4):
+        return f"Das WLAN „{ssid}“ lehnt ab, meist ist das Passwort falsch."
+    if grund in (210, 211):
+        return f"Die Sicherheits-Einstellung vom WLAN „{ssid}“ passt nicht. Im Router WPA2 oder WPA2/WPA3 einstellen."
+    if not namen and (grund == 201 or (not grund and st.get("wlan_status") == 1)):
+        return f"Das WLAN „{ssid}“ ist für das Display nicht zu sehen. Es kann nur 2,4 GHz."
+    return f"Es kommt nicht ins WLAN „{ssid}“ (Passwort prüfen, nur 2,4 GHz)." + (f" Grund {grund} vom Chip." if grund else "")
+
+
 def _rund_einrichten(job: dict, log, a: dict, port: str, mac: str, p0: float) -> str:
     """WLAN, Server-Adresse, Schlüssel und Name über USB eintragen, dann prüfen, ob es sich wirklich verbindet."""
     _r1_step(job, log, "WLAN und Server eintragen", p0)
@@ -83661,8 +83777,8 @@ def _rund_einrichten(job: dict, log, a: dict, port: str, mac: str, p0: float) ->
     if not st:
         raise RuntimeError("Das Display antwortet nach dem Einrichten nicht mehr über USB. Kabel neu einstecken und „Nur einrichten“ drücken.")
     if not st.get("wlan"):
-        warum = {1: f"Das WLAN „{ssid}“ ist für das Display nicht zu sehen. Es kann nur 2,4 GHz.",
-                 4: f"Das WLAN „{ssid}“ lehnt ab, meist ist das Passwort falsch."}.get(st.get("wlan_status"), f"Es kommt nicht ins WLAN „{ssid}“ (Passwort prüfen, nur 2,4 GHz).")
+        netze = _rund_frage_still(port, "wlan", 18).get("netze")
+        warum = _rund_wlan_warum({**st, "ssid": ssid}, netze)
         raise RuntimeError(warum + " Bitte WLAN unten eintragen und „Nur einrichten“ drücken. Die Firmware ist drauf.")
     raise RuntimeError(f"Im WLAN ist es ({st.get('ip')}), aber der Jarvis-Server antwortet ihm nicht: {felder['url']}. Adresse und Port prüfen und „Nur einrichten“ drücken."
                        + (" Der Server kennt den Schlüssel nicht." if st.get("abgemeldet") else ""))
@@ -83799,7 +83915,7 @@ def _rund_pc_do(action: str, a: dict) -> dict:
     if action == "rund_finden":
         return {"meldung": "Das Display piept."} if _rund_frage_still(str(a.get("port") or ""), "finden") else {"fehler": "Das Display antwortet nicht über USB."}
     if action == "rund_wlan_suche":
-        r = _rund_frage_still(str(a.get("port") or ""), "wlan", 15)
+        r = _rund_frage_still(str(a.get("port") or ""), "wlan", 18)
         return {"netze": r.get("netze") or []} if r else {"fehler": "Das Display antwortet nicht über USB."}
     if action == "rund_job":
         j = _rund_pc.get("job")
@@ -83834,6 +83950,7 @@ def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - rundes Display (am 
 async def _rund_daten() -> dict:
     """Alles fürs Display. Es hat eigene Seiten für Wetter und Heute, darum immer Wetter, Termine und Aufgaben."""
     a = spot_ansicht_get("rund")["ansicht"]
+    await _rund_wand()
     out: dict = {"wetter": None, "termine": [], "aufgaben": [], "ha": [], "meldung": ""}
     try:
         w = await _widget_weather()
@@ -83918,6 +84035,11 @@ async def _rund_sprachrunde(pcm: bytes, g) -> dict:
     frage = str(r.get("text") or "").strip()
     if not frage:
         return {}
+    return await _rund_befehl(frage, g)
+
+
+async def _rund_befehl(frage: str, g) -> dict:
+    """Satz vom Display (gesprochen oder fest auf einer Taste) an Jarvis."""
     if time.time() - getattr(g, "verlauf_t", 0) > HA_CONV_TTL:
         g.verlauf = []
     g.verlauf_t = time.time()
@@ -83956,6 +84078,7 @@ def _rund():
         m.HA_SCHALTEN = _schalten
         m.FRAGE = _rund_sprachrunde
         m.STIMME = _rund_stimme
+        m.BEFEHL, m.SEITE_DATEN, m.TUN, m.BILD = _rund_befehl, _rund_seite_daten, _rund_tippen, lambda: _rund_puffer.get("wand", (0, "", None))[2]
         m.LADEN = lambda: _kv_get("rund_geraete", {}) or {}
         m.SPEICHERN = lambda d: _kv_set("rund_geraete", d)
         m.LOG = lambda t: print(t, flush=True)
@@ -83980,6 +84103,349 @@ def _rund_neu_malen(frisch: bool = True) -> None:
         pass
 
 
+# ----- Seiten zum Öffnen (Timer, Musik, Licht …): Daten und Aktionen -----
+async def _rund_gemerkt(k: str, sek: float, holen):
+    alt = _rund_puffer.get(k)
+    if not alt or time.time() - alt[0] > sek:
+        _rund_puffer[k] = alt = (time.time(), "", await holen())
+    return alt[2]
+
+
+async def _rund_bild_laden(url: str, kante: int = 700):
+    """Bild aus dem Internet als Pillow-Bild. Geht durch den Vermittler, der nur öffentliche Adressen zulässt (auch nach Weiterleitungen)."""
+    if not url.startswith("https://"):
+        return None
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=True, proxy=f"http://127.0.0.1:{await _br_proxy_port()}") as cl:
+        async with cl.stream("GET", url) as r:
+            r.raise_for_status()
+            roh = bytearray()
+            async for teil in r.aiter_bytes():
+                roh += teil
+                if len(roh) > 12_000_000:
+                    raise RuntimeError("Das Bild ist zu groß.")
+    return await asyncio.to_thread(_rund_bild_auf, bytes(roh), kante)
+
+
+def _rund_bild_auf(roh: bytes, kante: int = 960):
+    from PIL import Image  # noqa: PLC0415
+    b = Image.open(io.BytesIO(roh))
+    if b.width * b.height > 60_000_000:
+        raise RuntimeError("Das Bild ist zu groß.")
+    b.draft("RGB", (kante, kante))
+    b = b.convert("RGB")
+    b.thumbnail((kante * 2, kante * 2))
+    return b
+
+
+async def _rund_wand() -> None:
+    """Eigenes Hintergrundbild bereitlegen, bevor gemalt wird."""
+    a = spot_ansicht_get("rund")["ansicht"]
+    t, url, bild = _rund_puffer.get("wand", (0.0, "", None))
+    if a["hintergrund"] != "bild" or (url == a["hintergrund_bild"] and time.time() - t < (3600 if bild else 120)):
+        return
+    neu = None
+    if a["hintergrund_bild"]:
+        try:
+            neu = await _rund_bild_laden(a["hintergrund_bild"])
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Display] Hintergrundbild: {type(exc).__name__} {exc}", flush=True)
+    _rund_puffer["wand"] = (time.time(), a["hintergrund_bild"], neu or (bild if url == a["hintergrund_bild"] else None))
+
+
+async def _rund_vorhersage() -> dict:
+    loc = _kv_get("location") or {}
+    if not loc.get("lat"):
+        loc = _wn_home() or {}
+    if not loc.get("lat"):
+        return {}
+    async with httpx.AsyncClient(timeout=10.0) as cl:
+        r = await cl.get("https://api.open-meteo.com/v1/forecast", params={
+            "latitude": loc["lat"], "longitude": loc["lon"], "timezone": "auto", "timeformat": "unixtime", "forecast_days": 6,
+            "hourly": "temperature_2m,weather_code,precipitation_probability", "daily": "temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset"})
+    r.raise_for_status()
+    j = r.json()
+    h, t, n, z = j["hourly"], j["daily"], time.time(), _tz()
+    zeichen = lambda c, nacht=False: "🌙" if nacht and int(c or 0) < 2 else _WMO.get(int(c or 0), ("", "☁"))[1]  # noqa: E731
+    std = []
+    for i in [i for i, x in enumerate(h["time"]) if x > n][:13:3]:
+        o = _dt.datetime.fromtimestamp(h["time"][i], z)
+        std.append({"zeit": f"{o:%H} Uhr", "temp": h["temperature_2m"][i], "icon": zeichen(h["weather_code"][i], o.hour < 6 or o.hour > 21), "regen": h["precipitation_probability"][i] or 0})
+    tage = [{"name": "Heute" if not i else ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")[_dt.datetime.fromtimestamp(x + 43200, z).weekday()], "min": t["temperature_2m_min"][i],
+             "max": t["temperature_2m_max"][i], "icon": zeichen(t["weather_code"][i])} for i, x in enumerate(t["time"]) if t["temperature_2m_max"][i] is not None]
+    return {"stunden": std, "tage": tage, "auf": t["sunrise"][0], "unter": t["sunset"][0]}
+
+
+def _rund_lichter(a: dict) -> list[dict]:
+    out = []
+    for st in _ha_cache["states"]:
+        eid, at = st.get("entity_id", ""), st.get("attributes") or {}
+        if not eid.startswith("light.") or st.get("state") in ("unavailable", "unknown") or (a["licht_nur"] and eid not in a["licht_nur"]):
+            continue
+        arten = set(at.get("supported_color_modes") or [])
+        out.append({"id": eid, "name": _ha_name(st), "an": st.get("state") == "on", "hell": round((at.get("brightness") or 0) / 2.55), "dimmbar": bool(arten - {"onoff"}),
+                    "bunt": bool(arten & {"hs", "rgb", "rgbw", "rgbww", "xy"}), "warm": "color_temp" in arten,
+                    "farbe": "#%02x%02x%02x" % tuple(int(x) for x in at["rgb_color"][:3]) if len(at.get("rgb_color") or ()) >= 3 else ""})
+    return sorted(out, key=lambda e: a["licht_nur"].index(e["id"]) if a["licht_nur"] else (not e["an"], e["name"].lower()))
+
+
+async def _rund_musik() -> dict:
+    """Was läuft: Spotify, sonst ein Abspielgerät aus Home Assistant."""
+    if _sp_ready():
+        try:
+            st = await _sp("GET", "/me/player", params={"additional_types": "episode"}) or {}
+            it = st.get("item") or {}
+            if it:
+                bilder = (it.get("album") or it.get("show") or it).get("images") or []
+                url, bild = (bilder[0].get("url") or "") if bilder else "", None
+                if url:
+                    if _rund_puffer.get("cover", (0, "", None))[1] != url:
+                        try:
+                            _rund_puffer["cover"] = (time.time(), url, await _rund_bild_laden(url))
+                        except Exception:  # noqa: BLE001 - ohne Cover geht es auch
+                            _rund_puffer["cover"] = (time.time(), url, None)
+                    bild = _rund_puffer["cover"][2]
+                return {"art": "spotify", "laeuft": bool(st.get("is_playing")), "titel": it.get("name", ""), "wer": _sp_artists(it) or (it.get("show") or {}).get("name", ""),
+                        "laut": (st.get("device") or {}).get("volume_percent"), "pos": (st.get("progress_ms") or 0) / 1000, "dauer": (it.get("duration_ms") or 0) / 1000, "bild": bild}
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Display] Spotify: {exc}", flush=True)
+    if _ha_ready():
+        await ha_states()
+        alle = [x for x in _ha_cache["states"] if x.get("entity_id", "").startswith("media_player.") and x.get("state") in ("playing", "paused", "on", "idle")]
+        for x in sorted(alle, key=lambda x: ("playing", "paused", "on", "idle").index(x["state"])):
+            at = x.get("attributes") or {}
+            if x["state"] in ("playing", "paused") or at.get("media_title"):
+                return {"art": "ha", "id": x["entity_id"], "laeuft": x["state"] == "playing", "titel": at.get("media_title") or _ha_name(x), "wer": at.get("media_artist") or _ha_name(x),
+                        "laut": round(at["volume_level"] * 100) if at.get("volume_level") is not None else None}
+    return {"art": "spotify", "laeuft": False, "titel": "", "wer": "Spotify"} if _sp_ready() else {}
+
+
+def _rund_dauer(sek: float) -> str:
+    t, h, m = int(sek // 86400), int(sek // 3600 % 24), int(sek // 60 % 60)
+    return f"{t} T {h} Std" if t else f"{h} Std {m} Min"
+
+
+async def _rund_seite_daten(seite: str, g, arg: str = "") -> dict:
+    a = spot_ansicht_get("rund")["ansicht"]
+    if seite in ("timer", "wecker"):
+        art = "timer" if seite == "timer" else "alarm"
+        return {"timer": [{"id": i["id"], "kind": i["kind"], "text": i["text"] or "", "due": i["due"], "von": min(i["created"], i["due"] - 1)}
+                          for i in _q("SELECT * FROM items WHERE state='active' AND kind=? ORDER BY due LIMIT 9", (art,))]}
+    if seite == "musik":
+        return {"musik": await _rund_musik()}
+    if seite in ("licht", "szenen"):
+        if not _ha_ready():
+            return {}
+        await ha_states()
+        if seite == "licht":
+            return {"licht": _rund_lichter(a)}
+        sz = [{"id": x["entity_id"], "name": _ha_name(x)} for x in _ha_cache["states"] if x.get("entity_id", "").startswith(("scene.", "script."))]
+        return {"szenen": sorted(sz, key=lambda e: (e["id"].startswith("script."), e["name"].lower()))}
+    if seite in ("vorhersage", "sonne"):
+        return {"vorhersage": await _rund_gemerkt("vorhersage", 1800, _rund_vorhersage), "ort": str((_kv_get("location") or {}).get("label") or "").split(",")[0]}
+    if seite == "kalender":
+        async def tage():
+            evs, _e = await calendar_events(60)
+            aus = set()
+            for e in evs:
+                v, b = _dt.datetime.fromisoformat(e["start"]), _dt.datetime.fromisoformat(e["end"])
+                if v.tzinfo:
+                    v, b = v.astimezone(_tz()), b.astimezone(_tz())
+                ende = (b - _dt.timedelta(seconds=1)).date() if b > v else v.date()
+                for i in range(min(62, (ende - v.date()).days + 1)):
+                    aus.add((v.date() + _dt.timedelta(i)).isoformat())
+            return aus
+        return {"tage": await _rund_gemerkt("kalender", 600, tage)}
+    if seite == "einkauf":
+        async def liste():
+            return (await ek_machen("zeigen"))["offen"] if await ek_da() else None
+        return {"einkauf": await _rund_gemerkt("einkauf", 25, liste)}
+    if seite in ("aufgaben", "notizen"):
+        aus, heute = [], _dt.datetime.now(_tz()).date()
+        for n in _q("SELECT id, text, due FROM notes WHERE kind='task' AND done=0 ORDER BY CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, ts DESC LIMIT 60" if seite == "aufgaben"
+                    else "SELECT id, text, due FROM notes WHERE kind!='task' AND done=0 ORDER BY ts DESC LIMIT 60"):
+            z = _dt.datetime.fromtimestamp(n["due"], _tz()) if n["due"] else None
+            aus.append({"id": n["id"], "text": n["text"], "wann": "" if not z else f"{z:%H:%M}" if z.date() == heute else "fällig" if z.date() < heute else f"{z:%d.%m.}"})
+        return {seite: aus}
+    if seite == "meldungen":
+        return {"meldungen": _rund_meld["alle"][::-1]}
+    if seite == "kamera":
+        cams = await _cams_all()
+        if not cams:
+            return {}
+        i = (int(arg) if arg.isdigit() else 0) % len(cams)
+        roh, _mt, fehler = await _nf_cam_image(cams[i], "")
+        bild = await asyncio.to_thread(_rund_bild_auf, roh) if roh else None
+        return {"kamera": {"name": str(cams[i].get("name") or f"Kamera {i + 1}"), "i": i, "n": len(cams), "bild": bild, "fehler": fehler}}
+    if seite == "system":
+        try:
+            temp = max((x.current for v in psutil.sensors_temperatures().values() for x in v if x.current), default=None)
+        except Exception:  # noqa: BLE001
+            temp = None
+        return {"system": {"cpu": _cpu_prozent(), "ram": psutil.virtual_memory().percent, "disk": psutil.disk_usage("/").percent, "seit": _rund_dauer(time.time() - psutil.boot_time()),
+                           "temp": f"{round(temp)} °C" if temp else "", "geraete": len(_devices_list()) + sum(x.online() for x in _rund().GERAETE.values()), "version": _vname(_current_version())}}
+    if seite == "design":
+        return {"design": {"uhr": _RUND_NAMEN.get(a["uhr"], a["uhr"]), "hintergrund": _RUND_NAMEN.get(a["hintergrund"], a["hintergrund"]),
+                           "vorlage": RUND_VORLAGEN.get(_kv_get("rund_vorlage", ""), ("Auswählen",))[0]}}
+    if seite == "geraet" and g:
+        fw = await _rund_firmware()
+        g.info["neu"] = bool(fw) and _rund_neuer(fw["version"], g.info.get("fw"))
+        return {"info": {**(await _rund_info(g)), "neu": g.info["neu"]}}
+    return {}
+
+
+async def _rund_info(g) -> dict:
+    i = g.info
+    rssi = i.get("rssi") or 0
+    return {"fw": i.get("fw"), "ip": i.get("ip"), "akku": i.get("akku"), "laedt": i.get("laedt"), "wlan": ("gut" if rssi > -67 else "mittel" if rssi > -78 else "schwach") if rssi else ""}
+
+
+_RUND_NAMEN = {"digital": "Digital", "analog": "Analog", "wort": "Wörter", "stapel": "Stapel", "boegen": "Drei Ringe", "orbit": "Planeten", "hud": "Reaktor", "binaer": "Binär", "aus": "Aus",
+               "schwarz": "Schwarz", "verlauf": "Verlauf", "farbe": "Farbe", "sterne": "Sterne", "aurora": "Polarlicht", "nebel": "Nebel", "ringe": "Ringe", "kreuz": "Zielkreuz", "raster": "Raster",
+               "punkte": "Punkte", "waben": "Waben", "wellen": "Wellen", "strahlen": "Strahlen", "matrix": "Matrix", "sonnenuntergang": "Abend", "ozean": "Ozean", "bild": "Bild"}
+
+
+def _rund_neuer(neu: str, alt: str | None) -> bool:
+    z = lambda v: tuple(int(x) for x in _re.findall(r"\d+", str(v or ""))[:3])  # noqa: E731
+    return bool(alt) and z(neu) > z(alt)
+
+
+async def _rund_tippen(g, seite: str, tat: str, wert: str) -> str:
+    """Was ein Tippen auf einer geöffneten Seite auslöst. Gibt höchstens einen Satz zurück, den das Display sagt."""
+    a, dev = spot_ansicht_get("rund")["ansicht"], "rund-" + g.id
+    kurz = _rund().APPS.kurz
+    if seite in ("timer", "wecker", "klingel"):
+        if tat == "neu":
+            if seite == "timer":
+                _item_new("timer", time.time() + 60 * max(1, min(600, int(wert or 5))), "", dev)
+            else:
+                h, m = g.app["stell"]
+                n = _dt.datetime.now(_tz())
+                z = n.replace(hour=h, minute=m, second=0, microsecond=0)
+                _item_new("alarm", (z if z > n else z + _dt.timedelta(days=1)).timestamp(), "", dev)
+            return ""
+        nr = int(wert)
+        it = _q("SELECT * FROM items WHERE id=?", (nr,), one=True)
+        if it and tat == "plus" and it["state"] == "active":
+            _q("UPDATE items SET due=due+60 WHERE id=?", (nr,))
+            emit("item-done", {"id": nr, "snoozed": True})
+        elif it and tat == "spaeter":
+            _q("UPDATE items SET state='active', due=?, fired=NULL WHERE id=?", (time.time() + 300, nr))
+            emit("item-done", {"id": nr, "snoozed": True})
+        elif it and tat in ("weg", "stopp") and it["state"] in ("active", "fired"):
+            _q("UPDATE items SET state=? WHERE id=?", ("done" if tat == "stopp" else "cancelled", nr))
+            emit("item-done", {"id": nr})
+    elif seite == "musik":
+        m = await _rund_musik()
+        if not m:
+            return "Hier läuft gerade keine Musik."
+        if m["art"] == "spotify":
+            await sp_control({"play": "pause" if m["laeuft"] else "play"}.get(tat, tat))
+        else:
+            await ha_req("POST", "services/media_player/" + {"play": "media_play_pause", "prev": "media_previous_track", "next": "media_next_track",
+                                                             "lauter": "volume_up", "leiser": "volume_down"}[tat], {"entity_id": m["id"]})
+            _ha_cache["t"] = 0.0
+        await asyncio.sleep(0.7)
+    elif seite == "licht":
+        await ha_states()
+        alle = _rund_lichter(a)
+        art, _x, farbe = wert.partition(":")
+        if tat == "aus":
+            an = [e["id"] for e in alle if e["an"]]
+            if an:
+                await ha_req("POST", "services/light/turn_off", {"entity_id": an})
+        else:
+            e = next((e for e in alle if kurz(e["id"]) == art), None)
+            if not e:
+                return ""
+            if tat == "um":
+                await ha_req("POST", "services/light/" + ("turn_off" if e["an"] else "turn_on"), {"entity_id": e["id"]})
+            elif tat in ("heller", "dunkler"):
+                h = max(1, min(100, (e["hell"] if e["an"] else 0) + (15 if tat == "heller" else -15)))
+                await ha_req("POST", "services/light/turn_on", {"entity_id": e["id"], "brightness_pct": h})
+            elif tat == "farbe":
+                f = {"color_temp_kelvin": 2700 if farbe == "warm" else 6000} if farbe in ("warm", "kalt") else {"rgb_color": [int(farbe[i:i + 2], 16) for i in (0, 2, 4)]}
+                await ha_req("POST", "services/light/turn_on", {"entity_id": e["id"], **f})
+        await asyncio.sleep(0.6)
+        await ha_states(True)
+    elif seite == "szenen":
+        await ha_states()
+        e = next((x["entity_id"] for x in _ha_cache["states"] if x.get("entity_id", "").startswith(("scene.", "script.")) and kurz(x["entity_id"]) == wert), "")
+        if e:
+            await ha_req("POST", f"services/{e.split('.')[0]}/turn_on", {"entity_id": e})
+            _ha_cache["t"] = 0.0
+            g.auftrag("meldung")
+    elif seite == "einkauf":
+        t = next((t for t in (_rund_puffer.get("einkauf") or (0, "", None))[2] or [] if kurz(t) == wert), "")
+        if t:
+            r = await ek_machen("abhaken", [t])
+            _rund_puffer["einkauf"] = (time.time(), "", r["offen"])
+    elif seite == "aufgaben":
+        _q("UPDATE notes SET done=1, updated=? WHERE id=? AND kind='task'", (time.time(), int(wert)))
+        _note_sync_item(int(wert))
+        emit("notes", {})
+        _rund().vergessen()
+    elif seite == "notizen":
+        n = _q("SELECT text FROM notes WHERE id=?", (int(wert),), one=True)
+        return n["text"] if n else ""
+    elif seite == "meldungen":
+        return next((m["text"] for m in _rund_meld["alle"] if int(m["t"]) == int(wert)), "")
+    elif seite == "design":
+        if tat == "farbe":
+            spot_ansicht_set({"farbe": "#" + wert}, geraet="rund")
+        elif tat in ("uhr", "hintergrund"):
+            o = [x for x in RUND_SCHEMA[tat][2] if x != "aus" and (x != "bild" or a["hintergrund_bild"])]
+            spot_ansicht_set({tat: o[(o.index(a[tat]) + 1) % len(o)] if a[tat] in o else o[0]}, geraet="rund")
+        elif tat in ("vorlage", "v"):
+            o, war = list(RUND_VORLAGEN), _kv_get("rund_vorlage", "")
+            neu = o[(o.index(war) + 1) % len(o)] if war in o else o[0]
+            _kv_set("rund_vorlage", neu)
+            spot_ansicht_vorlage(neu, "rund")
+    elif seite == "geraet":
+        if tat == "update":
+            return (await rund_update(g))["meldung"]
+        if tat in ("finden", "neustart"):
+            g.auftrag(tat)
+    return ""
+
+
+_rund_prev_emit = emit
+
+
+def _rund_starten(co) -> None:
+    try:
+        asyncio.get_running_loop().create_task(co)
+    except RuntimeError:  # kein Loop (Test, Thread)
+        co.close()
+
+
+async def _rund_klingeln(it: dict) -> None:
+    """Timer, Wecker und Erinnerungen am Display: Seite mit Stopp und „noch 5 Minuten“, dazu ein Ton."""
+    art = spot_ansicht_get("rund")["ansicht"]["klingeln"]
+    for g in list(_rund().GERAETE.values()):
+        if not g.online() or art == "aus" or (art == "eigene" and it.get("device") != "rund-" + g.id):
+            continue
+        was = {"id": it["id"], "kind": it["kind"], "text": it.get("text") or ""}
+        if it["kind"] == "reminder":  # Erinnerung: Ton, dann vorlesen
+            try:
+                was["pcm"] = _rund().APPS.klingelton("sanft") + await asyncio.wait_for(_rund_stimme(was["text"] or "Eine Erinnerung."), 20)
+            except Exception:  # noqa: BLE001 - dann nur der Ton
+                pass
+        await g.klingeln(was)
+
+
+async def _rund_timer_neu(nr) -> None:
+    for g in list(_rund().GERAETE.values()):
+        await g.klingel_aus(nr)
+        if g.online() and g.offen and g.offen["id"] in ("timer", "wecker"):
+            await g.zeichnen(nur=g.offen["id"])
+
+
+def emit(etype: str, data: dict) -> None:  # noqa: F811 - Timer und Wecker auch am runden Display
+    _rund_prev_emit(etype, data)
+    if etype in ("ring", "item-new", "item-done") and _rund_da():
+        _rund_starten(_rund_klingeln(dict(data)) if etype == "ring" else _rund_timer_neu(data.get("id") if etype == "item-done" else -1))
+
+
 _rund_prev_announce = announce
 
 
@@ -83987,6 +84453,7 @@ def announce(text: str, level: str = "info", push_too: bool = False, source: str
     _rund_prev_announce(text, level, push_too, source, actions)
     if _rund_da() and source != RUND_NAME:
         _rund_meld.update(t=time.time(), text=" ".join(str(text or "").split())[:200])
+        _rund_meld["alle"] = [*_rund_meld["alle"], {"t": _rund_meld["t"], "text": " ".join(str(text or "").split())[:600]}][-30:]
         a = spot_ansicht_get("rund")["ansicht"]
         if a["ring_meldungen"] and a["popups"]:
             for g in _rund().GERAETE.values():
@@ -84003,6 +84470,8 @@ async def _rund_minuten() -> None:
     async def lauf():
         while not _rund_da():
             await asyncio.sleep(20)
+        asyncio.create_task(_rund().lebendig())
+        asyncio.create_task(_rund_auto_update())
         await _rund().minuten()
     asyncio.create_task(lauf())
 
@@ -84036,7 +84505,8 @@ async def rund_takt(request: Request):
         except ValueError:
             return 0
     info = {"fw": (q.get("fw") or "")[:20], "ip": (q.get("ip") or "")[:40], "rssi": zahl("rssi"), "heap": zahl("heap"), "psram": zahl("psram"), "an": zahl("an"),
-            "sr": zahl("sr") == 1, "mikro": zahl("mikro") == 1, "codec": zahl("codec") == 1}
+            "sr": zahl("sr") == 1, "mikro": zahl("mikro") == 1, "codec": zahl("codec") == 1, "k": max(1, min(9, zahl("k"))), "pl": max(0, min(40, zahl("pl"))),
+            "seite": (q.get("seite") or "")[:20], "akku": min(100, zahl("akku")) if (q.get("akku") or "").isdigit() else None, "laedt": zahl("laedt") == 1}
     return JSONResponse(await g.takt(zahl("n"), zahl("a"), info), headers=_RUND_KEIN)
 
 
@@ -84272,6 +84742,55 @@ async def rund_update(g) -> dict:
     return {"meldung": f"„{g.name}“ holt sich Firmware {fw['version']} über WLAN und startet dann neu (etwa 1 Minute)."}
 
 
+def _rund_frei(g) -> bool:
+    """Stört ein Neustart gerade niemanden?"""
+    bald = _q("SELECT id FROM items WHERE state IN ('active','fired') AND due<? LIMIT 1", (time.time() + 900,), one=True)
+    return g.online() and time.time() - g.beruehrt > 1800 and not g.klingelt and not bald and not g.app["fokus"] and not g.app["stoppuhr"]["ab"]
+
+
+async def _rund_auto_runde(jetzt=None) -> list[str]:
+    """Neue Firmware nachts von selbst aufspielen (Sven 29.12.: „Updatet sich alles auch?“). Geht eine Version zweimal schief, bleibt die alte."""
+    jetzt = jetzt or _dt.datetime.now(_tz())
+    if not 3 <= jetzt.hour < 5 or not spot_ansicht_get("rund")["ansicht"]["firmware_auto"]:
+        return []
+    fw, los = await _rund_firmware(True), []
+    for g in list(_rund().GERAETE.values()):
+        v, n = (g.g.get("fw_versuch") or ["", 0])[:2]
+        n = n if fw and v == fw["version"] else 0
+        if not fw or n >= 2 or not _rund_neuer(fw["version"], g.info.get("fw")) or not _rund_frei(g) or time.time() - g.update_ab < 900:
+            continue
+        g.g["fw_versuch"] = [fw["version"], n + 1]
+        g.merken()
+        try:
+            await rund_update(g)
+            los.append(g.name)
+        except RuntimeError as exc:
+            print(f"[Display] Update von selbst: {exc}", flush=True)
+    return los
+
+
+async def _rund_auto_update() -> None:
+    while True:
+        await asyncio.sleep(1200)
+        try:
+            await _rund_auto_runde()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Display] Update von selbst: {type(exc).__name__} {exc}", flush=True)
+
+
+async def rund_alle_update() -> list[str]:
+    """Für „Aktualisiere alles“: jedes verbundene Display mit älterer Firmware."""
+    fw, los = await _rund_firmware(True), []
+    for g in list(_rund().GERAETE.values()) if fw and _rund_da() else []:
+        if g.online() and _rund_neuer(fw["version"], g.info.get("fw")):
+            try:
+                await rund_update(g)
+                los.append(g.name)
+            except RuntimeError as exc:
+                print(f"[Display] {g.name}: {exc}", flush=True)
+    return los
+
+
 def rund_status_text() -> str:
     j = _rund_srv.get("job")
     if j and not j.get("fertig"):
@@ -84280,7 +84799,8 @@ def rund_status_text() -> str:
     if not gs:
         return "Es ist noch kein rundes Display eingerichtet." + (f" Letzter Versuch: {j.get('meldung')}" if j and j.get("ok") is False else "")
     return " ".join(f"„{g['name']}“ ist {'verbunden' if g['online'] else 'nicht verbunden'}" + (f", Firmware {g['version']}" if g["version"] else "")
-                    + (f", Lautstärke {g['zustand']['laut']} %" if g["online"] else "") + (", Mikrofon aus" if g["zustand"]["mikro_aus"] else "") + "." for g in gs)
+                    + (f", Lautstärke {g['zustand']['laut']} %" if g["online"] else "") + (", Mikrofon aus" if g["zustand"]["mikro_aus"] else "")
+                    + (f", Akku {g['akku']} %" + (" (lädt)" if g["laedt"] else "") if g["online"] and g["akku"] is not None else "") + "." for g in gs)
 
 
 @app.get("/j/rund")
@@ -84296,6 +84816,7 @@ async def rund_get():
 async def rund_vorschau(seite: str = "uhr", nacht: int = 0, id: str = ""):  # noqa: A002
     """Genau das Bild, das der Server auch dem Display schickt (für Fenster und Designer)."""
     m = _rund()
+    await _rund_wand()
     a, d = m.ansicht(), await m.daten()
     t = _dt.datetime.now(_tz())
     if nacht:
@@ -84305,10 +84826,13 @@ async def rund_vorschau(seite: str = "uhr", nacht: int = 0, id: str = ""):  # no
     elif seite == "uhr" and not id:
         a = {**a, "nacht": False}
     g = m.GERAETE.get(id)
+    seite = seite if seite in m.SEITEN else "uhr"
+    x = await (g or next(iter(m.GERAETE.values()), None) or m.Geraet("vorschau", {})).seite_daten(seite) if seite in m.APPS.MALEN else {}
+    x = {**x, "live": False}
 
     def png() -> bytes:
         b = io.BytesIO()
-        m.malen(seite if seite in m.SEITEN else "uhr", a, d, t, g.z if g else m.STD_ZUSTAND)[0].save(b, "PNG", compress_level=3)
+        m.malen(seite, a, d, t, g.z if g else m.STD_ZUSTAND, x)[0].save(b, "PNG", compress_level=3)
         return b.getvalue()
     return Response(await asyncio.to_thread(png), media_type="image/png", headers=_RUND_KEIN)
 
@@ -84370,7 +84894,9 @@ async def _rund_tun(g, a: str, d: dict) -> dict:
         s = str(d.get("seite") or "uhr")
         if s not in _rund().SEITEN:
             raise RuntimeError("Diese Seite gibt es nicht. Möglich: " + ", ".join(_rund().SEITEN_NAMEN.values()))
-        g.auftrag("zeige", seite=s)
+        if s == "zuhause" and not _rund().ansicht().get("ha"):
+            raise RuntimeError("Für die Seite Zuhause erst unter Aussehen HA-Werte wählen.")
+        await g.oeffnen(s)
         return {"meldung": f"„{g.name}“ zeigt {_rund().SEITEN_NAMEN[s]}."}
     raise RuntimeError("Unbekannte Aktion")
 
@@ -84606,15 +85132,19 @@ async def _t_rund_einstellen(a, ctx):
                                           "drehung": f"um {z['drehung']} Grad gedreht", "name": "neuer Name gespeichert"}[k] + ("." if g.online() else ". Gilt, sobald es wieder verbunden ist.")}
 
 
-@_tool("rund_machen", "Etwas auf dem runden Display tun: aktion = sagen (text), zeigen (seite uhr|wetter|heute|zuhause|menue), finden (piepen), hoeren (Mikrofon öffnen), neustart, update (Firmware über WLAN). "
-       "„Sag auf dem runden Display: Essen ist fertig“, „Zeig das Wetter auf dem Display“, „Wo ist das Display?“, „Aktualisiere das runde Display“.",
+@_tool("rund_machen", "Etwas auf dem runden Display tun: aktion = sagen (text), zeigen (seite uhr|menue|apps|" + "|".join(_RUND_SEITEN) + "), "
+       "finden (piepen), hoeren (Mikrofon öffnen), neustart, update (Firmware über WLAN). Timer, Wecker, Musik und Licht selbst steuern die eigenen Werkzeuge. "
+       "„Zeig die Kamera auf dem Display“, „Öffne die Stoppuhr auf dem runden Display“, „Sag auf dem runden Display: Essen ist fertig“, „Zeig das Wetter auf dem Display“, „Wo ist das Display?“, „Aktualisiere das runde Display“.",
        {"aktion": ("text", True, "sagen|zeigen|finden|hoeren|neustart|update"), "text": ("text", False, ""), "seite": ("text", False, ""), **_RUND_DP}, "normal", group=_RUNDG)
 async def _t_rund_machen(a, ctx):
     akt = str(a.get("aktion") or "").strip().lower().replace("ö", "oe")
     if akt not in ("sagen", "zeigen", "finden", "hoeren", "neustart", "update"):
         return {"fehler": "Möglich: sagen, zeigen, finden, hoeren, neustart, update."}
     s = str(a.get("seite") or "").strip().lower().replace("ü", "ue")
-    s = {"schnellmenue": "menue", "termine": "heute", "kalender": "heute", "aufgaben": "heute", "smarthome": "zuhause", "licht": "zuhause"}.get(s, s)
+    s = {"schnellmenue": "menue", "funktionen": "apps", "alle funktionen": "apps", "termine": "heute", "smarthome": "zuhause", "smart home": "zuhause", "lampen": "licht",
+         "lichter": "licht", "musikspieler": "musik", "spotify": "musik", "einkaufsliste": "einkauf", "weltuhr": "welt", "kameras": "kamera", "server": "system", "countdown": "timer", "pomodoro": "fokus",
+         "fokus-timer": "fokus", "taschenlampe": "lampe", "aussehen": "design", "zaehler": "zaehler", "zähler": "zaehler", "würfel": "wuerfel", "wettervorhersage": "vorhersage", "mond": "sonne",
+         "gerät": "geraet", "todos": "aufgaben", "alarm": "wecker"}.get(s, s)
     try:
         return await _rund_tun(_rund_geraet(str(a.get("display") or "")), akt, {"text": a.get("text"), "seite": s or "uhr"})
     except (RuntimeError, ValueError) as exc:
@@ -131699,14 +132229,14 @@ def _handy_lauf(job: dict, log, action: str, a: dict) -> str:
             log(f"WLAN dieses Computers nicht lesbar: {exc}")
     if action == "handy_einrichten":
         return h.einrichten(job, log, a)
-    if action == "handy_leeren":
-        return h.leeren(job, log, a)
     try:
-        return h.umflashen(job, log, a)
+        return h.leeren(job, log, a) if action == "handy_leeren" else h.umflashen(job, log, a)
     except _R1Stop:
-        if any(h.stand().get(k) for k in ("offen", "vbmeta", "recovery", "leer", "system")):
+        if action == "handy_umflashen" and any(h.stand().get(k) for k in ("offen", "vbmeta", "recovery", "leer", "system")):
             raise RuntimeError("Abgebrochen. Beim nächsten Start geht es hier weiter.") from None
         raise
+    finally:
+        job.pop("qr", None)
 
 
 def _handy_pc_do(action: str, a: dict) -> dict:
@@ -131816,7 +132346,7 @@ async def handy_start(dev: str, art: str = "einrichten", ziel: str = "", serie: 
     up = (_kv_get("r1_url", "") or _kv_get("jarvis_url", "") or "").rstrip("/")
     up = up if up.startswith("https://") else ""
     args = {"serie": h.get("serie") or "", "id": hid, "token": _handy_schluessel_neu(hid), "ssid": ssid, "passwort": passwort, "url": up,
-            "fp": _r1_server_fp(up) if up else "", "apk": _app_apk_urls("helfer")[0], "ja": _handy_modul().modell_kurz(ja)}
+            "fp": _r1_server_fp(up) if up else "", "apk": _app_apk_urls("helfer")[0], "ja": _handy_modul().modell_kurz(ja), "qr": bool(_av_qr("x"))}
     action = "handy_umflashen" if flash else "handy_leeren" if leeren else "handy_einrichten"
     try:
         r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
@@ -131843,7 +132373,7 @@ async def _handy_watch(dev: str, target: str) -> None:
     if _handy_srv.get("watch"):
         return
     _handy_srv["watch"] = True
-    last_hint, fails, last_snap = "", 0, {}
+    last_hint, fails, last_snap, qr = "", 0, {}, ""
     try:
         while True:
             await asyncio.sleep(3)
@@ -131859,7 +132389,12 @@ async def _handy_watch(dev: str, target: str) -> None:
                     return
                 continue
             j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar", "frage")}, log=str(x.get("log") or "")[-4000:], seen=time.time())
+            inhalt = "" if x.get("fertig") else str(x.get("qr") or "")
+            if inhalt != qr:
+                qr = inhalt
+                j["qr"] = _av_qr(qr) if qr else ""
             snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar", "frage")}
+            snap["qr_da"] = bool(j.get("qr"))   # der Code enthält das WLAN-Passwort: nie in die Ereignis-Tabelle, das Fenster holt ihn über /j/handy
             if snap != last_snap:   # nur bei Änderung, sonst füllt sich die Ereignis-Tabelle
                 last_snap = snap
                 emit("handy-job", snap)

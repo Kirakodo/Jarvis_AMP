@@ -2582,8 +2582,8 @@ Pop, Flex, Studio, Link Amp, Sub, Show 1./2. Gen., Show 5 (3. Gen.), Show 8 (3./
 ## Rundes Display als Jarvis-Gerät
 
 Waveshare **ESP32-S3-Touch-AMOLED-1.75** (rund, 466 × 466 Punkte, Mikrofon, Lautsprecher). Eigene Firmware in `rund-firmware/`,
-gebaut auf GitHub (Release `rund-display`). Der Server malt die Seiten, das Display zeigt sie: Uhr, Wetter, Heute, Zuhause und
-Schnellmenü. Entsperren ist nicht nötig, zurück zum Original geht immer.
+gebaut auf GitHub (Release `rund-display`). Der Server malt die Seiten, das Display zeigt sie: Uhr, Wetter, Heute, Zuhause, Schnellmenü und
+22 weitere (siehe unten). Entsperren ist nicht nötig, zurück zum Original geht immer.
 
 So geht es:
 
@@ -2596,14 +2596,27 @@ So geht es:
 | Am Display | Was passiert |
 |---|---|
 | Tippen oder „Jarvis“ sagen | mit Jarvis sprechen |
-| Links/rechts wischen | nächste Seite |
-| Von oben wischen oder lange drücken | Schnellmenü (Lautstärke, Helligkeit, Mikrofon, Nicht stören) |
+| Doppelt tippen, links/rechts wischen | nächste Seite, vorige Seite |
+| Von oben wischen oder lange drücken | Schnellmenü (Lautstärke, Helligkeit, sechs Knöpfe) |
+| Von unten wischen | Alle Funktionen |
+| Taste BOOT kurz, doppelt, lang | sprechen, Alle Funktionen, Mikrofon aus/an |
+| Taste PWR kurz | Uhr |
+
+Alles davon ist umstellbar: Aussehen → Bedienung, Wischen, Tasten am Display. Möglich sind jede Seite, sprechen, lauter/leiser, heller/dunkler,
+Mikrofon, Nicht stören, Musik, alle Lichter aus, Wetter/Uhrzeit/Tag vorlesen, nächste Vorlage, nichts und drei **eigene Befehle** (ein Satz wie beim Sprechen).
+Auch Schütteln lässt sich belegen. Wischen gilt auf der Uhr, auf den anderen Seiten blättert es.
+
+**Seiten:** Timer, Wecker, Stoppuhr, Fokus-Timer, Musik, Licht (mit Helligkeit und Farbe), Szenen, Vorhersage, Sonne und Mond, Kalender, Einkauf, Aufgaben,
+Notizen, Meldungen, Kameras, Weltuhr, Zähler, Würfel, Lampe, Server, Aussehen, Gerät. Unter Aussehen → „Seiten und Menü“ wählst du, welche neben der Uhr liegen
+(bis zu 8), welche unter „Alle Funktionen“ stehen und welche Knöpfe das Schnellmenü hat.
 
 | Sprache | Was passiert |
 |---|---|
 | „Flash das runde Display“ | prüfen, sichern, aufspielen, verbinden (Jarvis fragt vorher nach) |
 | „Mach das runde Display leiser“ | Lautstärke, genauso Helligkeit, Mikrofon, Nicht stören, Drehung |
 | „Zeig auf dem runden Display die Uhr analog“ | Aussehen ändern, auch Vorlagen |
+| „Zeig auf dem runden Display den Timer“ | jede Seite öffnen |
+| „Doppelt drücken am runden Display soll die Musik öffnen“ | Tasten und Gesten belegen, auch mit eigenem Satz |
 | „Sag auf dem runden Display: Essen ist fertig“ | Durchsage |
 | „Setz das runde Display aufs Original zurück“ | Software vom Hersteller oder die eigene Sicherung |
 
@@ -2611,7 +2624,11 @@ So geht es:
 - **Neues WLAN oder neue Server-Adresse:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
 - **Meldungen ausblenden:** Aussehen → „Meldungen von oben einblenden“ aus, oder „Blende die Benachrichtigungen auf dem runden Display aus“. Dann leuchtet das Display bei neuen Meldungen nicht auf und zeigt keinen Text.
 - **WLAN weg:** Das Display verbindet sich von selbst neu und startet dafür bei Bedarf sein Funkteil neu.
-- **Updates** kommen danach über WLAN (Knopf „Aktualisieren“).
+- **Kommt nicht ins WLAN:** Das Display zeigt den Grund (WLAN nicht gefunden, Passwort falsch …). Am USB-Kabel steht er auch in Jarvis auf der Karte unter „Am USB-Kabel“, samt den Netzen, die das Display sieht, wenn du neu einrichtest.
+- **Design:** 25 Vorlagen, 8 Uhren (digital, analog, Wörter, übereinander, drei Ringe, Planeten, Reaktor, binär), 17 Hintergründe oder ein eigenes Bild, vier Karten-Stile.
+- **Timer und Wecker** klingeln am Display mit „Stopp“ und „Noch 5 Minuten“. Ob nur eigene oder alle, stellst du unter Aussehen → „Timer, Wecker und Updates“ ein.
+- **Updates** kommen über WLAN von selbst: zwischen 3 und 5 Uhr, nur wenn das Display seit 30 Minuten nicht benutzt wurde und gleich kein Wecker klingelt. Klappt es nicht, bleibt die alte Firmware. Abschaltbar unter Aussehen, sofort geht es mit „Aktualisieren“ oder „Aktualisiere alles“.
+- **Braucht die neue Firmware:** Wischen auf Funktionen, Taste doppelt, PWR-Taste, Schütteln, Akku-Anzeige, laufende Sekunden bei Timer und Stoppuhr, mehr als drei Seiten neben der Uhr.
 - **Display wird nicht gefunden:** BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen, dann „Neu prüfen“.
 - **Sicherungen** liegen auf dem PC in `~/.openjarvis/rund/`.
 
@@ -3165,13 +3182,17 @@ Dazwischen wartet es. Chat-Antworten macht es kaum schneller.
 | Was passiert | LineageOS mit fest eingebauter Jarvis-Konsole ersetzt Samsungs System | Samsungs System bleibt, das Handy wird zurückgesetzt und auf die Konsole gesperrt | Helfer-App kommt aufs vorhandene Android |
 | Löscht etwas | **alles**, Garantie und Knox sind für immer weg | **alles** | nein |
 | Geht mit | manchen Samsung-Modellen, Jarvis sagt es dazu. Galaxy S6, S6 Edge, S6 Edge+ und Note 5 sind dabei | jedem Android ab 7 | jedem Android ab 7 |
-| Du machst | nur Tasten halten und nach dem Löschen USB-Debugging wieder an, Jarvis sagt es genau | nach dem Löschen USB-Debugging wieder an | nichts |
+| Du machst | nur Tasten halten und nach dem Löschen einen QR-Code scannen, Jarvis sagt es genau | nach dem Löschen einen QR-Code scannen | nichts |
 
 - **WLAN:** Ein Handy mit alten Daten bleibt offline. Trag das WLAN im Fenster ein, Jarvis gibt es dem Handy erst nach dem Löschen über das USB-Kabel.
 - **Galaxy S6 und Geschwister:** Sobald TWRP läuft, geht alles von selbst: Jarvis überschreibt den ganzen Datenspeicher mit Nullen, prüft das, spielt das System auf und
   baut die Konsole ein. Das System stammt von Hobby-Entwicklern (LineageOS 18.1, Android 11), offiziell gibt es für diese Handys keins mehr.
 - **Jarvis tippt selbst:** Es schaltet „OEM-Entsperrung“ ein, setzt auf Werkseinstellungen zurück, schaltet das Handy aus und holt es aus dem falschen Download-Modus.
-  Nur PIN oder Passwort, die Tasten zum Entsperren, die Einrichtung nach dem Löschen und die Frage zum USB-Debugging verlangt das Handy von dir selbst.
+- **Gesperrt oder nie online:** Vor der Recovery prüft Jarvis am Handy, ob es wirklich entsperrt ist und nach dem Löschen im Internet war. Steht rot „Blocked By OEM Lock“ auf dem Handy, ist es noch gesperrt. Ist es entsperrt, auf dem Warnbild „Lauter“ nur **kurz** drücken, lange drücken sperrt es wieder.
+  Nur PIN oder Passwort, die Tasten zum Entsperren, den QR-Code nach dem Löschen und die Frage zum USB-Debugging verlangt das Handy von dir selbst.
+- **QR-Code nach dem Löschen:** Steht das Handy auf „Willkommen!“, 6-mal schnell auf dieselbe leere Stelle tippen und den Code aus dem Fenster „Alte Handys“ scannen.
+  WLAN, Helfer-App und USB-Debugging richtet das Handy dann selbst ein, du bestätigst nur noch „USB-Debugging zulassen“. Jarvis macht ohne Neustart weiter.
+  Der Code braucht ein eingetragenes WLAN und enthält dessen Passwort. Geht keine Kamera auf, sagt Jarvis die Schritte von Hand.
 - **Fragt das Handy nach dem Löschen nach dem alten Konto**, dort einmal mit dem früheren Google- oder Samsung-Konto anmelden.
 - **Fertig heißt verbunden:** Kommt das Handy nicht zu Jarvis durch, steht der Grund auf der Karte (zum Beispiel „WLAN ist am Handy aus“).
 - **Dein eigenes Handy ist geschützt:** Jarvis nimmt nur Handys, die wirklich am USB-Kabel stecken, nie über WLAN-Debugging. Handys mit SIM-Karte oder mit

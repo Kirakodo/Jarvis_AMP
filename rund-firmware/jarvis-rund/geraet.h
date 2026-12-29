@@ -22,11 +22,15 @@ String geraeteId();  // MAC, z. B. "a1b2c3d4e5f6"
 
 // ---- Was der Server vorgibt
 struct Flaeche { int16_t x, y, w, h; char id[48]; };
-constexpr int MAX_FLAECHEN = 14, MAX_SEITEN = 12;
+constexpr int STUFE = 2;  // was diese Firmware kann (der Server richtet sich danach): 2 = laufende Zeiten, Gesten und Tasten frei belegbar
+constexpr int MAX_FLAECHEN = 24, MAX_SEITEN = 16;
 struct Seite {
   char id[16], v[20], v2[20];  // v = Bild jetzt, v2 = nächstes Bild ab Zeitpunkt ab2
   uint32_t ab2, bis;           // bis: danach ist das Bild veraltet (0 = nie)
-  char links[16], rechts[16], hoch[16], runter[16];
+  char links[24], rechts[24], hoch[24], runter[24];  // Seite oder Befehl
+  uint8_t live;                // 0 nichts, 1 Countdown mit Ring, 2 Stoppuhr, 3 nur Ring (Musik)
+  uint32_t liveVon, liveBis, liveFarbe;
+  int16_t liveY;
   uint8_t n;
   Flaeche f[MAX_FLAECHEN];
 };
@@ -39,7 +43,11 @@ struct Vorgaben {
   uint8_t rand = 0;  // 0 aus, 1 Sekunden, 2 Minuten, 3 Stunden, 4 leuchten
   uint8_t randDicke = 4;
   bool sekundenZeiger = false;
-  char tippen[16] = "sprechen", doppelt[16] = "", lang[16] = "sprechen";
+  char tippen[24] = "sprechen", doppelt[24] = "", lang[24] = "sprechen";
+  char taste[24] = "sprechen", tasteDoppelt[24] = "", tasteLang[24] = "mikro";  // BOOT
+  char ein[24] = "", einLang[24] = "";                                           // PWR (über den Stromregler)
+  char schuetteln[24] = "";
+  uint8_t schuettelKraft = 2;
 };
 struct Zustand {
   SemaphoreHandle_t schloss;
@@ -51,6 +59,11 @@ struct Zustand {
   volatile uint32_t phaseSeit = 0, lautZeigen = 0;
   volatile bool online = false, wlan = false, zeitDa = false, abgemeldet = false;
   volatile uint32_t neuMalen = 1, letzterServer = 0;
+  volatile uint8_t wlanGrund = 0;  // warum das WLAN nicht geht (wifi_err_reason_t), 0 = verbunden oder noch kein Versuch zu Ende
+  volatile uint8_t wlanSuche = 0;  // 1 = USB sucht gerade nach Netzen, 2 = Suche fertig, neu verbinden
+  char zeigt[16] = "uhr";          // Seite, die gerade zu sehen ist
+  volatile int8_t akku = -1;       // Prozent, -1 = kein Akku
+  volatile bool laedt = false;
   char zeige[16] = "";             // Seite, die gezeigt werden soll ("" = nichts verlangt)
   char hinweis[64] = "";           // kurzer Text am Gerät (ohne Server)
   uint32_t hinweisBis = 0;
@@ -63,9 +76,12 @@ void hinweis(const char *t, uint32_t ms = 4000);
 // ---- Bilder vom Server (PSRAM, die zuletzt benutzten bleiben)
 const uint16_t *bildDa(const char *v);    // nullptr = noch nicht geladen
 void bilderStart();
+void bilderMehr();                        // nach dem Start: mehr Plätze, wenn noch Speicher frei ist
+int bilderPlaetze();
 
 // ---- Netz
 void netzStart();
+const char *wlanText();     // eine Zeile fürs Display: was mit dem WLAN los ist
 bool arbeitMelden(const char *ev, const char *id, int wert = 0);  // Ereignis an den Server
 bool arbeitSprechen();      // zuhören, senden, Antwort abspielen
 bool arbeitTon(const char *id);
@@ -90,3 +106,8 @@ extern volatile bool wachGehoert;
 void usbStart();
 void usbTakt();
 bool i2cDa(uint8_t adr);
+
+// ---- Akku, PWR-Taste und Bewegung (teile.cpp)
+void teileStart();
+void teileTakt();
+extern void (*teileTun)(const char *was);
