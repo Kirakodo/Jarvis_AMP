@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Backt die zwei Schriften, die das Gerät ohne Jarvis-Server braucht (Hinweise und Notfall-Uhr), in jarvis-rund/schrift.h.
+"""Backt die Schriften, die das Gerät selbst braucht (Hinweise, laufende Zeiten und Notfall-Uhr), in jarvis-rund/schrift.h.
 Alles andere malt der Server. Aufruf: python3 rund-firmware/tools/schrift.py (braucht Pillow)."""
 from pathlib import Path
 
@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 HIER = Path(__file__).resolve().parent
 FONTS = HIER.parents[1] / "server" / "hud" / "assets" / "fonts"
 KLEIN = "".join(chr(c) for c in range(32, 127)) + "ÄÖÜäöüß°·…–"
-SCHRIFTEN = (("KLEIN", "rajdhani-600.woff2", 30, KLEIN), ("GROSS", "rajdhani-500.woff2", 170, "0123456789:"))
+SCHRIFTEN = (("KLEIN", "rajdhani-600.woff2", 30, KLEIN), ("MITTEL", "rajdhani-500.woff2", 96, "0123456789:"), ("GROSS", "rajdhani-500.woff2", 170, "0123456789:"))
 
 
 def backen(name, datei, groesse, zeichen):

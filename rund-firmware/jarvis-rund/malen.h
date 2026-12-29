@@ -21,6 +21,8 @@ struct Ring {
   bool glanz = true, animation = true;
 };
 
+struct Live { uint8_t art = 0; uint32_t von, bis, farbe; int y; };  // laufende Zeit auf einer Seite (hier, weil Arduino Funktionen der .ino vorab bekannt macht)
+
 uint16_t farbe565(uint32_t rgb);
 void mischen(uint16_t &ziel, uint32_t rgb, int alpha);  // alpha 0..255
 

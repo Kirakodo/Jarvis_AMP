@@ -410,7 +410,7 @@ with TestClient(h.app) as c:
     check(set(s["schema"]) == set(s["ansicht"]) == set(s["std"]["ansicht"]), "Schema, Werte und Standard passen zusammen")
     sp = c.get("/j/spot/ansicht", auth=AUTH).json()
     check(sp["ansicht"]["farbe"] == "" and "visi_platz" in sp["schema"], "Echo Spot bleibt unberührt")
-    quelle = (hud / "assets" / "jarvis_rund.py").read_text(encoding="utf-8") + (hud / "hud_server.py").read_text(encoding="utf-8").split("async def _rund_daten()")[1].split("# ----- Werkzeuge: alles auch per Sprache")[0]
+    quelle = "".join((hud / "assets" / n).read_text(encoding="utf-8") for n in ("jarvis_rund.py", "jarvis_rund_apps.py")) + (hud / "hud_server.py").read_text(encoding="utf-8").split("async def _rund_daten()")[1].split("# ----- Werkzeuge: alles auch per Sprache")[0]
     bau = h.SPOT_BAUSTEINE
     tot = [k for k in h.RUND_SCHEMA if f'"{k}"' not in quelle and f"'{k}'" not in quelle and not (k.rsplit("_", 1)[0] in bau and k.endswith(("_farbe", "_groesse")))]
     check(not tot, f"Jede angebotene Einstellung wirkt auch {tot}")
@@ -420,7 +420,7 @@ with TestClient(h.app) as c:
         check(b.status_code == 200 and b.content[:4] == b"\x89PNG", "Vorschau " + q)
         bilder.add(sha(b.content))
     check(len(bilder) == 6, "Alle Vorschauen verschieden")
-    for v in h.SPOT_VORLAGEN:
+    for v in h.RUND_VORLAGEN:
         r = c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "vorlage": v}).json()
         if not r.get("ok") or c.get("/j/rund/vorschau.png", auth=AUTH).status_code != 200:
             check(False, "Vorlage " + v)
@@ -454,6 +454,165 @@ with TestClient(h.app) as c:
     check("gibt es" in lauf(tool("spot_ansicht", geraet="rund", einstellung="visi_platz", wert="gross"))["fehler"], "Sprache: sagt, was das Display nicht kann")
     check(h.TOOLS["rund_flashen"]["risk"] == "kritisch" and h.TOOLS["rund_original"]["risk"] == "kritisch", "Flashen fragt immer nach")
     check(h._tb_of("rund_flashen") == "rund" and "rund" in h._tb_match("Flash das runde Display") and "spot" in h._tb_match("Mach die Uhr am runden Display rot"), "Werkzeug-Bereich")
+
+    print("== 3b. Mehr Seiten, Belegung, Klingeln, Update von selbst (Sven 29.12.)")
+    m, g = h._rund(), h._rund().GERAETE[MAC]
+    T1, T2 = "/j/rund/takt?n=0&a=0&fw=2.0.1", "/j/rund/takt?n=0&a=0&fw=2.0.1&k=2&pl=14&akku=77&laedt=1&seite=uhr"
+    an = {"light.flur": 128, "light.bad": 0}
+
+    async def ha_licht(m_, p, body=None, timeout=15.0):
+        geschaltet.append((p, body))
+        for e in [body["entity_id"]] if isinstance(body.get("entity_id"), str) else body.get("entity_id") or []:
+            if e in an:
+                an[e] = 0 if p.endswith("turn_off") else round(body.get("brightness_pct", 100) * 2.55)
+        return {}
+
+    async def ha_da(force=False):
+        h._ha_cache["states"] = [{"entity_id": e, "state": "on" if v else "off", "attributes": {"friendly_name": e[6:].title(), "brightness": v or None, "supported_color_modes": ["rgb", "color_temp"]}}
+                                 for e, v in an.items()] + [{"entity_id": "scene.film", "state": "x", "attributes": {"friendly_name": "Film"}}]
+        return h._ha_cache["states"]
+    h.ha_req, h.ha_states, h._ha_ready = ha_licht, ha_da, lambda: True
+
+    def tipp(was):
+        check(c.post("/j/rund/ereignis", headers=K2, json={"ev": "tippen", "id": was}).status_code == 200, "Tippen: " + was)
+        return c.get(T2, headers=K2).json()
+    async def _stelle(a):
+        h.spot_ansicht_set(a, geraet="rund")
+    stelle = lambda a: lauf(_stelle(a))  # noqa: E731
+    seite = lambda t, i: next((x for x in t["seiten"] if x["id"] == i), None)  # noqa: E731
+    r = c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "zuruecksetzen": True}).json()
+    c.post("/j/rund", auth=AUTH, json={"aktion": "setzen", "drehung": 0, "mikro_aus": False, "dnd": False})
+    leer = []
+    for q in m.SEITEN:
+        b = c.get("/j/rund/vorschau.png?seite=" + q, auth=AUTH)
+        if b.status_code != 200 or b.content[:4] != b"\x89PNG":
+            leer.append(q)
+    check(len(m.SEITEN) >= 27 and not leer, f"Jede Seite lässt sich malen ({len(m.SEITEN)}) {leer}")
+    schlecht = []
+    for k in ("uhr", "hintergrund", "uhr_stil", "analog_stil", "karten", "seiten_hintergrund"):
+        for o in h.RUND_SCHEMA[k][2]:
+            a = {**m.ansicht(), k: o, **({"uhr": "analog"} if k == "analog_stil" else {})}
+            try:
+                bl = m.malen("wetter" if k in ("karten", "seiten_hintergrund") else "uhr", a, {}, m.jetzt(), m.STD_ZUSTAND, {})[0]
+                if bl.size != (466, 466):
+                    schlecht.append((k, o))
+            except Exception as exc:  # noqa: BLE001
+                schlecht.append((k, o, repr(exc)))
+    check(not schlecht, f"Jedes Zifferblatt und jeder Hintergrund geht {schlecht}")
+    alles = {x for k, v in h._RUND_BEDIENUNG.items() if v[0] == "wahl" and v[2] is h._RUND_TIPP for x in v[2]}
+    zu_lang = [x for x in alles if len(g.befehl(x)) > 15 or (x != "nichts" and not g.befehl(x))]
+    check(not zu_lang, f"Jede wählbare Aktion hat einen Befehl, der auch in alte Firmware passt {zu_lang}")
+
+    # alte Firmware: höchstens drei Seiten neben der Uhr, so viele Bilder und Flächen, wie sie halten kann
+    stelle({"seiten": ["wetter", "heute", "licht", "musik", "timer", "kalender"], "wisch_links": "musik", "wisch_hoch": "timer"})
+    c.get(T1, headers=K2)
+    t = takt_bis(c, K2, lambda t: seite(t, "licht"))
+    ids = [x["id"] for x in c.get(T1, headers=K2).json()["seiten"] if not x["id"].startswith("antwort")]
+    check(ids == ["uhr", "wetter", "heute", "licht", "menue"], f"Alte Firmware: nicht mehr Seiten als Platz {ids}")
+    check(g.stufe() == 1 and max(len(x["f"]) for x in t["seiten"]) <= 14, "Alte Firmware: höchstens 14 Flächen")
+    c.get(T2, headers=K2)
+    stelle({})
+    t = takt_bis(c, K2, lambda t: seite(t, "timer"))
+    c.get(T2, headers=K2)
+    t = c.get(T2, headers=K2).json()
+    check(g.stufe() == 2 and seite(t, "timer") and seite(t, "musik"), "Neue Firmware: alle gewählten Seiten " + str([x["id"] for x in t["seiten"]]))
+    check(seite(t, "uhr")["links"] == "musik" and seite(t, "uhr")["hoch"] == "timer", "Wischen in jede Richtung wie eingestellt")
+    check(g.bericht()["akku"] == 77 and g.bericht()["laedt"] is True and "Akku 77 %" in h.rund_status_text(), "Akku steht im Fenster und per Sprache")
+
+    # Belegung per Sprache
+    r = lauf(tool("spot_taste", geraet="rund", taste="boot", art="doppelt", aktion="musik"))
+    check("fehler" not in r and h.spot_ansicht_get("rund")["ansicht"]["taste_doppelt"] == "musik", "Sprache: Taste doppelt belegt " + str(r))
+    r = lauf(tool("spot_taste", geraet="rund", taste="wisch_runter", befehl="Mach das Licht im Flur an"))
+    a = h.spot_ansicht_get("rund")["ansicht"]
+    check(a["wisch_runter"] == "befehl_1" and a["befehl_1"] == "Mach das Licht im Flur an", "Sprache: eigener Satz auf einer Geste " + str(r))
+    check("fehler" in lauf(tool("spot_taste", geraet="rund", taste="boot", aktion="gibtsnicht")), "Sprache: unbekannte Aktion abgelehnt")
+    v = c.get(T2, headers=K2).json()["vor"]
+    check(v["taste_doppelt"] in ("auf:musik", "seite:musik"), "Belegung kommt am Gerät an")
+    n0 = len(fragen)
+    tipp("befehl:1")
+    check(len(fragen) == n0 + 1 and fragen[-1][0] == "Mach das Licht im Flur an", "Eigener Befehl geht wie gesprochen an Jarvis")
+    c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "vorlage": "reaktor"})
+    a = h.spot_ansicht_get("rund")["ansicht"]
+    check(a["uhr"] == "hud" and a["wisch_runter"] == "befehl_1" and a["seiten"][0] == "wetter", "Neue Vorlage lässt Belegung und Seiten stehen")
+
+    # Licht: nur echte Lampen, auch nur ausgewählte
+    stelle({"seiten": ["wetter"]})
+    t = tipp("auf:licht")
+    check(seite(t, "licht") and any(f[4].startswith("x:licht:um:") for f in seite(t, "licht")["f"]), "Seite Licht geöffnet")
+    geschaltet.clear()
+    kf = m.APPS.kurz
+    tipp("x:licht:um:" + kf("light.bad"))
+    tipp("x:licht:um:" + kf("light.fremd"))
+    check([b["entity_id"] for _p, b in geschaltet] == ["light.bad"] and an["light.bad"], "Licht: schaltet nur Lampen, die es gibt")
+    stelle({"licht_nur": ["light.bad"]})
+    geschaltet.clear()
+    tipp("x:licht:um:" + kf("light.flur"))
+    tipp("x:licht:aus")
+    check([b["entity_id"] for _p, b in geschaltet] == [["light.bad"]], "Licht: nur die ausgewählten Lampen " + str(geschaltet))
+    geschaltet.clear()
+    tipp("x:szenen:los:" + kf("scene.film"))
+    check(geschaltet and geschaltet[0][1] == {"entity_id": "scene.film"}, "Szene starten " + str(geschaltet))
+
+    # Timer: stellen, Zeit läuft am Gerät, klingeln, später, stoppen
+    tipp("auf:timer:neu")
+    t = tipp("x:timer:neu:5")
+    it = h._q("SELECT * FROM items WHERE kind='timer' AND state='active'", one=True)
+    l = seite(t, "timer").get("l")
+    check(it and 290 < it["due"] - time.time() <= 300 and it["device"] == "rund-" + MAC and l and l[0] == 1 and abs(l[2] - it["due"]) < 2, "Timer am Display gestellt, die Zeit malt das Gerät selbst " + str(l))
+
+    async def ring():
+        h._q("UPDATE items SET state='fired', fired=? WHERE id=?", (time.time(), it["id"]))
+        h.emit("ring", {"id": it["id"], "kind": "timer", "text": "", "device": it["device"]})
+        await asyncio.sleep(0.8)
+    lauf(ring())
+    t = c.get(T2, headers=K2).json()
+    check(seite(t, "klingel") and any(f[4] == f"klingel:stopp:{it['id']}" for f in seite(t, "klingel")["f"]) and any(x["was"] == "ton" for x in g.auftraege) and t["vor"]["zurueck"] == 0, "Timer klingelt am Display mit Stopp-Knopf")
+    t = tipp(f"klingel:spaeter:{it['id']}")
+    x = h._q("SELECT * FROM items WHERE id=?", (it["id"],), one=True)
+    check(not g.klingelt and x["state"] == "active" and 290 < x["due"] - time.time() <= 301, "Noch fünf Minuten")
+    lauf(ring())
+    tipp(f"klingel:stopp:{it['id']}")
+    check(not g.klingelt and h._q("SELECT state FROM items WHERE id=?", (it["id"],), one=True)["state"] == "done" and not any(x["was"] == "ton" for x in g.auftraege), "Stopp: sofort still")
+    stelle({"klingeln": "eigene"})
+
+    async def fremd():
+        h.emit("ring", {"id": 999999, "kind": "timer", "text": "", "device": "pc-1"})
+        await asyncio.sleep(0.4)
+    lauf(fremd())
+    check(not g.klingelt, "Timer von anderen Geräten klingelt hier nicht")
+    tipp("auf:stoppuhr")
+    tipp("x:stoppuhr:los")
+    check(g.app["stoppuhr"]["ab"], "Stoppuhr läuft")
+    kaputt = [q for q in m.APPS.MALEN if q != "klingel" and not seite(tipp("auf:" + q), q)]
+    check(not kaputt, f"Jede Seite öffnet am Gerät {kaputt}")
+    viel = {x["id"]: len(x["f"]) for x in c.get(T2, headers=K2).json()["seiten"] if len(x["f"]) > 14}
+    check(not viel, f"Nirgends mehr als 14 Flächen {viel}")
+    check(c.post("/j/rund/ereignis", headers=K2, json={"ev": "tippen", "id": "x:aufgaben:ab:abc"}).status_code == 200, "Unsinn vom Gerät wirft nichts um")
+    for _k in ("Zeig die Musik",):
+        r = lauf(tool("rund_machen", aktion="zeigen", seite="musik"))
+        check("fehler" not in r and g.offen and g.offen["id"] == "musik", "Sprache: öffnet auch die neuen Seiten " + str(r))
+
+    # Firmware von selbst: nur nachts, nur unbenutzt, nur neuer, höchstens zweimal, abschaltbar
+    def runde(stunde):
+        g.update_ab, g.gesehen = 0, time.time()
+        return lauf(h._rund_auto_runde(h._dt.datetime.now(h._tz()).replace(hour=stunde, minute=10)))
+    g.app["stoppuhr"].update(ab=0)
+    h._q("UPDATE items SET state='done' WHERE state='active'")
+    g.info["fw"], g.beruehrt = "2.0.1", time.time() - 7200
+    check(not runde(14), "Update von selbst: tagsüber nie")
+    g.beruehrt = time.time() - 60
+    check(not runde(3), "Update von selbst: nicht, wenn gerade benutzt")
+    g.beruehrt = time.time() - 7200
+    stelle({"firmware_auto": False})
+    check(not runde(3), "Update von selbst: abschaltbar")
+    stelle({"firmware_auto": True})
+    g.info["fw"] = "2.0.2"
+    check(not runde(3), "Update von selbst: nicht ohne neue Version")
+    g.info["fw"] = "2.0.1"
+    check(runde(3) and any(x["was"] == "update" for x in g.auftraege), "Update von selbst: nachts, wenn niemand das Display benutzt")
+    runde(3)
+    check(not runde(3), "Update von selbst: nach zwei Versuchen bleibt die alte Firmware")
+    h.ha_req, h.ha_states = ha_req, ha_states
     r = c.post("/j/rund", auth=AUTH, json={"aktion": "entfernen", "id": MAC}).json()
     check("entfernt" in r["meldung"] and c.get("/j/rund/takt", headers=K2).status_code == 401, "Entfernt: Display kommt nicht mehr rein")
 

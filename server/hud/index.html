@@ -27266,7 +27266,7 @@ const RUND = (() => {
     return GK.card({ n: E(g.name), weg: !g.online, warn: !!neu, z: g.aktualisiert && !g.online ? ["aktualisiert sich", "akt"] : g.online ? ["verbunden", "gut"] : ["nicht verbunden", "aus"],
       body: `<div class="rund-kopf"><img class="rund-bild" alt="Bild auf dem Display" src="/j/rund/vorschau.png?id=${encodeURIComponent(g.id)}&t=${Math.floor(Date.now() / 60000)}">
           <div>${GK.mut(g.online ? `${E(g.ip || "")}${g.version ? ` · Firmware ${E(g.version)}` : ""}` : `zuletzt ${E(seit(g.gesehen))}`)}${neu ? `<div class="gk-mut rund-neu">Neue Firmware ${E(g.update)}</div>` : ""}
-          ${g.online && g.rssi != null ? GK.bar("WLAN", GK.sig(g.rssi), GK.sig(g.rssi) + " %") : ""}${g.online && (g.codec === false || g.mikro === false) ? '<div class="gk-fe">Ton oder Mikrofon meldet sich nicht. „Neu starten“ hilft oft.</div>' : ""}</div></div>
+          ${g.online && g.rssi != null ? GK.bar("WLAN", GK.sig(g.rssi), GK.sig(g.rssi) + " %") : ""}${g.online && g.akku != null ? GK.bar(g.laedt ? "Akku, lädt" : "Akku", g.akku, g.akku + " %") : ""}${g.online && (g.codec === false || g.mikro === false) ? '<div class="gk-fe">Ton oder Mikrofon meldet sich nicht. „Neu starten“ hilft oft.</div>' : ""}</div></div>
         ${regler(g, "laut", "Lautstärke", z.laut)}${regler(g, "hell", "Helligkeit", z.hell)}
         <div class="gk-row">${sw("mikro", "Mikrofon", !z.mikro_aus)}${sw("wachwort", "Hört auf „Jarvis“", z.wachwort)}${sw("dnd", "Nicht stören", z.dnd)}</div>
         <details><summary>Name, Drehung, etwas sagen</summary>
@@ -27313,9 +27313,10 @@ const RUND = (() => {
         + GK.mut("Leer lassen heißt: Jarvis nimmt das gemerkte WLAN und die bekannte Adresse. Das Display kann nur 2,4 GHz. Ändern geht jederzeit: Display anstecken, hier eintragen, „WLAN und Server eintragen“ drücken."));
       if (bs.length) h += GK.sec("SICHERUNGEN", GK.grid(bs.map(b => GK.card({ n: E(b.datum || b.name), z: ["gesichert", "gut"], body: GK.mut(`${E(b.mb)} MB · auf ${E(b.zn)}`), btns: GK.btn("Zurückspielen", "rund-restore", { z: b.z, n: b.name }) }))));
     }
-    h += GK.info(["<b>Bedienen:</b> tippen = mit Jarvis sprechen, wischen = nächste Seite (Uhr, Wetter, Heute, Zuhause), von oben wischen = Schnellmenü. Alles änderbar unter „Aussehen“.",
+    h += GK.info(["<b>Bedienen:</b> tippen = mit Jarvis sprechen, wischen = nächste Seite (Uhr, Wetter, Heute, Zuhause), von oben wischen = Schnellmenü, von unten wischen = alle Funktionen (Timer, Musik, Licht, Kamera …). Jede Geste, die Tasten und die Seiten stellst du unter „Aussehen“ um.",
+        "<b>Updates:</b> Das Display holt sich neue Firmware nachts zwischen 3 und 5 Uhr selbst, wenn du es gerade nicht benutzt. Abschalten geht unter „Aussehen“.",
         d.risiko ? `<b>Vor dem Flashen:</b> ${E(d.risiko)}` : "", "Ein USB-C-<b>Daten</b>kabel nehmen (manche Kabel laden nur).", d.rettung ? `<b>Display wird nicht gefunden?</b> ${E(d.rettung)}` : ""].filter(Boolean),
-      "Per Sprache: „Flash das runde Display“, „Mach das runde Display leiser“, „Zeig auf dem runden Display die Uhr analog“, „Sag auf dem runden Display: Essen ist fertig“.");
+      "Per Sprache: „Flash das runde Display“, „Mach das runde Display leiser“, „Zeig auf dem runden Display die Uhr analog“, „Sag auf dem runden Display: Essen ist fertig“, „Zeig auf dem runden Display den Timer“, „Nach links wischen soll auf dem runden Display die Musik öffnen“.");
     GK.setz(B, h, auto);
   }
   const wert = id => ($("#" + id)?.value || "").trim();
@@ -27674,6 +27675,13 @@ const SPOT = (() => {
     breite: "Breite des Inhalts (%)", abstand: "Abstand zwischen Teilen (%)", textschatten: "Schatten hinter Text", kontrast: "Hoher Kontrast",
     schrift_dicke: "Schriftstärke", trennlinien: "Linien zwischen Teilen", tageszeit_farbe: "Farbe wechselt mit Tageszeit", wischen: "Wischen = Seite wechseln",
     doppeltippen: "Doppelt tippen", lange_druecken: "Lange drücken", karussell_effekt: "Seitenwechsel-Effekt",
+    wisch_links: "Nach links wischen", wisch_rechts: "Nach rechts wischen", wisch_hoch: "Nach oben wischen", wisch_runter: "Nach unten wischen",
+    taste_kurz: "Taste BOOT: kurz", taste_doppelt: "Taste BOOT: doppelt", taste_lang: "Taste BOOT: lang", ein_kurz: "Taste PWR: kurz", ein_lang: "Taste PWR: lang",
+    schuetteln: "Display schütteln", schuettel_kraft: "Schütteln: wie fest", befehl_1: "Eigener Befehl 1", befehl_2: "Eigener Befehl 2", befehl_3: "Eigener Befehl 3",
+    seiten: "Seiten neben der Uhr (wischen)", apps: "Seite „Alle Funktionen“", menue_knoepfe: "Knöpfe im Schnellmenü", seiten_bleiben: "Timer, Stoppuhr, Kamera und Lampe bleiben offen",
+    welt_zonen: "Weltuhr: Orte", licht_nur: "Licht: nur diese Lampen", fokus_min: "Fokus-Timer (Min.)", fokus_pause: "Pause danach (Min.)",
+    klingeln: "Timer und Wecker klingeln", klingelton: "Klingelton", firmware_auto: "Firmware nachts selbst aktualisieren",
+    karten: "Karten und Knöpfe", karten_ecken: "Ecken der Karten (%)", seiten_hintergrund: "Hintergrund der anderen Seiten",
   };
   const O = { zifferblatt: "Uhr-Ansicht", jarvis: "Jarvis (Kreis + Chat)", sprechen: "Mit Jarvis sprechen", seite: "Nächste Seite", menue: "Schnellmenü", nichts: "Nichts",
     schwarz: "Schwarz", verlauf: "Verlauf", farbe: "Eigene Farbe", sterne: "Sterne", aurora: "Polarlicht", ringe: "Ringe", raster: "Raster", sonnenuntergang: "Sonnenuntergang", ozean: "Ozean", neon: "Neon", standard: "Standard", schmal: "Schmal",
@@ -27684,7 +27692,27 @@ const SPOT = (() => {
     gruss: "Begrüßung", uhr: "Uhr", datum: "Datum", countdown: "Countdown", wetter: "Wetter", ha: "HA-Werte", termine: "Termine", aufgaben: "Aufgaben", text: "Eigener Text",
     meldung: "Meldung", kreis: "Jarvis-Kreis", zone: "2. Zeitzone", woche: "Wochentage", mond: "Mondphase", jahr: "Jahresfortschritt", spruch: "Spruch",
     bild: "Eigenes Bild", c: "°C", f: "°F", schmal_z: "Schmal", breit: "Breit", punkt: "Punkt", welle: "Welle", kern: "Großer Kern", visi: "Visi (Gesicht)", keine: "Keiner",
-    blende: "Überblenden", schieben: "Schieben", zoom: "Zoom", nacht: "Nachtmodus an/aus" };
+    blende: "Überblenden", schieben: "Schieben", zoom: "Zoom", nacht: "Nachtmodus an/aus",
+    nebel: "Nebel", kreuz: "Fadenkreuz", waben: "Waben", wellen: "Wellen", strahlen: "Strahlen", matrix: "Matrix", stapel: "Groß übereinander", boegen: "Drei Ringe", orbit: "Planeten",
+    hud: "Jarvis-Reaktor", binaer: "Binär", zweifarbig: "Zweifarbig", viertel: "Nur 12, 3, 6, 9", taucher: "Taucheruhr", bunt: "Bunt" };
+  /* Rundes Display: was Tippen, Wischen, Tasten und Schütteln tun können */
+  const RSEITEN = { uhr: "Uhr", wetter: "Wetter", heute: "Heute", zuhause: "Zuhause", menue: "Schnellmenü", apps: "Alle Funktionen", timer: "Timer", stoppuhr: "Stoppuhr", wecker: "Wecker", fokus: "Fokus-Timer",
+    musik: "Musik", licht: "Licht", szenen: "Szenen", vorhersage: "Vorhersage", sonne: "Sonne und Mond", kalender: "Kalender", einkauf: "Einkauf", aufgaben: "Aufgaben", notizen: "Notizen",
+    meldungen: "Meldungen", kamera: "Kameras", welt: "Weltuhr", zaehler: "Zähler", wuerfel: "Würfel", lampe: "Lampe", system: "Server", design: "Aussehen", geraet: "Gerät" };
+  const RTUN = { ...Object.fromEntries(Object.entries(RSEITEN).map(([k, n]) => [k, "Öffnen: " + n])), sprechen: "Mit Jarvis sprechen", jarvis: "Jarvis zeigen", seite: "Nächste Seite", vorige: "Vorige Seite",
+    mikro: "Mikrofon aus/an", dnd: "Nicht stören", stumm: "Ton aus/an", lauter: "Lauter", leiser: "Leiser", heller: "Heller", dunkler: "Dunkler", wetter_sagen: "Jarvis sagt das Wetter",
+    ueberblick_sagen: "Jarvis sagt den Tagesüberblick", zeit_sagen: "Jarvis sagt die Uhrzeit", musik_pause: "Musik: Pause/weiter", musik_weiter: "Musik: nächstes Lied", licht_aus: "Alle Lichter aus",
+    naechste_vorlage: "Nächste Vorlage", befehl_1: "Eigener Befehl 1", befehl_2: "Eigener Befehl 2", befehl_3: "Eigener Befehl 3", nichts: "Nichts" };
+  const RKNOPF = { ...RSEITEN, mikro: "Mikrofon", sprechen: "Sprechen", dnd: "Nicht stören", stumm: "Stumm" };
+  const OPT_R = { ...Object.fromEntries(["tippen", "doppeltippen", "lange_druecken", "wisch_links", "wisch_rechts", "wisch_hoch", "wisch_runter", "taste_kurz", "taste_doppelt", "taste_lang", "ein_kurz", "ein_lang", "schuetteln"]
+      .map(k => [k, RTUN])), seiten: RSEITEN, apps: RSEITEN, menue_knoepfe: RKNOPF, schuettel_kraft: { leicht: "Leicht reicht", mittel: "Mittel", fest: "Nur fest" },
+    klingeln: { alle: "Alle von Jarvis", eigene: "Nur hier gestellte", aus: "Nie" }, klingelton: { glocke: "Glocke", sanft: "Sanft", digital: "Digital", tief: "Tief" },
+    karten: { glas: "Glas", voll: "Gefüllt", umriss: "Nur Umriss", schlicht: "Ohne Karte" }, seiten_hintergrund: { verlauf: "Verlauf", wie_uhr: "Wie bei der Uhr", schwarz: "Schwarz" } };
+  const oname = (k, o) => (rund() && (OPT_R[k] || {})[o]) || (OPT_K[k] || {})[o] || O[o] || o;
+  const HILFE = { seiten: "In dieser Reihenfolge wischst du von der Uhr aus durch.", welt_zonen: "Zeitzonen mit Komma, z. B. America/New_York, Asia/Tokyo. Ein eigener Name geht so: Oma=Europe/Rome", licht_nur: "Leer = alle Lampen aus Home Assistant.",
+    befehl_1: "Ein Satz wie beim Sprechen, z. B. „Mach das Licht im Wohnzimmer an“. Danach oben bei einer Geste oder Taste „Eigener Befehl 1“ wählen.",
+    wisch_links: "Wischen gilt auf der Uhr. Auf den anderen Seiten blätterst du damit weiter oder zurück.", ein_kurz: "Tasten doppelt, PWR und Schütteln brauchen die neue Firmware auf dem Display.",
+    firmware_auto: "Zwischen 3 und 5 Uhr, nur wenn du das Display gerade nicht benutzt. Klappt es nicht, bleibt die alte Firmware." };
   const OPT_K = { visi_platz: { baustein: "Als Baustein (Reihenfolge)", gross: "Groß hinter allem", unten: "Unten in der Mitte", ecke: "Klein in der Ecke" },
     visi_ausschnitt: { face: "Nur Gesicht", bust: "Kopf und Oberkörper" },
     visi_aussehen: { wie_hud: "Wie im HUD (Visi-Designer)", natuerlich: "Natürlich", mensch_klein: "Mensch, schmal", mensch_ruhig: "Mensch, ruhig", jarvis: "Klassisch Visi",
@@ -27698,10 +27726,16 @@ const SPOT = (() => {
     kreis_stil: { ring: "Ring" }, doppeltippen: { jarvis: "Jarvis zeigen" }, lange_druecken: { jarvis: "Jarvis zeigen" }, wetter_details: { kurz: "Nur Temperatur", normal: "Mit Beschreibung", voll: "Alles (gefühlt, Wind, Regen)" }, tippen: { jarvis: "Jarvis zeigen" } };
   const GRUPPEN = [
     ["Bedienung", ["start", "tippen", "doppeltippen", "lange_druecken", "wischen", "zurueck_sek", "karussell", "karussell_sek", "karussell_effekt"]],
+    ["Wischen (auf der Uhr)", ["wisch_links", "wisch_rechts", "wisch_hoch", "wisch_runter"]],
+    ["Tasten am Display", ["taste_kurz", "taste_doppelt", "taste_lang", "ein_kurz", "ein_lang", "schuetteln", "schuettel_kraft"]],
+    ["Eigene Befehle", ["befehl_1", "befehl_2", "befehl_3"]],
+    ["Seiten und Menü", ["seiten", "apps", "menue_knoepfe", "seiten_bleiben", "licht_nur", "welt_zonen"]],
+    ["Timer, Wecker und Updates", ["klingeln", "klingelton", "fokus_min", "fokus_pause", "firmware_auto"]],
     ["Uhr", ["uhr", "uhr_stil", "uhr_groesse", "uhr_farbe", "uhr_verlauf", "uhr_schatten", "uhr_abstand", "uhr_12h", "uhr_fuehrende_null", "sekunden", "blinken"]],
     ["Analoguhr", ["analog_stil", "zeiger_stil", "zeiger_farbe", "sekunden_farbe", "analog_ziffern_farbe", "analog_rahmen", "analog_datum"]],
     ["Farben & Hintergrund", ["farbe", "tageszeit_farbe", "text_farbe", "hintergrund", "hintergrund_farbe", "hintergrund_bild", "hintergrund_abdunkeln", "hintergrund_tempo",
       "rand", "rand_dicke", "rand_farbe"]],
+    ["Seiten und Karten", ["karten", "karten_ecken", "seiten_hintergrund"]],
     ["Schrift & Platz", ["schrift", "schrift_groesse", "schrift_dicke", "helligkeit", "kontrast", "textschatten", "breite", "abstand", "trennlinien", "animation", "pixel_schutz"]],
     ["Datum & Zeit", ["datum", "datum_format", "datum_farbe", "datum_groesse", "kw", "woche", "woche_farbe", "zone", "zone_name", "zone_farbe", "jahr", "jahr_farbe", "mond", "mond_farbe"]],
     ["Gruß, Countdown & Texte", ["gruss", "gruss_name", "gruss_farbe", "gruss_groesse", "countdown_name", "countdown_datum", "countdown_farbe", "countdown_groesse",
@@ -27720,11 +27754,12 @@ const SPOT = (() => {
     ["Gerät (wie Alexa)", ["echo_dnd", "echo_mikro_aus", "echo_helligkeit", "echo_lautstaerke", "echo_statuszeile", "echo_schnellmenue", "echo_zurueck_wischen"]],
     ["Reihenfolge", ["reihenfolge"]],
   ];
-  function feld(k, a, sch) {
+  function feld(k, a, sch) { const h = feldNur(k, a, sch); return h && rund() && HILFE[k] ? h + `<p class="hint">${HILFE[k]}</p>` : h; }
+  function feldNur(k, a, sch) {
     const f = sch[k]; if (!f) return "";
     const v = a[k], lab = E(L[k] || k), da = `data-act="spot-a" data-k="${k}"`;
     if (f.art === "bool") return `<label class="r1-chk spot-opt"><input type="checkbox" ${da} ${v ? "checked" : ""}> <span>${lab}</span></label>`;
-    if (f.art === "wahl") return `<div class="wn-row"><span>${lab}</span><select ${da}>${f.opts.map(o => `<option value="${o}" ${v === o ? "selected" : ""}>${E((OPT_K[k] || {})[o] || O[o] || o)}</option>`).join("")}</select></div>`;
+    if (f.art === "wahl") return `<div class="wn-row"><span>${lab}</span><select ${da}>${f.opts.map(o => `<option value="${o}" ${v === o ? "selected" : ""}>${E(oname(k, o))}</option>`).join("")}</select></div>`;
     if (f.art === "zahl") return `<div class="wn-row spot-zahl"><span>${lab}</span><input type="range" min="${f.min}" max="${f.max}" value="${+v}" ${da}><output>${+v}</output></div>`;
     if (f.art === "farbe") return `<div class="wn-row"><span>${lab}</span><input type="color" ${da} value="${E(v || ({ hintergrund_farbe: "#061018", text_farbe: "#e8f6ff", ring_farbe_hoert: "#7df9ff", ring_farbe_mikro: "#ff3b3b", ring_farbe_meldung: "#ffc531", ring_farbe_lautstaerke: "#ffffff" })[k] || "#22d3ee")}">
       <button class="small-btn" data-act="spot-leer" data-k="${k}" ${v ? "" : "disabled"}>${k === "farbe" ? "Wie Farbthema" : "Standard"}</button></div>`;
@@ -27733,16 +27768,25 @@ const SPOT = (() => {
     if (f.art === "url") return `<div class="wn-row"><span>${lab}</span><input type="url" ${da} value="${E(v)}" placeholder="https://…/bild.jpg" autocomplete="off"></div>`;
     if (f.art === "zone") return `<div class="wn-row"><span>${lab}</span><input type="text" list="spot-zonen" ${da} value="${E(v)}" placeholder="Europe/London" autocomplete="off">
       <datalist id="spot-zonen">${["Europe/London", "Europe/Lisbon", "Europe/Istanbul", "America/New_York", "America/Chicago", "America/Los_Angeles", "Asia/Dubai", "Asia/Bangkok", "Asia/Tokyo", "Australia/Sydney", "UTC"].map(z => `<option value="${z}">`).join("")}</datalist></div>`;
-    if (f.art === "text") return `<div class="wn-row"><span>${lab}</span><input type="text" ${da} value="${E(v)}" maxlength="120" autocomplete="off"></div>`;
+    if (f.art === "text") return `<div class="wn-row"><span>${lab}</span><input type="text" ${da} value="${E(v)}" maxlength="${f.laenge || 120}" autocomplete="off"></div>`;
     if (f.art === "ha") return `<div class="wn-row"><span>${lab}</span><input type="text" list="spot-ha-list" ${da} value="${E((v || []).join(", "))}" placeholder="z. B. sensor.wohnzimmer_temperatur" autocomplete="off">
       <datalist id="spot-ha-list">${(S.ha || []).map(e => `<option value="${E(e.id)}">${E(e.name || e.id)}</option>`).join("")}</datalist></div>`;
     if (f.art === "liste") return `<ol class="spot-order">${(v || []).map((b, i) => `<li><span>${E(O[b] || b)}</span>
       <button class="icon-btn" data-act="spot-hoch" data-i="${i}" ${i ? "" : "disabled"} aria-label="Nach oben">▲</button>
       <button class="icon-btn" data-act="spot-runter" data-i="${i}" ${i < v.length - 1 ? "" : "disabled"} aria-label="Nach unten">▼</button></li>`).join("")}</ol>`;
+    if (f.art === "auswahl") {   // frei wählen und sortieren
+      const da = v || [], rest = f.opts.filter(o => !da.includes(o)), voll = da.length >= f.hoechstens;
+      return `<div class="spot-wahl"><b>${lab} <small>${da.length} von ${Math.min(f.hoechstens, f.opts.length)}</small></b><ol class="spot-order">${da.map((o, i) => `<li><span>${E(oname(k, o))}</span>
+        <button class="icon-btn" data-act="spot-hoch" data-k="${k}" data-i="${i}" ${i ? "" : "disabled"} aria-label="Nach oben">▲</button>
+        <button class="icon-btn" data-act="spot-runter" data-k="${k}" data-i="${i}" ${i < da.length - 1 ? "" : "disabled"} aria-label="Nach unten">▼</button>
+        <button class="icon-btn" data-act="spot-raus" data-k="${k}" data-i="${i}" aria-label="${E(oname(k, o))} entfernen">✕</button></li>`).join("")}</ol>
+        ${rest.length ? `<select data-act="spot-dazu" data-k="${k}" aria-label="${lab}: hinzufügen" ${voll ? "disabled" : ""}><option value="">${voll ? "Voll, erst etwas entfernen" : "+ Hinzufügen …"}</option>${rest.map(o => `<option value="${o}">${E(oname(k, o))}</option>`).join("")}</select>` : ""}</div>`;
+    }
     return "";
   }
   /* Rundes Display: Der Server malt die Seiten selbst, die Vorschau ist genau dieses Bild (kommt nach jedem Speichern neu) */
-  const SEITEN = ["uhr", "wetter", "heute", "zuhause", "menue"];
+  const SEITEN = Object.keys(RSEITEN);
+  const prevKnopf = () => rund() ? `<select data-act="spot-prev-wahl" aria-label="Seite in der Vorschau">${SEITEN.map((s, i) => `<option value="${i}" ${i === (S.prevPage || 0) % SEITEN.length ? "selected" : ""}>${RSEITEN[s]}</option>`).join("")}</select>` : "";
   const prevUrl = () => `/j/rund/vorschau.png?seite=${SEITEN[(S.prevPage || 0) % SEITEN.length]}&nacht=${S.prevNacht ? 1 : 0}&t=${Date.now()}`;
   const prevHtml = (a, t) => rund() ? `<img alt="Vorschau rundes Display" src="${prevUrl()}">` : SPOTFACE.html(a, S.face || {}, t, true, S.prevPage || 0, S.geraet === "r1");
   function prevBild() {
@@ -27756,7 +27800,7 @@ const SPOT = (() => {
     const a = S.cfg.ansicht, sch = S.cfg.schema || {}, vl = S.cfg.vorlagen || {};
     const vor = `<div class="spot-vorl">${Object.entries(vl).map(([k, n]) => `<button class="small-btn" data-act="spot-vorlage" data-v="${k}">${E(n)}</button>`).join("")}</div>`;
     return `<div class="spot-ans"><div class="spot-prev-wrap"><div class="spot-prev-box"><div class="spot-prev">${prevHtml(a, new Date())}</div><div class="echo-pv"></div></div>
-        <div class="wn-row spot-prev-btns"><button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
+        <div class="wn-row spot-prev-btns">${prevKnopf()}<button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
           <label class="r1-chk"><input type="checkbox" data-act="spot-prev-nacht" ${S.prevNacht ? "checked" : ""}> <span>Nacht zeigen</span></label></div>
         <div class="wn-row spot-prev-btns"><span>Ring zeigen</span><select data-act="spot-prev-ring">${[["hoert", "hört zu"], ["denkt", "denkt"], ["spricht", "spricht"], ["mikro", "Mikrofon aus"],
           ["meldung", "neue Meldung"], ["ruhe", "wartet"], ["vol", "Lautstärke"]].map(([k, n]) => `<option value="${k}" ${(S.prevRing || "hoert") === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>
@@ -27768,9 +27812,10 @@ const SPOT = (() => {
           : "Oder sagen: „Zeig auf dem Echo Spot die Uhr analog“, „Spot-Hintergrund Sterne“, „Echo Spot Vorlage Nachttisch“, „Zeig auf dem Spot Visi groß“."}</p></div></div>`;
   }
   /* ---- Designer-Ansicht (SPOT.mount): Vorschau immer daneben, Optionen nach Teil, Suche, Bausteine als Schalter ---- */
+  const BEDIEN = ["Bedienung", "Wischen (auf der Uhr)", "Tasten am Display", "Eigene Befehle", "Seiten und Menü", "Timer, Wecker und Updates", "Gerät (wie Alexa)"];
   const TEIL_GR = {
-    ansicht: n => !["Bedienung", "Lichtring (Rand)", "Gerät (wie Alexa)"].includes(n),
-    bedienung: n => n === "Bedienung" || n === "Gerät (wie Alexa)",
+    ansicht: n => !["Lichtring (Rand)", ...BEDIEN].includes(n),
+    bedienung: n => BEDIEN.includes(n),
     ring: n => n === "Lichtring (Rand)",
   };
   const CHIPS = [["uhr", "Uhr"], ["datum", "Datum"], ["wetter", "Wetter"], ["termine", "Termine"], ["aufgaben", "Aufgaben"], ["meldungen", "Meldung"],
@@ -27778,7 +27823,7 @@ const SPOT = (() => {
     ["sekunden", "Sekunden"], ["nacht", "Nachtmodus"], ["karussell", "Seiten wechseln"]];
   function vorschauHtml(a) {
     return `<div class="spot-prev-box"><div class="spot-prev">${prevHtml(a, prevNow())}</div><div class="echo-pv"></div></div>
-      <div class="wn-row spot-prev-btns"><button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
+      <div class="wn-row spot-prev-btns">${prevKnopf()}<button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
         <label class="r1-chk"><input type="checkbox" data-act="spot-prev-nacht" ${S.prevNacht ? "checked" : ""}> <span>Nacht</span></label></div>
       <div class="wn-row spot-prev-btns"><span>Ring</span><select data-act="spot-prev-ring">${[["hoert", "hört zu"], ["denkt", "denkt"], ["spricht", "spricht"], ["mikro", "Mikrofon aus"],
         ["meldung", "neue Meldung"], ["ruhe", "wartet"], ["vol", "Lautstärke"]].map(([k, n]) => `<option value="${k}" ${(S.prevRing || "hoert") === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>
@@ -27797,7 +27842,7 @@ const SPOT = (() => {
     } else {
       h = `<label class="dsd-such"><svg class="i"><use href="#i-search"/></svg><input type="search" data-dsd-such placeholder="Einstellung suchen …" value="${E(S.q)}" autocomplete="off"></label>`;
       if (t === "ansicht") h += `<div class="dsd-chips" data-dsd-chips>${CHIPS.filter(([k]) => sch[k]).map(([k, n]) => `<button class="dsd-chip ${a[k] ? "on" : ""}" data-act="spot-chip" data-k="${k}" aria-pressed="${a[k] ? "true" : "false"}">${n}</button>`).join("")}</div>`;
-      if (t === "bedienung") h += `<p class="hint dsd-intro">${rund() ? "Was Tippen, doppelt Tippen, lange Drücken und Wischen auf dem runden Display tun." : S.geraet === "r1" ? "Was Bildschirm, Rad und Seitentaste am R1 tun." : "Was Tippen, Wischen und die drei Tasten oben am Echo Spot tun."} Alles stellst du hier ein, am Gerät selbst musst du nichts tun.</p>`;
+      if (t === "bedienung") h += `<p class="hint dsd-intro">${rund() ? "Was Tippen, Wischen, die zwei Tasten und Schütteln auf dem runden Display tun und welche Seiten es zeigt." : S.geraet === "r1" ? "Was Bildschirm, Rad und Seitentaste am R1 tun." : "Was Tippen, Wischen und die drei Tasten oben am Echo Spot tun."} Alles stellst du hier ein, am Gerät selbst musst du nichts tun.</p>`;
       if (t === "ring") h += `<p class="hint dsd-intro">${S.geraet === "r1" ? "Der Lichtrand des R1 (eckig)." : "Der Lichtring am Rand des runden Bildschirms, wie bei Alexa."} Wähle links unter „Ring“ einen Zustand, um ihn live zu sehen.</p>`;
       const grs = gruppen(sch).filter(([n]) => TEIL_GR[t] && TEIL_GR[t](n));
       h += grs.map(([n, ks], i) => `<details class="spot-grp" ${(S.open && n in S.open ? S.open[n] : (t !== "ansicht" || i < 2)) ? "open" : ""} data-g="${E(n)}"><summary>${E(n)}</summary>${ks.map(k => feld(k, a, sch)).join("")}</details>`).join("");
@@ -27911,16 +27956,22 @@ const SPOT = (() => {
     }
     if (a === "spot-leer") { S.cfg.ansicht[b.dataset.k] = ""; saveSoon({ ansicht: { [b.dataset.k]: "" } }); render(); return true; }
     if (a === "spot-hoch" || a === "spot-runter") {
-      const l = [...S.cfg.ansicht.reihenfolge], i = +b.dataset.i, j = a === "spot-hoch" ? i - 1 : i + 1;
+      const k = b.dataset.k || "reihenfolge", l = [...S.cfg.ansicht[k]], i = +b.dataset.i, j = a === "spot-hoch" ? i - 1 : i + 1;
       if (j < 0 || j >= l.length) return true;
-      [l[i], l[j]] = [l[j], l[i]]; S.cfg.ansicht.reihenfolge = l; render(); saveSoon({ ansicht: { reihenfolge: l } }); return true;
+      [l[i], l[j]] = [l[j], l[i]]; S.cfg.ansicht[k] = l; render(); saveSoon({ ansicht: { [k]: l } }); return true;
+    }
+    if (a === "spot-raus" || a === "spot-dazu") {
+      const k = b.dataset.k, l = [...(S.cfg.ansicht[k] || [])];
+      if (a === "spot-raus") l.splice(+b.dataset.i, 1); else if (b.value && !l.includes(b.value)) l.push(b.value); else return true;
+      S.cfg.ansicht[k] = l; render(); saveSoon({ ansicht: { [k]: l } }); return true;
     }
     if (a === "spot-vorlage") {
       clearTimeout(S.save); S.offen = null;  // Vorlage ersetzt alles: offene Einzeländerungen verwerfen
       const r = await post0("/j/spot/ansicht", { vorlage: b.dataset.v }); if (r.fehler) { toast(r.fehler, "err"); return true; }
       S.cfg = { ...S.cfg, ansicht: r.ansicht, tasten: r.tasten }; S.prevPage = 0; render(); toast("Vorlage übernommen", "ok"); return true;
     }
-    if (a === "spot-prev-seite") { S.prevPage = (S.prevPage || 0) + 1; redrawPrev(); return true; }
+    if (a === "spot-prev-seite") { S.prevPage = (S.prevPage || 0) + 1; const w = R().querySelector('[data-act="spot-prev-wahl"]'); if (w) { w.value = S.prevPage % SEITEN.length; w.dispatchEvent(new Event("jfill")); } redrawPrev(); return true; }
+    if (a === "spot-prev-wahl") { S.prevPage = +b.value; redrawPrev(); return true; }
     if (a === "spot-prev-nacht") { S.prevNacht = b.checked; redrawPrev(); return true; }
     if (a === "spot-prev-ring") { S.prevRing = b.value; S.prevRingSet = true; prevRing(); return true; }
     if (a === "spot-t") {
@@ -28075,7 +28126,7 @@ const SPOT = (() => {
       if (JSON.stringify([S.cfg.ansicht, S.cfg.tasten]) === alt) return;
       const sichtbar = (S.mount && S.mount.isConnected) || ($("#spot-dlg") && !$("#spot-dlg").hidden && S.tab !== "umflashen");
       if (!sichtbar) return;
-      const reihe = JSON.stringify(((S.cfg.ansicht || {}).reihenfolge) || []) !== JSON.stringify((JSON.parse(alt)[0] || {}).reihenfolge || []);
+      const vorher = JSON.parse(alt)[0] || {}, reihe = Object.entries(S.cfg.schema || {}).some(([k, f]) => /^(liste|auswahl)$/.test(f.art) && JSON.stringify(S.cfg.ansicht[k] || []) !== JSON.stringify(vorher[k] || []));
       const tastenNeu = JSON.stringify(S.cfg.tasten) !== JSON.stringify(JSON.parse(alt)[1]);
       if (reihe || tastenNeu) { const f = document.activeElement; if (!(f && R().contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName))) { render(); return; } }
       formAbgleich(); redrawPrev(); } }; }
@@ -30228,6 +30279,10 @@ try { renderSheet(); } catch {}
   :is(#spot-dlg, #ds-dev) .spot-order li { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
   :is(#spot-dlg, #ds-dev) .spot-order li span { flex: 1 1 auto; min-width: 0; }
   :is(#spot-dlg, #ds-dev) .spot-order .icon-btn { width: 30px; height: 30px; font-size: 12px; }
+  :is(#spot-dlg, #ds-dev) .spot-wahl { margin: 10px 0; }
+  :is(#spot-dlg, #ds-dev) .spot-wahl small { font-weight: 400; opacity: .7; }
+  :is(#spot-dlg, #ds-dev) .spot-wahl select { width: 100%; }
+  :is(#spot-dlg, #ds-dev) .spot-prev-btns select[data-act="spot-prev-wahl"] { flex: 1 1 150px; min-width: 0; }
   :is(#spot-dlg, #ds-dev) .spot-prev-btns { justify-content: center; align-items: center; margin-top: 8px; }
   :is(#spot-dlg, #ds-dev) .spot-prev-btns .r1-chk { margin: 0; align-items: center; white-space: nowrap; }
   :is(#spot-dlg, #ds-dev) .spot-prev-btns .r1-chk input { width: auto; flex: 0 0 auto; margin: 0; }
