@@ -1690,7 +1690,7 @@ class Geraet:
     def bericht(self) -> dict:
         i = self.info
         return {"id": self.id, "name": self.name, "online": self.online(), "gesehen": int(self.gesehen or self.g.get("gesehen") or 0),
-                "version": i.get("fw") or self.g.get("version") or "", "ip": i.get("ip") or self.g.get("ip") or "", "rssi": i.get("rssi"),
+                "version": str(i.get("fw") or self.g.get("version") or "").strip('"'), "ip": i.get("ip") or self.g.get("ip") or "", "rssi": i.get("rssi"),
                 "laeuft": i.get("an"), "sr": i.get("sr"), "mikro": i.get("mikro"), "codec": i.get("codec"), "heap": i.get("heap"), "psram": i.get("psram"),
                 "seit": self.g.get("seit"), "zustand": self.z, "akku": i.get("akku"), "laedt": i.get("laedt"), "stufe": self.stufe(), "netze": self.g.get("netze") or [], "wlan_an": self.g.get("wlan_an") or "", "update": i.get("update") or "",
                 "aktualisiert": bool(self.update_ab and time.time() - self.update_ab < 240)}

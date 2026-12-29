@@ -21905,6 +21905,9 @@ const GK = (() => {
   const card = ({ n, z, weg, warn, vorn = "", body = "", btns = "", q = "" }) => `<div class="gk-g${weg ? " weg" : ""}${warn ? " warn" : ""}"${q ? ` data-q="${q}"` : ""}><div class="gk-kopf"><span class="gk-n">${vorn}<b>${n}</b></span>${z ? `<span class="gk-z ${z[1]}">● ${z[0]}</span>` : ""}</div>${body}${btns ? `<div class="gk-row">${btns}</div>` : ""}</div>`;
   const grid = (l, leer) => `<div class="gk-gs">${l.join("") || `<div class="gk-g gk-mut">${leer || "Noch nichts da."}</div>`}</div>`;
   const sw = (an, text, attr) => `<label class="gk-sw"><input type="checkbox" ${attr} ${an ? "checked" : ""}> ${text}</label>`;
+  /* Sven (29.12.): Fenster suchen nie von selbst am USB, nur auf Knopfdruck oder per Sprache. was = „das Display“ */
+  const usbKnopf = (act, busy, cls = "") => btn(busy ? "Suche …" : "Am USB suchen", act, {}, cls, busy ? "disabled" : "");
+  const usbNoch = was => `Noch nicht gesucht. ${was} per USB anstecken und „Am USB suchen“ drücken.`;
   const btn = (t, act, data = {}, cls = "", mehr = "") => `<button type="button" class="small-btn ${cls}" data-act="${act}"${Object.entries(data).map(([k, v]) => ` data-${k}="${escapeHtml(String(v ?? ""))}"`).join("")} ${mehr}>${t}</button>`;
   /* Detailseite: links zurück zur Übersicht, daneben die Reiter */
   const nav = (zur, tabs = "") => `<div class="gk-nav">${zur}${tabs}</div>`;
@@ -21966,7 +21969,7 @@ const GK = (() => {
   .gk-dlg .dlg-body .am-grid > div { border-color: rgba(255,255,255,.08); background: none; padding: 8px; } .gk-dlg .dlg-body .am-grid > div > b { font: 600 17px/1.35 var(--body, inherit); }
   @media (max-width: 760px) { .gk-dlg .gk-su { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); } .gk-dlg .gk-k { padding: 12px; } }
   `; document.head.append(st); }
-  return { sec, tiles, bar, mut, card, grid, sw, btn, nav, info, setz, mit, sig, pct };
+  return { usbKnopf, usbNoch, sec, tiles, bar, mut, card, grid, sw, btn, nav, info, setz, mit, sig, pct };
 })();
 /* ================= Geräte: ESP (Tasmota, WLED, ESPHome, ESPEasy, Meshtastic) und ThinkKira ================= */
 const ESPDEV = (() => {
@@ -23441,7 +23444,7 @@ const REL = (() => {
     show();
     if (S.tab === "code" && S.ziel && !S.code) disasm(S.ziel);
     if (S.tab === "protokoll" && S.nr && !S.fk) feldkarte();
-    if (S.tab === "geraete") gLoad(!S.g);
+    if (S.tab === "geraete") gLoad(false);
     if (S.tab === "rea") reaAuf();
     if (S.tab === "quellcode") { if (o.fnq != null) S.fq = o.fnq; if (o.fnq != null || !S.fl) await fnListe(0); if (o.fn) await fnAuf(o.fn); }
   }
@@ -23805,7 +23808,6 @@ const REL = (() => {
   async function gLoad(suchen) {
     let j; try { j = await (await fetch("/j/re-geraete" + (suchen ? "?suchen=1" : ""), { cache: "no-store" })).json(); } catch (e) { j = { fehler: e.message }; }
     const alt = S.g || {}; S.g = j;
-    if (suchen && j.fehler && !(j.geraete || []).length) toast(j.fehler, "err");
     if (!S.gid && (j.geraete || []).length === 1) S.gid = j.geraete[0].id;
     if (S.tab === "geraete" && !$("#re-dlg").hidden) show();
     clearTimeout(S.gt);
@@ -23835,7 +23837,7 @@ const REL = (() => {
     B.innerHTML = `<div class="am-card"><h4>Gerät anschließen</h4>
         <div>Steck das Gerät an den PC (Jarvis-HUD offen) oder an einen Jarvis-Knoten. Jarvis erkennt es selbst; klappt das nicht, wählst du unten aus der Liste, was es ist.</div>
         <div class="am-btns" style="margin-top:8px">${S.warten ? `<button class="small-btn warn" data-act="re-g-stop">Warten abbrechen (${wl} s)</button>` : `<button class="small-btn go" data-act="re-g-warten">Jetzt einstecken und erkennen</button>`}
-          <button class="small-btn" data-act="re-g-suchen">Neu suchen</button></div>
+          <button class="small-btn" data-act="re-g-suchen">Am USB suchen</button></div>
         <div class="hint" style="margin-top:6px">${G.t ? `Brücken: ${qs || "keine"}` : (G.brucken || []).length ? "Brücken bereit: " + G.brucken.map(b => E(b.name)).join(", ") : "Keine Brücke erreichbar: am PC das Jarvis-HUD öffnen oder einen Jarvis-Knoten einschalten."}</div>
         ${(G.fehler || []).length ? `<div class="hint bad">${[].concat(G.fehler).slice(0, 3).map(E).join("<br>")}</div>` : ""}</div>
       <div class="am-card"><h4>Per WLAN oder Bluetooth</h4>
@@ -23846,7 +23848,7 @@ const REL = (() => {
           return `<div class="dx-ds${x.id === S.gid ? " on" : ""}" data-act="re-g-pick" data-id="${E(x.id)}"><b>${E(x.name)}${x.neu ? ' <span class="dv-pill ok">neu</span>' : ""}</b>
           <small>${E(x.typ_name)} <span class="dv-pill ${s[0]}">${s[1]}</span></small>
           <small class="hint">${E(WEG[x.weg] || x.weg)}${x.vid ? " · " + E(x.vid + ":" + x.pid) : ""}${x.port ? " · " + E(x.port) : ""}${x.laufwerk ? " · " + E(x.laufwerk) : ""}${x.adresse ? " · " + E(x.adresse) : ""} · am ${E(x.quelle_name || "?")}</small></div>`; }).join("")}</div>`
-        : `<div class="hint">${G.t ? "Kein Gerät gefunden." : "Noch nicht gesucht."}</div>`}</div>
+        : `<div class="hint">${G.t ? "Kein Gerät gefunden." : "Noch nicht gesucht. „Am USB suchen“ drücken."}</div>`}</div>
       ${g ? gDetail(g, typen) : ""}
       ${jobs.length ? `<div class="am-card"><h4>Zerlegungen</h4>${jobs.map(a => `<div class="am-it"><span class="nm"><b>${E(a.geraet)} – ${E(a.aktion_name)}</b>
           <small class="${a.status === "fehler" ? "bad" : ""}">${a.status === "läuft" ? `${a.prozent} % · ${E(a.schritt || "")}` : E(a.meldung || a.status)}</small>
@@ -23897,7 +23899,7 @@ const REL = (() => {
     if (a.startsWith("re-r-")) return rAct(a, b);
     if (a === "re-close") return open(false);
     if (a === "re-reload") { S.d = await get(); if (S.id) { const id = S.id; S.id = ""; await pick(id); } return show(); }
-    if (a === "re-tab") { show(b.dataset.tab); if (S.tab === "geraete") return gLoad(!S.g); if (S.tab === "rea") return reaAuf(); if (S.tab === "quellcode") { if (!S.fl) await fnListe(0); return; } if (S.tab === "code" && !S.code && (S.b.code || {}).arch) disasm("einstieg"); return; }
+    if (a === "re-tab") { show(b.dataset.tab); if (S.tab === "geraete") return gLoad(false); if (S.tab === "rea") return reaAuf(); if (S.tab === "quellcode") { if (!S.fl) await fnListe(0); return; } if (S.tab === "code" && !S.code && (S.b.code || {}).arch) disasm("einstieg"); return; }
     if (a === "re-pick" || a === "re-open") { await pick(b.dataset.id); return show(b.dataset.tab || "ueberblick"); }
     if (a === "re-url") { const u = ($("#re-url").value || "").trim(); if (!u) return; b.disabled = true; b.textContent = "Lade …"; const j = await post({ aktion: "url", url: u }); b.disabled = false; b.textContent = "Laden"; if (res(j)) { S.d = await get(); S.id = ""; await pick(j.datei.id); show("ueberblick"); } return; }
     if (a === "re-ren") { const m = ((S.d || {}).dateien || []).find(x => x.id === b.dataset.id) || {}; const n = await jPrompt("Neuer Name:", m.name || "", { title: "Umbenennen" }); if (!n) return; res(await post({ aktion: "umbenennen", id: b.dataset.id, name: n })); S.d = await get(); return show(); }
@@ -26501,7 +26503,7 @@ const KNOT = (() => {
     if (S.sucht) return;
     merken(); S.sucht = true; piRender();
     const r = await ppost({ aktion: "suchen" });
-    S.sucht = false; S.ziele = r.fehler ? [] : r.ziele || []; S.sfehler = r.fehler || "";
+    S.sucht = false; S.ziele = r.fehler ? [] : r.ziele || []; S.sfehler = r.fehler || r.leer || "";
     const alle = piKarten();
     if (!alle.some(x => x.k.id === F.karte)) F.karte = alle.length === 1 && !alle[0].k.gesperrt ? alle[0].k.id : "";
     merken(); piRender();
@@ -26528,9 +26530,9 @@ const KNOT = (() => {
     return `<div class="pi-form">
       <div class="pi-f"><span>1. SD-Karte</span>${S.sucht ? '<p class="hint">Ich suche Karten…</p>' : alle.length ? `<div class="pi-karten">${alle.map(({ z, k }) => `<button type="button" class="pi-karte ${k.id === F.karte ? "sel" : ""}" data-act="knot-karte" data-id="${E(k.id)}" ${k.gesperrt ? "disabled" : ""} aria-pressed="${k.id === F.karte}">
           <b>${E(k.name)} · ${E(k.gb)}</b><small>${E([z.name, ...(k.laufwerke || [])].join(" · "))}${k.gesperrt ? "<br>" + E(k.gesperrt) : k.sd ? "" : "<br>Kartenleser oder USB-Stick"}</small></button>`).join("")}</div>`
-        : `<p class="hint">${E(S.sfehler || "Keine SD-Karte gefunden. Karte in einen Leser am PC oder Raspberry Pi stecken und neu suchen.")}</p>`}
+        : `<p class="hint">${E(S.sfehler || (S.ziele ? "Keine SD-Karte gefunden. Karte in einen Leser am PC oder Raspberry Pi stecken und nochmal suchen." : "Karte in einen Leser am PC oder Raspberry Pi stecken und „SD-Karte suchen“ drücken."))}</p>`}
         ${fehl.length ? `<p class="hint">${fehl.map(z => E(`${z.name}: ${z.fehler}`)).join("<br>")}</p>` : ""}
-        <div class="wn-row"><button class="small-btn" data-act="knot-pisuch" ${S.sucht ? "disabled" : ""}>Neu suchen</button></div></div>
+        <div class="wn-row"><button class="small-btn ${alle.length ? "" : "go"}" data-act="knot-pisuch" ${S.sucht ? "disabled" : ""}>${S.sucht ? "Suche …" : "SD-Karte suchen"}</button></div></div>
       <label class="pi-f"><span>2. Welcher Raspberry Pi?</span><select id="pi-modell"><option value="">Bitte wählen</option>${(p.modelle || []).map(x => `<option value="${E(x.id)}" ${x.id === F.modell ? "selected" : ""}>${E(x.n)}</option>`).join("")}</select></label>
       ${m && m.leicht ? `<p class="hint">${E(p.leicht)}</p>` : ""}${m && !m.wlan ? `<p class="hint">${E(p.ohne_wlan)}</p>` : ""}
       <label class="pi-f"><span>3. WLAN</span><select id="pi-wlan">${wl.map(w => `<option value="${w[0]}" ${w[0] === F.wlan ? "selected" : ""}>${E(w[1])}</option>`).join("")}</select></label>
@@ -26548,7 +26550,7 @@ const KNOT = (() => {
     if (F.wlan === "neu" && !F.ssid.trim()) return toast("WLAN-Name fehlt", "warn");
     if (!(await jConfirm(`Karte ${x.k.text} an ${x.z.name} für ${m.n} beschreiben?\n\nAlles auf dieser Karte wird gelöscht.`, { ok: "Löschen und beschreiben", danger: true }))) return;
     const r = await ppost({ aktion: "start", karte: F.karte, ziel: x.z.id, modell: F.modell, name: F.name, wlan: F.wlan, ssid: F.ssid.trim(), passwort: F.pw });
-    if (r.fehler) { toast(r.fehler, "err"); return piSuchen(); }
+    if (r.fehler) { toast(r.fehler, "err"); return piRender(); }
     toast(r.meldung, "ok"); F.pw = ""; F.name = ""; F.karte = ""; S.neu = null; S.ziele = null;
     await piLoad(); piRender();
   }
@@ -26622,7 +26624,7 @@ const KNOT = (() => {
     return GK.tiles([["Raspberry Pis", l.length, `${on.length} online`, on.length ? "gut" : ""], ["CPU", w.length ? Math.round(su(x => x.cpu_prozent) / w.length) + " %" : "–", w.length > 1 ? "im Schnitt" : ""],
       ["RAM", ram[1] ? Math.round(paar(ram)) + " %" : "–", ram[1] ? `${gb(ram[0])} von ${gb(ram[1])} GB` : ""], ["Speicher", sp[1] ? Math.round(paar(sp)) + " %" : "–", sp[1] ? `${Math.round(sp[0])} von ${Math.round(sp[1])} GB` : ""],
       ["Temperatur", mt ? Math.round(mt) + " °C" : "–", mt ? (mt >= 75 ? "zu warm" : mt >= 65 ? "warm" : "in Ordnung") + (t.length > 1 ? ", wärmster" : "") : "", mt >= 75 ? "warn" : ""],
-      ["SD-Karte", piLaeuft() ? Math.round(+S.pi.job.prozent || 0) + " %" : piKarten().length || "–", piLaeuft() ? "wird beschrieben" : S.sucht ? "suche …" : piKarten().length ? "gefunden" : "keine gefunden"]]);
+      ["SD-Karte", piLaeuft() ? Math.round(+S.pi.job.prozent || 0) + " %" : piKarten().length || "–", piLaeuft() ? "wird beschrieben" : S.sucht ? "suche …" : piKarten().length ? "gefunden" : S.ziele ? "keine gefunden" : "nicht gesucht"]]);
   }
   /* Werte aller Pis, die gerade an sind, höchstens alle 12 Sekunden je Gerät */
   async function werteHolen(neu) {
@@ -26674,13 +26676,13 @@ const KNOT = (() => {
   }
   async function act(a, b) {
     if (a === "knot-close") return open(false);
-    if (a === "knot-reload") { S.out = {}; await piLoad(); await load(); if (!piLaeuft() && !S.sel) piSuchen(); return; }
+    if (a === "knot-reload") { S.out = {}; await piLoad(); return load(); }
     if (a === "knot-alle") { S.sel = ""; render(); return werteHolen(); }
-    if (a === "knot-neu") { const p = $("#pi-box"); if (p) p.scrollIntoView({ behavior: "smooth", block: "start" }); if (S.pi && S.pi.job && S.pi.job.fertig) S.neu = true; return piLaeuft() ? null : piSuchen(); }
+    if (a === "knot-neu") { const p = $("#pi-box"); if (p) p.scrollIntoView({ behavior: "smooth", block: "start" }); if (S.pi && S.pi.job && S.pi.job.fertig) { S.neu = true; S.ziele = null; S.sfehler = ""; piRender(); } return; }
     if (a === "knot-pisuch") return piSuchen();
     if (a === "knot-karte") { merken(); F.karte = b.dataset.id; return piRender(); }
     if (a === "knot-pistart") return piStart();
-    if (a === "knot-pineu") { S.neu = true; piRender(); return piSuchen(); }
+    if (a === "knot-pineu") { S.neu = true; S.ziele = null; S.sfehler = ""; return piRender(); }
     if (a === "knot-pistop") { if (!(await jConfirm("Beschreiben abbrechen? Die Karte ist danach leer.", { ok: "Abbrechen", cancel: "Weiter beschreiben" }))) return; const r = await ppost({ aktion: "abbrechen" }); return toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); }
     if (a === "knot-schonen") { toast("Ich stelle die Karte auf wenig Schreiben ein…"); const r = await post({ aktion: "schonen", id: b.dataset.id || S.sel }); toast(r.fehler || (r.daten && r.daten.meldung) || "OK", r.fehler ? "err" : "ok"); return S.sel ? run("info") : werteHolen(true); }
     if (a === "knot-sel") { S.sel = b.dataset.id; S.tab = "info"; S.edit = ""; render(); $("#knot-body").scrollTop = 0; return run("info"); }
@@ -26718,14 +26720,14 @@ const KNOT = (() => {
     }
     if (a === "knot-copy") { const el = $("#" + b.dataset.c); try { await navigator.clipboard.writeText(el.textContent); toast("Kopiert", "ok"); } catch { toast("Bitte markieren und kopieren", "warn"); } }
   }
-  async function open(on) {
+  async function open(on, such) {
     ensure(); $("#knot-dlg").hidden = $("#knot-bg").hidden = !on;
     if (!on) return;
     openDrawer(false); S.sel = ""; S.edit = "";   // immer zuerst die Übersicht
     $("#knot-body").innerHTML = '<span class="hint">Lade…</span>';
     if (!S.setup) { try { S.setup = await (await fetch("/j/fern/setup", { cache: "no-store" })).json(); } catch { S.setup = {}; } }
-    S.neu = null; await piLoad(); await load();
-    if (!(S.pi && S.pi.job && !S.neu)) piSuchen();
+    S.neu = null; S.ziele = null; S.sfehler = ""; await piLoad(); await load();
+    if (such && !piLaeuft()) { S.neu = true; piSuchen(); }
   }
   document.addEventListener("change", e => { if (e.target && ["pi-modell", "pi-wlan"].includes(e.target.id)) { merken(); piRender(); } });
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "pi-job" && ev.data && S.pi) {
@@ -26759,59 +26761,63 @@ const WEGE = (() => {
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "wege-bg"; bg.hidden = true; bg.dataset.act = "wege-close";
     const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "wege-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Geräte flashen");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-bolt"/></svg>Geräte flashen</h2><span class="am-sp"></span>
-        <button class="icon-btn" data-act="wege-reload" aria-label="Neu suchen" title="Neu suchen"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="wege-reload" aria-label="Am USB suchen" title="Am USB suchen"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="wege-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
       <div class="dlg-body" id="wege-body"></div>`;
     document.body.append(bg, d);
   }
-  const knopf = (m, erster) => GK.btn(E(m.n), "wege-auf", { f: m.fenster, t: m.tab || "" }, erster ? "go" : "");
+  const knopf = (m, erster, such) => GK.btn(E(m.n), "wege-auf", { f: m.fenster, t: m.tab || "", s: such ? 1 : "" }, erster ? "go" : "");
   function render() {
     const B = $("#wege-body"); if (!B) return;
     const d = S.d || {}, l = d.geraete || [], lf = d.laeuft || [], o = d.orte || [];
-    let h = GK.sec("OHNE PC EINRICHTEN UND UMFLASHEN", GK.mut("Jarvis sucht an jedem Raspberry Pi, am PC und im Heimnetz und zeigt dir je Gerät den besten Weg.")
-      + `<div class="gk-row">${GK.btn("⟳ Neu suchen", "wege-reload", {}, "", S.busy ? "disabled" : "")}</div>`
-      + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : "") + (S.busy ? "" : (d.hinweise || []).map(x => `<div class="gk-fe">${E(x)}</div>`).join("")));
+    let h = GK.sec("OHNE PC EINRICHTEN UND UMFLASHEN", GK.mut("Gerät anstecken und suchen lassen. Jarvis schaut an jedem Raspberry Pi, am PC und im Heimnetz nach und zeigt dir je Gerät den besten Weg.")
+      + `<div class="gk-row">${GK.usbKnopf("wege-reload", S.busy, "go")}</div>`
+      + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : "") + (S.busy ? "" : (d.hinweise || []).map(x => GK.mut(E(x))).join("")));
     if (lf.length) h += GK.sec("LÄUFT GERADE", GK.grid(lf.map(x => GK.card({ n: E(x.name), z: [`${+x.prozent || 0} %`, "akt"], body: GK.bar("Stand", x.prozent, `${+x.prozent || 0} %`) + GK.mut(E([x.ort && "über " + x.ort, x.schritt].filter(Boolean).join(" · "))) + (x.hinweis ? `<div class="gk-fe">${E(x.hinweis)}</div>` : ""), btns: knopf({ n: "Ansehen", fenster: x.fenster }, true) }))));
     h += GK.sec("GEFUNDENE GERÄTE", GK.grid(l.map(g => GK.card({ n: E(g.name), z: WEG[g.weg] || [E(g.weg), ""],
-        body: GK.mut(E([g.weg === "netz" ? g.ort : "steckt an " + g.ort, g.zustand].filter(Boolean).join(" · "))) + GK.mut(E(g.text)), btns: (g.mach || []).map((m, i) => knopf(m, !i)).join("") })),
-        S.busy ? "Suche an Raspberry Pi, PC und im Heimnetz …" : "Nichts gefunden."));
+        body: GK.mut(E([g.weg === "netz" ? g.ort : "steckt an " + g.ort, g.zustand].filter(Boolean).join(" · "))) + GK.mut(E(g.text)), btns: (g.mach || []).map((m, i) => knopf(m, !i, 1)).join("") })),
+        S.busy ? "Suche an Raspberry Pi, PC und im Heimnetz …" : d.gesucht ? "Nichts gefunden." : GK.usbNoch("Gerät")));
     if (o.length) h += GK.sec("HIER KANNST DU ANSTECKEN", GK.grid(o.map((x, i) => GK.card({ n: E(x.name), z: [i ? "geht" : "empfohlen", i ? "akt" : "gut"], body: GK.mut(x.knoten ? "Raspberry Pi, braucht keinen PC" : "PC mit offenem Jarvis") }))));
     h += GK.info(["<b>Echo Spot mit TECHO5</b>, der schon im WLAN ist: Einrichten geht ganz ohne Kabel.", "<b>Umflashen</b> geht bei jedem Gerät nur per USB-Kabel, am Raspberry Pi genauso wie am PC. Das Handy steuert alles.",
       "<b>Am Gerät selbst</b> musst du manchmal Tasten drücken oder es neu einstecken (Echo Spot, Rabbit R1). Jarvis sagt dir wann.", "Zum Umflashen braucht es einen Raspberry Pi 3B, 4 oder 5. Für Sicherungen sollte seine SD-Karte 32 GB oder mehr haben."],
       "Per Sprache: „Was steckt am Raspberry Pi?“, „Mach den Echo zum Jarvis-Gerät“, „Flash das runde Display“.");
     GK.setz(B, h);
   }
-  async function load() {
+  async function load(suchen) {
     if (S.busy) return;
-    S.busy = true; render();
-    try { S.d = await jantwort(await jpost("/j/wege", {})); } catch (e) { S.d = { fehler: e.message || "Server nicht erreichbar." }; }
+    S.busy = !!suchen; render();
+    try { S.d = await jantwort(await jpost("/j/wege", { suchen: !!suchen })); } catch (e) { S.d = { fehler: e.message || "Server nicht erreichbar." }; }
     S.busy = false; if (offen()) render();
   }
-  function auf(f, t) {
+  /* such: Knopf an einem gerade gefundenen Gerät, das Fenster darf dann gleich nachsehen */
+  function auf(f, t, such) {
     open(false);
-    if (f === "spot") return SPOT.open(true, t || undefined, "spot");
-    if (f === "r1") return R1.open(true);
-    if (f === "handy") return HANDY.open(true);
-    if (f === "rund") return RUND.open(true);
+    if (f === "spot") return SPOT.open(true, t || undefined, "spot", "", such);
+    if (f === "r1") return R1.open(true, such);
+    if (f === "handy") return HANDY.open(true, such);
+    if (f === "rund") return RUND.open(true, such);
     if (f === "espdev") return ESPDEV.open(true);
-    if (f === "knoten") return KNOT.open(true);
+    if (f === "knoten") return KNOT.open(true, such);
   }
-  function open(on) {
+  function open(on, such) {
     ensure(); $("#wege-dlg").hidden = $("#wege-bg").hidden = !on;
     if (!on) return;
-    openDrawer(false); return load();
+    openDrawer(false);
+    /* nach einem Neustart fragt der Server kurz nach laufenden Aufträgen, darum einmal nachladen */
+    if (!such) setTimeout(() => { if (offen() && !S.busy && !(S.d || {}).gesucht) load(false); }, 4000);
+    return load(such);
   }
   document.addEventListener("click", e => {
     if (e.target.closest('[data-mact="wege"]')) { e.preventDefault(); open(true); return; }
     const b = e.target.closest("[data-act^='wege-']"); if (!b) return;
     e.preventDefault();
     if (b.dataset.act === "wege-close") open(false);
-    else if (b.dataset.act === "wege-reload") load();
+    else if (b.dataset.act === "wege-reload") load(true);
     else if (b.dataset.act === "wege-open") { KNOT.open(false); open(true); }
-    else if (b.dataset.act === "wege-auf") auf(b.dataset.f, b.dataset.t);
+    else if (b.dataset.act === "wege-auf") auf(b.dataset.f, b.dataset.t, !!b.dataset.s);
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && offen()) open(false); });
-  return { open, voice: c => open(!!(c && c.open !== false)) };
+  return { open, voice: c => open(!!(c && c.open !== false), !!(c && c.suchen)) };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "wege", n: "Geräte flashen", i: "i-bolt", g: "tools", m: "wege" });
 try { renderSheet(); } catch {}
@@ -26886,15 +26892,16 @@ const R1 = (() => {
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "r1-bg"; bg.hidden = true; bg.dataset.act = "r1-close";
     const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "r1-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Rabbit R1");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-phone"/></svg>Rabbit R1</h2><span class="am-sp"></span>
-        <button class="icon-btn" data-act="r1-reload" aria-label="Neu prüfen" title="Neu prüfen"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="r1-reload" aria-label="Am USB suchen" title="Am USB suchen"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="r1-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
       <div class="dlg-body" id="r1-body"></div>`;
     document.body.append(bg, d);
   }
-  async function load(search = true, auto = false) {
+  async function load(search = false, auto = false) {
     try { S.d = await (await fetch("/j/r1", { cache: "no-store" })).json(); } catch { S.d = { fehler: "Server nicht erreichbar." }; }
+    if (running()) S.lief = true; else if (S.lief) { S.lief = false; S.z = null; }   // nach einem Auftrag stimmt das alte Suchergebnis nicht mehr
     render(auto);
-    if (search) { S.busy = true; render(); S.z = await post({ aktion: "suchen" }); S.busy = false; render(); }
+    if (search && !S.busy) { S.busy = true; render(); S.z = await post({ aktion: "suchen" }); S.busy = false; render(); }
   }
   const running = () => S.d && S.d.job && !S.d.job.fertig;
   function jobCard(j) {
@@ -26930,14 +26937,14 @@ const R1 = (() => {
     const d = S.d || {}, j = d.job, g = d.geraet, lauf = running(), zl = (S.z && S.z.ziele) || [];
     const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, ziel: z.id, zn: z.name }))), dran = zl.find(z => z.zustand && z.zustand !== "keins" && !z.fehler), frei = zl.filter(z => !z.fehler && !z.hinderung);
     const seit = g ? "seit " + E(new Date(g.t * 1000).toLocaleDateString("de-DE")) : "noch nicht umgeflasht";
-    let h = GK.sec("RABBIT R1", GK.tiles([["System", g ? (g.jarvis ? "Jarvis" : "Original") : "–", seit, g && g.jarvis ? "gut" : ""], ["Am USB-Kabel", S.busy ? "…" : dran ? "ja" : "nein", S.busy ? "frage PC und Pi" : dran ? E(dran.name) : "aus ist normal", dran ? "gut" : ""],
-        ["Computer", S.busy && !zl.length ? "…" : zl.length, zl.length ? `${frei.length} bereit` : ""], ["Sicherungen", bs.length, bs.length ? E(bs[0].datum || bs[0].name) : "noch keine"],
+    let h = GK.sec("RABBIT R1", GK.tiles([["System", g ? (g.jarvis ? "Jarvis" : "Original") : "–", seit, g && g.jarvis ? "gut" : ""], ["Am USB-Kabel", S.busy ? "…" : dran ? "ja" : S.z ? "nein" : "–", S.busy ? "frage PC und Pi" : dran ? E(dran.name) : S.z ? "aus ist normal" : "nicht gesucht", dran ? "gut" : ""],
+        ["Computer", S.busy && !zl.length ? "…" : S.z ? zl.length : "–", zl.length ? `${frei.length} bereit` : ""], ["Sicherungen", S.z ? bs.length : "–", bs.length ? E(bs[0].datum || bs[0].name) : S.z ? "noch keine" : "nicht gesucht"],
         ["WLAN", d.wlan_gemerkt ? "gemerkt" : "vom PC", d.wlan_gemerkt ? E(d.wlan_gemerkt) : "oder unten eintragen", "kl"], j ? ["Auftrag", lauf ? `${+j.prozent || 0} %` : j.ok ? "fertig" : "Fehler", E(j.titel || ""), lauf ? "" : j.ok ? "gut" : "warn"] : null])
-      + `<div class="gk-row">${GK.btn("⟳ Neu prüfen", "r1-reload", {}, "", S.busy ? "disabled" : "")}<button type="button" class="small-btn" data-act="r1-ansicht">Ansicht einstellen</button>${GK.btn("Tasten belegen", "r1-tasten")}</div>`
+      + `<div class="gk-row">${GK.usbKnopf("r1-reload", S.busy, S.z || lauf ? "" : "go")}<button type="button" class="small-btn" data-act="r1-ansicht">Ansicht einstellen</button>${GK.btn("Tasten belegen", "r1-tasten")}</div>`
       + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : ""));
     if (j) h += jobCard(j);
     if (!lauf) {
-      h += GK.sec("WO STECKT DER R1?", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : GK.grid(zl.map(zielCard), S.busy ? "Frage PC und Raspberry Pi …" : "Kein PC und kein Raspberry Pi mit Jarvis an. Jarvis am PC öffnen, dann „Neu prüfen“."))
+      h += GK.sec("WO STECKT DER R1?", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : GK.grid(zl.map(zielCard), S.busy ? "Frage PC und Raspberry Pi …" : S.z ? E(S.z.leer || "Kein PC und kein Raspberry Pi mit Jarvis an.") : GK.usbNoch("R1")))
         + `<label class="r1-chk"><input type="checkbox" id="r1-sich" ${S.sich ? "checked" : ""} data-act="r1-sich"> <span><b>Vorher komplett sichern</b> (empfohlen, ca. 11 GB, ~20 Min.). Nur damit kommst du zurück zum Original.</span></label>
         <label class="r1-chk"><input type="checkbox" id="r1-dev" ${S.dev ? "checked" : ""} data-act="r1-dev"> <span><b>Entwicklermodus ist frei</b> („bootloader unlock“ in OS3 an). Jarvis schaltet den R1 selbst in den Fastboot-Modus, du steckst ihn nur ab und wieder an, wenn Jarvis es sagt. Keine Sicherung.</span></label>
         ${S.dev ? `<div class="r1-h">WEG IN DEN FASTBOOT-MODUS · der Reihe nach testen, bis einer geht</div>
@@ -26953,8 +26960,9 @@ const R1 = (() => {
     GK.setz(B, h, auto);
   }
   async function start(art) {
+    if (!S.z) await load(true);   // Sven hat gerade „umflashen“ gedrückt: jetzt nachsehen, welcher Computer da ist
     const ziel = S.ziel || pick();
-    if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen oder Knoten einrichten.", "warn");
+    if (!ziel) return toast((S.z && (S.z.fehler || S.z.leer)) || "Kein PC und kein Raspberry Pi mit USB gefunden. Jarvis am PC öffnen.", "warn");
     const tz = await treiberBedarf(ziel, art);
     let treiber_ok = false;
     if (art === "start") {  // eine Abfrage für alles: Umflashen + (falls nötig) Treiber
@@ -27023,14 +27031,14 @@ const R1 = (() => {
       toast(r.meldung, "ok"); await load(false); tick();
     }
   }
-  /* Wie bei Cluster: die Übersicht hält sich selbst frisch (PC und Pi fragt nur „Neu prüfen“) */
+  /* Wie bei Cluster: die Übersicht hält sich selbst frisch (PC und Pi fragt nur „Am USB suchen“) */
   setInterval(async () => { const d = $("#r1-dlg"); if (!d || d.hidden || document.hidden || S.busy || running() || S.frisch) return; S.frisch = true; try { await load(false, true); if (running()) tick(); } finally { S.frisch = false; } }, 5000);
-  async function open(on) {
+  async function open(on, such) {
     ensure(); $("#r1-dlg").hidden = $("#r1-bg").hidden = !on;
     if (!on) { clearTimeout(S.poll); return; }
     openDrawer(false);
-    $("#r1-body").innerHTML = '<span class="hint">Lade…</span>';
-    await load(true); tick();
+    $("#r1-body").innerHTML = '<span class="hint">Lade…</span>'; S.z = null; S.ziel = "";
+    await load(!!such); tick();
   }
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-act^='r1-']");
@@ -27042,7 +27050,7 @@ const R1 = (() => {
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#r1-dlg") && !$("#r1-dlg").hidden) open(false); });
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "r1-job" && ev.data && S.d) {
       S.d.job = { ...(S.d.job || {}), ...ev.data }; if ($("#r1-dlg") && !$("#r1-dlg").hidden) { const c = $("#r1-job"); if (c) c.outerHTML = jobCard(S.d.job); else render(); } } }; }
-  return { open, voice: c => open(!!(c && c.open !== false)) };
+  return { open, voice: c => open(!!(c && c.open !== false), !!(c && c.suchen)) };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "r1", n: "Rabbit R1", i: "i-phone", g: "tools", m: "r1" });
 try { renderSheet(); } catch {}
@@ -27087,7 +27095,7 @@ try { renderSheet(); } catch {}
    Sven (26.12.): Modell automatisch erkennen; das Handy gibt nur seine Rechenleistung her und zeigt zur Fehlersuche eine Konsole.
    Aufbau wie Cluster (GK). Server: /j/handy, Ablauf am Kabel: assets/jarvis_handy.py, App: android/helfer. */
 const HANDY = (() => {
-  const S = { d: null, z: null, busy: false, poll: 0, sucht: 0 };
+  const S = { d: null, z: null, busy: false, poll: 0 };
   const E = s => escapeHtml(String(s ?? ""));
   const post = async b => { try { return await jantwort(await jpost("/j/handy", b)); } catch (e) { return { fehler: e.message }; } };
   const melde = r => { toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return !r.fehler; };
@@ -27102,17 +27110,18 @@ const HANDY = (() => {
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "handy-bg"; bg.hidden = true; bg.dataset.act = "handy-close";
     const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "handy-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Alte Handys");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-phone"/></svg>Alte Handys</h2><span class="am-sp"></span>
-        <button class="icon-btn" data-act="handy-reload" aria-label="Neu suchen" title="Neu suchen"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="handy-reload" aria-label="Am USB suchen" title="Am USB suchen"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="handy-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
       <div class="dlg-body" id="handy-body"></div>`;
     document.body.append(bg, d);
   }
   async function load(suchen, auto) {
     try { S.d = await (await fetch("/j/handy", { cache: "no-store" })).json(); } catch { S.d = { ...(S.d || {}), fehler: "Server nicht erreichbar." }; }
+    if (running()) S.lief = true; else if (S.lief) { S.lief = false; S.z = null; }   // nach einem Auftrag stimmt das alte Suchergebnis nicht mehr
     render(auto);
     if (!suchen || S.busy || running()) return;
-    S.busy = true; if (!auto) render();
-    S.z = await post({ aktion: "suchen" }); S.sucht = Date.now(); S.busy = false; render(auto);
+    S.busy = true; render();
+    S.z = await post({ aktion: "suchen" }); S.busy = false; render();
   }
   function jobCard(j) {
     return `<div class="r1-card r1-job ${j.fertig ? (j.ok ? "ok" : "bad") : ""}" id="handy-job"><h4>${E(j.titel || "Auftrag")}${j.ziel_name ? ` <small>über ${E(j.ziel_name)}</small>` : ""}</h4>
@@ -27148,14 +27157,14 @@ const HANDY = (() => {
     const d = S.d || {}, j = d.job, lauf = running(), zl = (S.z && S.z.ziele) || [], hs = d.handys || [], gut = zl.filter(z => !z.fehler), kabel = gut.flatMap(z => (z.geraete || []).map(h => [z, h]));
     const warten = gut.filter(z => z.angefangen && !(z.geraete || []).length);
     let h = GK.sec("ALTE HANDYS", GK.tiles([["Helfer", hs.length, hs.length ? `${hs.filter(x => x.online).length} online` : "noch keins", hs.some(x => x.online) ? "gut" : ""],
-        ["Am USB-Kabel", S.busy && !zl.length ? "…" : kabel.length, kabel.length ? E(kabel[0][1].name) : "Modell erkennt Jarvis selbst", kabel.length ? "gut" : ""],
-        ["Computer", S.busy && !zl.length ? "…" : gut.length, zl.length ? "PC und Raspberry Pi" : ""], ["Erledigt", hs.reduce((a, x) => a + x.erledigt, 0), "Aufgaben"]])
-      + `<div class="gk-row">${GK.btn("⟳ Neu suchen", "handy-reload", {}, "", S.busy && !auto ? "disabled" : "")}${GK.btn("Cluster öffnen", "handy-cluster")}</div>` + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : ""));
+        ["Am USB-Kabel", S.busy && !zl.length ? "…" : S.z ? kabel.length : "–", kabel.length ? E(kabel[0][1].name) : S.z ? "nichts gefunden" : "nicht gesucht", kabel.length ? "gut" : ""],
+        ["Computer", S.busy && !zl.length ? "…" : S.z ? gut.length : "–", zl.length ? "PC und Raspberry Pi" : ""], ["Erledigt", hs.reduce((a, x) => a + x.erledigt, 0), "Aufgaben"]])
+      + `<div class="gk-row">${GK.usbKnopf("handy-reload", S.busy, S.z || lauf ? "" : "go")}${GK.btn("Cluster öffnen", "handy-cluster")}</div>` + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : ""));
     if (j) h += jobCard(j);
-    if (!lauf) h += GK.sec("AM USB-KABEL", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : "") + zl.filter(z => z.fehler).map(z => GK.mut(`${E(z.name)}: ${E(z.fehler)}`)).join("")
+    if (!lauf) h += GK.sec("AM USB-KABEL", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : S.z && S.z.leer ? GK.mut(E(S.z.leer)) : "") + zl.filter(z => z.fehler).map(z => GK.mut(`${E(z.name)}: ${E(z.fehler)}`)).join("")
       + GK.grid(kabel.map(([z, x]) => kabelCard(z, x)).concat(warten.map(z => GK.card({ n: E(z.angefangen.name), z: ["angefangen", "warn"], body: GK.mut(`Umflashen an ${E(z.name)} ist noch nicht fertig. Handy anstecken und weitermachen.`),
           btns: GK.btn("Umflashen fortsetzen", "handy-flash", { z: z.id, s: z.angefangen.serie, m: z.angefangen.modell, n: z.angefangen.name }, "go") }))),
-        S.busy && !zl.length ? "Schaue an PC und Raspberry Pi nach …" : `Noch kein Handy zu sehen. So geht’s:${SO}`)
+        S.busy && !zl.length ? "Schaue an PC und Raspberry Pi nach …" : `${S.z ? "Kein Handy gefunden. So geht’s:" : "Noch nicht gesucht. So geht’s:"}${SO}Danach „Am USB suchen“ drücken.`)
       + `<details class="r1-wl"><summary>WLAN für das Handy${d.wlan_gemerkt ? ": „" + E(d.wlan_gemerkt) + "“ (gemerkt)" : " (sonst nimmt Jarvis das WLAN des Computers)"}</summary>
           <div class="wn-row"><input type="text" id="handy-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="handy-pw" placeholder="Passwort" autocomplete="off"></div></details>`);
     if (hs.length) h += GK.sec("MEINE HELFER", GK.grid(hs.map(meinCard)));
@@ -27180,7 +27189,7 @@ Ist das ein altes Handy, das du nicht mehr benutzt?`, { title: "Handy einrichten
   }
   function tick() {
     clearTimeout(S.poll);
-    if (offen() && running()) S.poll = setTimeout(async () => { await load(false, true); if (running()) tick(); else load(true, true); }, 4000);
+    if (offen() && running()) S.poll = setTimeout(async () => { await load(false, true); if (running()) tick(); }, 4000);
   }
   async function act(a, b) {
     if (a === "handy-close") return open(false);
@@ -27195,14 +27204,14 @@ Ist das ein altes Handy, das du nicht mehr benutzt?`, { title: "Handy einrichten
       melde(await post({ aktion: "vergessen", id: b.dataset.i })); return load(false);
     }
   }
-  /* Neu angesteckte Handys erscheinen von selbst, solange das Fenster offen ist */
-  setInterval(() => { if (offen() && !document.hidden && !S.busy && !running()) load(Date.now() - S.sucht > 7000, true); }, 5000);
-  async function open(on) {
+  /* Die Helfer halten sich frisch. Am USB wird nur auf Knopfdruck gesucht (Sven, 29.12.) */
+  setInterval(() => { if (offen() && !document.hidden && !S.busy && !running()) load(false, true); }, 5000);
+  async function open(on, such) {
     ensure(); $("#handy-dlg").hidden = $("#handy-bg").hidden = !on;
     if (!on) { clearTimeout(S.poll); return; }
     openDrawer(false);
     if (!S.d) $("#handy-body").innerHTML = '<span class="hint">Lade…</span>';
-    await load(true); tick();
+    S.z = null; await load(!!such); tick();
   }
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-act^='handy-']");
@@ -27214,7 +27223,7 @@ Ist das ein altes Handy, das du nicht mehr benutzt?`, { title: "Handy einrichten
       const neu = !S.d.job || S.d.job.id !== ev.data.id; S.d.job = { ...(neu ? {} : S.d.job), ...ev.data };
       if (!ev.data.qr_da) S.d.job.qr = ""; else if (!S.d.job.qr && offen()) { load(false, true); return; }
       if (offen()) { const c = $("#handy-job"); if (c && !neu && !ev.data.fertig) c.outerHTML = jobCard(S.d.job); else load(false, true); tick(); } } }; }
-  return { open, voice: c => open(!!(c && c.open !== false)) };
+  return { open, voice: c => open(!!(c && c.open !== false), !!(c && c.suchen)) };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "handys", n: "Alte Handys", i: "i-phone", g: "tools", m: "handys" });
 try { renderSheet(); } catch {}
@@ -27237,15 +27246,16 @@ const RUND = (() => {
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "rund-bg"; bg.hidden = true; bg.dataset.act = "rund-close";
     const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "rund-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Rundes Display");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-clock"/></svg>Rundes Display</h2><span class="am-sp"></span>
-        <button class="icon-btn" data-act="rund-reload" aria-label="Neu prüfen" title="Neu prüfen"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="rund-reload" aria-label="Am USB suchen" title="Am USB suchen"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="rund-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
       <div class="dlg-body" id="rund-body"></div>`;
     document.body.append(bg, d);
   }
-  async function load(search = true, auto = false) {
+  async function load(search = false, auto = false) {
     try { S.d = await jantwort(await fetch("/j/rund", { cache: "no-store" })); } catch { S.d = { ...(S.d || {}), fehler: "Server nicht erreichbar." }; }
+    if (running()) S.lief = true; else if (S.lief) { S.lief = false; S.z = null; }   // nach einem Auftrag stimmt das alte Suchergebnis nicht mehr
     render(auto);
-    if (search) { S.busy = true; render(true); S.z = await post({ aktion: "suchen" }); S.busy = false; render(true); }
+    if (search && !S.busy) { S.busy = true; render(true); S.z = await post({ aktion: "suchen" }); S.busy = false; render(true); }
   }
   function jobCard(j) {
     const SCH = (S.d && S.d.schritte) || [], cur = SCH.indexOf(j.schritt), steps = SCH.filter(s => s !== "Sicherung" || j.sicherung !== false || j.schritt === s);
@@ -27303,16 +27313,16 @@ const RUND = (() => {
     const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, z: z.id, zn: z.name }))), on = gs.filter(g => g.online).length, neu = gs.filter(g => g.update && g.update !== g.version).length;
     const srv = d.server || (zl.find(z => z.server) || {}).server || "";
     let h = GK.sec("RUNDES DISPLAY", GK.tiles([["Displays", gs.length ? `${on}/${gs.length}` : "0", gs.length ? "verbunden" : "noch keins eingerichtet", on ? "gut" : ""],
-        ["Am USB-Kabel", S.busy && !zl.length ? "…" : usb.length ? "ja" : "nein", S.busy ? "frage PC und Pi" : usb.length ? E(usb[0].port) : "nur zum Flashen nötig", usb.length ? "gut" : ""],
+        ["Am USB-Kabel", S.busy && !zl.length ? "…" : usb.length ? "ja" : S.z ? "nein" : "–", S.busy ? "frage PC und Pi" : usb.length ? E(usb[0].port) : "nur zum Flashen nötig", usb.length ? "gut" : ""],
         ["Firmware", d.firmware ? E(d.firmware) : "–", !d.firmware ? "gerade nicht abrufbar" : neu ? `${neu} zu aktualisieren` : gs.length ? "alles aktuell" : "bereit", neu ? "warn kl" : "kl"],
         ["WLAN", d.wlan_gemerkt ? "gemerkt" : "vom PC", d.wlan_gemerkt ? E(d.wlan_gemerkt) : "oder unten eintragen", "kl"],
         j ? ["Auftrag", lauf ? `${+j.prozent || 0} %` : j.ok ? "fertig" : "Fehler", E(j.titel || ""), lauf ? "" : j.ok ? "gut" : "warn"] : null])
-      + `<div class="gk-row">${GK.btn("⟳ Neu prüfen", "rund-reload", {}, "", S.busy ? "disabled" : "")}${GK.btn("Aussehen einstellen", "rund-ansicht")}</div>`
+      + `<div class="gk-row">${GK.usbKnopf("rund-reload", S.busy, S.z || lauf || gs.length ? "" : "go")}${GK.btn("Aussehen einstellen", "rund-ansicht")}</div>`
       + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : ""));
     if (j) h += jobCard(j);
     if (gs.length) h += GK.sec("GERÄTE", GK.grid(gs.map(karte)));
     if (!lauf) {
-      h += GK.sec("AM USB-KABEL", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : GK.grid(zl.flatMap(usbKarten), S.busy ? "Frage PC und Raspberry Pi …" : "Kein PC und kein Raspberry Pi mit Jarvis an. Jarvis am PC öffnen, dann „Neu prüfen“."))
+      h += GK.sec("AM USB-KABEL", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : GK.grid(zl.flatMap(usbKarten), S.busy ? "Frage PC und Raspberry Pi …" : S.z ? E(S.z.leer || "Kein PC und kein Raspberry Pi mit Jarvis an.") : GK.usbNoch("Display")))
         + `<label class="r1-chk"><input type="checkbox" id="rund-sich" ${S.sich ? "checked" : ""} data-act="rund-sich"> <span><b>Vorher sichern</b> (empfohlen, 16 MB, wenige Minuten). Damit kommst du genau auf den jetzigen Stand zurück.</span></label>`);
       h += GK.sec("WLAN, SERVER UND NAME", `<div class="wn-row"><input type="text" id="rund-ssid" list="rund-netze" placeholder="${d.wlan_gemerkt ? "WLAN: " + E(d.wlan_gemerkt) + " (gemerkt)" : "WLAN-Name"}" maxlength="32" autocomplete="off" aria-label="WLAN-Name">
           <input type="password" id="rund-pw" placeholder="WLAN-Passwort" maxlength="63" autocomplete="new-password" aria-label="WLAN-Passwort"></div>
@@ -27349,7 +27359,7 @@ const RUND = (() => {
   }
   function tick() {
     clearTimeout(S.poll); if (!offen() || !running()) return;
-    S.poll = setTimeout(async () => { await load(false, true); if (running()) tick(); else if (offen()) load(true, true); }, 4000);
+    S.poll = setTimeout(async () => { await load(false, true); if (running()) tick(); }, 4000);
   }
   async function act(a, b) {
     const id = b.dataset.id;
@@ -27384,7 +27394,7 @@ const RUND = (() => {
     if (a === "rund-orig") return start(b, "zurueck");
     if (a === "rund-restore") {
       const ds = ((((S.z || {}).ziele || []).find(z => z.id === b.dataset.z) || {}).displays) || [];
-      if (ds.length !== 1) return toast(ds.length ? "Es stecken mehrere Geräte an diesem Computer. Bitte nur das runde Display anstecken und neu prüfen." : "Bitte das Display an diesen Computer anstecken und neu prüfen.", "warn");
+      if (ds.length !== 1) return toast(ds.length ? "Es stecken mehrere Geräte an diesem Computer. Bitte nur das runde Display anstecken und nochmal suchen." : "Bitte das Display an diesen Computer anstecken und nochmal suchen.", "warn");
       return start({ dataset: { z: b.dataset.z, n: b.dataset.n, p: ds[0].port, m: ds[0].mac } }, "zurueck");
     }
     if (a === "rund-piep") return melde(await post({ aktion: "usb_finden", ziel: b.dataset.z, port: b.dataset.p }));
@@ -27396,12 +27406,12 @@ const RUND = (() => {
     if (a === "rund-cancel") { melde(await post({ aktion: "abbrechen" })); return load(false); }
   }
   setInterval(async () => { if (!offen() || document.hidden || S.busy || S.prueft || running() || S.frisch) return; S.frisch = true; try { await load(false, true); if (running()) tick(); } finally { S.frisch = false; } }, 5000);
-  async function open(on) {
+  async function open(on, such) {
     ensure(); $("#rund-dlg").hidden = $("#rund-bg").hidden = !on;
     if (!on) { clearTimeout(S.poll); return; }
     openDrawer(false);
-    $("#rund-body").innerHTML = '<span class="hint">Lade…</span>';
-    await load(true); tick();
+    $("#rund-body").innerHTML = '<span class="hint">Lade…</span>'; S.z = null;
+    await load(!!such); tick();
   }
   const spaet = b => b.tagName === "SELECT" || (b.tagName === "INPUT" && b.type !== "checkbox");
   document.addEventListener("click", e => {
@@ -27414,8 +27424,8 @@ const RUND = (() => {
   document.addEventListener("keydown", e => { if (e.key === "Escape" && offen()) open(false); });
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (!offen() || !S.d) return;
       if (ev.type === "rund") load(false, true);
-      else if (ev.type === "rund-job" && ev.data) { S.d.job = { ...(S.d.job || {}), ...ev.data }; const c = $("#rund-job"); if (c && !ev.data.fertig) c.outerHTML = jobCard(S.d.job); else { load(!!ev.data.fertig, true); tick(); } } }; }
-  return { open, voice: c => open(!!(c && c.open !== false)) };
+      else if (ev.type === "rund-job" && ev.data) { S.d.job = { ...(S.d.job || {}), ...ev.data }; const c = $("#rund-job"); if (c && !ev.data.fertig) c.outerHTML = jobCard(S.d.job); else { load(false, true); tick(); } } }; }
+  return { open, voice: c => open(!!(c && c.open !== false), !!(c && c.suchen)) };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "rund", n: "Rundes Display", i: "i-clock", g: "tools", m: "rund" });
 try { renderSheet(); } catch {}
@@ -27451,15 +27461,16 @@ const SPOT = (() => {
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "spot-bg"; bg.hidden = true; bg.dataset.act = "spot-close";
     const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "spot-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Echo Spot");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-wave"/></svg>Echo Spot</h2><span class="am-sp"></span>
-        <button class="icon-btn" data-act="spot-reload" aria-label="Neu prüfen" title="Neu prüfen"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="spot-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="spot-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
       <div class="dlg-body" id="spot-body"></div>`;
     document.body.append(bg, d);
   }
-  async function load(search = true) {
+  async function load(search = false) {
     try { S.d = await (await fetch("/j/spot", { cache: "no-store" })).json(); } catch { S.d = { fehler: "Server nicht erreichbar." }; }
+    if (running()) S.lief = true; else if (S.lief) { S.lief = false; S.z = null; }   // nach einem Auftrag stimmt das alte Suchergebnis nicht mehr
     render();
-    if (search) { S.busy = true; render(); S.z = await post({ aktion: "suchen" }); S.busy = false; render(); }
+    if (search && !S.busy) { S.busy = true; render(); S.z = await post({ aktion: "suchen" }); S.busy = false; render(); }
   }
   const running = () => S.d && S.d.job && !S.d.job.fertig;
   function jobCard(j) {
@@ -27491,6 +27502,13 @@ const SPOT = (() => {
       : `${E(ZU[z.zustand] || z.zustand)}${z.modell && S.d && S.d.modelle && S.d.modelle[z.modell] ? ` (${E(S.d.modelle[z.modell].kurz)})` : ""} · ${E(z.frei_gb)} GB frei`;
     return `<label class="r1-ziel ${sel ? "sel" : ""} ${z.fehler || z.hinderung ? "off" : ""}"><input type="radio" name="spot-ziel" value="${E(z.id)}" ${sel ? "checked" : ""} ${z.fehler || z.hinderung ? "disabled" : ""} data-act="spot-ziel">
       <span><b>${E(z.name)}</b> <small>${z.knoten ? "Jarvis-Knoten" : z.os === "windows" ? "Windows-PC" : "PC"}</small><br><small>${st}</small>${FLASHSCHUTZ.fremd(z)}</span></label>`;
+  }
+  /* Computer für einen Auftrag. Noch nicht gesucht? Dann jetzt, denn Sven hat gerade einen Auftrag gestartet. "" = keiner da (mit Hinweis) */
+  async function zielHolen() {
+    if (!S.z) { S.busy = true; S.z = await post({ aktion: "suchen" }); S.busy = false; }
+    const ziel = S.ziel || pick(); if (ziel) return ziel;
+    toast((S.z && (S.z.fehler || S.z.leer)) || "Kein PC und kein Raspberry Pi mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
+    S.z = null; return "";
   }
   function pick() {
     const l = ((S.z && S.z.ziele) || []).filter(z => !z.fehler && !z.hinderung);
@@ -27631,7 +27649,8 @@ const SPOT = (() => {
         <p class="hint">Den Spot vorher <b>nicht ins WLAN</b> lassen (ein neues Amazon-Update könnte das Entsperren sperren). Ein Micro-USB-<b>Daten</b>kabel nehmen. Geht am Windows-PC (Intel/AMD, nicht ARM wie das Surface), Linux-PC oder Jarvis-Knoten. Windows fragt beim ersten Mal einmal nach Administrator-Rechten für die USB-Treiber: „Ja“ klicken.</p></div>
         ${modellHtml(d, zl)}
         <h4 class="r1-h">Wo steckt der Echo?</h4>
-        ${S.busy ? '<p class="hint">Frage PC und Knoten…</p>' : S.z && S.z.fehler ? `<p class="bad">${E(S.z.fehler)}</p>` : zl.length ? `<div class="r1-ziele">${zl.map(zielCard).join("")}</div>` : '<p class="hint">…</p>'}
+        ${S.busy ? '<p class="hint">Frage PC und Knoten…</p>' : S.z && S.z.fehler ? `<p class="bad">${E(S.z.fehler)}</p>` : zl.length ? `<div class="r1-ziele">${zl.map(zielCard).join("")}</div>` : `<p class="hint">${S.z ? E(S.z.leer || "Kein PC und kein Raspberry Pi mit Jarvis an.") : GK.usbNoch("Echo")}</p>`}
+        <div class="wn-row">${GK.usbKnopf("spot-suchen", S.busy, S.z ? "" : "go")}</div>
         <label class="r1-chk"><input type="checkbox" id="spot-sich" ${S.sich ? "checked" : ""} data-act="spot-sich"> <span><b>Nach dem Entsperren alles sichern</b> (empfohlen, ca. 9 GB, ~20 Min.). Damit kommst du genau auf deinen alten Stand zurück.</span></label>
         <details class="r1-wl" ${!d.wlan_gemerkt && /WLAN bitte/.test((d.job && (d.job.ergebnis || d.job.meldung || d.job.text)) || "") ? "open" : ""}><summary>WLAN für den Spot${d.wlan_gemerkt ? ": „" + E(d.wlan_gemerkt) + "“ (gemerkt)" : " (sonst nimmt Jarvis das WLAN des PCs/Knotens)"}</summary>
           <div class="wn-row"><input type="text" id="spot-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="spot-pw" placeholder="Passwort" autocomplete="off"></div>
@@ -27954,8 +27973,8 @@ const SPOT = (() => {
     if (a === "spot-tab") {
       S.tab = b.dataset.t; render(); { const k = $("#spot-body"); if (k) k.scrollTop = 0; }
       if (S.tab === "zustand" && S.geraet === "spot") uebLaden();
-      if (S.tab === "umflashen" && !S.z) load(true).then(tick);
-      if (S.tab === "techo5") { t5Laden(); if (!S.z) load(true).then(tick); }
+      if (S.tab === "umflashen") load(false).then(tick);
+      if (S.tab === "techo5") { t5Laden(); load(false).then(tick); }
       if (S.tab === "ansicht" && !S.ha) { S.ha = []; try { S.ha = (await (await fetch("/j/ha?all=1")).json()).entities || []; render(); } catch {} }
       return true;
     }
@@ -28007,8 +28026,7 @@ const SPOT = (() => {
     return false;
   }
   async function start(art) {
-    const ziel = S.ziel || pick();
-    if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen oder Knoten einrichten.", "warn");
+    const ziel = await zielHolen(); if (!ziel) return;
     if (art === "start") {
       const ok = await jConfirm(`${(S.d && S.d.risiko) || ""}\n\n${S.sich ? "Nach dem Entsperren wird alles gesichert." : "OHNE Sicherung: zurück geht dann nur mit frischem Fire OS."}\n\nJetzt umflashen?`,
         { title: (mod(S.d, (S.z && S.z.ziele) || []).kurz || "Echo") + " umflashen", ok: "Umflashen", danger: true });
@@ -28037,7 +28055,8 @@ const SPOT = (() => {
       let r; try { r = await jantwort(await jpost("/j/geraet-befehl", { geraet: x.id, befehl: c.id })); } catch (e) { r = { fehler: e.message }; }
       return toast(r.fehler || r.meldung || `${c.n}: erledigt`, r.fehler ? "err" : "ok");
     }
-    if (a === "spot-reload") return load(true);
+    if (a === "spot-reload") return S.tab === "zustand" && S.geraet === "spot" ? uebLaden() : load(false);
+    if (a === "spot-suchen") return load(true);
     if (a === "spot-ziel") { S.ziel = b.value; return render(); }
     if (a === "spot-modell") { S.modell = b.value; return render(); }
     if (a === "spot-sich") { S.sich = b.checked; return; }
@@ -28049,8 +28068,7 @@ const SPOT = (() => {
       S.t5name = ($("#spot-t5-name")?.value || "Echo").trim() || "Echo";
       S.t5ssid = ($("#spot-t5-ssid")?.value || "").trim();
       const pw = $("#spot-t5-pw")?.value || "";
-      const ziel = S.ziel || pick();
-      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
+      const ziel = await zielHolen(); if (!ziel) return;
       if (!(await jConfirm("Echo Spot auf TECHO5 umbauen?\n\nJarvis sichert zuerst alles (auch Android) auf den Computer, an dem der Echo steckt. Danach sind Android und die Jarvis-App auf dem Spot weg. Zurück geht hier mit „Zurück zu Android“.\n\nDauer 30–50 Minuten, nicht abstecken.",
         { title: "Echo Spot ohne Android", ok: "Ja, umbauen", danger: true }))) return;
       const r = await post({ aktion: "techo5", ja: true, ziel, name: S.t5name, ssid: S.t5ssid, passwort: pw });
@@ -28069,8 +28087,7 @@ const SPOT = (() => {
     if (a === "spot-t5-einrichten") {
       S.t5ssid = ($("#spot-t5-ssid")?.value || "").trim();
       const pw = $("#spot-t5-pw")?.value || "";
-      const ziel = S.ziel || pick();
-      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
+      const ziel = await zielHolen(); if (!ziel) return;
       const r = await post({ aktion: "t5_einrichten", ziel, ssid: S.t5ssid, passwort: pw, name: ($("#spot-t5-name")?.value || "Echo").trim() || "Echo" });
       if (r.fehler) return toast(r.fehler, "err");
       toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
@@ -28080,15 +28097,13 @@ const SPOT = (() => {
       const pw = $("#spot-t5-pw")?.value || "";
       if (pw && (pw.length < 8 || pw.length > 63)) return toast("Das WLAN-Passwort hat 8 bis 63 Zeichen.", "warn");
       if (pw && !S.t5ssid) return toast("Bitte auch den WLAN-Namen eintragen.", "warn");
-      const ziel = S.ziel || pick();
-      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
+      const ziel = await zielHolen(); if (!ziel) return;
       const r = await post({ aktion: "t5_wlan", ziel, ssid: S.t5ssid, passwort: pw });
       if (r.fehler) return toast(r.fehler, "err");
       toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
     }
     if (a === "spot-t5-android") {
-      const ziel = S.ziel || pick();
-      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
+      const ziel = await zielHolen(); if (!ziel) return;
       if (!(await jConfirm("Echo Spot zurück auf Android?\n\nJarvis startet TECHO5 ins TWRP, spielt LineageOS neu auf und richtet die Jarvis-App ein. TECHO5 und seine Einstellungen sind danach weg.\n\nDauer 20–30 Minuten, nicht abstecken.",
         { title: "Zurück zu Android", ok: "Ja, umbauen", danger: true }))) return;
       const r = await post({ aktion: "android", ja: true, ziel });
@@ -28109,18 +28124,18 @@ const SPOT = (() => {
       toast(r.meldung, "ok"); await load(false); tick();
     }
   }
-  async function open(on, tab, geraet, modell) {
+  async function open(on, tab, geraet, modell, such) {
     if (modell) { S.modell = modell; tab = tab || "umflashen"; }
     ensure(); $("#spot-dlg").hidden = $("#spot-bg").hidden = !on;
     if (!on) { clearTimeout(S.poll); return; }
     if (S.mount) { S.mount = null; try { DS.open(false); } catch {} }
-    openDrawer(false);
+    openDrawer(false); S.z = null; S.ziel = "";
     const g = geraetVon(geraet);
     if (g !== S.geraet) { geraetWechsel(); S.geraet = g; S.cfg = null; S.face = null; }
     S.tab = tab && tabsFor().some(t => t[0] === tab) ? tab : g === "rund" ? "ansicht" : "zustand";   // ohne Ziel immer zuerst die Übersicht
-    if (S.tab !== "umflashen") { S.cfg = null; render(); if (S.tab === "zustand" && g === "spot") uebLaden().then(tick); if (S.tab === "techo5") { t5Laden(); load(true).then(tick); } return; }
+    if (S.tab !== "umflashen") { S.cfg = null; render(); if (S.tab === "zustand" && g === "spot") uebLaden().then(tick); if (S.tab === "techo5") { t5Laden(); load(!!such).then(tick); } return; }
     $("#spot-body").innerHTML = '<span class="hint">Lade…</span>';
-    await load(true); tick();
+    await load(!!such); tick();
   }
   const viaChange = b => b.tagName === "SELECT" || (b.tagName === "INPUT" && b.type !== "checkbox" && b.type !== "radio");
   document.addEventListener("click", e => {
