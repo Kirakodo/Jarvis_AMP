@@ -1,6 +1,7 @@
 #include "malen.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 uint16_t farbe565(uint32_t c) { return ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x1F); }
 
@@ -23,6 +24,16 @@ void drehHin(int dreh, int &x, int &y) {
   }
 }
 void drehWeg(int dreh, int &x, int &y) { drehHin(dreh ? 360 - dreh : 0, x, y); }
+
+void bildStreifen(Streifen &s, const uint16_t *bild) {
+  if (!s.dreh) { memcpy(s.px, bild + s.y0 * BREIT, BREIT * s.h * 2); return; }
+  for (int j = 0; j < s.h; j++)
+    for (int i = 0; i < BREIT; i++) {
+      int a = i, b = s.y0 + j;
+      drehWeg(s.dreh, a, b);
+      s.px[j * BREIT + i] = bild[b * BREIT + a];
+    }
+}
 
 static inline float grenze(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 

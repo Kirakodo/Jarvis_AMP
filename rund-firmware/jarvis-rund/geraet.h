@@ -30,7 +30,7 @@ String geraeteId();  // MAC, z. B. "a1b2c3d4e5f6"
 
 // ---- Was der Server vorgibt
 struct Flaeche { int16_t x, y, w, h; char id[48]; };
-constexpr int STUFE = 3;  // was diese Firmware kann (der Server richtet sich danach): 2 = laufende Zeiten, Gesten und Tasten frei belegbar, 3 = Tastatur und WLAN-Liste
+constexpr int STUFE = 4;  // was diese Firmware kann (der Server richtet sich danach): 2 = laufende Zeiten, Gesten und Tasten frei belegbar, 3 = Tastatur und WLAN-Liste, 4 = alles selbst Gemalte dreht sich mit
 constexpr int MAX_FLAECHEN = 24, MAX_SEITEN = 16;
 struct Seite {
   char id[16], v[20], v2[20];  // v = Bild jetzt, v2 = nächstes Bild ab Zeitpunkt ab2

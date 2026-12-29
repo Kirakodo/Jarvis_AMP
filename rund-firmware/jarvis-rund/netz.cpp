@@ -253,7 +253,6 @@ static void vorgaben(cJSON *c) {
   v.hell = zahl(c, "hell", v.hell);
   v.laut = zahl(c, "laut", v.laut);
   v.zurueck = zahl(c, "zurueck", v.zurueck);
-  v.drehung = zahl(c, "drehung", v.drehung);
   v.stille = zahl(c, "stille", v.stille);
   v.mikroAus = zahl(c, "mikro_aus", v.mikroAus);
   v.wachwort = zahl(c, "wachwort", v.wachwort);
@@ -287,12 +286,11 @@ static void vorgaben(cJSON *c) {
     v.farbeMikro = farbe(r, "mikro", v.farbeMikro);
   }
   bool ton = v.laut != z.vor.laut;
-  if (v.drehung != z.vor.drehung) drehungMerken(v.drehung);
   { Sperre s; z.vor = v; }
   if (ton) tonLautstaerke(v.laut);
 }
 
-static void seitenLesen(cJSON *liste) {
+static void seitenLesen(cJSON *liste, int drehung) {
   static Seite *neu = (Seite *)ps_calloc(MAX_SEITEN, sizeof(Seite));
   int n = 0;
   memset(neu, 0, sizeof(Seite) * MAX_SEITEN);
@@ -336,9 +334,14 @@ static void seitenLesen(cJSON *liste) {
     if (neu[i].v[0]) bildHolen(neu[i].v);
     if (neu[i].v2[0]) bildHolen(neu[i].v2);
   }
-  Sperre s;
-  memcpy(z.seiten, neu, sizeof(Seite) * MAX_SEITEN);
-  z.nSeiten = n;
+  bool anders = drehung != z.vor.drehung;
+  {
+    Sperre s;
+    memcpy(z.seiten, neu, sizeof(Seite) * MAX_SEITEN);
+    z.nSeiten = n;
+    z.vor.drehung = drehung;  // zusammen mit den neuen Bildern, sonst passen Tippen und Ringe kurz nicht zum alten Bild
+  }
+  if (anders) drehungMerken(drehung);
 }
 
 static void aktualisieren(cJSON *a) {
@@ -429,8 +432,9 @@ static bool taktEinmal() {
   }
   { Sperre s; z.vor.versatz = zahl(j, "versatz", z.vor.versatz); }
   if (!auftragNr) auftragNr = zahl(j, "auftrag_ab", 0);  // nach einem Neustart nichts Altes wiederholen
-  if (cJSON *c = cJSON_GetObjectItemCaseSensitive(j, "vor")) vorgaben(c);
-  if (cJSON *s = cJSON_GetObjectItemCaseSensitive(j, "seiten")) seitenLesen(s);
+  cJSON *c = cJSON_GetObjectItemCaseSensitive(j, "vor");
+  if (c) vorgaben(c);
+  if (cJSON *s = cJSON_GetObjectItemCaseSensitive(j, "seiten")) seitenLesen(s, c ? (int)zahl(c, "drehung", z.vor.drehung) : z.vor.drehung);
   stand = zahl(j, "n", stand);
   if (!z.online) {
     z.online = true;

@@ -503,6 +503,50 @@ with TestClient(h.app) as c:
     zu_lang = [x for x in alles if len(g.befehl(x)) > 15 or (x != "nichts" and not g.befehl(x))]
     check(not zu_lang, f"Jede wählbare Aktion hat einen Befehl, der auch in alte Firmware passt {zu_lang}")
 
+    # Drehung (Sven 29.12.: „prüfe auch, dass alles dreht“): jede Seite, wie sie das Gerät bekommt, muss gedreht dasselbe Bild sein
+    from PIL import Image
+
+    def roh(v):
+        return Image.frombytes("I;16", (466, 466), zlib.decompress(m.BILDER[v]))
+    falsch, urls, t4 = [], {}, "/j/rund/takt?n=0&a=0&fw=2.0.1&k=4&pl=14&seite=uhr"
+    fest_uhr, m.jetzt = m.jetzt, (lambda j=m.jetzt(): j)
+    echt, gemerkt = g.seite_daten, {}
+
+    async def einmal(s, arg=""):  # echte Daten, in jeder Drehung dieselben
+        if s not in gemerkt:
+            gemerkt[s] = {**m.APPS.beispiel(m.jetzt(), m.ansicht()), **await echt(s, arg)}
+        return {**gemerkt[s]}
+    g.seite_daten = einmal
+    fest_zeit, m.APPS.time = m.APPS.time, types.SimpleNamespace(**{**vars(time), "time": lambda jetzt_=time.time(): jetzt_})
+    c.get(t4, headers=K2)
+    for dreh in (0, 90, 180, 270):
+        c.post("/j/rund", auth=AUTH, json={"aktion": "setzen", "drehung": dreh})
+        for q in m.SEITEN:
+            lauf(g.oeffnen(q))
+            e = next((x for x in g.seiten if x["id"] == q), None)
+            if not e or g.vorgaben()["drehung"] != dreh:
+                falsch.append((q, dreh, "fehlt"))
+                continue
+            bild = roh(e["v"])
+            if not dreh:
+                urls[q] = (bild.tobytes(), e["f"])
+            elif q != "geraet" and (bild.rotate(dreh).tobytes(), e["f"]) != urls[q]:  # „Gerät“ zeigt die Gradzahl selbst
+                falsch.append((q, dreh))
+    check(not falsch, f"Alle {len(m.SEITEN)} Seiten drehen sich in 90, 180 und 270 Grad mit {falsch}")
+    m.jetzt, m.APPS.time = fest_uhr, fest_zeit
+    del g.seite_daten
+    gemischt = []
+    g.wecken = lambda alt_=g.wecken: (gemischt.append(g.gemalt_dreh), alt_())
+    c.post("/j/rund", auth=AUTH, json={"aktion": "setzen", "drehung": 90})
+    del g.wecken
+    check(gemischt and set(gemischt) == {90}, f"Neue Drehung geht erst zusammen mit den neuen Bildern ans Gerät {gemischt}")
+    g.info["k"] = 3
+    alt_live = g.live()
+    g.info["k"] = 4
+    check(not alt_live and g.live(), "Laufende Zeiten malt das gedrehte Gerät erst mit neuer Firmware selbst")
+    c.post("/j/rund", auth=AUTH, json={"aktion": "setzen", "drehung": 0})
+    g.offen, g.info["k"] = None, 1
+
     # alte Firmware: höchstens drei Seiten neben der Uhr, so viele Bilder und Flächen, wie sie halten kann
     stelle({"seiten": ["wetter", "heute", "licht", "musik", "timer", "kalender"], "wisch_links": "musik", "wisch_hoch": "timer"})
     c.get(T1, headers=K2)
