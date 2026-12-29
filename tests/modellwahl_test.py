@@ -87,6 +87,7 @@ BASE = f"http://127.0.0.1:{srv.server_address[1]}"
 os.environ.update(JARVIS_OLLAMA=BASE, JARVIS_MODEL=HAUPT, JARVIS_OLLAMA_REGISTRY=BASE)
 sys.path.insert(0, str(tmp))
 import hud_server as h  # noqa: E402
+h.ZIEL_CHAT = h.ZIEL_ORT = h.ZIEL_GEDANKE = 0   # Ausfälle hier sind von Dauer: gleich das Ende prüfen (Warten: zum_ziel_test.py)
 
 for x in h.AI_PRESETS.values():
     x["url"] = BASE + "/v1"

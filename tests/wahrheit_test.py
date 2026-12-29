@@ -77,6 +77,7 @@ h._kia_prev_ai_stream, h._kia_prev_ai_call = fake_stream, fake_call
 h.ai_chat = fake_chat
 h._ollama_installed_refresh = nichts
 h._local_agent_conf = lambda: None
+h.ZIEL_CHAT = h.ZIEL_ORT = h.ZIEL_GEDANKE = 0   # Ausfälle hier sind von Dauer: gleich das Ende prüfen (Warten: zum_ziel_test.py)
 h.mem_context_hits = lambda *a, **k: _leer()
 pushes: list = []
 h._wahr_prev_push_app = lambda text, *a, **kw: pushes.append(text) or (True, "")

@@ -122,6 +122,12 @@ import hud_server as h  # noqa: E402
 import numpy as np  # noqa: E402
 import uvicorn  # noqa: E402
 
+
+async def _kein_lernen():
+    """Das echte Lernen startet 45 s nach dem Server von selbst. Auf langsamen Rechnern lief es mitten in die Zählung unten („eine Anfrage gleichzeitig“)."""
+    return {}
+h.learn_once = _kein_lernen
+
 srv = uvicorn.Server(uvicorn.Config(h.app, host="127.0.0.1", port=P, log_level="warning"))
 threading.Thread(target=srv.run, daemon=True).start()
 bis = lambda f, s=20: next((True for _ in range(int(s * 10)) if f() or time.sleep(0.1)), False)  # noqa: E731
@@ -300,7 +306,10 @@ check(run(lern_schleife()) is True, "Gedächtnis ordnen läuft im Hintergrund un
 
 async def vorrang(hinten):
     a = asyncio.create_task(neben(hinten))
-    await asyncio.sleep(0.8)
+    ende = time.time() + 10
+    while not o_pc.gleich and time.time() < ende:   # erst fragen, wenn der Hintergrund wirklich rechnet (auf langsamen Rechnern dauert schon der Start fast 1 s)
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.3)
     lief, t0 = o_pc.gleich, time.time()
     chat = [x async for x in h._ollama_stream(M, [{"role": "user", "content": "Hallo"}], 20, 0.5, 30)]
     t1, frueh = time.time() - t0, a.done()

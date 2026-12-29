@@ -1050,6 +1050,17 @@ Tipp: Mit Kopfhörer oder einem Mikrofon mit Echo-Unterdrückung klappt es am be
 
 Husten, Niesen, Lachen oder Klopfen wecken Jarvis nicht und unterbrechen ihn nicht: Er prüft bei jedem Geräusch, ob wirklich gesprochen wurde.
 
+## Jarvis bleibt dran
+
+- Antwortet gerade keine KI (Neustart, Update, überlastet), wartet Jarvis und versucht es von selbst weiter. Im Chat steht der Grund.
+- „Versuche neu“, „nochmal“, „mach weiter“ oder „und jetzt?“ meinen deine letzte Bitte, auch per Home Assistant, SMS, Telefon und Discord.
+- Nach einem Neustart gehen offene Aufgaben und Antworten weiter. Hatte Jarvis schon etwas geschaltet oder verschickt, fragt er erst.
+- Ist der Server weg, merkt sich das Gerät deine Bitte und schickt sie später selbst.
+- „Gib mir die Listen“ meint das Ergebnis deiner letzten Bitte. War es noch nicht fertig, macht Jarvis es jetzt.
+- Fertiges zum Weiterbenutzen (Listen, Skripte, Tabellen, Vorlagen) kommt von selbst als Datei: auf 📄 tippen, die App speichert in Download/Jarvis. Unter jeder Antwort gibt es außerdem „Datei“.
+- Bittest du um etwas Fertiges, prüft Jarvis seine Antwort: Kam nur „Soll ich …?“ oder ein toter Link, bessert er einmal nach. Tote Links gibt er nicht weiter.
+- Filterlisten (AdGuard, Pi-hole) nennt er als direkten Link aus dem öffentlichen AdGuard-Verzeichnis. Eine selbst geschriebene Liste bekommt einen eigenen festen Link, wenn Jarvis unter einer Adresse mit gültigem Zertifikat erreichbar ist, sonst kommt sie als Datei.
+
 ## Jarvis baut sich selbst neue Funktionen
 
 Einfach im Gespräch sagen, was er bauen soll, z. B. „Jarvis, bau dir etwas, das mir sagt, wann die ISS vorbeifliegt“
