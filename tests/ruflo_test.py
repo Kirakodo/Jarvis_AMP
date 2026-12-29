@@ -278,6 +278,105 @@ async def main():
     check(a["status"] == "gestoppt" and time.time() - t0 < 2.5, "Stopp wirkt, während das Modell noch schreibt")
     modus["warten"] = 0.0
 
+    # ---- Lokal weiterbauen bis zum Ende: Schrittgrenze gilt nur für Bezahltes (29.12., RPG blieb liegen) ----
+    h.code_cfg_set(max_schritte=5)
+    bezahlt.clear()
+    ein_paket = json.dumps({"pakete": [{"titel": "Alles", "auftrag": "alles bauen"}]})
+    neues = [W("schreiben", pfad="rpg.py", inhalt=f"stufe = {i}\n") for i in range(35)]
+    ARCH.append(ein_paket)
+    DREH[:] = [*neues, W("fertig", zusammenfassung="RPG gebaut")]
+    a = await fertig((await h.code_auftrag_start_async("Bau ein kleines RPG Abenteuer in rpg.py", "demo", name="RPG Abenteuer"))["id"])
+    check(a["status"] == "fertig" and len(a["schritte"]) >= 28 and not bezahlt, f"Lokal geht es über die Schrittgrenze hinaus weiter: {a['status']}, {len(a['schritte'])} Schritte")
+    ARCH.append(ein_paket)
+    DREH[:] = [W("schreiben", pfad="hin.py", inhalt=f"x = {i % 2}\n") for i in range(300)]
+    a = await fertig((await h.code_auftrag_start_async("Bau etwas, das nur hin und her ändert", "demo"))["id"])
+    check(a["status"] == "frage" and "nicht voran" in a["frage"] and len(a["schritte"]) <= 40, f"Hin und her ist kein Fortschritt: {a['status']}, {len(a['schritte'])} Schritte")
+    # Svens Satz aus dem Protokoll, danach der ganze Weg bis zum Pull Request
+    a["name"] = "RPG Spiel"
+    h._code_auftrag_save(a)
+    x = await h.phase2_intent("wie ist der Stand zum rpg spiel?", "t")
+    check("Rückfrage" in x["say"] and "bereit" not in x["say"], f"Stand kommt aus dem Auftrag, nicht aus der Erinnerung: {x['say'][:120]}")
+    pj = h._code_projekte()
+    pj["demo"]["repo"] = "Kirakodo/demo"
+    h._code_save_projekte(pj)
+    alt_sec, alt_pr = h._secrets_load, h.code_pr
+    prs = []
+
+    async def pr_attrappe(n, titel, text="", auto_merge=False):
+        prs.append((titel, auto_merge))
+        return {"ok": True, "url": "https://github.com/Kirakodo/demo/pull/7", "nummer": 7, "branch": "main"}
+    h._secrets_load = lambda: {**alt_sec(), "github_token": "x"}
+    h.code_pr = pr_attrappe
+    DREH[:] = [W("schreiben", pfad="hin.py", inhalt="x = 'fertig'\n"), W("fertig", zusammenfassung="Spiel steht")]
+    x = await h.phase2_intent("dann soll sie auf Lokale KIS ausweichen!", "t")
+    check(x and x.get("handled") and "RPG Spiel" in x["say"] and "kostenlos" in x["say"], f"„Auf lokale KIs ausweichen“ baut sofort weiter: {x and x.get('say')}")
+    a = await fertig(a["id"])
+    check(a["status"] == "fertig" and a["nur_lokal"] and not bezahlt and prs == [("RPG Spiel", False)] and "pull/7" in h._code_auftrag_text(a),
+          f"Fertig gebaut, Pull Request offen, kein Geld: {a['status']} {prs} {a.get('pr_fehler')}")
+    # „Bau das … weiter“ findet den Auftrag am Namen
+    a = {**a, "id": "cweiter", "name": "Drachenhöhle", "ziel": "Drachenhöhle bauen", "status": "grenze", "pr": None, "ende": time.time()}
+    h._code_auftrag_save(a)
+    DREH[:] = [W("fertig", zusammenfassung="ok")]
+    x = await h.phase2_intent("Bau die Drachenhöhle weiter", "t")
+    check(x and "Drachenhöhle" in x["say"] and (await fertig("cweiter"))["status"] == "fertig", "„Bau die Drachenhöhle weiter“")
+    # Bezahl-KI erlaubt: nur bis zur Grenze, danach baut das lokale Modell kostenlos fertig
+    ARCH.append(ein_paket)
+    DREH[:] = ["blabla"] * 3
+    r = await h.code_auftrag_start_async("Schreib eine Schatzkarte in karte.py", "demo")
+    a = await fertig(r["id"])
+    BEZ[:] = [json.dumps(W("schreiben", pfad="karte.py", inhalt=f"k = {i}\n")) for i in range(100)]
+    DREH[:] = [W("schreiben", pfad="karte.py", inhalt="k = 'lokal'\n"), W("fertig", zusammenfassung="Karte da")]
+    await h.phase2_intent("ja, nimm die Bezahl-KI", "t")
+    a = await fertig(r["id"])
+    check(a["status"] == "fertig" and len(bezahlt) == 10 and a["nur_lokal"] and "'lokal'" in (p / "karte.py").read_text(),
+          f"Grenze der Bezahl-KI erreicht: lokal weiter statt Abbruch ({a['status']}, {len(bezahlt)} bezahlt)")
+    bezahlt.clear()
+    BEZ[:] = []
+    # nur lokal + Modell weg: ehrlicher Fehler, keine neue Geld-Frage
+    modus["aus"] = True
+    h._code_auftrag_save({**a, "status": "grenze", "pr": None, "team": None})
+    h.code_auftrag_fortsetzen(a["id"], "", lokal=True)
+    a = await fertig(a["id"])
+    check(a["status"] == "fehler" and "bau lokal weiter" in a["fehler"] and not bezahlt, f"Lokales Modell weg: Fehler genannt, kein Geld ({a.get('fehler')})")
+    modus["aus"] = False
+    # Umstellen, während der Auftrag läuft
+    j = {"id": "cx", "bezahl_ok": True}
+    h._code_runs["cx"] = {"nur_lokal": True}
+    check(h._lw_nur_lokal(j) and "bezahl_ok" not in j, "Umstellen wirkt auch mitten in der Arbeit")
+    h._code_runs.pop("cx")
+    # Was nicht gemeint ist, bleibt bei den anderen Befehlen
+    for satz in ("Welche lokalen Modelle hast du?", "Nimm für den Chat ein lokales Modell", "Stell die Bilderkennung auf lokale KI um", "Nutz nicht die lokale KI",
+                 "Nimm ab jetzt immer lokale Modelle", "Lade ein neues lokales Modell herunter"):
+        check(not h._lw_will_lokal(satz), f"Nicht gemeint: {satz}")
+    for satz in ("Wie ist der Status der Waschmaschine?", "Wie ist der Stand bei Hertha?"):
+        check(h._lw_treffer(satz) is None, f"Kein Programmier-Auftrag: {satz}")
+    # einmal nach dem Update, und nach jedem Neustart
+    h._code_auftrag_save({"id": "calt", "projekt": "demo", "ziel": "Ein RPG Abenteuer", "name": "", "status": "grenze", "start": time.time(), "ende": time.time() - 86400,
+                          "schritte": [], "plan": [], "modus": "direkt"})
+    h._code_auftrag_save({"id": "cneu", "projekt": "demo", "ziel": "Etwas anderes", "name": "", "status": "grenze", "start": time.time(), "ende": time.time(),
+                          "schritte": [], "plan": [], "modus": "direkt"})
+    ARCH.append(ein_paket)
+    DREH[:] = [W("fertig", zusammenfassung="ok")]
+    x = h._lw_einmal()
+    check(x and x["id"] == "calt" and h._lw_einmal() is None and (await fertig("calt"))["status"] == "fertig", "Nach dem Update baut Jarvis das liegengebliebene Spiel einmal von selbst weiter")
+    for i in range(5):  # fünf Neustarts, dazwischen Fortschritt: läuft jedes Mal weiter
+        y = h._code_auftrag_get("cneu")
+        y["status"] = "laeuft"
+        y["schritte"].append({"t": time.time(), "w": "schreiben", "kurz": "x", "ok": True})
+        h._code_auftrag_save(y)
+        h.asyncio.create_task = lambda co, **k: co.close()
+        await h._code_start()
+        h.asyncio.create_task = orig
+    check(h._code_auftrag_get("cneu")["neustarts"] == 1, "Neustarts zählen nur, wenn es dazwischen nicht voranging")
+    y = h._code_auftrag_get("cneu")
+    y["status"] = "gestoppt"
+    h._code_auftrag_save(y)
+    h._secrets_load, h.code_pr = alt_sec, alt_pr
+    pj = h._code_projekte()
+    pj["demo"]["repo"] = ""
+    h._code_save_projekte(pj)
+    h.code_cfg_set(max_schritte=30)
+
     # ---- Ruflo: Sperrliste, nur Text beim Umformen, Selbstheilung, Ausfall ----
     for w in ("terminal_execute", "agent_execute", "github_repo_analyze", "browser_open", "memory_store"):
         try:
