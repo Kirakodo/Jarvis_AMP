@@ -21,6 +21,7 @@ def device_info(entry):
 
 # Geräte-Brücke und angeschlossene ESP-/ThinkKira-Geräte
 CONF_BRIDGE = "bruecke"          # Option am Jarvis-Eintrag: Home Assistant ist Brücke zu ESP-Geräten (Standard an)
+CONF_FILTER = "filterlisten"     # Option am Jarvis-Eintrag: eigene Filterlisten für AdGuard Home (Standard aus)
 CONF_ART = "art"                 # "geraet" = Eintrag für ein angeschlossenes ESP-/ThinkKira-Gerät
 ART_GERAET = "geraet"
 CONF_VERBINDUNG = "verbindung"   # wlan | ble | usb

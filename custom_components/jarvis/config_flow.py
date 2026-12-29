@@ -16,7 +16,7 @@ from homeassistant.loader import async_get_custom_components
 from .api import JarvisAuthError, JarvisCertError, JarvisClient, JarvisError, normalize_url, parse_fingerprint
 from .bruecke import host_ok
 from .const import (
-    ART_GERAET, CONF_ADRESSE, CONF_ART, CONF_BRIDGE, CONF_FINGERPRINT, CONF_NAME, CONF_PASSWORD, CONF_URL,
+    ART_GERAET, CONF_ADRESSE, CONF_ART, CONF_BRIDGE, CONF_FILTER, CONF_FINGERPRINT, CONF_NAME, CONF_PASSWORD, CONF_URL,
     CONF_VERBINDUNG, CONF_VERIFY_SSL, DOMAIN, MESH_SERVICE,
 )
 
@@ -240,9 +240,14 @@ class JarvisOptionsFlow(OptionsFlow):
     """Adresse, Passwort oder Fingerabdruck aendern, ThinkKira-Programme koppeln."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if self._thinkkira():
-            return self.async_show_menu(step_id="init", menu_options=["thinkkira", "verbindung"])
-        return await self.async_step_verbindung()
+        return self.async_show_menu(step_id="init", menu_options=[*(["thinkkira"] if self._thinkkira() else []), "filterlisten", "verbindung"])
+
+    async def async_step_filterlisten(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Eigene Filterlisten für AdGuard Home ein- oder ausschalten."""
+        if user_input is not None:
+            return self.async_create_entry(title="", data={**self.config_entry.options, **user_input})
+        return self.async_show_form(step_id="filterlisten", data_schema=vol.Schema(
+            {vol.Required(CONF_FILTER, default=self.config_entry.options.get(CONF_FILTER, False)): bool}))
 
     def _thinkkira(self):
         return getattr(self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id), "thinkkira", None)
@@ -269,6 +274,6 @@ class JarvisOptionsFlow(OptionsFlow):
         if user_input is not None:
             data, errors = await _check(self.hass, user_input)
             if not errors:
-                return self.async_create_entry(title="", data=data)
+                return self.async_create_entry(title="", data={**self.config_entry.options, **data})
         current = {**self.config_entry.data, **self.config_entry.options}
         return self.async_show_form(step_id="verbindung", data_schema=_schema(user_input or current, options=True), errors=errors)
