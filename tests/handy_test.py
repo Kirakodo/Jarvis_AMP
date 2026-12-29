@@ -326,6 +326,28 @@ s = Verschluckt({**S10, "oem": "1", "sperre": "0", "vb": "orange"}, tmp / "versc
 r = s.los("umflashen", ja="SM-G973F")
 check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.versuche == 2, f"Handy verschluckt den Neustart in den Download-Modus: Jarvis schickt ihn nochmal ({s.versuche})")
 
+
+class Willkommen(Samsung):   # Sven 29.12.: Nach dem Entsperren abgebrochen und neu gestartet, das S10 steht gelöscht auf „Willkommen!“, USB-Debugging ist aus
+    hinweise: list = []
+    zu = True
+
+    def run(self, cmd, timeout=30):
+        c = list(cmd)
+        if self.zu and c[1:2] == ["devices"]:
+            h = self.job.get("hinweis") or ""
+            self.hinweise.append(h)
+            if "Willkommen" in h and self.hinweise.count(h) > 5:
+                self.zu = False
+            return 0, "List of devices attached\n"
+        return super().run(cmd, timeout)
+
+
+s = Willkommen({**S10, "oem": "1", "sperre": "0", "vb": "orange"}, tmp / "willkommen")
+s.h.merken(serie=s.serie, modell="SM-G973F", offen=True)
+r = s.los("umflashen", ja="SM-G973F")
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and not s.zu and s.job["schritte"].index("OEM-Entsperrung nochmal prüfen") < s.job["schritte"].index("In den Download-Modus"),
+      "Handy steht auf „Willkommen!“: Jarvis sagt, was zu tun ist, prüft die OEM-Entsperrung nach und macht dann von selbst weiter")
+
 # ---- Jarvis tippt selbst (Sven 29.12.: „Das soll Jarvis alles selber machen“, „Bei allen Handys“). Nachgebauter Bildschirm: uiautomator liest, input tippt ----
 class Bildschirm:
     """Einstellungen eines Handys als Liste von Zeilen, davon sind 6 auf einmal zu sehen."""
