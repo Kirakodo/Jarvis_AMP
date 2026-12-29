@@ -219,6 +219,48 @@ async def server():
         if action == "spot_job":
             return {"id": "j9", "prozent": 100, "fertig": True, "ok": True, "meldung": "fertig"}
         return {}
+    rufe = []
+
+    async def zaehl(dev, action, args, timeout=25.0, target=""):
+        rufe.append(action)
+        return await pc_call(dev, action, args, timeout, target)
+    # Fenster geht nur auf: keine Suche am USB, nur die Computer (Sven 29.12.)
+    h.pc_call = zaehl
+    d = await h.geraete_wege("handy1", suchen=False)
+    check(not rufe and d["gesucht"] is False and [o["name"] for o in d["orte"]] == ["Keller-Pi"], f"Fenster auf: nichts gesucht, Computer genannt: {rufe} {d}")
+    # Server neu gestartet, am Knoten läuft noch etwas: der Server fragt nur nach dem Auftrag und übernimmt ihn, ohne zu suchen
+    from types import SimpleNamespace as NS
+
+    async def laeuft(dev, action, args, timeout=25.0, target=""):
+        rufe.append(action)
+        return {"id": "j7", "titel": "Echo Spot umflashen", "prozent": 30, "fertig": False, "art": "spot_flash"} if action == "spot_job" else {"fehler": "Kein Auftrag"}
+    h.pc_call, wid, wacht = laeuft, h._device_id, h._spot_watch
+    beob = []
+
+    async def beobachte(dev, target):
+        beob.append(target)
+    h._device_id = lambda r: "handy1"
+    for srv, a in ((h._spot_srv, "spot_job"), (h._r1_srv, "r1_job")):
+        srv.update(job=None, watch=False, ziel="")
+        h._flash_nachsehen(NS(), srv, beobachte, a)
+    await asyncio.sleep(0.2)
+    h._flash_nachsehen(NS(), h._r1_srv, beobachte, "r1_job")
+    await asyncio.sleep(0.1)
+    check((h._spot_srv["job"] or {}).get("prozent") == 30 and beob == [KN] and not h._r1_srv["job"] and sorted(rufe) == ["r1_job", "spot_job"], f"laufender Auftrag nach Neustart übernommen, sonst nur einmal gefragt: {rufe} {beob}")
+    h._device_id = wid
+    h._spot_srv.update(job=None, watch=False, ziel="")
+    # kein PC, kein Pi: Hinweis fürs Fenster, kein Fehler. Ein Auftrag meldet weiter einen echten Fehler
+    weg = dict(h._devices)
+    h._devices.clear()
+    for f in (h.pi_suchen, h.r1_suchen, h.spot_suchen, h.rund_suchen, h.handy_suchen):
+        x = await h._usb_suche(f("handy1"))
+        check(x["ziele"] == [] and "PC mit offenem Jarvis" in x["leer"] and "fehler" not in x, f"{f.__name__} ohne Computer: ruhiger Hinweis")
+    try:
+        await h.spot_start("handy1")
+        check(False, "Auftrag ohne Computer muss scheitern")
+    except RuntimeError as exc:
+        check("PC mit offenem Jarvis" in str(exc), "Auftrag ohne Computer: klarer Fehler")
+    h._devices.update(weg)
     h.pc_call = pc_call
     d = await h.geraete_wege("handy1")
     arten = [(g["art"], g["ort"], g["weg"]) for g in d["geraete"]]

@@ -34,6 +34,7 @@ function attrappe() {
     "/j/handy": { job: null, wlan_gemerkt: "Heimnetz", nutzen: "Texterkennung und Aufnahmen laufen mit.", risiko: "Umflashen löscht alles.", text: "",
       handys: [{ id: "hd-0123456789", name: "Samsung Galaxy S10", modell: "SM-G973F", seit: jetzt - 86400, online: true, an: true, zustand: "bereit", grund: "", akku: 81, grad: 31, app: "2.0.200", erledigt: 12, konsole: ["12:00:01 Mit Jarvis verbunden", "12:00:09 Fertig: Texterkennung in 0,8 s"] },
         { id: "hd-0123456780", name: "Altes <b>A52</b>", modell: "SM-A525F", seit: jetzt - 86400, online: false, an: true, zustand: "", grund: "", akku: null, grad: null, app: "", erledigt: 0, konsole: [] }] },
+    "/j/wege": {},
     "/j/techo5/stand": { geraete: [{ name: "Echo Küche", verbunden: true, version: "1.2", fehler: [] }], eintrag: "", adresse: "", fingerabdruck: "" },
     "/j/ruview": { conf: true, art: "server", url: "", ok: true, msg: "", server: { eingerichtet: true, zustand: "running", laeuft: true, modus: "esp32", erlaubt: "192.168.178.0/24", version: "0.6" }, zuletzt: "gerade eben",
       hist: Array.from({ length: 180 }, (_, i) => [min - 179 + i, i > 60 && i < 150 ? 1 : 0, 1]), knoten: [{ mac: "aa:bb", nr: 1, name: "Board Wohnzimmer", chip: "ESP32-S3", ssid: "Heimnetz", fertig: true }], job: null, setup: {},
@@ -55,6 +56,8 @@ function attrappe() {
     if (m === "DELETE" && p.startsWith("/j/devices/")) { const l = D["/j/devices"]; l.devices = l.devices.filter(x => "/j/devices/" + x.id !== p); return antwort({ ok: true }); }
     if (m === "POST" && (D[p] || p === "/j/geraet-befehl")) {
       const b = JSON.parse(o.body || "{}"); __POST.push([p, b]);
+      if (window.__ohnePC && b.aktion === "suchen") return antwort({ ziele: [], leer: "Kein PC und kein Pi an." });
+      if (p === "/j/wege") return antwort({ geraete: [], laeuft: [], orte: [], hinweise: b.suchen ? ["Kein PC und kein Pi an."] : [], gesucht: !!b.suchen });
       if (p === "/j/knoten" && b.aktion === "info") return antwort({ ok: true, daten: { modell: "Raspberry Pi 4 Model B", system: "Raspberry Pi OS", temperatur_c: 52, cpu_prozent: 12, ram_mb: [812, 3792], speicher_gb: [6.4, 29], laufzeit_h: 120, ips: ["192.168.178.70"], wlan: { ssid: "Heimnetz", signal: 74 }, jarvis: "verbunden", karte: { geraet: "sd", geschont: true, geschrieben_mb: 120, pro_tag_mb: 24 } } });
       if (p === "/j/handy" && b.aktion === "suchen") return antwort({ ziele: [{ id: "pc1", name: "PC Büro", geraete: [
         { serie: "R58M1234567", zustand: "adb", name: "Samsung Galaxy S20", modell: "SM-G980F", android: "13", ram_gb: 7.4, akku: 80, app: true, flash: true, flash_grund: "" },
@@ -113,8 +116,30 @@ function attrappe() {
       const breit = dlg => js(d => { const b = document.querySelector(`#${d} .dlg-body`), r = b.getBoundingClientRect(); return [...b.querySelectorAll("*")].filter(e => e.checkVisibility() && !e.closest("svg, canvas, .rv-strip")).filter(e => { const q = e.getBoundingClientRect(); return q.width && q.right > r.right + 1; }).slice(0, 3).map(e => e.tagName + "." + e.className + " " + e.textContent.trim().slice(0, 30)); }, dlg);
 
       const SEITEN = [["espdev", "esp-dlg", 3], ["knoten", "knot-dlg", 2], ["r1", "r1-dlg", 1], ["spot", "spot-dlg", 2], ["rund", "rund-dlg", 5], ["handys", "handy-dlg", 4], ["ruview", "rv-dlg", 2], ["cynetz", null, 4], ["cysig", null, 4]];
+      /* Sven (29.12.): Kein Fenster sucht von selbst am USB. Erst der Knopf sucht, und „kein PC an“ ist ein ruhiger Hinweis statt roter Meldung */
+      const suchen = () => js(() => __POST.filter(([p, b]) => b.aktion === "suchen" || (p === "/j/wege" && b.suchen !== false)).map(([p]) => p).join());
+      const SUCH = { r1: "r1-reload", rund: "rund-reload", handys: "handy-reload", knoten: "knot-pisuch", wege: "wege-reload" };
+      await js(() => { __POST.length = 0; window.__ohnePC = true; document.querySelectorAll("#toast .tp").forEach(t => t.remove()); });
+      for (const [id, knopf] of Object.entries(SUCH)) {
+        await auf(id); const dlg = { knoten: "knot-dlg", handys: "handy-dlg" }[id] || id + "-dlg"; ok(await da(dlg, `.dlg-body [data-act="${knopf}"]`, id), `${wo}: ${id}: Such-Knopf fehlt`);
+        await warte(id === "handys" ? 6500 : 900); ok(!(await suchen()), `${wo}: ${id}: sucht von selbst am USB`);
+        ok(await js(d => /Noch nicht gesucht|SD-Karte suchen“ drücken/.test(document.querySelector(`#${d} .dlg-body`).innerText), dlg), `${wo}: ${id}: sagt nicht, dass noch nicht gesucht wurde`); await bild("ohne-suche-" + id);
+        await klick(dlg, `.dlg-body [data-act="${knopf}"]`);
+        ok(await bis(() => js(d => /Kein PC und kein Pi an/.test(document.querySelector(`#${d} .dlg-body`).innerText), dlg), 4000, "").catch(() => false), `${wo}: ${id}: Grund steht nach dem Suchen nicht im Fenster`);
+        ok(await js(d => ![...document.querySelectorAll(`#${d} .gk-fe`)].some(e => /Kein PC/.test(e.textContent)) && ![...document.querySelectorAll("#toast .tp")].some(t => /Kein PC/.test(t.textContent)), dlg), `${wo}: ${id}: „kein PC“ kommt als Fehler`);
+        await js(() => { __POST.length = 0; });
+      }
+      await auf("spot"); await da("spot-dlg", ".gk-g", "Spot");
+      for (const t of ["umflashen", "techo5"]) { await klick("spot-dlg", `[data-act="spot-tab"][data-t="${t}"]`); await da("spot-dlg", ".gk-zur", t); await warte(700); ok(!(await suchen()), `${wo}: spot ${t}: sucht von selbst am USB`); await bild("ohne-suche-spot-" + t); await klick("spot-dlg", ".gk-zur"); await da("spot-dlg", ".gk-su", "zurück"); }
+      /* „Umflashen“ ohne vorherige Suche sieht selbst nach und startet ohne Computer nichts */
+      await klick("spot-dlg", '[data-act="spot-tab"][data-t="umflashen"]'); await da("spot-dlg", '[data-act="spot-start"]', "umflashen"); await js(() => { __POST.length = 0; }); await klick("spot-dlg", '[data-act="spot-start"]');
+      ok(await bis(() => js(() => [...document.querySelectorAll("#toast .tp")].some(t => /Kein PC und kein Pi an/.test(t.textContent))), 4000, "").catch(() => false), `${wo}: spot: kein Grund beim Start ohne Computer`);
+      ok(await js(() => __POST.map(([, b]) => b.aktion).join() === "suchen"), `${wo}: spot: startet ohne Computer`);
+      await js(() => { __POST.length = 0; window.__ohnePC = false; });
+
       for (const [id, dlgFest, karten] of SEITEN) {
         await auf(id);
+        if (["r1", "rund", "handys"].includes(id)) { await da(dlgFest, `.dlg-body [data-act="${SUCH[id]}"]`, id); await klick(dlgFest, `.dlg-body [data-act="${SUCH[id]}"]`); }
         const dlg = await bis(() => js(d => { const e = d ? document.getElementById(d) : [...document.querySelectorAll("section.gk-dlg")].find(x => !x.hidden && x.checkVisibility()); return e && !e.hidden && e.querySelector(".gk-su") ? e.id : ""; }, dlgFest), 8000, `${wo}: ${id} zeigt keine Kacheln`).catch(e => { ok(false, e.message); return ""; });
         if (!dlg) { await bild(id + "-FEHLER"); continue; }
         await bis(() => js((d, n) => document.querySelectorAll(`#${d} .gk-g`).length >= n, dlg, karten), 6000, "").catch(() => 0);
@@ -182,7 +207,7 @@ function attrappe() {
       ok(await da("spot-dlg", '[data-act="spot-r1"]', "R1-Ansicht"), `${wo}: R1: Ansicht ohne Zurück`); await klick("spot-dlg", '[data-act="spot-r1"]'); ok(await da("r1-dlg", ".gk-su", "R1"), `${wo}: R1: Zurück führt nicht zum R1`);
 
       /* Rundes Display: Regler und Schalter treffen das richtige Gerät, Aussehen mit Server-Bild und zurück, Flashen erst nach Prüfung und Ja */
-      await auf("rund"); await da("rund-dlg", '[data-act="rund-flash"]', "Rund");
+      await auf("rund"); await klick("rund-dlg", '[data-act="rund-reload"]'); await da("rund-dlg", '[data-act="rund-flash"]', "Rund");
       ok(await js(() => !document.querySelector("#rund-dlg .gk-n b b")), `${wo}: Rund: Name nicht maskiert`);
       ok(await bis(() => js(() => { const i = document.querySelector("#rund-dlg .rund-bild"); return i && i.naturalWidth === 466; }), 9000, "").catch(() => false), `${wo}: Rund: Bild vom Display fehlt`);
       ok(await js(() => /Akku, lädt/.test(document.querySelector("#rund-body").innerText)), `${wo}: Rund: Akku fehlt`);
@@ -210,7 +235,7 @@ function attrappe() {
         const b = await breit("spot-dlg"); ok(!b.length, `${wo}: Rund-Belegung ragt über den Rand: ${b.join(" | ")}`);
         await js(() => document.querySelector('#spot-dlg [data-g="Tasten am Display"]').scrollIntoView()); await warte(400); await bild("rund-belegung");
         await js(() => document.querySelector('#spot-dlg [data-g="Seiten und Menü"]').scrollIntoView()); await warte(300); await bild("rund-seiten"); }
-      await klick("spot-dlg", '[data-act="spot-rund"]'); await da("rund-dlg", '[data-act="rund-flash"][data-p="COM7"]', "Rund");
+      await klick("spot-dlg", '[data-act="spot-rund"]'); await da("rund-dlg", '.dlg-body [data-act="rund-reload"]', "Rund"); await klick("rund-dlg", '.dlg-body [data-act="rund-reload"]'); await da("rund-dlg", '[data-act="rund-flash"][data-p="COM7"]', "Rund");
       await js(() => { __POST.length = 0; document.querySelector("#rund-ssid").value = "Neues Netz"; document.querySelector("#rund-url").value = "192.168.178.11:8443"; });
       await klick("rund-dlg", '[data-act="rund-flash"][data-p="COM7"]'); const jw = await bis(() => js(() => { const b = [...document.querySelectorAll("button")].find(x => x.checkVisibility() && x.textContent.trim() === "Flashen"); return !!b; }), 6000, "").catch(() => false);
       ok(jw && await js(() => __POST.some(([, b]) => b.aktion === "pruefen") && !__POST.some(([, b]) => b.aktion === "flash")), `${wo}: Rund: Flashen fragt nicht vorher`); await bild("rund-frage");
