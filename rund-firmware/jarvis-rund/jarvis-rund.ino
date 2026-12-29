@@ -71,7 +71,6 @@ static void notUhr(Streifen &s, const tm &t) {
 }
 
 static bool lebt = false;  // auf der Seite läuft eine Zeit: öfter malen
-struct Live { uint8_t art = 0; uint32_t von, bis, farbe; int y; };
 static void liveMalen(Streifen &s, const Live &l, double jetzt) {
   if (l.art != 2 && l.bis > l.von) {
     float voll = (jetzt - l.von) / (double)(l.bis - l.von), teil = constrain(l.art == 1 ? 1 - voll : voll, 0.004f, 1.0f);
