@@ -78098,7 +78098,9 @@ def _r1_echo_merken(job: dict, log) -> None:
         e = _r1_echos()
     except Exception:  # noqa: BLE001
         e = []
-    job.setdefault("echo_serien", set()).update(str(x["serie"]) for x in e if x.get("serie"))
+    neu = {str(x["serie"]) for x in e if x.get("serie")}
+    job.setdefault("echo_serien", set()).update(neu)
+    _r1_echos_merken(neu)
     if e and not job.get("echo_gesagt"):
         job["echo_gesagt"] = _r1_echo_text(e)
         log("Am USB hängt auch: " + job["echo_gesagt"] + ". Jarvis fasst ihn nicht an, es geht nur an den R1.")
@@ -79604,18 +79606,37 @@ def _r1_mtk_usb_ids(inst: set[str] | None = None) -> set[str]:
     return out
 
 
+def _r1_echos_bekannt() -> set[str]:
+    """USB-Seriennummern aller Echos, die Jarvis an diesem Computer je gesehen hat (r1/echos.json)."""
+    try:
+        return {str(x) for x in _json.loads((_r1_dir(False) / "echos.json").read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _r1_echos_merken(serien: set[str]) -> None:
+    alt = _r1_echos_bekannt()
+    if serien - alt:
+        try:
+            (_r1_dir() / "echos.json").write_text(_json.dumps(sorted(alt | serien)), encoding="utf-8")
+        except OSError:
+            pass
+
+
 def _r1_echo_wache(job: dict, inst: set[str] | None = None) -> str:
     """Darf Jarvis an MediaTek 0E8D:2000 senden? Diese Kennung hat auch der Echo Spot im Start-Modus.
-    Nur wenn jeder Echo, den Jarvis in diesem Lauf am USB gesehen hat, gerade noch normal (mit seiner Seriennummer) am USB hängt:
-    dann kann das neue 2000-Gerät nicht der Echo sein. Rückgabe: "" = frei, sonst der Grund."""
-    serien = job.get("echo_serien") or set()
+    Nur wenn jeder Echo, den Jarvis in diesem Lauf oder je an diesem Computer gesehen hat, gerade noch normal (mit seiner
+    Seriennummer) am USB hängt: dann kann das neue 2000-Gerät nicht der Echo sein. Ein bekannter Echo, der fehlt, könnte gerade
+    im Start-Modus angesteckt werden -> 2000 bleibt unberührt. Rückgabe: "" = frei, sonst der Grund."""
+    serien = set(job.get("echo_serien") or set()) | _r1_echos_bekannt()
     if not serien:
         return ""
     inst = _r1_usb_instanzen() if inst is None else inst
     if not inst:
         return "USB-Liste nicht lesbar"
     fehlt = [x for x in serien if not any(i.endswith("\\" + x.upper()) for i in inst)]
-    return ("Echo nicht mehr normal am USB (" + ", ".join(sorted(fehlt)) + ")") if fehlt else ""
+    return ("Echo nicht normal laufend am USB (" + ", ".join(sorted(fehlt)) + "). Den Echo normal eingeschaltet am USB lassen, "
+            "dann weiß Jarvis, dass die 2000 der R1 ist") if fehlt else ""
 
 
 R1_DEV_HINWEIS = ("R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen, bis der Bildschirm dunkel ist, wieder einstecken. "
