@@ -174,7 +174,13 @@ class Samsung:
             if s.startswith("dumpsys activity service"):
                 w = self.p.get("wlan", "verbunden")
                 return 0, f"SERVICE x\n    jarvis.verbunden={int(w == 'verbunden')}\n    jarvis.verbindung={'verbunden' if w == 'verbunden' else 'Server nicht erreichbar'}\n    jarvis.wlan={w}\n" \
-                    f"    jarvis.besitzer={self.p.get('besitzer', '0')}\n    jarvis.zeile=12:00:00  Mit Jarvis verbunden\n"
+                    + (f"    jarvis.schluessel={self.p['schluessel']}\n" if "schluessel" in self.p else "") + f"    jarvis.besitzer={self.p.get('besitzer', '0')}\n    jarvis.zeile=12:00:00  Mit Jarvis verbunden\n"
+            if s.startswith("am start") and "--es token" in s and self.p.get("schluessel") == "":
+                self.p["schluessel"] = hashlib.sha256(s.split("--es token '")[1].split("'")[0].encode()).hexdigest()[:12]
+            if s.startswith("am broadcast") and s.endswith("/.Neu") and "schluessel" in self.p:
+                self.p["verschluckt"] = self.p.get("verschluckt", 0) - 1
+                if self.p["verschluckt"] < 0:
+                    self.p["schluessel"] = ""
             if s.startswith("pidof"):
                 return 0, "4711" if any("am start" in x for x in self.shell) else ""
         return 0, ""
@@ -357,6 +363,14 @@ check(s.los("leeren", ja="SM-A556B").startswith("Alles gelöscht"), "später wei
 s = Samsung({**A55, "konto": "1"}, tmp / "l3")
 check(raises(lambda: s.los("leeren", ja="SM-A556B"), "Konto angemeldet"), "Konto noch angemeldet: klare Meldung")
 check(raises(lambda: s.los("leeren", ja="SM-A556B", url=""), "Adresse"), "ohne Server-Adresse wird nicht gelöscht")
+
+# ---- Handy hat noch alte Zugangsdaten und meldet sich damit „verbunden“ (Emulator-Lauf 29.12.) ----
+for verschluckt, geht in ((1, True), (9, False)):
+    s = Samsung({**S10, "besitzer": "1", "schluessel": "alt", "verschluckt": verschluckt}, tmp / f"alt{verschluckt}")
+    if geht:
+        check("mit Jarvis verbunden" in s.los("einrichten") and sum("am start -n" in x for x in s.shell) == 2, "alte Zugangsdaten: Jarvis leert nochmal und trägt die neuen ein")
+    else:
+        check(raises(lambda: s.los("einrichten"), "neuen Zugangsdaten nicht übernommen"), "bleiben die alten, sagt Jarvis nicht „verbunden“")
 
 # ---- „Fertig“ heißt wirklich verbunden (Sven 28.12.: S6 stand auf „nicht erreichbar“) ----
 s = Samsung({**S10, "wlan": "aus"}, tmp / "v")

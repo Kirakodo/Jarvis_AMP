@@ -367,15 +367,28 @@ class Handy:
         self.d.step(job, log, "Mit deinem Jarvis verbinden", p(0.85), "")
         if not str(a.get("url") or "").startswith("https://"):
             raise RuntimeError("Die Adresse deines Jarvis-Servers ist unbekannt. Bitte Jarvis am PC einmal öffnen und nochmal versuchen.")
-        r = self.sh(serie, f"am start -n {PKG}/.Konsole --es url {q(a['url'])} --es fp {q(a.get('fp') or '')} --es id {q(a['id'])} --es token {q(a['token'])}"
-                    + (" --ez nur_konsole true" + (f" --es ssid {q(a['ssid'])} --es passwort {q(a.get('passwort') or '')}" if a.get("ssid") else "") if konsole else ""))
-        if "Error" in r:
-            raise RuntimeError("Die Helfer-App startet nicht: " + r[-200:])
-        t0 = time.time()
-        while time.time() - t0 < 15 and not self.sh(serie, f"pidof {PKG}"):
-            time.sleep(min(1.0, self.takt))
-        if not self.sh(serie, f"pidof {PKG}"):
-            raise RuntimeError("Die Helfer-App ist nach dem Start gleich wieder zugegangen.")
+        start = f"am start -n {PKG}/.Konsole --es url {q(a['url'])} --es fp {q(a.get('fp') or '')} --es id {q(a['id'])} --es token {q(a['token'])}" \
+            + (" --ez nur_konsole true" + (f" --es ssid {q(a['ssid'])} --es passwort {q(a.get('passwort') or '')}" if a.get("ssid") else "") if konsole else "")
+        soll = hashlib.sha256(str(a["token"]).encode()).hexdigest()[:12]
+        for mal in range(3):
+            r = self.sh(serie, start)
+            if "Error" in r:
+                raise RuntimeError("Die Helfer-App startet nicht: " + r[-200:])
+            t0 = time.time()
+            while time.time() - t0 < 15 and not self.sh(serie, f"pidof {PKG}"):
+                time.sleep(min(1.0, self.takt))
+            if not self.sh(serie, f"pidof {PKG}"):
+                raise RuntimeError("Die Helfer-App ist nach dem Start gleich wieder zugegangen.")
+            # Neue Zugangsdaten nimmt die App nur ohne alte an. Hat sie die alten behalten, wäre „verbunden“ gelogen: nochmal leeren und starten.
+            t0 = time.time()
+            while (s := self.helfer_stand(serie)).get("schluessel", soll if "verbindung" in s else "") != soll and time.time() - t0 < 10 * min(1.0, self.takt):
+                time.sleep(min(1.0, self.takt))
+            if s.get("schluessel", soll) == soll:   # ältere Helfer-Apps nennen keinen
+                break
+            log("Die Helfer-App hat noch die alten Zugangsdaten, Jarvis leert sie nochmal.")
+            self.sh(serie, f"am broadcast --include-stopped-packages -n {PKG}/.Neu")
+        else:
+            raise RuntimeError("Das Handy hat die neuen Zugangsdaten nicht übernommen. Bitte nochmal starten.")
         self.d.step(job, log, "Warte, bis das Handy bei Jarvis angemeldet ist", p(0.92), "")
         offen = self.verbunden(serie)
         s = self.helfer_stand(serie)

@@ -99,8 +99,28 @@ final class Kern {
         speicher.merke("fp", fp == null ? "" : fp);
         speicher.merke("id", id);
         speicher.merke("token", token);
+        verbunden = 0;   // die alte Verbindung zählt nicht für den neuen Schlüssel
+        verbindung = "verbindet sich";
         log.zeile("Eingerichtet für " + url);
         wecken();
+    }
+
+    private String zugang() {
+        return speicher.lies("url", "") + speicher.lies("fp", "") + speicher.lies("token", "");
+    }
+
+    /** Kurzer Fingerabdruck des Schlüssels: Daran sieht Jarvis am USB-Kabel, dass der neue angekommen ist, ohne ihn zu verraten. */
+    String kennung() {
+        String t = speicher.lies("token", "");
+        if (t.isEmpty()) return "";
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest(t.getBytes("UTF-8"));
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < 6; i++) b.append(String.format("%02x", h[i]));
+            return b.toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     boolean an() {
@@ -282,7 +302,7 @@ final class Kern {
                 continue;
             }
             try {
-                String neu = speicher.lies("url", "") + speicher.lies("fp", "") + speicher.lies("token", "");
+                String neu = zugang();
                 if (netz == null || !neu.equals(fuer)) {
                     netz = new Netz(speicher.lies("url", ""), speicher.lies("fp", ""), speicher.lies("id", ""), speicher.lies("token", ""));
                     fuer = neu;
@@ -290,6 +310,7 @@ final class Kern {
                 boolean f = frei();
                 JSONObject r = netz.post("/j/cluster/holen", new JSONObject().put("status", status())
                         .put("annehmen", new JSONObject().put("ki", 0).put("cpu", f ? 1 : 0)).put("warten", f ? 8 : 4), 60_000);
+                if (!fuer.equals(zugang())) continue;   // inzwischen neu eingerichtet
                 if (verbunden == 0) melde("Mit Jarvis verbunden");
                 verbunden = System.currentTimeMillis();
                 verbindung = "verbunden";
@@ -306,6 +327,7 @@ final class Kern {
                 for (int i = 0; jobs != null && i < jobs.length(); i++) starten(jobs.getJSONObject(i), netz);
                 if (!f && (jobs == null || jobs.length() == 0)) warte(1000);
             } catch (Exception e) {
+                if (!fuer.equals(zugang())) continue;
                 int code = e instanceof Netz.Fehler ? ((Netz.Fehler) e).code : 0;
                 verbunden = 0;
                 verbindung = code == 401 || code == 403 ? "Jarvis kennt dieses Handy nicht mehr. Bitte neu einrichten (USB-Kabel)."
