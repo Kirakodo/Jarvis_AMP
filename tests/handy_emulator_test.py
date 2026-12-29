@@ -153,21 +153,15 @@ bild("entwickler")
 check(r in ("an", "grau", "fehlt"), f"Entwickleroptionen bis unten gelesen, OEM-Entsperrung: {r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')][:12]}")
 r = h._oem_schalter({}, SERIE, "^Stay awake$")
 check(r == "an" and sh("settings get global stay_on_while_plugged_in") not in ("0", "null", ""), f"Schalter im echten Android selbst umgelegt ({r!r})")
-
-
-class NurSehen:   # letzter Knopf: erkennen, aber nicht drücken, sonst ist der Emulator leer
-    gesehen, echt = [], jh.ALLES_WEG
-
-    def fullmatch(self, t):
-        if self.echt.fullmatch(t):
-            self.gesehen.append(t)
-
-
-jh.ALLES_WEG = NurSehen()
-r = h._alles_loeschen({}, SERIE)
+r = h._alles_loeschen({}, SERIE, druecken=False)   # letzter Knopf: erkennen, aber noch nicht drücken, sonst ist der Emulator leer
 bild("zuruecksetzen")
-check(NurSehen.gesehen, f"Zurücksetzen bis zum letzten Knopf durchgetippt ({r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')]})")
-jh.ALLES_WEG = NurSehen.echt
+check(r == "bereit", f"Zurücksetzen bis zum letzten Knopf durchgetippt ({r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')]})")
+if sdk >= 30:   # diese Emulatoren haben keine Recovery: Android bekommt den Auftrag zum Löschen, löscht dann aber nicht wirklich
+    lauf(["adb", "-s", SERIE, "logcat", "-c"])
+    r = h._alles_loeschen({}, SERIE)
+    time.sleep(3)
+    log = "\n".join(x for x in lauf(["adb", "-s", SERIE, "logcat", "-d"])[1].splitlines() if re.search("MasterClear|FACTORY.RESET|RecoverySystem", x))
+    check(r == "los" and re.search("MasterClear|FACTORY.RESET|RecoverySystem", log), f"letzter Knopf gedrückt, Android hat den Auftrag zum Löschen bekommen ({r!r}, {log[-600:]})")
 h.sh = sh_echt
 sh("input keyevent KEYCODE_HOME; settings put global stay_on_while_plugged_in 0")
 

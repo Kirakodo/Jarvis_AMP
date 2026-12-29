@@ -329,7 +329,7 @@ class Handy:
 
     def _seite(self, job: dict, serie: str, ziel: str) -> bool:
         """Seite der Einstellungen öffnen und warten, bis sie wirklich da ist. Alte Handys brauchen dafür lange, vorher darf Jarvis nirgends tippen."""
-        out = self.sh(serie, WACH + "; am start -S " + ziel)
+        out = self.sh(serie, WACH + "; am force-stop com.android.settings; am start " + ziel)   # nicht „am start -S“: Android 7 findet damit keine Seite
         if re.search(r"Error|Exception", out):
             return False
         for _ in range(12):
@@ -427,31 +427,38 @@ class Handy:
             log("Das Handy meldet: OEM-Entsperrung ist noch aus.")
             job["hinweis"], st["naechst"] = aus, time.time() + self.takt * 15
 
-    def _alles_loeschen(self, job: dict, serie: str) -> str:
+    def _alles_loeschen(self, job: dict, serie: str, druecken: bool = True) -> str:
         for ziel in RESET_SEITEN:
-            if self._seite(job, serie, ziel) and (r := self._zuruecksetzen(job, serie)):
+            if self._seite(job, serie, ziel) and (r := self._zuruecksetzen(job, serie, druecken)):
                 return r
         return ""
 
-    def _zuruecksetzen(self, job: dict, serie: str) -> str:
-        """Von der offenen Seite der Einstellungen bis „Alles löschen“ durchtippen. los | code (PIN nötig) | leer = kommt nicht weiter"""
-        vorher, zeile, knopf, werk, menues = None, False, False, False, set()
+    def _zuruecksetzen(self, job: dict, serie: str, druecken: bool = True) -> str:
+        """Von der offenen Seite der Einstellungen bis „Alles löschen“ durchtippen. los | code (PIN nötig) | leer = kommt nicht weiter | bereit = letzter Knopf ist da (druecken=False)"""
+        vorher, zeile, werk, menues, erste, letzte, mal = None, False, False, set(), None, 0, 0   # erste = Seite mit dem ersten Knopf, letzte = wie oft der letzte gedrückt ist
         for _ in range(50):
             self._halt(job)
             k = self._schirm(serie)
             if self._code(k):
                 return "code"
             if not self._einst(k):
-                return "los" if knopf == "alles" else ""
+                return "los" if letzte else ""
+            texte = [n.get("text") for n in k if n.get("text")]
             passt = lambda rx, art="": [n for n in k if rx.fullmatch((n.get("text") or n.get("content-desc") or "").strip()) and n.get("enabled") != "false" and n.get("class", "").endswith(art)]  # noqa: E731
             werk = werk or any(WERK.search(n.get("text") or n.get("content-desc") or "") for n in k)
-            if knopf and (n := passt(ALLES_WEG, "Button")):
+            if erste and texte != erste and (n := passt(ALLES_WEG, "Button") or passt(RESET_KNOPF, "Button")):   # beide Seiten haben oft denselben Knopf
+                if not druecken:
+                    return "bereit"
+                if letzte >= 2:
+                    return "los"
+                letzte += 1
                 self._tippen(serie, n[-1])
-                knopf = "alles"
-            elif werk and (n := passt(RESET_KNOPF, "Button")):
+            elif werk and not letzte and (n := passt(RESET_KNOPF, "Button")):
+                erste, mal = texte, mal + 1
+                if mal > 5:   # der Knopf tut nichts
+                    return ""
                 self._tippen(serie, n[-1])
-                knopf = knopf or "ja"
-            elif not zeile and not knopf and (n := passt(RESET_ZEILE)) and len([x for x in k if x.get("text")]) > 1 and vorher is not None:
+            elif not zeile and not erste and (n := passt(RESET_ZEILE)) and len([x for x in k if x.get("text")]) > 1 and vorher is not None:
                 zeile = True
                 self._tippen(serie, n[-1])
             elif not werk and (n := [x for x in passt(RESET_WEG) if (x.get("text") or "").strip() and x["text"].strip().lower() not in menues]):
@@ -461,7 +468,7 @@ class Handy:
             else:
                 jetzt = [(n.get("text"), n["b"]) for n in k]
                 if jetzt == vorher:
-                    return "los" if knopf == "alles" else ""
+                    return "los" if letzte else ""
                 vorher = jetzt
                 self._weiter_unten(serie, k)
         return ""
@@ -678,13 +685,18 @@ class Handy:
             hand = ("Jetzt am Handy: Einstellungen → Allgemeine Verwaltung (oder System) → Zurücksetzen → „Auf Werkseinstellungen zurücksetzen“ → „Alles löschen“. "
                     "Fragt es nach einem Konto, dort abmelden (Einstellungen → Konten)." + danach)
             self.d.step(job, log, "Alles löschen", 15, "Jarvis tippt sich selbst zum Zurücksetzen auf Werkseinstellungen durch, bitte nicht dazwischen tippen." + danach)
-            v = {"mal": 0, "naechst": 0.0, "los": False}
+            v = {"mal": 0, "naechst": 0.0, "los": 0.0}
 
             def neu():
                 if not self.ist(serie, "device") or not (k := kennung()):
                     return False
                 if k != alt["kennung"]:
                     return True
+                if v["los"] and time.time() - v["los"] > self.takt * 90:   # bestätigt, aber es läuft einfach weiter
+                    v.update(los=0.0, mal=v["mal"] + 1)
+                    log("Das Handy hat trotz Bestätigung nicht gelöscht.")
+                    if v["mal"] >= 3:
+                        job["hinweis"] = hand
                 if v["los"] or v["mal"] >= 3 or time.time() < v["naechst"]:
                     return False
                 r = "code" if self._gesperrt(serie) else ""
@@ -695,7 +707,7 @@ class Handy:
                 if r == "code":
                     job["hinweis"] = "Bitte am Handy PIN, Muster oder Passwort eingeben, dann geht es weiter. Fragt es nach dem Samsung-Konto, dessen Passwort eingeben." + danach
                 elif r == "los":
-                    v["los"] = True
+                    v["los"] = time.time()
                     log("Jarvis hat das Löschen am Handy bestätigt.")
                 else:
                     v["mal"] += 1

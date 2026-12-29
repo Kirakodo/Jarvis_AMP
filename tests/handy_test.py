@@ -323,7 +323,7 @@ class Bildschirm:
              "frage": ["OEM-Entsperrung zulassen?", "#Abbrechen", "#Aktivieren"], "code": ["PIN eingeben", "!"],
              "haupt": [f"Menü {n}" for n in range(8)] + ["Allgemeine Verwaltung", "Menü 9"], "verwaltung": ["Allgemeine Verwaltung", "Datum und Uhrzeit", "Zurücksetzen"],
              "liste": ["Zurücksetzen", "Alle Einstellungen zurücksetzen", "Netzwerkeinstellungen zurücksetzen", "Auf Werkseinstellungen zurücksetzen"],
-             "reset": ["Auf Werkseinstellungen zurücksetzen", "Alle Daten werden gelöscht"] + [f"App {n}" for n in range(9)] + ["#Zurücksetzen"], "alles": ["Alle Daten auf Werkseinstellungen?", "#Alles löschen"]}
+             "reset": ["Auf Werkseinstellungen zurücksetzen", "Alle Daten werden gelöscht"] + [f"App {n}" for n in range(9)] + ["#Zurücksetzen"], "alles": ["Alle Daten löschen?", "#" + self.p.get("letzter", "Alles löschen")]}
         return z[self.seite][self.oben:self.oben + 6]
 
     def bild(self):
@@ -355,9 +355,9 @@ class Bildschirm:
             self.auf("liste")
         elif z == "Auf Werkseinstellungen zurücksetzen" and self.seite == "liste":
             self.auf("reset")
-        elif z == "#Zurücksetzen":
+        elif z == "#Zurücksetzen" and self.seite == "reset":
             self.auf("code" if self.pin else "alles")
-        elif z == "#Alles löschen":
+        elif self.seite == "alles" and z[0:1] == "#":
             self.p["kennung"] = "00000000deadbeef"
             self.apps.clear()
             self.auf("start")
@@ -499,10 +499,10 @@ s = OhneBild({**S10, "oem": "0"}, tmp / "b7")
 r = s.los("umflashen", ja="SM-G973F")
 check(s.gesehen[0] == "OEM-Entsperrung einschalten" and "Entwickleroptionen" in s.gesehen[1] and r.startswith("Alles gelöscht"), "Bildschirm nicht lesbar: Anleitung für den Menschen, „Erledigt, weiter“ zählt nicht, solange der Schalter aus ist")
 
-for n, w in enumerate(({}, {"nur_liste": "1"}, {"nur_liste": "haupt"})):
+for n, w in enumerate(({}, {"nur_liste": "1"}, {"nur_liste": "haupt"}, {"letzter": "Zurücksetzen"})):
     s = SelbstTipper({**S10, "modell": "SM-A556B", "android": "15", "sdk": "35", **w}, tmp / f"b8{n}")
     r = s.los("leeren", ja="SM-A556B")
-    check(r.startswith("Alles gelöscht") and s.getippt[-2:] == ["#Zurücksetzen", "#Alles löschen"] and "Netzwerkeinstellungen zurücksetzen" not in s.getippt,
+    check(r.startswith("Alles gelöscht") and s.getippt[-2:] == ["#Zurücksetzen", "#" + w.get("letzter", "Alles löschen")] and "Netzwerkeinstellungen zurücksetzen" not in s.getippt,
           f"Alles löschen: Jarvis tippt sich selbst durch ({s.getippt})")
 s = SelbstTipper({**S10, "modell": "SM-A556B", "android": "15", "sdk": "35"}, tmp / "b9")
 check(raises(lambda: s.los("leeren", ja="SM-A525F"), "Bestätigung") and not getattr(s, "getippt", []), "ohne Bestätigung für genau dieses Modell tippt Jarvis nichts an")
