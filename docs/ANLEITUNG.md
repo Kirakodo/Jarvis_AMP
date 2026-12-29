@@ -284,7 +284,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | Kommunikation | Postfach · Mail-Designer |
 | **Develop** | Programmieren · Claude-Aufträge · Sicherheitstests · RE-Labor |
 | Labore | Verbund-Geist · Daten-Labor · Acumen · Digitaler Zwilling |
-| Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) · Minecraft-Netzwerk · Discord-Bots |
+| Kreativ | 3D-Scan · Spiele (mit Blender) · Avatar-Modus · Crucible (3D-Szenen) · Minecraft-Netzwerk · Discord-Bots |
 | Anzeige | Anzeige · Monitorwand · Bildschirm · Weltblick (Karten-Seite) |
 | KI & Stimme | KI-Werkzeuge · Programm-Steuerung · Programme lernen · Stimme |
 
@@ -493,6 +493,41 @@ Jarvis nutzt sie für ganze Szenen: Landschaften, Räume, Produkte, Stimmungsbil
 Browser ohne Fenster (vorhandenes Chrome/Chromium, sonst Chrome Headless Shell, fehlende Bibliotheken ohne root).
 Aus mit `JARVIS_CRUCIBLE=0` in `data/settings.env`, feste Version mit `JARVIS_CRUCIBLE_VERSION`. Szenen liegen in
 `jarvis/data/crucible/szenen/`. Ohne Grafikkarte rendert Crucible auf der CPU (langsamer, geht aber).
+
+## Spiele und Blender (aus einem Satz)
+
+„Bau mir ein Spiel, in dem ein Fuchs auf einer Insel Kristalle sammelt“: Jarvis schreibt das Spiel, spielt es im Browser auf
+dem Server selbst zur Probe, bessert Fehler nach, schaut sich das Bild an und schickt eine Push, wenn es fertig ist. Es läuft
+im Browser am PC (Tastatur, Maus, Gamepad) und am Handy (Knöpfe auf dem Bildschirm). Fenster **Spiele** in der Gruppe **Kreativ**.
+
+Jarvis wählt die Technik selbst und lädt je Spiel nur, was es braucht:
+
+| Baustein | Wofür |
+| --- | --- |
+| [three.js](https://github.com/mrdoob/three.js) | 3D-Bild |
+| [Rapier](https://github.com/dimforge/rapier) | Physik: Autos, Kisten, Springen, Stoßen |
+| [three-geospatial](https://github.com/takram-design-engineering/three-geospatial) | echter Himmel und Wolken je Uhrzeit |
+| [three.quarks](https://github.com/Alchemist0823/three.quarks) | Feuer, Rauch, Explosionen |
+| [postprocessing](https://github.com/pmndrs/postprocessing) | Kino-Look |
+| [howler.js](https://github.com/goldfire/howler.js) | Ton |
+| [MCP for Blender](https://github.com/ahujasid/mcp-for-blender) | 3D-Modelle aus einem Satz |
+
+- **Spielen, ändern:** „Starte das Spiel“, „Zeig mir meine Spiele“, „Ändere das Spiel: mehr Gegner und Nacht“. Jede Änderung
+  ist eine neue Version, zurück geht immer. Misslingt eine Änderung, bleibt das Spiel, wie es war.
+- **Klappt ein neues Spiel gar nicht,** liegt dort die passende von fünf Vorlagen und Jarvis sagt das auch so.
+- **Fehler beim Spielen:** Im Fenster erscheint „Reparieren lassen“.
+- **Grafik:** automatisch, hoch, mittel oder niedrig. Jarvis senkt sie selbst, wenn das Gerät zu langsam ist.
+- **Sicher:** Spiele laufen abgeschottet, ohne Zugriff auf Jarvis, Anmeldung oder Internet.
+- **Programmieren:** Bei 3D, Browser-Spielen, Effekten oder Ton kennt die Programmier-KI dieselben, zueinander passenden Pakete.
+
+**Blender** ist groß (450 MB laden, 1,1 GB auf der Platte) und kommt deshalb nur auf deinen Wunsch: „Installiere Blender“ oder
+der Knopf im Fenster **Spiele → Blender-Modelle**. Danach: „Modelliere mir einen sitzenden Fuchs“, „… zum Drucken“ (landet im
+3D-Designer). Braucht ein Spiel ein echtes Modell, baut Jarvis es von selbst mit. Blender läuft ohne Schlüssel und ohne Netz,
+nach 10 Minuten ohne Arbeit beendet es sich. Geht nur auf Servern mit x86_64-Prozessor.
+
+**Installation:** Der Baukasten (25 MB) kommt mit dem Update nach `jarvis/spiele/`, aus mit `JARVIS_SPIELE=0` in
+`data/settings.env`. Spiele liegen in `jarvis/data/spiele/`, Modelle in `jarvis/data/blender/`. Neue Versionen holt der Knopf unter
+**Updates**: Jarvis probiert sie vorher aus, „Zurück“ holt die geprüften wieder.
 
 ## Programm-Steuerung (CLI-Anything)
 
