@@ -125656,39 +125656,6 @@ def _lw_weiter(a: dict, hinweis: str = "") -> str:
             + (" Am Ende öffne ich den Pull Request." if pr else "") + " Ich melde mich, wenn es fertig ist oder hakt.")
 
 
-_lw_prev_phase2 = phase2_intent
-
-
-async def phase2_intent(text: str, dev: str):  # noqa: F811 - „auf lokale KIs ausweichen“, „bau das RPG weiter“, „wie ist der Stand zum RPG?“
-    t = (text or "").strip()
-    if PREFS_UPSTREAM or _listen_active(dev) or len(t) > 160 or _pending.get(dev):
-        return await _lw_prev_phase2(text, dev)
-    s = ""
-    try:
-        if _lw_will_lokal(t):
-            x = _lw_treffer(t, _LW_OFFEN + ("laeuft",)) or next(
-                (y for y in reversed(_code_auftraege()) if y.get("status") == "laeuft" or (
-                    y.get("status") in _LW_OFFEN and time.time() - float(y.get("ende") or y.get("start") or 0) < 14 * 86400)), None)
-            if x and x["status"] == "laeuft":
-                _code_runs.setdefault(x["id"], {"stop": False})["nur_lokal"] = True
-                s = f"Ab dem nächsten Schritt baut nur noch das lokale Modell an „{(x.get('name') or x['ziel'])[:80]}“, kostenlos."
-            elif x:
-                s = _lw_weiter(x)
-        elif _LW_WEITER.search(t) and not _LW_NICHT.search(t) and not t.endswith("?"):
-            x = _lw_treffer(t, _LW_OFFEN)
-            if x and (x["status"] != "frage" or x.get("bezahl_frage")):
-                s = _lw_weiter(x, t)
-        elif _LW_STAND.search(t) and _LW_BAU.search(t):
-            x = _lw_treffer(t)
-            if x:
-                s = _code_auftrag_text(x)
-                if x["status"] in ("grenze", "fehler", "gestoppt", "unterbrochen"):
-                    s += " Es ist also noch nicht fertig. Sag „bau lokal weiter“, dann mache ich kostenlos weiter."
-    except Exception as exc:  # noqa: BLE001
-        s = f"Das Weiterbauen ging nicht: {str(exc)[:250]}"
-    return {"handled": True, "say": s, "display": s} if s else await _lw_prev_phase2(text, dev)
-
-
 def _lw_einmal() -> dict | None:
     """Einmalig nach dem Update: den zuletzt an der Schrittgrenze liegengebliebenen Auftrag (zuerst ein Spiel) lokal zu Ende bauen."""
     if _kv_get("code_lokal_weiter", None):
@@ -138716,6 +138683,40 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - „Wann kommt mein
     except Exception as exc:  # noqa: BLE001
         print(f"[Amazon] Lieferungen, Sprache: {exc!r}"[:300], flush=True)
     return await _amzl_prev_phase2(text, dev)
+
+
+# Ganz am Ende, damit „Bau das RPG-Spiel weiter“ den offenen Programmier-Auftrag fortsetzt, bevor ein anderer Befehl etwas Neues baut
+_lw_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - „auf lokale KIs ausweichen“, „bau das RPG weiter“, „wie ist der Stand zum RPG?“
+    t = (text or "").strip()
+    if PREFS_UPSTREAM or _listen_active(dev) or len(t) > 160 or _pending.get(dev):
+        return await _lw_prev_phase2(text, dev)
+    s = ""
+    try:
+        if _lw_will_lokal(t):
+            x = _lw_treffer(t, _LW_OFFEN + ("laeuft",)) or next(
+                (y for y in reversed(_code_auftraege()) if y.get("status") == "laeuft" or (
+                    y.get("status") in _LW_OFFEN and time.time() - float(y.get("ende") or y.get("start") or 0) < 14 * 86400)), None)
+            if x and x["status"] == "laeuft":
+                _code_runs.setdefault(x["id"], {"stop": False})["nur_lokal"] = True
+                s = f"Ab dem nächsten Schritt baut nur noch das lokale Modell an „{(x.get('name') or x['ziel'])[:80]}“, kostenlos."
+            elif x:
+                s = _lw_weiter(x)
+        elif _LW_WEITER.search(t) and not _LW_NICHT.search(t) and not t.endswith("?"):
+            x = _lw_treffer(t, _LW_OFFEN)
+            if x and (x["status"] != "frage" or x.get("bezahl_frage")):
+                s = _lw_weiter(x, t)
+        elif _LW_STAND.search(t) and _LW_BAU.search(t):
+            x = _lw_treffer(t)
+            if x:
+                s = _code_auftrag_text(x)
+                if x["status"] in ("grenze", "fehler", "gestoppt", "unterbrochen"):
+                    s += " Es ist also noch nicht fertig. Sag „bau lokal weiter“, dann mache ich kostenlos weiter."
+    except Exception as exc:  # noqa: BLE001
+        s = f"Das Weiterbauen ging nicht: {str(exc)[:250]}"
+    return {"handled": True, "say": s, "display": s} if s else await _lw_prev_phase2(text, dev)
 
 
 if __name__ == "__main__":
