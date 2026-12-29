@@ -122,6 +122,12 @@ import hud_server as h  # noqa: E402
 import numpy as np  # noqa: E402
 import uvicorn  # noqa: E402
 
+
+async def _kein_lernen():
+    """Das echte Lernen startet 45 s nach dem Server von selbst. Auf langsamen Rechnern lief es mitten in die Zählung unten („eine Anfrage gleichzeitig“)."""
+    return {}
+h.learn_once = _kein_lernen
+
 srv = uvicorn.Server(uvicorn.Config(h.app, host="127.0.0.1", port=P, log_level="warning"))
 threading.Thread(target=srv.run, daemon=True).start()
 bis = lambda f, s=20: next((True for _ in range(int(s * 10)) if f() or time.sleep(0.1)), False)  # noqa: E731
