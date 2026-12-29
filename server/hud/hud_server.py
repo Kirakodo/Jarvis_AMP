@@ -16954,8 +16954,8 @@ def _bst_eigen_weg(bid: str, grund: str) -> None:
     """Die selbst geholte Version hat auf einem Gerät nicht funktioniert: überall wieder die mitgelieferte, das Fenster nennt den Grund."""
     v = _bst_eigen(bid).get("version")
     if v:
+        _bst_passt_nicht(bid, v, grund)   # erst der Grund: Ist die Version schon weg, muss er dastehen
         _bst_eigen_set(bid, None)
-        _bst_passt_nicht(bid, v, grund)
 
 
 class BausteinPasstNicht(RuntimeError):
