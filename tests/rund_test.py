@@ -436,6 +436,7 @@ with TestClient(h.app) as c:
 
         async def los():
             h.announce(text)
+            await asyncio.sleep(0.05)
         lauf(los())
         return len([x for x in g.auftraege if x["was"] == "meldung"]) > vor
     c.get("/j/rund/takt?n=0", headers=K2)
@@ -696,6 +697,93 @@ with TestClient(h.app) as c:
     check(len(h._rund_meldungen()) >= 3 and len(h._push_state["q"]) >= 3, "Nichts ist gelöscht")
     tipp3("x:meldungen:k:p99999.0")
     check("nicht mehr da" in sagt(), "Unbekannte Meldung wird abgelehnt")
+
+    # Neue Meldungen kommen von selbst ins Bild, auch die, die sonst nur ans Handy gehen (Sven 29.12.: „amoled bekommt keine Benachrichtigung“)
+    async def kommt(*was, warten=1.0):
+        for f in was:
+            f()
+        await asyncio.sleep(warten)
+
+    def ruhig():
+        g.beruehrt, g.antwort, g.meldung, g.wartet, g.offen, g.auftraege = 0.0, None, None, None, None, []
+        h._push_state["q"], h._rund_meld["alle"] = [], []
+    gezeigt = lambda: [x["seite"] for x in g.auftraege if x["was"] == "zeige"]  # noqa: E731
+    ringe = lambda: len([x for x in g.auftraege if x["was"] == "meldung"])  # noqa: E731
+    ruhe_vorher, bereit = h._in_quiet, h._ha_ready
+    h._ha_ready = lambda *x: True
+    h._in_quiet = lambda now=None: False
+    c.get(T3, headers=K2)
+    ruhig()
+    lauf(kommt(lambda: h.push_app("Paket ist da", "Jarvis Einkauf", kind="einkauf")))
+    m = h._rund_meldungen()[0]
+    check(gezeigt() == ["meldungen"] and ringe() == 1 and g.offen["arg"] == m["id"], "Push allein: Meldung kommt ins Bild und der Ring leuchtet " + str(g.auftraege))
+    check(m["neu"] is True, "Von selbst gezeigt zählt noch nicht als gelesen")
+    lauf(kommt(lambda: h.announce("Paket ist da", source="System")))
+    check(gezeigt() == ["meldungen"] and ringe() == 1, "Dieselbe Meldung kommt nicht zweimal")
+    g.meldung["bis"] = 0
+    lauf(g.puls())
+    check(gezeigt()[-1] == "uhr" and g.meldung is None, "Danach geht es zurück zur Uhr")
+    ruhig()
+    lauf(kommt(lambda: h.announce("Post von Oma", push_too=True, source="Mail")))
+    check(gezeigt() == ["meldungen"] and ringe() == 1 and g.offen["arg"].startswith("p"), "Ansage mit Push: einmal, mit den Knöpfen vom Push " + str(g.offen))
+    ruhig()
+    lauf(g.oeffnen("stoppuhr"))
+    g.info["seite"] = "stoppuhr"
+    lauf(kommt(lambda: h.push_app("Tür offen", "Jarvis")))
+    g.meldung["bis"] = 0
+    lauf(g.puls())
+    check(gezeigt()[-1] == "stoppuhr" and g.offen["id"] == "stoppuhr", "Vorher offene Seite kommt wieder")
+    ruhig()
+    g.beruehrt = time.time()
+    lauf(kommt(lambda: h.push_app("Waschmaschine fertig", "Jarvis")))
+    check(not gezeigt() and g.wartet and ringe() == 1, "Wird das Display gerade bedient, wartet die Meldung")
+    g.beruehrt = 0.0
+    lauf(g.puls())
+    check(gezeigt() == ["meldungen"] and not g.wartet, "… und kommt danach")
+    tipp3("uhr")
+    check(g.meldung is None, "Antippen: die Seite gehört dem Nutzer, nichts springt weg")
+    for name, vor, nach in (("Nicht stören", lambda: g.z.update(dnd=True), lambda: g.z.update(dnd=False)),
+                            ("Meldungen von oben aus", lambda: h.spot_ansicht_set({"popups": False}, geraet="rund"), lambda: h.spot_ansicht_set({"popups": True}, geraet="rund"))):
+        ruhig()
+        vor()
+        lauf(kommt(lambda: h.push_app("Still " + name, "Jarvis")))
+        check(not gezeigt() and not ringe() and len(h._rund_meldungen()) == 1, name + ": nur in der Liste")
+        nach()
+    ruhig()
+    lauf(kommt(lambda: h.push_app("Nebenbei", "Jarvis", quiet=True)))
+    check(not gezeigt() and not ringe(), "Leise Meldung: nur in der Liste")
+    h._in_quiet = lambda now=None: True
+    lauf(kommt(lambda: h.push_app("Nachts", "Jarvis", quiet=True)))
+    check(gezeigt() == ["meldungen"] and not ringe(), "Ruhezeit: Meldung ohne Aufleuchten")
+    h._in_quiet = lambda now=None: False
+    ruhig()
+    lauf(kommt(lambda: threading.Thread(target=h.push_app, args=("Aus einem Faden", "Jarvis")).start()))
+    check(gezeigt() == ["meldungen"], "Auch aus einem Arbeits-Faden")
+    ruhig()
+    sek = h._secrets_load
+    h._secrets_load = lambda *x, **k: {**sek(*x, **k), "push_channel": "ha"}
+
+    async def nur_ha():
+        ha, h.push_ha = h.push_ha, lambda *a, **k: asyncio.sleep(0, (True, "ok"))
+        try:
+            await h.push("Nur über Home Assistant", "Jarvis")
+        finally:
+            h.push_ha = ha
+        await asyncio.sleep(1)
+    lauf(nur_ha())
+    h._secrets_load = sek
+    check(gezeigt() == ["meldungen"] and h._rund_meldungen()[0]["text"] == "Nur über Home Assistant", "Push über Home Assistant: auch am Display")
+    ruhig()
+    lauf(kommt(lambda: h.emit("alarm", {"id": 1, "level": "orange", "source": "Test", "text": "Rauch im Keller"})))
+    check(gezeigt() == ["meldungen"] and h._rund_meldungen()[0]["art"] == "alarm", "Alarm kommt auch ins Bild")
+    ruhig()
+    lauf(kommt(lambda: h.emit("ring", {"id": 77, "kind": "reminder", "text": "Tabletten", "device": "rund-" + g.id}), lambda: h.push_app("Tabletten", "Jarvis Erinnerung", kind="erinnerung")))
+    check("meldungen" not in gezeigt() and g.klingelt, "Erinnerung klingelt schon: nicht noch einmal als Meldung " + str(gezeigt()))
+    lauf(g.klingel_aus())
+    lauf(g.puls())
+    check("meldungen" not in gezeigt(), "… auch nicht nach dem Klingeln")
+    h._in_quiet, h._ha_ready = ruhe_vorher, bereit
+    ruhig()
 
     # eine Liste, die fest neben der Uhr liegt, lässt sich auch blättern
     for i in range(12):
