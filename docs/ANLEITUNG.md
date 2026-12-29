@@ -3116,8 +3116,9 @@ liegen auf der Grafikkarte, der Rest im Arbeitsspeicher. So läuft es auch, wenn
 
 ### Alte Handys rechnen mit
 
-Ein altes Handy gibt nur noch seine Rechenleistung an den Cluster und zeigt auf dem Bildschirm eine Konsole. Es hilft bei Texterkennung und beim
-Abschreiben langer Aufnahmen. Chat-Antworten macht es kaum schneller.
+Ein altes Handy gibt nur noch seine Rechenleistung an den Cluster und zeigt auf dem Bildschirm eine Konsole. Es liest Text aus Bildern
+und Scans (alte Handys kommen zuerst dran; ist eins zu langsam, liest der Server gleichzeitig selbst) und schreibt Aufnahmen ab 3 Minuten mit ab.
+Dazwischen wartet es. Chat-Antworten macht es kaum schneller.
 
 1. Handy per USB-Datenkabel an einen PC oder Raspberry Pi mit Jarvis stecken.
 2. Am Handy: Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen.

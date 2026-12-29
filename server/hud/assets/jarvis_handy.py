@@ -786,15 +786,24 @@ class Handy:
         return n == 1
 
     def in_download(self, job: dict, log, exe: str, serie: str, e: dict, pct: float) -> list[str]:
-        if self.ist(serie, "device", "recovery"):
-            if self.ist(serie, "device"):
-                self.pruefen_eigen(serie)
-            self.adb(serie, "reboot", "download")
+        befehl = {"n": 0, "t": 0.0}
+
+        def los() -> None:
+            """Neustart in den Download-Modus schicken. Kommt das Handy stattdessen normal hoch oder war es gerade nicht erreichbar: später nochmal, höchstens 3-mal."""
+            if befehl["n"] < 3 and time.time() - befehl["t"] > 30 * self.takt and self.ist(serie, "device", "recovery"):
+                if self.ist(serie, "device"):
+                    self.pruefen_eigen(serie)
+                if befehl["n"]:
+                    log("Das Handy ist noch im normalen Betrieb, Jarvis schickt es nochmal in den Download-Modus.")
+                befehl["n"], befehl["t"] = befehl["n"] + 1, time.time()
+                self.adb(serie, "reboot", "download")
+        los()
         self.d.step(job, log, "In den Download-Modus", pct, "Das Handy startet in den Download-Modus (blaues Bild, „Downloading“). Klappt das nicht von selbst: " + e["down"]
                     + " Beim Warnbild einmal kurz „Lauter“ drücken.")
         t0 = time.time()
 
         def da():
+            los()
             if os.name == "nt" and time.time() - t0 > 90 and "685d" in self.usb():
                 job["hinweis"] = ("Windows gibt das Handy im Download-Modus nicht frei. Am einfachsten steckst du es an einen Raspberry Pi mit Jarvis und startest dort nochmal, "
                                   "es geht dann genau hier weiter.")
