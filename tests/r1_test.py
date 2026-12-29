@@ -402,8 +402,11 @@ def _fake_com(port):
 _orig = {k: getattr(h, k) for k in ("_r1_usb_instanzen", "_r1_preloader_usb", "_r1_usb_fastboot", "_r1_echos", "_r1_preloader_coms", "_r1_com_fastboot")}
 
 
-def dev_lauf(fang, seq, echos=(), coms=None, ok=True):
+def dev_lauf(fang, seq, echos=(), coms=None, ok=True, bekannt=False):
     LOG.unlink(missing_ok=True)
+    (tmp / "r1dir" / "echos.json").unlink(missing_ok=True)
+    if bekannt:
+        (tmp / "r1dir" / "echos.json").write_text('["G0K0ECHO"]')
     STATE.unlink(missing_ok=True)
     state(mode="aus")
     _gesendet.clear()
@@ -429,8 +432,13 @@ check("FASTBOOT gesendet" in (j.get("log") or "") and "USB neu: 0E8D:20FF" in (j
 j = dev_lauf("auto", [[ECHO_USB], [ECHO_USB], [PL2000], [PL2000], [PL2000], [ECHO_USB], [ECHO_USB, PL20FF]], echos=True)
 L = j.get("log") or ""
 check(j.get("ok") is True and _gesendet == [0x20FF], f"Echo weg + 2000 neu: 2000 bleibt unberührt, nur der R1 (20FF): {_gesendet} {j.get('meldung')}")
-check("0E8D:2000 nicht angefasst: Echo nicht mehr normal am USB (G0K0ECHO)" in L and "Am USB hängt auch: Echo Spot" in L and "G0K0ECHO" not in flog(),
+check("0E8D:2000 nicht angefasst: Echo nicht normal laufend am USB (G0K0ECHO)" in L and "Am USB hängt auch: Echo Spot" in L and "G0K0ECHO" not in flog(),
       "Protokoll nennt den Grund, der Echo bekommt keinen Befehl")
+check(json.loads((tmp / "r1dir" / "echos.json").read_text()) == ["G0K0ECHO"], "Jarvis merkt sich den Echo an diesem Computer (echos.json)")
+# Echo war früher schon mal da, hängt beim Start nicht am PC und wird während des Wartens im Start-Modus angesteckt -> 2000 unberührt
+j = dev_lauf("auto", [[], [], [PL2000], [PL2000], [PL2000], [], [PL20FF]], bekannt=True)
+check(j.get("ok") is True and _gesendet == [0x20FF] and "0E8D:2000 nicht angefasst: Echo nicht normal laufend am USB (G0K0ECHO)" in (j.get("log") or ""),
+      f"bekannter Echo fehlt beim Start + 2000 taucht auf: nicht angefasst, nur der R1 (20FF): {_gesendet}")
 # Echo bleibt normal am USB, der R1 meldet sich als 2000 -> das ist nicht der Echo -> FASTBOOT
 j = dev_lauf("auto", [[ECHO_USB], [ECHO_USB], [ECHO_USB, PL2000]], echos=True)
 check(j.get("ok") is True and _gesendet == [0x2000], f"Echo bleibt am USB, R1 als 2000: FASTBOOT geht an die 2000: {_gesendet} {j.get('meldung')}")
