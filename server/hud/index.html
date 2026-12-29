@@ -1786,6 +1786,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .att-chip button { background: none; border: none; color: var(--muted); width: 20px; height: 20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
   .att-chip button:hover { color: var(--bad); }
   .att-chip button .i { width: 12px; height: 12px; }
+  .small-btn.datei { white-space: normal; overflow-wrap: anywhere; text-align: left; max-width: 100%; margin: 2px 0; }
   .att-hint { font-size: 11px; color: var(--muted); align-self: center; }
   .thoughts { margin: 2px 0 8px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,.22); font-size: 12.5px; }
   .thoughts > summary { list-style: none; cursor: pointer; padding: 7px 10px; display: flex; align-items: center; gap: 8px; color: var(--accent); font-family: var(--mono); font-size: 11.5px; letter-spacing: .04em; }
@@ -7997,6 +7998,7 @@ function jlOut(el, txt) {
 function renderMarkdown(src) {
   const blocks = []; let s = escapeHtml(src).replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, c) => { blocks.push(c); return `\u0000${blocks.length - 1}\u0000`; });
   s = s.replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)"<]+)\)/g, '<a class="md-link" href="$2" target="_blank" rel="noopener">$1</a>');  // Links (z. B. Amazon-Warenkorb), nur https
+  s = s.replace(/\[📄 ([^\]\n]+)\]\(\/j\/files\/(\d+)\/raw\)/g, '<button class="small-btn datei" data-act="datei" data-id="$2" data-name="$1">📄 $1 speichern</button>');   // von Jarvis erstellte Datei
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>").replace(/^#{1,6}\s*(.+)$/gm, "<b>$1</b>");
   const out = []; let list = null;
   for (const line of jlSplit(s).split("\n")) {
@@ -8017,7 +8019,7 @@ const viaHtml = v => !v ? "" : viaText(v) === v ? " · " + escapeHtml(v)
   : ` · <span class="via" data-via="${escapeHtml(v)}" title="Sprachmodell: ${escapeHtml(v)}">${escapeHtml(viaText(v))}</span>`;
 function msgEl(m) {
   const el = document.createElement("div"); el.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.error ? " err" : "") + (m.greet ? " greet" : "");
-  el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${viaHtml(m.via)}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
+  el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${viaHtml(m.via)}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="als-datei" title="Diese Antwort als Textdatei speichern">Datei</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
   el.querySelector(".content").innerHTML = m.role === "user" ? escapeHtml(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content);
   if (m.files && m.files.length) el.querySelector(".content").insertAdjacentHTML("beforeend", `<div class="att-hint">📎 ${m.files.map(f => escapeHtml(f.name)).join(", ")}</div>`);
   if (m.task && typeof THOUGHTS !== "undefined") el.insertBefore(THOUGHTS.box(m.task, false), el.firstChild);
@@ -8053,6 +8055,7 @@ const nowTime = () => new Date().toLocaleTimeString("de-DE", { hour: "2-digit", 
 let abortCtl = null, lastVoice = false;
 /* Wurde eine Antwort beim Vorlesen unterbrochen, erfährt die KI, bis wohin der Nutzer zugehört hat */
 function histContent(m) {
+  if (m.role === "user" && m.fuer) return m.fuer;   // „Versuche neu“ steht für die Bitte von vorhin
   return m.role === "assistant" && m.cut ? m.content + `\n\n[Hinweis: Der Nutzer hat diese Antwort beim Vorlesen unterbrochen, nach „…${m.cut}“. Gehe direkt auf seinen Einwand oder seine Zwischenfrage ein; wiederhole nicht alles.]` : m.content;
 }
 function startFollowup() {
@@ -8067,7 +8070,8 @@ async function send(text, opts = {}) {
   text = (text || "").trim();
   if (abortCtl && !text) return;
   if (abortCtl && BARGE_STOP_RE.test(text.replace(/[„“"]/g, ""))) { CHATBG.stop(); const i = $("#input"); if (i) { i.value = ""; autoGrow(); } return; }  // getipptes „Stopp“
-  const att = typeof ATTACH !== "undefined" ? ATTACH.take() : null;
+  const wieder = opts.wieder || null;   // von selbst nachgeholt (ZIEL): die Bitte steht meist schon im Chat
+  let att = wieder ? wieder.files : typeof ATTACH !== "undefined" ? ATTACH.take() : null;
   if (att === false) return;  // Dateien werden noch hochgeladen
   if (!text && att) text = "Lies die Dateien und fasse jede kurz zusammen.";
   if (!text) return;
@@ -8080,11 +8084,22 @@ async function send(text, opts = {}) {
   lastVoice = !!opts.voice;
   stopSpeaking(); wake.pause();
   if (lastVoice && typeof BARGE !== "undefined") BARGE.tempMic();
-  const input = $("#input"); if (input) { input.value = ""; autoGrow(); }
+  const input = $("#input"); if (input && !wieder) { input.value = ""; autoGrow(); }
   const userMsg = { role: "user", content: text, time: nowTime() };
   if (att) userMsg.files = att.map(f => ({ id: f.id, name: f.name }));
-  history.push(userMsg); saveHistory(); renderMessages(); sfx("send");
-  if (typeof mirrorMsg !== "undefined") mirrorMsg(userMsg);
+  const da = wieder && history.filter(m => !m.error && !m.greet).pop();
+  if (!da || da.role !== "user" || histContent(da) !== histContent(userMsg)) {
+    history.push(userMsg); saveHistory(); renderMessages(); if (!wieder) sfx("send");
+    if (typeof mirrorMsg !== "undefined") mirrorMsg(userMsg);
+  }
+  // „Versuche neu“, „nochmal“, „mach weiter“ nach einem Fehlschlag: die Bitte von vorhin noch einmal, mit ihren Dateien
+  let nurKi0 = false;
+  if (!wieder && !att) {
+    const f = await ZIEL.folge(text);
+    if (f && f.ki) nurKi0 = true;   // „Zeig mir die Listen“ meint das Ergebnis von eben, keine Bildersuche
+    else if (f) { userMsg.fuer = text = f.text; if (f.files) { att = f.files; userMsg.files = att; } saveHistory(); }
+  }
+  ZIEL.jetzt = wieder; if (!wieder) ZIEL.erledigt(text);
   // Gedanken: Dateien angehängt oder große Aufgabe -> in Teilschritte zerlegen und parallel abarbeiten
   if (typeof THOUGHTS !== "undefined" && (att || (THOUGHTS.likely(text) && !LINKS.find(text).length))) {
     if (await THOUGHTS.run(text, att || [])) return;
@@ -8107,7 +8122,7 @@ async function send(text, opts = {}) {
   // Mit Link antwortet die KI: der Server liest die Seite vorher selbst (Sven, 26.12.: egal wie es formuliert ist)
   const nurKi = urls.length && !LINKS.BEFEHL.test(ohneLink);
   setCore("thinking", nurKi ? "Liest den Link…" : "Prüft…");
-  const seen = !nurKi && typeof VISION !== "undefined" ? await VISION.voice(text) : null;
+  const seen = !nurKi && !nurKi0 && typeof VISION !== "undefined" ? await VISION.voice(text) : null;
   if (seen) { sfx("confirm"); showAnswer({ say: seen }); return; }
   // Sven (14.12.): im Chat immer sehen, dass Jarvis arbeitet (feste Befehle wie „Zeig mir …“ können dauern)
   let pendEl = null; const pendT = setTimeout(() => {
@@ -8116,7 +8131,7 @@ async function send(text, opts = {}) {
     pendEl.querySelector(".content").innerHTML = '<span class="hint">Jarvis prüft und sucht …</span>';
   }, 400);
   let said = null;
-  try { said = !nurKi && typeof tryIntent !== "undefined" ? await tryIntent(text, true) : null; }
+  try { said = !nurKi && !nurKi0 && typeof tryIntent !== "undefined" ? await tryIntent(text, true) : null; }
   finally { clearTimeout(pendT); if (pendEl) pendEl.remove(); }
   if (said && said.listen === "add") { setCore(""); return; }
   if (said) { sfx("confirm"); if (said.listen && typeof LISTEN !== "undefined") LISTEN.fromServer(said); showAnswer(typeof said === "string" ? { say: said } : said); return; }
@@ -8191,7 +8206,7 @@ async function send(text, opts = {}) {
     if (ctl.spq) { ctl.spq = false; SPQ.abort(); }
     if (ctl.bg) { if (e.name !== "AbortError") CHATBG.done(ctl, { role: "assistant", error: true, content: "Fehler: " + e.message, time: nowTime() }); }
     else if (e.name === "AbortError") { if (bot.content) { history.push(bot); saveHistory(); } renderMessages(); setCore("", "Abgebrochen"); }
-    else { sfx("error"); const ok = await checkHealth(); history.push({ role: "assistant", error: true, content: ok ? "Fehler: " + e.message : "Ich erreiche den Jarvis-Server gerade nicht. Läuft OpenJarvis?", time: nowTime() }); saveHistory(); renderMessages(); setCore("", "Fehler"); }
+    else { if (!wieder) sfx("error"); ZIEL.spaeter(text, att, e.message, wieder); setCore("", "Versucht es gleich weiter"); }
   } finally {
     if (abortCtl === ctl) {   // nur, wenn nicht schon eine neue Frage läuft
       abortCtl = null; setSendState(false);
@@ -8245,8 +8260,9 @@ const CHATBG = {
       const j = await (await jpost("/j/chat", { messages: msgs })).json();
       bot.content = cleanReply(j.display || j.text || ""); bot.via = j.via || "";
       if (j.display && j.text) bot.say = cleanReply(j.text);
-      if (!bot.content) { bot.error = true; bot.content = "Keine Antwort erhalten."; }
-    } catch (e) { bot.error = true; bot.content = "Fehler: " + e.message; }
+    } catch (e) { bot.content = ""; ctl.warum = e.message; }
+    if (!bot.content && (ctl.n = (ctl.n || 0) + 1) < 8) { await new Promise(r => setTimeout(r, Math.min(120, 10 * 2 ** ctl.n) * 1000)); return this.plain(ctl, msgs); }
+    if (!bot.content) { bot.error = true; bot.content = `Das hat nicht geklappt${ctl.warum ? ": " + ctl.warum : ""}. Sag „Versuche neu“, dann mache ich es noch einmal.`; }
     this.done(ctl, bot);
   },
   /* Ergebnis eines im HUD weitergelaufenen Gedankens anzeigen */
@@ -8259,6 +8275,49 @@ const CHATBG = {
     if (!bot.error && settings.voice && !document.hidden && !isSpeaking() && !abortCtl) speak(said); else if (!bot.error) miniPush({ text: said });
   },
 };
+
+/* ---- Zum Ziel führen (Sven, 29.12.): Geht eine Bitte schief, merkt sie sich das Gerät und holt sie von selbst nach ----
+   Auch nach dem Neuladen (localStorage). Ohne Server zählt kein Versuch. Mehrere Fenster: wer zuerst dran ist, nimmt den Eintrag. */
+const ZIEL = {
+  KEY: "jarvis.offen", MAX: 8,
+  get() { try { return JSON.parse(localStorage.getItem(this.KEY) || "null"); } catch { return null; } },
+  set(x) { try { x ? localStorage.setItem(this.KEY, JSON.stringify(x)) : localStorage.removeItem(this.KEY); } catch {} },
+  weg(id) { const n = history.length; history = history.filter(m => !m.wartet || m.wartet !== id); if (history.length !== n) { saveHistory(); renderMessages(); } },
+  /* Kurzer Satz nach einer Bitte: Der Server entscheidet, ob er sie noch einmal meint */
+  async folge(text) {
+    if (text.length > 70 || text.split(/\s+/).length > 9) return null;
+    const vor = history.slice(0, -1).filter(m => !m.greet && m.content).slice(-40); if (!vor.some(m => m.role === "user")) return null;
+    try {
+      const j = await (await fetch("/j/folge", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
+        body: JSON.stringify({ text, messages: vor.map(m => ({ role: m.role, content: String(m.fuer || m.content).slice(0, 4000), error: !!m.error })) }) })).json();
+      if (!j.neu) return j.ki ? { ki: true } : null;
+      const m = vor[j.i]; return { text: j.neu, files: m && m.files && m.files.length ? m.files : null };
+    } catch { return null; }
+  },
+  erledigt(text) { const o = this.get(); if (o && o.text === text) { this.set(null); this.weg(o.id); } },   // du fragst selbst noch einmal
+  spaeter(text, files, warum, alt) {
+    alt = alt || (this.jetzt && this.jetzt.text === text ? this.jetzt : null);
+    if (/failed to fetch|networkerror|load failed/i.test(warum || "")) warum = "Verbindung unterbrochen";
+    const n = (alt && alt.n || 0) + 1, id = (alt && alt.id) || "z" + Date.now(), aus = !J.ok || !navigator.onLine;
+    const vor = this.get(); if (vor && vor.id !== id) { const m = history.find(x => x.wartet === vor.id); if (m) { delete m.wartet; m.content = "Das ist liegen geblieben. Sag „Versuche neu“, dann mache ich es."; } }
+    this.weg(id);
+    const weiter = n <= this.MAX, grund = aus ? "Ich erreiche den Jarvis-Server gerade nicht." : `Gerade klappt es nicht${warum ? ` (${String(warum).slice(0, 160)})` : ""}.`;
+    history.push({ role: "assistant", error: true, ...(weiter ? { wartet: id } : {}), time: nowTime(),
+      content: weiter ? `${grund} Ich mache von selbst weiter, sobald es wieder geht. Du musst nichts tun.` : `Das hat leider nicht geklappt, ich habe es ${n}-mal versucht${warum ? ": " + String(warum).slice(0, 200) : ""}. Sag „Versuche neu“, dann mache ich es noch einmal.` });
+    saveHistory(); renderMessages();
+    this.set(weiter ? { id, text, files: files && files.length ? files.map(f => ({ id: f.id, name: f.name })) : null, n, t: (alt && alt.t) || Date.now(), dran: Date.now() + Math.min(300, 10 * 2 ** (n - 1)) * 1000 } : null);
+  },
+  lauf() {
+    const o = this.get(); if (!o || Date.now() < o.dran || abortCtl || !J.ok || !navigator.onLine) return;
+    if (typeof LISTEN !== "undefined" && LISTEN.on || typeof isSpeaking === "function" && isSpeaking()) return;
+    const da = history.some(m => m.wartet === o.id);
+    if (Date.now() - o.t > 6 * 3600 * 1000) { this.set(null); this.weg(o.id); return; }
+    if (!da) return;   // andere Unterhaltung offen: warten, bis du zurück bist
+    this.set(null); this.weg(o.id);
+    send(o.text, { wieder: o });
+  },
+};
+setInterval(() => ZIEL.lauf(), 3000);
 
 /* ================= Sprachausgabe ================= */
 let voices = [];
@@ -9798,6 +9857,8 @@ document.addEventListener("click", e => {
   else if (act === "conv-pick") { CONV.pick(+b.dataset.id); CONV.show(false); }
   else if (act === "conv-del") jConfirm("Diese Unterhaltung aus der Liste löschen? (Im Gesprächsverlauf bleibt sie erhalten.)", { ok: "Löschen", danger: true }).then(y => { if (y) CONV.del(+b.dataset.id); });
   else if (act === "export") exportChat();
+  else if (act === "datei") DATEI.holen(b.dataset.id, b.dataset.name);
+  else if (act === "als-datei") DATEI.text(b.closest(".msg")._msg);
   else if (act === "copy") kopiereText(b.closest(".msg")._msg.content).then(ok => ok ? toast("Kopiert") : toast("Kopieren ging nicht, bitte markieren", "err"));
   else if (act === "say") speak(b.closest(".msg")._msg.content);
   else if (act === "mic") toggleMic();
@@ -10105,6 +10166,26 @@ function jDialog({ text = "", html = "", title = "", tag = "J.A.R.V.I.S · RÜCK
     if (inp) inp.select();
   });
 }
+/* Dateien speichern: App -> Download/Jarvis und „Öffnen mit“ (api 27), Browser und PC -> Downloads */
+const DATEI = {
+  async blob(bl, name) {
+    if (window.JarvisApp) {
+      if (!(JarvisApp.api && JarvisApp.api() >= 27 && JarvisApp.saveFile)) throw new Error("Bitte zuerst die Jarvis-App aktualisieren");
+      const b64 = await new Promise((r, j) => { const f = new FileReader(); f.onload = () => r(String(f.result).split(",")[1] || ""); f.onerror = () => j(new Error("Datei ließ sich nicht lesen")); f.readAsDataURL(bl); });
+      const w = JarvisApp.saveFile(name, (bl.type || "text/plain").split(";")[0], b64); if (/^Fehler/.test(w)) throw new Error(w); toast("Gespeichert: " + w, "ok"); return;
+    }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(bl); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 8000); toast(`Gespeichert: ${name} (Downloads)`, "ok");
+  },
+  async holen(id, name) {
+    try { const r = await fetch(`/j/files/${id}/raw`, { cache: "no-store" }); if (!r.ok) throw new Error(r.status === 404 ? "Die Datei gibt es nicht mehr" : "Server antwortet mit " + r.status); await this.blob(await r.blob(), name); }
+    catch (e) { toast("Speichern ging nicht: " + e.message, "err"); }
+  },
+  async text(m) {
+    const d = new Date(), z = n => String(n).padStart(2, "0"), name = `jarvis-antwort-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}.txt`;
+    try { await this.blob(new Blob([m.content.replace(/\*\*/g, "") + "\n"], { type: "text/plain" }), name); } catch (e) { toast("Speichern ging nicht: " + e.message, "err"); }
+  },
+};
 /* Unterhaltung exportieren: App -> Downloads/Jarvis + Teilen-Menü (api 14), Handy-Browser -> Teilen, PC -> Download. */
 async function exportChat() {
   const msgs = (history || []).filter(m => m && m.content);
@@ -10114,7 +10195,8 @@ async function exportChat() {
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
   const name = `jarvis-unterhaltung-${stamp}.txt`;
   const txt = `Jarvis-Unterhaltung vom ${d.toLocaleString("de-DE")}\n\n` +
-    msgs.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${txtOf(m.content)}${m.files && m.files.length ? `\n(📎 ${m.files.map(f => f.name).join(", ")})` : ""}`).join("\n\n") + "\n";
+    msgs.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${txtOf(m.content)}${m.files && m.files.length ? `\n(📎 ${m.files.map(f => f.name).join(", ")})` : ""}`).join("\n\n") + "\n" +
+    (abortCtl ? "\n(Jarvis arbeitet gerade noch an der Antwort.)\n" : "");
   try {
     if (window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 14 && JarvisApp.exportText) {
       const r = JarvisApp.exportText(name, txt) || "";
@@ -13896,7 +13978,7 @@ const THOUGHTS = {
       if (!task || task.simple || !task.id) {
         el.remove(); if (this.liveEl === el) this.liveEl = null;
         if (!mine()) { await CHATBG.plain(ctl, msgs); return true; }   // Planer sagt „einfach“, aber inzwischen läuft schon die neue Frage: normal im Hintergrund beantworten
-        abortCtl = null; setSendState(false); if (files.length) { toast("Aufgabe konnte nicht starten"); return true; } return false;
+        abortCtl = null; setSendState(false); if (files.length) { ZIEL.spaeter(text, files, "Aufgabe konnte nicht starten"); setCore(""); return true; } return false;
       }
       const d = this.box(task, true); el.insertBefore(d, el.firstChild);
       el.querySelector(".content").innerHTML = `<span class="hint">${task.thoughts.length} Gedanken arbeiten…</span>`;
@@ -13922,7 +14004,7 @@ const THOUGHTS = {
       el.remove(); if (this.liveEl === el) this.liveEl = null;
       if (ctl.bg) { if (e.name !== "AbortError") CHATBG.done(ctl, { role: "assistant", error: true, content: "Gedanken: " + e.message, time: nowTime() }); }
       else if (e.name === "AbortError") { if (task && task.id) jpost(`/j/tasks/${task.id}/stop`, {}); setCore("", "Abgebrochen"); }
-      else { history.push({ role: "assistant", error: true, content: "Gedanken: " + e.message, time: nowTime() }); saveHistory(); renderMessages(); setCore("", "Fehler"); }
+      else { ZIEL.spaeter(text, files.length ? files : null, e.message); setCore("", "Versucht es gleich weiter"); }
     } finally {
       if (mine()) { abortCtl = null; setSendState(false); if (!isSpeaking()) wake.resumeAfterSpeech(); }
     }
@@ -16614,7 +16696,7 @@ window.DSZ = DSZ;
 const SPQ = {
   on: false, buf: "", parts: [], tok: 0, playing: false, finished: false, waiter: null, all: "",
   ahead: 2,   // so viele Stücke baut der Sprachdienst schon vor, während das aktuelle läuft
-  clean(t) { return t.replace(/```[\s\S]*?```/g, " Codeblock. ").replace(/\[\[HA\]\]/g, " ").replace(/[*_`#>|]/g, "").replace(/https?:\/\/\S+/g, "Link").replace(/\s+/g, " ").trim(); },
+  clean(t) { return t.replace(/\[📄 ([^\]\n]+)\]\([^)]*\)[^\n]*/g, " Datei $1. ").replace(/```[\s\S]*?```/g, " Codeblock. ").replace(/\[\[HA\]\]/g, " ").replace(/[*_`#>|]/g, "").replace(/https?:\/\/\S+/g, "Link").replace(/\s+/g, " ").trim(); },
   begin() { stopSpeaking(); this.on = true; this.buf = ""; this.all = ""; this.parts = []; this.finished = false; this.tok = out.token; out.said = ""; out.next = ""; if (settings.engine === "piper") ensureOut(); },
   abort() { if (!this.on) return; this.on = false; this.parts = []; if (this.waiter) { this.waiter(); this.waiter = null; } },
   enqueue(t) { const c = this.clean(t); if (!c) return; this.all += c + " "; this.parts.push({ text: c }); this.prefetch(); if (this.waiter) { this.waiter(); this.waiter = null; } this.pump(); },
@@ -16785,7 +16867,7 @@ const ASSIST = {
       if (voice) SPQ.abort();
       if (e.name === "AbortError") { if (ctl.bg) return { done: true }; LATE.stop(); if (raw) { bot.content = cleanReply(raw); } throw e; }
       /* Verbindung weg: der Server arbeitet als Gedanke weiter und reicht die Antwort nach (nicht doppelt fragen) */
-      if (!fin) { el.remove(); if (!ctl.bg) LATE.waiting(); return { done: true }; }
+      if (!fin) { el.remove(); if (!ctl.bg) LATE.waiting(ctl.q); return { done: true }; }
     }
     if (!fin && !raw) { if (voice) SPQ.abort(); return null; }
     fin = fin || { text: raw };
@@ -16849,7 +16931,22 @@ setTimeout(() => { LANB.hello(); setInterval(() => { if (!document.hidden) LANB.
 const LATE = {
   busy: false,
   stop() { jpost("/j/chat/stop", {}).catch(() => {}); },     // Stopp-Knopf: wirklich beenden, nicht weiterlaufen lassen
-  waiting() {
+  offen(q) {   // Platzhalter im Chat, sonst stünde deine Bitte ohne jede Antwort da (auch im Export)
+    history.push({ role: "assistant", content: `⏳ Die Verbindung war kurz weg. Jarvis arbeitet weiter an „${CHATBG.short(q)}“ und reicht die Antwort nach.`, time: nowTime(), bg: CHATBG.key(q), bgt: Date.now(), bgq: q });
+    saveHistory(); renderMessages();
+  },
+  leer: 0,
+  /* Wartet hier jemand auf eine Antwort, an der der Server gar nicht (mehr) arbeitet? Dann noch einmal fragen, statt ewig zu warten */
+  async pruefen() {
+    const m = history.find(x => x.bgt && Date.now() - x.bgt > 45000); if (!m || abortCtl || !J.ok || document.hidden) { this.leer = 0; return; }
+    let j; try { j = await (await fetch("/j/chat/late?schau=1", { cache: "no-store" })).json(); } catch { return; }
+    if (j.running) { this.leer = 0; return; }
+    if (j.items && j.items.length) { this.fetch(); return; }
+    if (++this.leer < 3) return;
+    this.leer = 0; CHATBG.unhold(m.bgq); saveHistory(); renderMessages(); ZIEL.spaeter(m.bgq, null, "die Antwort ging verloren");
+  },
+  waiting(q) {
+    if (q) this.offen(q);
     setCore("", "Verbindung weg"); sfx("error");
     toast("Verbindung weg. Jarvis denkt weiter und reicht die Antwort nach.");
   },
@@ -16882,6 +16979,7 @@ const LATE = {
 addEventListener("online", () => setTimeout(() => LATE.fetch(), 1500));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) LATE.fetch(); });
 setTimeout(() => LATE.fetch(), 3000);
+setInterval(() => LATE.pruefen(), 20000);
 /* Sprachbefehle bekommen das Stimmprofil mit */
 tryIntent = async function (text, full) {
   try {
