@@ -117,6 +117,17 @@ else
   OJ_NEU=1
 fi
 fi
+# Bausteine mit Weg zurueck (Knopf im Fenster Updates legt data/<id>.zurueck an): Rueckgabe zurueck | neu | <3. Angabe>
+weg() { if [[ -f "data/$1.zurueck" ]]; then rm -f "data/$1.zurueck"; echo zurueck; elif erneuern "$1"; then echo neu; else echo "$2"; fi; }
+passt_nicht() {  # passt_nicht <id> <datei "version<Tab>grund">: neue Version ist in der Probe durchgefallen, die bisherige laeuft weiter
+  local v t; IFS=$'\t' read -r v t < "$2" && kaputt "$1" "$t" "$v"
+}
+# Spracherkennung: kommt mit OpenJarvis, laesst sich aber einzeln erneuern (whisper_update.sh, mit Probe)
+if will whisper; then
+  RC=0; busy "Spracherkennung prüfen" bash "$R/app/server/whisper_update.sh" "$R" "$(weg whisper halten)" || RC=$?
+  if [[ $RC == 3 ]]; then passt_nicht whisper tools/whisper.passt_nicht
+  elif [[ $RC != 0 ]]; then kaputt whisper "faster-whisper ließ sich nicht erneuern, die bisherige Version bleibt."; fi
+fi
 # "uv sync" entfernt die Zusatzpakete: nach einem neuen OpenJarvis immer wieder dazu
 if will pakete || [[ $OJ_NEU == 1 ]]; then
 # Zusatzpakete: uv prueft nur, ob es neuere Versionen gibt. Geladen wird nur, was neu ist, der Rest kommt aus dem Zwischenspeicher.
@@ -530,9 +541,13 @@ if ! will ruflo; then :
 elif [[ "$(setting JARVIS_RUFLO)" == "0" ]]; then
   echo "  Ruflo ist aus (JARVIS_RUFLO=0)."
   rm -f ruflo/ready
-elif ! node_install || ! BUSY_WATCH="$R/ruflo" busy "Ruflo laden" bash "$R/app/server/ruflo_install.sh" "$R"; then
+elif ! node_install; then
   rm -f ruflo/ready
-  echo "  WARNUNG: Ruflo konnte nicht installiert werden. Jarvis läuft trotzdem, Programmier-Aufträge auch. Später erneut $UPDATEN."
+  kaputt ruflo "Node fehlt, deshalb läuft Ruflo nicht. Später erneut $UPDATEN."
+else
+  RC=0; BUSY_WATCH="$R/ruflo" busy "Ruflo laden" bash "$R/app/server/ruflo_install.sh" "$R" "$(weg ruflo "")" || RC=$?
+  if [[ $RC == 3 ]]; then passt_nicht ruflo ruflo/passt_nicht
+  elif [[ $RC != 0 ]]; then kaputt ruflo "Ruflo konnte nicht erneuert werden. Jarvis läuft trotzdem, Programmier-Aufträge auch. Später erneut $UPDATEN."; fi
 fi
 
 will ecc && echo "  ECC (Fachwissen der Programmier-KI, ca. 40 MB)"

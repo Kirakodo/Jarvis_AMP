@@ -36,8 +36,11 @@ OLLAMA_RELEASE = "https://github.com/ollama/ollama/releases"
 TURBO_PORT = 11445
 QWEN4 = "qwen4:35b-a3b"                               # gleicher Name wie in der Ollama-Bibliothek: Server und PC meinen dasselbe Modell
 QWEN4_FREI = "huihui_ai/Qwen4-abliterated:latest"     # dasselbe Modell ohne Ablehnungen (abliteriert)
-_LL = "https://github.com/ggml-org/llama.cpp/releases/download/b13699/"
-# Fester Stand mit fester Prüfsumme (nicht „latest“): Es läuft nur das, was mit Jarvis geprüft wurde. (System, Rechenweg) -> [(Datei, SHA-256)]
+LL_VER = "b13699"
+_LL_BASIS = "https://github.com/ggml-org/llama.cpp/releases/download/"
+_LL = f"{_LL_BASIS}{LL_VER}/"
+# Mit Jarvis geprüfter Stand mit fester Prüfsumme. Eine neuere Version holt der Server auf Knopfdruck (Fenster Updates) und schickt sie samt
+# Prüfsummen an alle Geräte. Jedes Gerät probiert sie erst aus und behält sonst die bisherige. (System, Rechenweg) -> [(Datei, SHA-256)]
 _LL_DATEIEN = {
     ("win", "cuda13"): [("llama-b13699-bin-win-cuda-13.5-x64.zip", "436b8f7469f054e68a1c7d106723d5e8a4e03349214b6cf555314b7d11351e95"),
                         ("cudart-llama-bin-win-cuda-13.5-x64.zip", "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba")],
@@ -50,6 +53,68 @@ _LL_DATEIEN = {
                           ("cudart-llama-b13699-bin-ubuntu-cuda-12.8-x64.tar.gz", "d003bc892b2238958dc0622c0c13ea53bc500a4e21313fb2312bd7c435706712")],
     ("linux", "vulkan"): [("llama-b13699-bin-ubuntu-vulkan-x64.tar.gz", "3dcbb616e87cbca4d4c49e7e5879c3b483b7327d0c5214b9c188491157e81ba8")],
 }
+# Diese Schalter gibt Jarvis llama-server mit. Kennt eine neue Version einen davon nicht, wird sie nicht benutzt.
+_LL_SCHALTER = ("--mmproj", "--no-mmproj-offload", "--alias", "--host", "--port", "--kv-unified", "--moe-cache-fit", "--fit-target", "--no-ui",
+                "--sleep-idle-seconds", "--cache-ram", "--ctx-checkpoints")
+_LL_MUSTER = {("win", "cuda13"): (r"llama-{v}-bin-win-cuda-(13\.\d+)-x64\.zip", "cudart-llama-bin-win-cuda-{c}-x64.zip"),
+              ("win", "cuda12"): (r"llama-{v}-bin-win-cuda-(12\.\d+)-x64\.zip", "cudart-llama-bin-win-cuda-{c}-x64.zip"),
+              ("win", "vulkan"): (r"llama-{v}-bin-win-vulkan-x64()\.zip", ""),
+              ("linux", "cuda13"): (r"llama-{v}-bin-ubuntu-cuda-(13\.\d+)-x64\.tar\.gz", "cudart-llama-{v}-bin-ubuntu-cuda-{c}-x64.tar.gz"),
+              ("linux", "cuda12"): (r"llama-{v}-bin-ubuntu-cuda-(12\.\d+)-x64\.tar\.gz", "cudart-llama-{v}-bin-ubuntu-cuda-{c}-x64.tar.gz"),
+              ("linux", "vulkan"): (r"llama-{v}-bin-ubuntu-vulkan-x64()\.tar\.gz", "")}
+
+
+def llama_dateien(ver: str, assets: list) -> tuple:
+    """Dateien und Prüfsummen einer Version aus der GitHub-Liste: ({"win/cuda13": [[Datei, SHA-256], …]}, was fehlt)."""
+    da = {str(a.get("name")): str(a.get("digest") or "")[7:] for a in assets if re.fullmatch(r"sha256:[0-9a-f]{64}", str(a.get("digest") or ""))}
+    out, fehlt = {}, []
+    for (sys_n, weg), (muster, dazu) in _LL_MUSTER.items():
+        rx = re.compile(muster.replace("{v}", re.escape(ver)))
+        treffer = max((m for n in da if (m := rx.fullmatch(n))), key=lambda m: [int(x) for x in m[1].split(".") if x], default=None)
+        namen = [treffer[0], *([dazu.format(v=ver, c=treffer[1])] if dazu else [])] if treffer else []
+        if namen and all(n in da for n in namen):
+            out[f"{sys_n}/{weg}"] = [[n, da[n]] for n in namen]
+        else:
+            fehlt.append(f"{sys_n} {weg}")
+    return out, fehlt
+
+
+def llama_gueltig(x) -> dict:
+    """Angaben des Servers zu einer neueren llama.cpp-Version. Nur echte Versionsnummern, Dateinamen und Prüfsummen, sonst {} (= mitgelieferte Version)."""
+    try:
+        ver, d = x["version"], x["dateien"]
+        if not re.fullmatch(r"b\d{4,7}", ver) or int(ver[1:]) <= int(LL_VER[1:]):
+            return {}
+        for k in _LL_MUSTER:
+            for n, summe in d[f"{k[0]}/{k[1]}"]:
+                if not re.fullmatch(r"(cudart-)?llama-[\w.-]+\.(zip|tar\.gz)", n) or not re.fullmatch(r"[0-9a-f]{64}", summe):
+                    return {}
+        return {"version": ver, "dateien": d, "t": int(x.get("t") or 0)}
+    except (KeyError, TypeError, ValueError):
+        return {}
+
+
+def _verschieben(von: Path, nach: Path) -> None:
+    """Ordner umbenennen. Windows gibt Dateien eines gerade beendeten Programms manchmal erst nach ein paar Sekunden frei."""
+    for versuch in range(20):
+        try:
+            os.replace(von, nach)
+            return
+        except OSError:
+            if versuch == 19:
+                raise
+            time.sleep(0.5)
+
+
+def llama_probe(exe: Path, ver: str) -> str:
+    """Startet diese Version und kennt sie alle Schalter? Lädt kein Modell. "" = passt."""
+    if not re.search(rf"\b{ver[1:]}\b", _run([str(exe), "--version"], 60, stderr=subprocess.STDOUT)):
+        return f"llama.cpp {ver} startet hier nicht."
+    hilfe = _run([str(exe), "--help"], 60, stderr=subprocess.STDOUT)
+    fehlt = [x for x in _LL_SCHALTER if not re.search(rf"(?<![\w-]){x}(?![\w-])", hilfe)]
+    return f"llama.cpp {ver} kennt {', '.join(fehlt)} nicht mehr." if fehlt else ""
+
+
 _HF_Q = "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/3491e7cd686ae33d406931faf76db98fc6cb9c06/"
 _HF_H = "https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/resolve/cd4a6a66a2fa23be677e1fca1a415361aa894ecb/unsloth/"
 # (Modell, Stufe) -> [(Adresse, Bytes, SHA-256)]. Rund 11 GB davon sind eine Nachschlage-Tabelle, die llama.cpp von der Platte liest (kein RAM).
@@ -86,7 +151,8 @@ _ALLTAG = re.compile(r"^(dwm|explorer|csrss|winlogon|system|idle|search\w*|start
 
 def _run(cmd: list, timeout: float = 8.0, **kw) -> str:
     try:
-        return subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=_NOWIN, **kw).stdout.decode("utf-8", "replace")
+        kw = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, **kw}
+        return subprocess.run(cmd, timeout=timeout, creationflags=_NOWIN, **kw).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         return ""
 
@@ -744,6 +810,7 @@ class Turbo:
         self.aktiv, self.sieht = 0, False   # sieht = läuft gerade mit Bild-Datei
         self.zuletzt = self.gestoppt = self.pause = 0.0
         self.versuche, self.versuch_t = 0, 0.0
+        self.neuer: dict = {}   # neuere llama.cpp-Version vom Server (Fenster Updates), geprüft mit llama_gueltig
         self.mehr_frei = 0   # MB, die zusätzlich frei bleiben, nachdem der Grafikspeicher einmal voll war
 
     # ---- passt es auf dieses Gerät? ----
@@ -788,6 +855,75 @@ class Turbo:
     def exe(self) -> Path:
         return self.ordner / "programm" / ("llama-server.exe" if WIN else "llama-server")
 
+    def soll(self) -> dict:
+        """Welche llama.cpp-Version soll hier laufen? Hat die neuere vom Server hier schon versagt, bleibt es bei der mitgelieferten."""
+        n = self.neuer
+        f = self.merken().get("programm_fehler") or {}
+        if n and (f.get("version"), f.get("auftrag")) != (n["version"], n["t"]):
+            return {**n, "basis": f"{_LL_BASIS}{n['version']}/"}
+        return {"version": LL_VER, "basis": _LL, "dateien": {f"{a}/{b}": v for (a, b), v in _LL_DATEIEN.items()}}
+
+    def programm(self) -> str:
+        """Eingerichtete llama.cpp-Version, "" = keine."""
+        if not self.exe.exists():
+            return ""
+        v = self.merken().get("programm")
+        if not v:   # vor dem 28.12. eingerichtet: einmal nachfragen
+            m = re.search(r"build:? (\d{4,7})|version: (\d{4,7})", _run([str(self.exe), "--version"], 60, stderr=subprocess.STDOUT))
+            v = f"b{m[1] or m[2]}" if m else LL_VER
+            self.merken(programm=v)
+        return v
+
+    def _programm_laden(self, c) -> None:
+        """Programm laden, eine neuere Version erst ausprobieren, dann tauschen. Die bisherige bleibt, bis die neue einmal gelaufen ist."""
+        while True:
+            x, prog, neu, alt = self.soll(), self.exe.parent, self.ordner / "programm.neu", self.ordner / "programm.alt"
+            if self.programm() == x["version"]:
+                return
+            shutil.rmtree(neu, ignore_errors=True)
+            neu.mkdir(parents=True)
+            for n, summe in x["dateien"][f"{'win' if WIN else 'linux'}/{self.weg()}"]:
+                teil = self.ordner / (n + ".teil")
+                self.h._laden(c, x["basis"] + n, teil, summe, f"llama.cpp {x['version']} wird geladen")
+                self._auspacken(teil, n, neu)
+                teil.unlink(missing_ok=True)
+            grund = llama_probe(neu / self.exe.name, x["version"]) if x["version"] != LL_VER else ""
+            if not grund:
+                break
+            shutil.rmtree(neu, ignore_errors=True)
+            self._programm_fehler(x["version"], grund)
+            if self.exe.exists():
+                return   # die bisherige läuft weiter
+        t0 = time.time()
+        while self.aktiv and time.time() - t0 < 600:   # laufende Antwort zu Ende schreiben lassen
+            time.sleep(0.5)
+        with self.lk:
+            self.stopp()
+            shutil.rmtree(alt, ignore_errors=True)
+            vorher = self.merken().get("programm") if prog.exists() else ""
+            if prog.exists():
+                _verschieben(prog, alt)
+            _verschieben(neu, prog)
+            self.merken(programm=x["version"], programm_alt=vorher)
+
+    def _programm_fehler(self, ver: str, text: str) -> None:
+        self.merken(programm_fehler={"version": ver, "text": text[:300], "auftrag": self.neuer.get("t", 0)})
+        self.h.log(text)
+
+    def _programm_zurueck(self, grund: str) -> bool:
+        """Die neue Version ist noch nie gelaufen und startet nicht: wieder die bisherige nehmen."""
+        alt, ver, vorher = self.ordner / "programm.alt", self.merken().get("programm"), self.merken().get("programm_alt")
+        if not vorher or not (alt / self.exe.name).exists():
+            return False
+        self._programm_fehler(ver, f"llama.cpp {ver} startet nicht: {grund}")
+        kaputt = self.ordner / "programm.neu"
+        shutil.rmtree(kaputt, ignore_errors=True)
+        _verschieben(self.exe.parent, kaputt)
+        _verschieben(alt, self.exe.parent)
+        shutil.rmtree(kaputt, ignore_errors=True)
+        self.merken(programm=vorher, programm_alt="")
+        return True
+
     def dateien(self, name: str) -> list:
         q = self.merken().get("stufe") or ""
         return [self.ordner / "modelle" / u.rsplit("/", 1)[-1] for u, _n, _s in _GGUF.get((name, q)) or []]
@@ -811,7 +947,7 @@ class Turbo:
             raise RuntimeError(f"Qwen 4 35B passt nicht auf dieses Gerät: {grund}.")
         self.versuche, self.versuch_t = self.versuche + 1, time.time()
         self.merken(soll=True, stufe=q)
-        mod, prog = self.ordner / "modelle", self.exe.parent
+        mod = self.ordner / "modelle"
         mod.mkdir(parents=True, exist_ok=True)
 
         def fehlt(name: str) -> float:
@@ -821,17 +957,7 @@ class Turbo:
         if (b := fehlt(QWEN4) + 15) > frei + 0.1 and fehlt(QWEN4):
             raise RuntimeError(f"Zu wenig Platz auf der Festplatte für Qwen 4 35B: {b:.0f} GB nötig, {frei:.0f} GB frei.")
         with httpx.Client(timeout=httpx.Timeout(30, read=120), follow_redirects=True) as c:
-            if not self.exe.exists():
-                neu = self.ordner / "programm.neu"
-                shutil.rmtree(neu, ignore_errors=True)
-                neu.mkdir(parents=True)
-                for n, summe in _LL_DATEIEN[("win" if WIN else "linux", self.weg())]:
-                    teil = self.ordner / (n + ".teil")
-                    self.h._laden(c, _LL + n, teil, summe, "llama.cpp wird geladen")
-                    self._auspacken(teil, n, neu)
-                    teil.unlink(missing_ok=True)
-                shutil.rmtree(prog, ignore_errors=True)
-                os.replace(neu, prog)
+            self._programm_laden(c)
             for name, titel in ((QWEN4, "Qwen 4 35B"), (QWEN4_FREI, "Qwen 4 35B ohne Filter")):
                 if name == QWEN4_FREI and fehlt(name) and fehlt(name) + 15 > self.h.ps.disk_usage(str(self.ordner)).free / 1e9:
                     self.merken(ohne_filter="zu wenig Platz auf der Festplatte")
@@ -928,13 +1054,16 @@ class Turbo:
                     if p.poll() is not None:
                         if self.p is not p:   # wurde absichtlich beendet (Spiel gestartet …)
                             raise Abbruch(self.h.grund or "deine Programme gehen vor")
+                        z = [x for x in log.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()][-3:] if log.exists() else []
+                        if self._programm_zurueck(" | ".join(z)):
+                            self.laedt = ""
+                            return self.sicher(name, abbruch)
                         if self.sieht:   # mit Bild-Datei geht es auf dieser Karte nicht: beim nächsten Mal ohne, Bilder macht dann der Server
                             self.merken(bild_fehler=int(time.time()))
                             self.h.log("Qwen 4 startet mit der Bild-Datei nicht, ab jetzt ohne")
                             self.laedt = ""
                             return self.sicher(name, abbruch)
                         self.pause = time.time() + 1800
-                        z = [x for x in log.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()][-3:] if log.exists() else []
                         self.fehler = ("llama.cpp startet nicht: " + " | ".join(z))[:300]
                         self.h.log(self.fehler)
                         raise RuntimeError(self.fehler)
@@ -957,6 +1086,9 @@ class Turbo:
                     raise Abbruch(self.h.grund or "deine Programme gehen vor")
                 self.geladen, self.fehler, self.zuletzt = name, "", time.time()
                 self.aktiv += 1
+            if self.merken().get("programm_alt"):   # die neue Version läuft wirklich: alte weg
+                self.merken(programm_alt="")
+                shutil.rmtree(self.ordner / "programm.alt", ignore_errors=True)
             self.h.weck.set()
         finally:
             self.laedt = ""
@@ -983,6 +1115,10 @@ class Turbo:
             return
         if QWEN4 in self.da() and not self.auge.exists() and not self.aktiv and self.versuche < 3 and time.time() - self.versuch_t > 1800 \
                 and h.ps.disk_usage(str(self.ordner)).free > 6e9:   # vor dem 26.12. eingerichtet: die Bild-Datei fehlt noch (600 MB)
+            h.einrichten("turbo")
+            return
+        if QWEN4 in self.da() and not self.aktiv and self.programm() != self.soll()["version"] and self.versuche < 3 and time.time() - self.versuch_t > 1800 \
+                and h.ps.disk_usage(str(self.ordner)).free > 6e9:   # neuere llama.cpp-Version (mit Jarvis oder vom Fenster Updates)
             h.einrichten("turbo")
             return
         zurueck = self.laeuft() and self.geladen == QWEN4_FREI and not self.aktiv and time.time() - self.zuletzt > 600
@@ -1014,7 +1150,7 @@ class Turbo:
     def status(self) -> dict:
         q, grund = self.stufe()
         da = self.da()
-        return {"passt": bool(q), "grund": grund, "stufe": self.merken().get("stufe") or q, "da": da, "modelle": self.nutzbar(), "geladen": self.geladen,
+        return {"programm": self.merken().get("programm") or "", "programm_fehler": self.merken().get("programm_fehler") or {}, "passt": bool(q), "grund": grund, "stufe": self.merken().get("stufe") or q, "da": da, "modelle": self.nutzbar(), "geladen": self.geladen,
                 "laedt": self.laedt, "fehler": self.fehler, "bild": self.bild_da() and (self.sieht or not self.laeuft()), "ohne_filter": self.merken().get("ohne_filter", "") if QWEN4_FREI not in da else ""}
 
 
@@ -1685,6 +1821,8 @@ class Helfer:
                 d = r.json()
                 self.verbunden, self.fehler, pause = time.time(), "", 5.0
                 self.wunsch = d.get("wunsch") or {}
+                if (n := llama_gueltig(d.get("llama"))) != self.turbo.neuer:
+                    self.turbo.neuer, self.turbo.versuche, self.turbo.versuch_t = n, 0, 0.0
                 e = d.get("einst") or {}
                 if int(e.get("ts") or 0) > self.einst["ts"]:
                     self.setzen(e.get("an"), e.get("anteil"), int(e["ts"]))

@@ -338,7 +338,8 @@ async def main():
     check(all(x in h._CODE_HTML for x in ('id="c-bez"', 'id="c-team"', 'id="b-cmt"', "teamHtml(a)", "data-bez")), "Fenster: Einstellungen, Team-Fortschritt, Ja/Nein-Knöpfe")
     inst = (ROOT / "server" / "install.sh").read_text("utf-8")
     skript = (ROOT / "server" / "ruflo_install.sh").read_text("utf-8")
-    check("[12/12] Ruflo" in inst and "/11]" not in inst and "--ignore-scripts" in skript and "npm ci" in skript, "Installation: fester Schritt, ohne Paket-Skripte")
+    check("[12/12] Ruflo" in inst and "/11]" not in inst and "NPM=(npm --ignore-scripts " in skript and '"${NPM[@]}" ci' in skript
+          and not re.search(r"(?<![\w(/.-])npm (?:ci|install|view|run)\b", skript), "Installation: fester Schritt, ohne Paket-Skripte")
     paket = json.loads((ROOT / "server" / "ruflo" / "package.json").read_text("utf-8"))
     sperre = json.loads((ROOT / "server" / "ruflo" / "package-lock.json").read_text("utf-8"))
     v = paket["dependencies"]["@claude-flow/cli"]

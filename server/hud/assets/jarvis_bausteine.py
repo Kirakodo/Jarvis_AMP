@@ -7,7 +7,7 @@ Einrichtungen der einzelnen Funktionen), hier wird nichts heruntergeladen außer
 Wege (weg):
   live   install.sh nur für diesen Baustein, Jarvis läuft weiter
   start  install.sh nur für diesen Baustein, die Dienste müssen dafür kurz aus sein (wie beim Selbst-Update)
-  hud    eigene Einrichtung im HUD (Funktion update)
+  hud    eigene Einrichtung im HUD (Funktion update). Braucht einen Weg zurück, wenn Jarvis eine geprüfte Version mitbringt (_bst_zurueck_ver)
   fest   bewusst feste Version, kommt geprüft mit einem Jarvis-Update (fest = Grund in einem Satz)
 
 probe = was vor dem Austausch ausprobiert wird (steht im Fenster). umbau = wo Jarvis angepasst werden muss, wenn eine neue Version nicht
@@ -43,8 +43,9 @@ LISTE: list[dict] = [
     dict(id="piper", name="Piper", gruppe="Stimme", weg="start", quelle={"art": "uv", "py": TTS_PY, "laeufe": [[["piper-tts"], ""]]}, info="schnelle Sprachausgabe"),
     dict(id="pocket", name="Pocket TTS", gruppe="Stimme", weg="start", quelle={"art": "uv", "py": TTS_PY, "laeufe": [[["pocket-tts", "tokenizers<1"], ""]]},
          info="natürliche Stimme"),
-    dict(id="whisper", name="faster-whisper", gruppe="Stimme", weg="fest", quelle={"art": "pypi", "paket": "faster-whisper"},
-         fest="Kommt passend mit OpenJarvis mit.", info="Spracherkennung"),
+    dict(id="whisper", name="faster-whisper", gruppe="Stimme", weg="start", quelle={"art": "pypi", "paket": "faster-whisper"}, info="Spracherkennung",
+         probe="Muss vorher mit deinem Sprachmodell laufen, sonst bleibt die alte Version.",
+         umbau="server/hud/hud_server.py, alle Stellen mit WhisperModel, get_vad_model und _stt_get().transcribe; server/whisper_probe.py"),
     dict(id="scan3d", name="3D-Scan (TripoSR)", gruppe="3D", weg="live", quelle={"art": "uv", "py": S3_PY, "laeufe": [[["torch"], "cpu"], [SCAN3D, ""]]},
          info="PyTorch und Pakete für ein 3D-Modell aus einem Foto"),
     dict(id="colmap", name="COLMAP + OpenMVS", gruppe="3D", weg="live", quelle={"art": "conda", "paket": "colmap", "unter": 5}, info="3D-Modell aus vielen Fotos"),
@@ -55,9 +56,9 @@ LISTE: list[dict] = [
          probe="Startet die neue Version auf dem Handy nicht, nimmt Jarvis von selbst wieder die alte.",
          umbau="server/hud/hud_server.py, Funktionen _sc_verbinden, _sc_kopf, _sc_info, _sc_reader und _sc_neu (Startbefehl und Datenformat); server/install.sh "
                "SCRCPY_VER; tests/scrcpy_test.py"),
-    dict(id="firebreak", name="firebreak", gruppe="Geräte", weg="fest", quelle={"art": "pypi", "paket": "firebreak"},
-         fest="Beschreibt den Echo Spot. Neue Versionen erst nach einem Test am echten Gerät.", info="Echo Spot umflashen",
-         umbau="server/hud/hud_server.py, SPOT_FB und alle Stellen, die firebreak aufrufen. Der Flash-Weg darf weiter nur das ausgewählte Gerät treffen, alle "
+    dict(id="firebreak", name="firebreak", gruppe="Geräte", weg="hud", quelle={"art": "pypi", "paket": "firebreak"}, info="Echo-Geräte umflashen",
+         probe="Alle Befehle werden vorher ohne Gerät geprüft. Neue Hauptversionen baut Jarvis erst nach deinem Ja ein.",
+         umbau="server/hud/hud_server.py, SPOT_FB_VER, SPOT_FB_BRAUCHT und alle Stellen, die firebreak aufrufen. Der Flash-Weg darf weiter nur das ausgewählte Gerät treffen, alle "
                "Schutzprüfungen bleiben"),
     dict(id="lego", name="lego", gruppe="Grundlage", weg="live", quelle={"art": "github", "repo": "go-acme/lego"}, info="Zertifikate von Let's Encrypt",
          probe="Die Befehle werden vorher geprüft. Holt die neue Version kein Zertifikat, springt die alte ein.",
@@ -69,17 +70,17 @@ LISTE: list[dict] = [
     dict(id="mediapipe", name="MediaPipe", gruppe="Anzeige", weg="hud", quelle={"art": "npm", "paket": "@mediapipe/tasks-vision"}, info="Handgesten und Mimik",
          probe="Prüfsumme und Funktionen werden vorher geprüft. Klappen Gesten danach nicht, gibt es hier den Weg zurück.",
          umbau="server/hud/hud_server.py MP_VER, MP_FILES, MP_NAMEN; server/hud/index.html, alle Stellen mit /vision/mp/"),
-    dict(id="llamacpp", name="llama.cpp", gruppe="KI", weg="fest", quelle={"art": "github", "repo": "ggml-org/llama.cpp"},
-         fest="Jede Datei hat eine feste Prüfsumme, alle Cluster-Geräte brauchen dieselbe Version.", info="KI-Cluster",
-         umbau="server/hud/assets/jarvis_cluster.py: Version, Adressen und Prüfsummen aller Dateien (sha256 steht als digest in der GitHub-API des Releases)"),
-    dict(id="ruflo", name="Ruflo", gruppe="KI", weg="fest", quelle={"art": "npm", "paket": "@claude-flow/cli"},
-         fest="Alle Pakete haben feste Prüfsummen.", info="KI-Team der Programmier-KI",
-         umbau="server/ruflo/package.json und package-lock.json, server/ruflo_install.sh"),
-    dict(id="rea", name="REA", gruppe="RE-Labor", weg="fest", quelle={"art": "npm", "paket": "rea-agents"}, fest="Alle Pakete haben feste Prüfsummen.",
-         info="Programme untersuchen", umbau="server/hud/assets/rea/package.json und package-lock.json, server/hud/assets/jarvis_rea.py. Die Liste ERLAUBT bleibt so eng wie jetzt"),
-    dict(id="ghidra", name="Ghidra", gruppe="RE-Labor", weg="fest", quelle={"art": "github", "repo": "NationalSecurityAgency/ghidra"},
-         fest="Feste Prüfsumme, die Auswertung ist auf diese Version abgestimmt.", info="Maschinencode lesbar machen",
-         umbau="server/hud/assets/jarvis_rea.py: Version, Adresse und Prüfsumme von Ghidra, dazu die Auswertung"),
+    dict(id="llamacpp", name="llama.cpp", gruppe="KI", weg="hud", quelle={"art": "github", "repo": "ggml-org/llama.cpp"}, info="KI-Cluster, PCs mit Grafikkarte",
+         probe="Jedes Gerät probiert die neue Version erst aus. Startet sie irgendwo nicht, gilt überall wieder die alte.",
+         umbau="server/hud/assets/jarvis_cluster.py: LL_VER, _LL_DATEIEN, _LL_SCHALTER und _LL_MUSTER (sha256 steht als digest in der GitHub-API des Releases)"),
+    dict(id="ruflo", name="Ruflo", gruppe="KI", weg="hud", quelle={"art": "npm", "paket": "@claude-flow/cli"}, info="KI-Team der Programmier-KI",
+         probe="Startet erst zur Probe und muss alle Werkzeuge haben, die Jarvis benutzt.",
+         umbau="server/ruflo/package.json und package-lock.json, server/ruflo_install.sh, server/ruflo_probe.mjs, server/hud/hud_server.py _RF_ERLAUBT"),
+    dict(id="rea", name="REA", gruppe="RE-Labor", weg="hud", quelle={"art": "npm", "paket": "rea-agents"}, info="Programme untersuchen",
+         probe="Untersucht vorher ein Testprogramm und muss mindestens so viel finden wie die alte Version.", umbau="server/hud/assets/rea/package.json und package-lock.json, server/hud/assets/jarvis_rea.py. Die Liste ERLAUBT bleibt so eng wie jetzt"),
+    dict(id="ghidra", name="Ghidra", gruppe="RE-Labor", weg="hud", quelle={"art": "github", "repo": "NationalSecurityAgency/ghidra"}, info="Maschinencode lesbar machen",
+         probe="Muss vorher ein Testprogramm in lesbaren Code verwandeln. Lädt rund 540 MB.",
+         umbau="server/hud/assets/jarvis_rea.py: Version, Adresse und Prüfsumme von Ghidra, JAVA_VERSION, dazu die Auswertung"),
 ]
 
 

@@ -118,6 +118,12 @@ for e in m.LISTE:
         check(False, f"{e['id']}: Wo wird umgebaut, wenn eine neue Version nicht passt?")
     if e["weg"] == "fest" and not e.get("fest"):
         check(False, f"{e['id']}: Grund fehlt, warum die Version fest ist")
+check(re.findall(r'"([\w-]+)"', re.search(r"const WERKZEUGE = \[(.*?)\]", (ROOT / "server/ruflo_probe.mjs").read_text(encoding="utf-8"), re.S)[1]) == list(h._RF_ERLAUBT),
+      "Ruflo-Probe prüft genau die Werkzeuge, die Jarvis benutzt")
+_hud = (ROOT / "server/hud/hud_server.py").read_text(encoding="utf-8")
+_wp = (ROOT / "server/whisper_probe.py").read_text(encoding="utf-8")
+check(all(f'"{x}"' in _wp for x in re.findall(r"(\w+)=", re.search(r"_stt_get\(\)\)\.transcribe\((.*?)\n        \)", _hud, re.S)[1].replace("vad_parameters=_stt_vad(sens)", "vad_parameters="))),
+      "Whisper-Probe kennt alle Angaben, die Jarvis macht")
 check("rea_status" in dir(h) and all(callable(e["installiert"]) for e in h._bst_eintraege()), "Registry und install.sh passen zusammen")
 
 # ---------------- 2. Prüfen ----------------
@@ -133,7 +139,18 @@ leg("slicer/ready")
 paket("tts/.venv", "piper_tts", "1.9.0")
 paket("openjarvis/.venv", "pypdf", "5.0")
 h.VOICE_DIR = R / "tts" / "voices"
-h._rea_obj[1] = type("R", (), {"status": lambda s: {"bereit": True, "version": "7.2.0", "ghidra": "12.2", "jadx": "1.5.6"}})()
+_sp = _iu.spec_from_file_location("jarvis_rea", ROOT / "server/hud/assets/jarvis_rea.py")
+RM = h._rea_obj[0] = _iu.module_from_spec(_sp)
+sys.modules["jarvis_rea"] = RM
+_sp.loader.exec_module(RM)
+
+
+class Rea(RM.Rea):
+    def status(self):
+        return {"bereit": True, "version": self._ver("rea"), "ghidra": self._ver("ghidra"), "jadx": self._ver("jadx")}
+
+
+h._rea_obj[1] = Rea(R / "tools/rea", ROOT / "server/hud/assets/rea")
 
 
 async def latest(force=False):
@@ -173,8 +190,9 @@ async def lauf():
     check((z["ollama"]["status"], z["ollama"]["installiert"], z["ollama"]["neu"]) == ("update", "0.29.0", "0.30.0") and z["ollama"]["neustart"], "Ollama: Update da, mit Neustart")
     check(z["openjarvis"]["status"] == "aktuell" and z["openjarvis"]["installiert"] == NEU[:7], "OpenJarvis ist aktuell")
     check(z["piper"]["status"] == "update" and z["piper"]["neu"] == "1.9.2", "Piper über die uv-Vorschau")
-    check(z["firebreak"]["status"] == "fest" and not z["firebreak"]["knopf"] and "Test" in z["firebreak"]["fest"], "firebreak bleibt fest, mit Grund und ohne Aktualisieren")
-    check(z["firebreak"]["neuer"] and z["firebreak"]["anpassen"] and not z["whisper"].get("anpassen"), "Fest mit neuerer Version: Jarvis kann sich anpassen (nicht bei faster-whisper)")
+    check(not [e["id"] for e in h._bst_eintraege() if e["weg"] == "fest" and not e["id"].startswith("freefall")], "Kein mitgelieferter Baustein ist mehr fest")
+    check(all(e.get("probe") and e.get("umbau") for e in h._bst_eintraege() if e["id"] in ("firebreak", "llamacpp", "ruflo", "whisper", "rea", "ghidra", "jadx")), "Früher feste Bausteine: Probe steht im Fenster, Umbau ist möglich")
+    check(z["firebreak"]["status"] == "update" and z["firebreak"]["knopf"] == "Aktualisieren" and z["llamacpp"]["installiert"] == h._clu_modul().LL_VER, "firebreak und llama.cpp haben jetzt den Knopf")
     check(z["mediapipe"]["installiert"] == h.MP_VER and z["mediapipe"]["status"] == "update" and z["mediapipe"]["knopf"] == "Aktualisieren", "MediaPipe geht jetzt selbst")
     check(z["colmap"]["status"] == "fehler" and z["colmap"]["installiert"] == "3.11.1", "Quelle nicht erreichbar: ehrlich gesagt statt „aktuell“")
     check(z["jarvis"]["status"] == "aktuell" and z["omnivoice"]["status"] == "fehlt", "Jarvis selbst und nicht Installiertes")
@@ -330,7 +348,8 @@ async def lauf():
     check("kenne ich nicht" in (await t({"aktion": "aktualisieren", "name": "Quatsch"}, {}))["fehler"], "Werkzeug: unbekannter Name")
     check("Piper" in str((await t({"aktion": "stand"}, {}))["bausteine"]), "Werkzeug: Stand")
     h.bausteine_aktualisieren = akt
-    check("absichtlich" in (await akt(["firebreak"]))["fehler"] and (await akt(["openjarvis"])).get("aktuell"), "Fest und schon aktuell: klare Antwort")
+    h.BAUSTEINE_EXTRA.append({"id": "festteil", "name": "Festteil", "gruppe": "KI", "installiert": lambda: "1.0", "quelle": {}, "fest": "Mit Absicht."})
+    check("absichtlich" in (await akt(["festteil"]))["fehler"] and (await akt(["openjarvis"])).get("aktuell"), "Fest und schon aktuell: klare Antwort")
 
     # ---------------- 6b. Neue Version passt nicht: Jarvis baut sich um ----------------
     AUF, PRS = [], []
@@ -373,8 +392,10 @@ async def lauf():
     if h._current_version() == "c" * 40:
         check(zeilen(h.bausteine_stand())["lego"]["status"] == "update", "Nach dem Jarvis-Update darf die neue Version es wieder versuchen")
     leg("app/VERSION", ALT)
+    h._bst_passt_nicht("firebreak", "9.9.9", "firebreak 9.9.9 ist eine neue Hauptversion.")
+    h._bst_passt_nicht("llamacpp", "b13800", "llama.cpp b13800 kennt --kv-unified nicht mehr.")
     r = await h.bausteine_anpassen("firebreak")
-    check(r.get("ok") and len(AUF) == 2 and AUF[1]["merge"] is False and "nur das ausgewählte Gerät" in AUF[1]["ziel"], "Fester Baustein: Umbau auf Wunsch, eigener Auftrag statt „gibt es schon“")
+    check(r.get("ok") and len(AUF) == 2 and AUF[1]["merge"] is False and "nur das ausgewählte Gerät" in AUF[1]["ziel"], "Neue Hauptversion: Umbau auf Wunsch, eigener Auftrag statt „gibt es schon“")
     check("nichts anzupassen" in (await h.bausteine_anpassen("ollama"))["fehler"], "Ohne neue Version kein Umbau")
     r = await h.phase2_intent("Passe Jarvis an llama.cpp an", "pc")
     check(len(AUF) == 3 and "llama.cpp" in AUF[2]["ziel"] and "arbeitet" in r["say"], f"Sprache: „Passe Jarvis an llama.cpp an“ ({r and r.get('say')})")
@@ -447,6 +468,111 @@ async def lauf():
         {"name": "latest", "digest": "sha256:1"}, {"name": "sha-aaaa", "digest": "sha256:1"}, {"name": "v0.9.6-beta.2", "digest": "sha256:1"}, {"name": "v2.0.0-pip", "digest": "sha256:2"}]}).encode())
     check(m.neueste({"art": "docker", "repo": "ruvnet/wifi-densepose"}) == "v0.9.6-beta.2" and N("v0.9.6-beta.2", "v0.9.6-beta.1") and not N("v0.9.6-beta.1", "v0.9.6-beta.1"), "RuView: Version hinter „latest“")
     h._kv_get, h._code_selbst_los = kv0, los0
+
+    # ---------------- 6c. Früher feste Bausteine: Knopf, Probe, Weg zurück ----------------
+    h._kv_set("bausteine_passt", {})
+    zt = lambda i: zeilen(h.bausteine_stand())[i]  # noqa: E731
+
+    async def lade(i):
+        h._bst_job.clear()
+        await h.bausteine_pruefen([i])
+        r = await h.bausteine_aktualisieren([i])
+        return (await fertig())[i] if r.get("laeuft") else r
+    fb_v = "9.9.9"
+    alt_neueste, m.neueste = m.neueste, lambda q: fb_v if q.get("paket") == "firebreak" else alt_neueste(q)
+    ein, alt_ein = [], h._spot_fb_einrichten
+    h._spot_fb_einrichten = ein.append
+    p = await lade("firebreak")
+    check(p["status"] == "fehler" and "Hauptversion" in p["text"] and not ein and zt("firebreak")["status"] == "passt", f"firebreak: neue Hauptversion wird nicht einfach genommen ({p['text']})")
+    fb_v = "2.7.1"
+    p = await lade("firebreak")
+    check(p["status"] == "fertig" and ein == ["2.7.1"] and h._spot_fb_soll() == "2.7.1" and zt("firebreak")["zurueck"] == h.SPOT_FB_VER, f"firebreak: neuere Version nach der Probe ({p})")
+    r = await h._bst_zurueck("firebreak")
+    check(r.get("ok") and h._spot_fb_soll() == h.SPOT_FB_VER and zt("firebreak")["status"] == "passt" and not zt("firebreak")["zurueck"], "firebreak: zurück, dieselbe Version wird nicht nochmal angeboten")
+    check("keinen Weg" in (await h._bst_zurueck("firebreak"))["fehler"], "Zweimal zurück geht nicht")
+    weg = []
+
+    async def merke_weg(bid, dev=""):
+        weg.append(bid)
+        return {"ok": True, "meldung": "ok"}
+    alt_weg, h._bst_zurueck = h._bst_zurueck, merke_weg
+    for satz in ("Nimm wieder die alte Version von Ghidra", "Jarvis, setz Ruflo auf die vorige Version zurück!", "Stell llama.cpp wieder auf die alte Version", "Geh bei jadx auf die letzte Version zurück"):
+        await h.phase2_intent(satz, "pc")
+    await h._t_bausteine({"aktion": "zurueck", "name": "REA"}, {})
+    check(weg == ["ghidra", "ruflo", "llamacpp", "jadx", "rea"], f"Weg zurück per Sprache und als Werkzeug ({weg})")
+    h._bst_zurueck = alt_weg
+    h._spot_fb_einrichten, m.neueste = alt_ein, alt_neueste
+
+    C, api = h._clu_modul(), "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+    namen = [f"llama-b13800-bin-{s}-{w}-x64.{e}" for s, e in (("win", "zip"), ("ubuntu", "tar.gz")) for w in ("cuda-13.5", "cuda-12.4", "vulkan")]
+    namen += [f"cudart-llama-bin-win-cuda-{v}-x64.zip" for v in ("13.5", "12.4")] + [f"cudart-llama-b13800-bin-ubuntu-cuda-{v}-x64.tar.gz" for v in ("13.5", "12.4")]
+    liste = lambda n: ("", json.dumps({"tag_name": "b13800", "assets": [{"name": x, "digest": "sha256:" + "a" * 64} for x in n]}).encode())  # noqa: E731
+    probe, alt_probe = {"g": ""}, h._bst_llama_probe
+    h._bst_llama_probe = lambda *a: probe["g"]
+    WEB[api] = liste(namen[1:])
+    p = await lade("llamacpp")
+    check(p["status"] == "fehler" and "win cuda13" in p["text"] and not h._bst_eigen("llamacpp"), f"llama.cpp: fehlt eine Fassung, bleibt alles ({p['text']})")
+    h._kv_set("bausteine_passt", {})
+    WEB[api], probe["g"] = liste(namen), "llama.cpp b13800 kennt --kv-unified nicht mehr."
+    if sys.platform == "linux" and os.uname().machine == "x86_64":
+        p = await lade("llamacpp")
+        check(p["status"] == "fehler" and zt("llamacpp")["status"] == "passt" and not h._bst_eigen("llamacpp"), "llama.cpp: fällt schon auf dem Server durch")
+        h._kv_set("bausteine_passt", {})
+    probe["g"] = ""
+    p = await lade("llamacpp")
+    check(p["status"] == "fertig" and C.llama_gueltig(h._bst_eigen("llamacpp"))["version"] == "b13800" and zt("llamacpp")["zurueck"] == C.LL_VER, f"llama.cpp: gilt für alle Geräte ({p})")
+    h._bst_eigen_weg("llamacpp", "PC Werkstatt: startet nicht")
+    check(zt("llamacpp")["installiert"] == C.LL_VER and "Werkstatt" in zt("llamacpp")["grund"], "llama.cpp: geht es auf einem PC nicht, gilt überall wieder die alte, mit Grund")
+    h._bst_llama_probe = alt_probe
+
+    rea, holen = h._rea_obj[1], {"passt": True}
+
+    def rea_neu(was, fs):
+        fs("Probiere aus", 80)
+        if not holen["passt"]:
+            raise RM.ReaPasstNicht("12.3", "Ghidra 12.3 braucht Java 29.")
+        rea.basis.mkdir(parents=True, exist_ok=True)
+        rea._merke_wunsch(was, {"version": "12.3"})
+        return "12.3"
+    rea.aktualisieren = rea_neu
+    holen["passt"] = False
+    p = await lade("ghidra")
+    check(p["status"] == "fehler" and "Java 29" in p["text"] and zt("ghidra")["status"] == "passt" and h._rea_jobs["einrichten"]["status"] == "fertig", "Ghidra: passt nicht, alte bleibt, RE-Labor ist wieder frei")
+    h._kv_set("bausteine_passt", {})
+    holen["passt"] = True
+    p = await lade("ghidra")
+    check(p["status"] == "fertig" and zt("ghidra")["installiert"] == "12.3" and zt("ghidra")["zurueck"] == RM.GHIDRA_VERSION, f"Ghidra: neue Version gilt ({p})")
+    gerufen = []
+
+    async def einrichten(neu=False):
+        gerufen.append(1)
+        return {"meldung": "ok"}
+    alt_e, h.rea_einrichten = h.rea_einrichten, einrichten
+    check((await h._bst_zurueck("ghidra")).get("ok") and gerufen and rea._ver("ghidra") == RM.GHIDRA_VERSION and not zt("ghidra")["zurueck"], "Ghidra: Weg zurück lädt die gelieferte Version")
+    h.rea_einrichten = alt_e
+
+    leg("ruflo/ready")
+    leg("ruflo/version", "3.99.0")
+    leg("ruflo/eigene", "3.99.0")
+    leg("app/server/ruflo/package.json", '{"dependencies": {"@claude-flow/cli": "3.88.1"}}')
+    check(zt("ruflo")["zurueck"] == "3.88.1", "Ruflo: Weg zurück zur gelieferten Version")
+
+    async def inst_ruflo(ids):
+        check(ids == ["ruflo"] and (R / "data/ruflo.zurueck").exists(), "Ruflo: Zettel für install.sh liegt bereit")
+        leg("ruflo/version", "3.88.1")
+        (R / "ruflo/eigene").unlink()
+        return {}
+    h._bst_install = inst_ruflo
+    h._bst_job.clear()
+    r = await h._bst_zurueck("ruflo")
+    p = (await fertig())["ruflo"]
+    check(r.get("ok") and p["text"] == "3.99.0 → 3.88.1" and not zt("ruflo")["zurueck"], f"Ruflo: zurück ({r}, {p})")
+    leg("tools/whisper.alt", "ctranslate2==4.0\nfaster-whisper==1.1.1\n")
+    paket("openjarvis/.venv", "faster_whisper", "1.2.1")
+    h._bst_job.clear()
+    r = await h._bst_zurueck("whisper")
+    check(r.get("ok") and "startet" in r["meldung"], f"faster-whisper: zurück mit Neustart ({r})")
+    h._bst_job.update(fertig=True)
 
     # ---------------- 7. HTTP ----------------
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url="http://127.0.0.1") as c:
@@ -532,6 +658,18 @@ gh_latest() {{ [[ "$1" == *lego ]] && echo "$LNEU" || echo "$SNEU"; }}
     check(rc == 0 and not f and lv() == "v5.10.3" and lv("lego.alt") == "v4.35.2" and [x.strip("v-") for x in jars()] == ["3.3.4", "5.2"], f"lego 5 und scrcpy 5.2 da, je eine Version davor bleibt ({jars()} {f})")
     rc, f = baue("lego", LNEU="v6.0.0")
     check(rc == 0 and f.strip().endswith("\tv6.0.0") and lv() == "v5.10.3", "Unbekannte lego-Befehle: abgelehnt und als „passt nicht“ gemeldet")
+    # Ruflo und faster-whisper: eigene Skripte, Rückgabe 3 = passt nicht. Der Zettel data/<id>.zurueck heißt: vorige Version
+    p_inst.write_text(text.replace("\nwill ruflo && echo", "\nnode_install() { return 0; }\nwill ruflo && echo", 1), encoding="utf-8")
+    datei("tools/uv-cache/x")
+    for name, ordner in (("ruflo_install", "ruflo/"), ("whisper_update", "tools/whisper.")):
+        datei(f"app/server/{name}.sh", f'echo "{name} $2" >> "{J}/rufe.log"\nmkdir -p "$1/ruflo"; [[ "$2" == neu ]] || exit 0\nprintf "9.9.9\\tpasst hier nicht.\\n" > "$1/{ordner}passt_nicht"\nexit 3\n')
+    rc, f = baue("ruflo whisper")
+    check(rc == 0 and "ruflo\tpasst hier nicht.\t9.9.9" in f and "whisper\tpasst hier nicht.\t9.9.9" in f, f"Ruflo und faster-whisper: durchgefallene Version wird gemeldet ({rc}, {f!r})")
+    datei("data/ruflo.zurueck")
+    datei("data/whisper.zurueck")
+    rc, f = baue("ruflo whisper")
+    rufe = (J / "rufe.log").read_text().split("\n")
+    check(rc == 0 and not f and rufe[:4] == ["whisper_update neu", "ruflo_install neu", "whisper_update zurueck", "ruflo_install zurueck"] and not list((J / "data").glob("*.zurueck")), f"Weg zurück über install.sh ({rufe})")
     p_inst.write_text(text, encoding="utf-8")
 
     # self_update aus start.sh, mit Attrappen drumherum

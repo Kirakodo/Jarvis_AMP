@@ -16935,6 +16935,29 @@ async def mp_aktualisieren() -> None:
     _kv_set("mp_ver", ver)
 
 
+def _bst_eigen(bid: str) -> dict:
+    """Im Fenster Updates geholte Version eines Bausteins, den Jarvis sonst mit fester Version mitbringt: {"version", …} oder {}."""
+    try:
+        x = (_kv_get("bst_eigen", {}) or {}).get(bid)
+    except sqlite3.Error:   # Datenbank noch nicht angelegt (erster Start): es gilt die mitgelieferte Version
+        return {}
+    return x if isinstance(x, dict) and x.get("version") else {}
+
+
+def _bst_eigen_set(bid: str, wert: dict | None) -> None:
+    d = dict(_kv_get("bst_eigen", {}) or {})
+    d.pop(bid, None)
+    _kv_set("bst_eigen", {**d, bid: wert} if wert else d)
+
+
+def _bst_eigen_weg(bid: str, grund: str) -> None:
+    """Die selbst geholte Version hat auf einem Gerät nicht funktioniert: überall wieder die mitgelieferte, das Fenster nennt den Grund."""
+    v = _bst_eigen(bid).get("version")
+    if v:
+        _bst_eigen_set(bid, None)
+        _bst_passt_nicht(bid, v, grund)
+
+
 class BausteinPasstNicht(RuntimeError):
     """Neue Version eines Bausteins, die ohne Umbau nicht zu Jarvis passt (Fenster Updates bietet dann „Jarvis anpassen“ an)."""
 
@@ -80107,7 +80130,11 @@ _CLIENT_KEYS = (*_CLIENT_KEYS, "r1")
 #      über „firebreak stock“ (frisches Fire OS von Amazon, mit Alexa).
 #   3. LineageOS-18.1-Image für den Spot (lineageos-echo-kiosk-satellite, Release „rook-…“, Prüfsumme aus dem Release) per TWRP.
 #   4. Jarvis-Schicht wie beim R1 (App als Startbildschirm/Assistent, WLAN, Server, Einmal-Anmeldung), Kiosk-Installer des Images aus.
-SPOT_FB = "firebreak==1.12.0"
+SPOT_FB_VER = "2.0.0"   # damit geprüft. Neuere derselben Hauptversion holt der Knopf im Fenster Updates (nach einer Probe)
+# Was Jarvis von firebreak braucht: Befehl -> Wörter, die in seiner Hilfe stehen müssen. Fehlt eins, wird die Version nicht benutzt.
+SPOT_FB_BRAUCHT = {"unlock": ("--force", "--no-factory-reset", "--no-update-check"), "twrp": ("--force",), "backup": ("--force", "DIRECTORY"),
+                   "restore": ("--force", "DIRECTORY"), "stock": ("--force", "--end-in-fireos"), "reboot": ()}
+SPOT_FB_TEILEN = ("donut", "cupcake", "sapphire")   # gleiches Boot-ROM: firebreak braucht den Namen und prüft ihn vor dem Schreiben am Gerät nach
 SPOT_IMG_REPOS = ["jxlarrea/lineageos-echo-kiosk-satellite", "jfarcher/lineageos-echo-kiosk-satellite"]
 SPOT_IMG_FEST = {"tag": "rook-2026.11.1",
                  "url": "https://github.com/jfarcher/lineageos-echo-kiosk-satellite/releases/download/rook-2026.11.1/"
@@ -80158,7 +80185,7 @@ SPOT_LIBUSB = "https://github.com/libusb/libusb/releases/download/v1.0.30/libusb
 # weg: auto   = Jarvis entsperrt selbst (firebreak) und spielt LineageOS 18.1 + Jarvis-App auf
 #      selbst = einmal selbst entsperren (XDA-Paket, Anleitung), ab TWRP macht Jarvis den Rest (LineageOS + App)
 #      root   = firebreak entsperrt/rootet, aber es gibt kein LineageOS-Image -> die Jarvis-App läuft dort nicht
-# Quellen: firebreak 1.12.0 (Geräte, Start-Gesten), lineageos-echo-kiosk-satellite (Images, docs/unlocking.md), AFTVnews/iFixit (Spot).
+# Quellen: firebreak 2.0.0 (Geräte, Start-Gesten), lineageos-echo-kiosk-satellite (Images, docs/unlocking.md), AFTVnews/iFixit (Spot).
 _XDA = "https://xdaforums.com/t/"
 ECHO_MODELLE: dict[str, dict] = {
     "rook": {"name": "Echo Spot (1. Gen., 2017)", "kurz": "Echo Spot", "erkennen": ("AEORK", "ROOK"), "weg": "auto", "bild": "rund",
@@ -80196,6 +80223,19 @@ ECHO_MODELLE: dict[str, dict] = {
               "start": "USB-Kabel abziehen. Die Aktionstaste (die mit dem Punkt) gedrückt halten, das Kabel wieder einstecken und loslassen, "
                        "wenn der Ring grün wird.",
               "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/"},
+    "cupcake": {"name": "Echo Input (2018)", "kurz": "Echo Input", "erkennen": ("AEOCK", "CUPCAKE"), "weg": "root", "bild": "keins",
+                "label": "Flache Scheibe ohne Lautsprecher.",
+                "usb": "Micro-USB-Datenkabel vom Echo Input direkt an den PC/Knoten, ohne Hub.",
+                "start": "USB-Kabel abziehen. Die Aktionstaste (Kreis oben) gedrückt halten, das Kabel wieder einstecken und weiter halten, bis das "
+                         "Licht in der Mitte grün bleibt.",
+                "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-input-2018-cupcake.4797603/"},
+    "sapphire": {"name": "Echo Link (2018)", "kurz": "Echo Link", "erkennen": ("AEOSP", "SAPPHIRE", "Echo[ _]Link(?![ _]Amp)"), "weg": "root", "bild": "keins",
+                 "label": "Verstärker-Vorstufe mit großem Drehknopf. Nicht der Echo Link Amp.",
+                 "usb": "Die Micro-USB-Buchse sitzt innen auf der Platine: Gehäuse öffnen und dort ein Datenkabel anstecken. Strom bekommt er weiter vom "
+                        "eigenen Netzteil.",
+                 "start": "Netzstecker ziehen und wieder einstecken. ERST etwa eine Sekunde danach die Aktionstaste hinten rund fünf Sekunden gedrückt halten, "
+                          "bis das Licht durch die Farben läuft. Zu früh gedrückt landet er im falschen Modus: dann einfach nochmal.",
+                 "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/"},
     "checkers": {"name": "Echo Show 5 (1. Gen., 2019)", "kurz": "Echo Show 5 (1. Gen.)", "erkennen": ("AEOCH", "CHECKERS"), "weg": "selbst", "bild": "breit",
                  "label": "Modell H23K37 (steht unten).",
                  "usb": "Micro-USB-Buchse hinten neben der Strombuchse, frei zugänglich.",
@@ -80223,8 +80263,8 @@ ECHO_MODELLE: dict[str, dict] = {
 }
 # Ehrlich: für diese Echos gibt es (Stand Dez. 2026) kein Entsperren bzw. kein Android-Image, mit dem Jarvis drauf könnte
 ECHO_NEIN = ("Echo (1. Gen.)", "Echo (3. und 4. Gen.)", "Echo Plus (1. und 2. Gen.)", "Echo Dot (3. Gen., ab 2019, Modell C78MP8)",
-             "Echo Dot mit Uhr", "Echo Dot (4. und 5. Gen.)", "Echo Dot Max", "Echo Pop", "Echo Flex", "Echo Input", "Echo Studio",
-             "Echo Link / Link Amp / Sub", "Echo Show (1. und 2. Gen.)", "Echo Show 5 (3. Gen.)", "Echo Show 8 (3. und 4. Gen.)",
+             "Echo Dot mit Uhr", "Echo Dot (4. und 5. Gen.)", "Echo Dot Max", "Echo Pop", "Echo Flex", "Echo Studio",
+             "Echo Link Amp / Sub", "Echo Show (1. und 2. Gen.)", "Echo Show 5 (3. Gen.)", "Echo Show 8 (3. und 4. Gen.)",
              "Echo Show 10, 11, 15, 21", "Echo Spot (2. Gen., 2024)", "Echo Hub")
 ECHO_WEG = {"auto": "Jarvis macht alles selbst (entsperren, LineageOS, Jarvis-App)",
             "selbst": "Einmal selbst entsperren (Anleitung), danach macht Jarvis den Rest",
@@ -80265,9 +80305,77 @@ def _spot_fb_py() -> Path:
     return v / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+_spot_fb_wunsch = [""]          # am PC/Knoten: Version, die der Server mit dem Auftrag schickt (Fenster Updates)
+
+
+def _spot_fb_gueltig(ver: str) -> bool:
+    """Darf diese Version statt der mitgelieferten laufen? Nur neuere derselben Hauptversion: 2.0 hat z. B. geändert, was „unlock“ löscht."""
+    if not _re.fullmatch(r"\d+\.\d+(\.\d+)?", str(ver or "")):
+        return False
+    a, b = ([int(x) for x in v.split(".")] for v in (ver, SPOT_FB_VER))
+    return a[0] == b[0] and a > b
+
+
+def _spot_fb_soll() -> str:
+    """Diese firebreak-Version soll laufen. Server: aus dem Fenster Updates, PC/Knoten: vom Server mitgeschickt, sonst die mitgelieferte."""
+    v = _spot_fb_wunsch[0] or str(_bst_eigen("firebreak").get("version") or "")
+    return v if _spot_fb_gueltig(v) else SPOT_FB_VER
+
+
+def _spot_fb_ist() -> str:
+    """Eingerichtete und geprüfte Version, "" = keine. Ältere Einrichtungen (vor 2.0) haben den Vermerk nicht und werden erneuert."""
+    try:
+        return (_spot_dir(False) / "fb" / "jarvis-geprueft").read_text(encoding="utf-8").strip() if _spot_fb_py().is_file() else ""
+    except OSError:
+        return ""
+
+
 def _spot_fb_ok() -> bool:
-    py = _spot_fb_py()
-    return py.is_file() and _r1_run([str(py), "-c", "import firebreak"], 30)[0] == 0
+    return bool(_spot_fb_ist()) and _r1_run([str(_spot_fb_py()), "-c", "import firebreak"], 30)[0] == 0
+
+
+def _spot_fb_probe(py: Path, ver: str) -> str:
+    """Kennt diese firebreak-Version alles, was Jarvis braucht? Fragt nur Version und Hilfe ab, kein Gerät. "" = passt, sonst der Grund."""
+    code, out = _r1_run([str(py), "-m", "firebreak", "--version"], 60)
+    if code != 0 or ver not in out.split():
+        return f"firebreak {ver} startet nicht."
+    for cmd, wörter in SPOT_FB_BRAUCHT.items():
+        code, out = _r1_run([str(py), "-m", "firebreak", cmd, "--help"], 60)
+        fehlt = [w for w in wörter if w not in out.split("\n\n", 1)[0]] if code == 0 else [""]   # nur die Aufruf-Zeile zählt
+        if fehlt:
+            return f"firebreak {ver} kennt „{(cmd + ' ' + fehlt[0]).strip()}“ nicht."
+    return ""
+
+
+def _spot_fb_einrichten(ver: str) -> None:
+    """firebreak in eine eigene neue Umgebung holen, prüfen und erst dann gegen die alte tauschen."""
+    uv = [_esp_uv()] if _esp_uv() else []
+    if not uv:
+        err = _pip_install("uv", timeout=600)
+        if err:
+            raise RuntimeError("uv (für firebreak) ließ sich nicht installieren: " + err[-200:])
+        uv = [_sys.executable, "-m", "uv"]
+    d = _spot_dir()
+    neu, alt = d / "fb.neu", d / "fb.alt"
+    _shutil.rmtree(neu, ignore_errors=True)
+    py = neu / _spot_fb_py().relative_to(d / "fb")
+    try:
+        for cmd, t in (([*uv, "venv", "--python", "3.12", "--python-preference", "only-managed", "--allow-existing", str(neu)], 900),
+                       ([*uv, "pip", "install", "--python", str(py), "--quiet", f"firebreak=={ver}"], 900)):
+            code, out = _r1_run(cmd, t)
+            if code != 0:
+                raise RuntimeError("firebreak ließ sich nicht einrichten: " + out[-240:])
+        grund = _spot_fb_probe(py, ver)
+        if grund:
+            raise BausteinPasstNicht(ver, grund)
+        (neu / "jarvis-geprueft").write_text(ver, encoding="utf-8")
+        _shutil.rmtree(alt, ignore_errors=True)
+        if (d / "fb").exists():
+            (d / "fb").rename(alt)
+        neu.rename(d / "fb")
+        _shutil.rmtree(alt, ignore_errors=True)
+    finally:
+        _shutil.rmtree(neu, ignore_errors=True)
 
 
 def _spot_backups() -> list[dict]:
@@ -80436,24 +80544,21 @@ def _spot_tools(job: dict, log, p0: float, p1: float) -> None:
     _r1_tools(job, log, p0, p0 + (p1 - p0) * 0.4, mtk=False)
     _spot_udev(log)
     _spot_win_drivers(job, log, p0 + (p1 - p0) * 0.4, p0 + (p1 - p0) * 0.6)
-    if _spot_fb_ok():
-        log("firebreak bereit.", p1)
-        return
-    log("Richte firebreak ein (eigene Python-3.12-Umgebung) …", p0 + (p1 - p0) * 0.6)
-    uv = [_esp_uv()] if _esp_uv() else []
-    if not uv:
-        err = _pip_install("uv", timeout=600)
-        if err:
-            raise RuntimeError("uv (für firebreak) ließ sich nicht installieren: " + err[-200:])
-        uv = [_sys.executable, "-m", "uv"]
-    venv = _spot_dir() / "fb"
-    for cmd, t in (([*uv, "venv", "--python", "3.12", "--python-preference", "only-managed", "--allow-existing", str(venv)], 900),
-                   ([*uv, "pip", "install", "--python", str(_spot_fb_py()), "--quiet", SPOT_FB], 900)):
-        code, out = _r1_run(cmd, t)
-        if code != 0:
-            raise RuntimeError("firebreak ließ sich nicht einrichten: " + out[-240:])
-    if not _spot_fb_ok():
-        raise RuntimeError("firebreak ist installiert, startet aber nicht.")
+    soll = _spot_fb_soll()
+    if _spot_fb_ist() != soll or not _spot_fb_ok():
+        log(f"Richte firebreak {soll} ein (eigene Python-3.12-Umgebung) …", p0 + (p1 - p0) * 0.6)
+        try:
+            _spot_fb_einrichten(soll)
+        except Exception as exc:  # noqa: BLE001
+            if soll == SPOT_FB_VER:
+                raise
+            # Die selbst geholte Version geht hier nicht: mit der mitgelieferten weiter und dem Server Bescheid geben
+            log(f"{exc} Jarvis nimmt firebreak {SPOT_FB_VER}.")
+            if isinstance(exc, BausteinPasstNicht):
+                job["passt_nicht"] = {"id": "firebreak", "version": soll, "text": str(exc)}
+            _spot_fb_wunsch[0] = SPOT_FB_VER
+            if _spot_fb_ist() != SPOT_FB_VER or not _spot_fb_ok():
+                _spot_fb_einrichten(SPOT_FB_VER)
     log("firebreak bereit.", p1)
 
 
@@ -80485,7 +80590,7 @@ def _spot_fb_weg() -> dict:
     """Gelernt: welche Optionen welcher firebreak-Befehl nicht annimmt (Datei neben firebreak, gilt nur für diese Version)."""
     try:
         d = _json.loads((_spot_dir() / "fb-optionen.json").read_text(encoding="utf-8"))
-        return d.get("weg", {}) if d.get("version") == SPOT_FB else {}
+        return d.get("weg", {}) if d.get("version") == _spot_fb_ist() else {}
     except Exception:
         return {}
 
@@ -80513,6 +80618,10 @@ def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: flo
     """firebreak laufen lassen (nicht interaktiv: --force), Aufforderungen als Hinweis, Ausgabe ins Protokoll.
     Lehnt firebreak eine Option ab (andere Version, geänderte Befehle), merkt Jarvis sich das, nimmt sie weg und startet
     den Befehl neu. Das ist sicher: argparse bricht ab, bevor firebreak irgendetwas schreibt."""
+    if args[0] == "unlock":  # seit 2.0 löscht „unlock“ sonst alles, noch bevor Jarvis die Sicherung machen kann
+        args = [*args, "--no-factory-reset"]
+    if job.get("modell") in SPOT_FB_TEILEN:
+        args = [*args, "--device", job["modell"]]
     opts = _spot_fb_opts(args[0])
     ssl_geheilt = False
     for _versuch in range(len(SPOT_FB_OPTS) + 2):
@@ -80530,13 +80639,13 @@ def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: flo
         gel = _spot_fb_weg()
         gel[args[0]] = sorted(set(gel.get(args[0]) or []) | set(weg))
         try:
-            (_spot_dir() / "fb-optionen.json").write_text(_json.dumps({"version": SPOT_FB, "weg": gel}), encoding="utf-8")
+            (_spot_dir() / "fb-optionen.json").write_text(_json.dumps({"version": _spot_fb_ist(), "weg": gel}), encoding="utf-8")
         except OSError:
             pass
         log(f"Selbst behoben: firebreak {args[0]} kennt {', '.join(weg)} nicht. Jarvis nimmt das weg und startet neu "
             "(es wurde noch nichts geschrieben).")
         try:
-            fact_add(f"firebreak ({SPOT_FB}) nimmt beim Befehl „{args[0]}“ die Option {', '.join(weg)} nicht an. Jarvis lässt sie "
+            fact_add(f"firebreak ({_spot_fb_ist()}) nimmt beim Befehl „{args[0]}“ die Option {', '.join(weg)} nicht an. Jarvis lässt sie "
                      "beim Echo-Spot-Umflashen weg (selbst erkannt und behoben).", "fakt", "Echo Spot",
                      f"spot:fb:{args[0]}", "ok", unique_ref=True)
         except Exception:
@@ -80953,6 +81062,7 @@ def _spot_restore(job: dict, log, a: dict) -> str:
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _spot_tools(job, log, 1, 8)
     st = _spot_state()
+    job["modell"] = st.get("modell") or ""
     if st["zustand"] == "adb":  # nur ein erkannter Echo am Kabel
         _ziel_binden("echo", st)
         _r1_adb("reboot", "recovery", timeout=30)
@@ -80962,10 +81072,15 @@ def _spot_restore(job: dict, log, a: dict) -> str:
         if not (bdir / "jarvis-info.json").is_file():
             raise RuntimeError("Diese Sicherung gibt es auf diesem Gerät nicht.")
         _r1_step(job, log, "Sicherung zurückschreiben", 10, "Spot am Strom und per USB verbunden lassen.")
-        _spot_fb(job, log, ["restore", str(bdir)], 10, 98, timeout=4 * 3600, fehler="Wiederherstellen")
+        _spot_fb(job, log, ["restore", str(bdir)], 10, 96, timeout=4 * 3600, fehler="Wiederherstellen")
+        try:
+            _spot_fb(job, log, ["reboot"], 96, 98, timeout=600, fehler="Neustart")   # firebreak lässt ihn sonst im TWRP stehen
+        except RuntimeError as exc:
+            log(str(exc))
+            return "Der alte Stand ist zurück (Fire OS mit Alexa). Bitte den Echo einmal kurz vom Strom nehmen, dann startet er."
         return "Der alte Stand ist zurück (Fire OS mit Alexa). Der Spot startet neu."
     _r1_step(job, log, "Fire OS von Amazon aufspielen", 10, "Spot am Strom und per USB verbunden lassen.")
-    _spot_fb(job, log, ["stock"], 10, 98, timeout=4 * 3600, fehler="Fire OS aufspielen")
+    _spot_fb(job, log, ["stock", "--end-in-fireos"], 10, 98, timeout=4 * 3600, fehler="Fire OS aufspielen")
     return "Fire OS mit Alexa ist wieder drauf (frisch, wie neu). Der Spot startet neu und will eingerichtet werden."
 
 
@@ -81746,6 +81861,8 @@ def _spot_android(job: dict, log, a: dict) -> str:
 
 
 def _spot_pc_do(action: str, a: dict) -> dict:
+    if "fb" in a:
+        _spot_fb_wunsch[0] = str(a["fb"] or "")
     if action == "spot_check":
         return _spot_check()
     if action == "spot_flash":
@@ -82028,6 +82145,7 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
                   "t5_wlan": "spot_t5_wlan", "t5_einrichten": "spot_t5_einrichten"}.get(art, "spot_einrichten")
         if action in ("spot_techo5", "spot_android", "spot_t5_einrichten"):
             args.update(ja=bool(ja), name=name or "Echo")
+    args["fb"] = _spot_fb_soll()
     r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
     if r.get("fehler"):
         raise RuntimeError(r["fehler"])
@@ -82097,6 +82215,8 @@ async def _spot_watch(dev: str, target: str) -> None:
             last_hint = x.get("hinweis") or ""
             if x.get("fertig"):
                 ok = bool(x.get("ok"))
+                if (n := x.get("passt_nicht") or {}).get("id") == "firebreak":
+                    _bst_eigen_weg("firebreak", str(n.get("text") or ""))
                 announce(("Echo Spot: " if ok else "Echo Spot – Fehler: ") + str(x.get("meldung") or ""), "info" if ok else "warn",
                          push_too=True, source="Echo Spot")
                 if ok:
@@ -125264,6 +125384,9 @@ async def j_cluster_holen(request: Request):
                                 "tempo": dict((_kv_get("cluster_tempo", {}) or {}).get(hid) or {}),
                                 "zahl": dict((_kv_get("cluster_zahl", {}) or {}).get(hid) or {})}
         event(f"Cluster: {str(st.get('name'))[:40]} rechnet mit ({st.get('kerne')} Kerne)")
+    pf = (st.get("turbo") or {}).get("programm_fehler") or {}
+    if pf.get("version") and (pf["version"], pf.get("auftrag")) == ((e := _bst_eigen("llamacpp")).get("version"), e.get("t")):   # die neue llama.cpp-Version läuft dort nicht
+        _bst_eigen_weg("llamacpp", f"{str(st.get('name'))[:40]}: {str(pf.get('text') or '')[:240]}")
     h.update(t=time.time(), status=st, annehmen=b.get("annehmen") or {}, name=cfg.get("name") or str(st.get("name") or "PC")[:40])
     if int(st.get("ts") or 0) > int(cfg.get("ts") or 0) or not cfg:   # am Gerät umgestellt: gilt
         cfg = _clu_cfg_geraet(hid, an=bool(st.get("an")), anteil=int(st.get("anteil") or 50), ts=int(st.get("ts") or 0), art=st.get("art"),
@@ -125289,6 +125412,7 @@ async def j_cluster_holen(request: Request):
         cfg = clu_cfg()["geraete"].get(hid) or cfg
         neu = int(cfg.get("ts") or 0) > int(st.get("ts") or 0)
     return {"jobs": jobs, "einst": {k: cfg.get(k) for k in ("an", "anteil", "ts")}, "befehl": h.pop("befehl", ""), "wunsch": await _clu_wunsch(),
+            "llama": _bst_eigen("llamacpp"),
             **({"app": _handy_app()} if hid.startswith("hd-") else {})}
 
 
@@ -131647,17 +131771,100 @@ async def _bst_up_cli() -> None:
         await _ca_installieren(c, "server", "")
 
 
+async def _bst_up_firebreak() -> None:
+    """Neue firebreak-Version auf dem Server ausprobieren und für alle PCs und Knoten vormerken. Es wird kein Gerät angefasst."""
+    ver = await asyncio.to_thread(_bst().neueste, {"art": "pypi", "paket": "firebreak"})
+    if not _spot_fb_gueltig(ver):
+        if _bst().neuer(ver, SPOT_FB_VER):
+            raise BausteinPasstNicht(ver, f"firebreak {ver} ist eine neue Hauptversion. Dort kann sich ändern, was auf dem Echo gelöscht wird, das muss Jarvis erst kennen.")
+        raise RuntimeError("Keine neuere Version gefunden.")
+    if g := _bst_flash():
+        raise RuntimeError(g)
+    await asyncio.to_thread(_spot_fb_einrichten, ver)
+    _bst_eigen_set("firebreak", {"version": ver, "t": int(time.time())})
+
+
+async def _bst_up_llama() -> None:
+    """Neue llama.cpp-Version samt Prüfsummen für alle Cluster-Geräte vormerken. Jedes Gerät probiert sie selbst noch einmal aus."""
+    c = _clu_modul()
+    if not c:
+        raise RuntimeError("Der Cluster-Baustein fehlt. Bitte Jarvis aktualisieren.")
+    d = _json.loads((await asyncio.to_thread(_bst().hole, "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"))[1])
+    ver = str(d.get("tag_name") or "")
+    dateien, fehlt = c.llama_dateien(ver, d.get("assets") or [])
+    if fehlt:
+        raise BausteinPasstNicht(ver, f"llama.cpp {ver} gibt es nicht für alle Geräte mit Prüfsumme (es fehlt: {', '.join(fehlt)}).")
+    x = c.llama_gueltig({"version": ver, "dateien": dateien, "t": int(time.time())})
+    if not x:
+        raise RuntimeError("Keine neuere Version gefunden.")
+    if _sys.platform == "linux" and _platform.machine() in ("x86_64", "amd64"):
+        n, summe = dateien["linux/vulkan"][0]
+        t = Path(_tempfile.mkdtemp(prefix="llama-", dir=DATA_DIR))
+        try:
+            grund = await asyncio.to_thread(_bst_llama_probe, c, n, summe, ver, t)
+        finally:
+            _shutil.rmtree(t, ignore_errors=True)
+        if grund:
+            raise BausteinPasstNicht(ver, grund)
+    _bst_eigen_set("llamacpp", x)
+
+
+def _bst_llama_probe(c, name: str, summe: str, ver: str, t: Path) -> str:
+    """Die Fassung für diesen Server laden, Prüfsumme vergleichen, starten und die Schalter nachsehen."""
+    h = _hashlib.sha256()
+    with httpx.stream("GET", f"{c._LL_BASIS}{ver}/{name}", timeout=60, follow_redirects=True) as r, (t / name).open("wb") as f:
+        r.raise_for_status()
+        for b in r.iter_bytes(1 << 20):
+            h.update(b)
+            f.write(b)
+    if h.hexdigest() != summe:
+        raise RuntimeError("Die Prüfsumme stimmt nicht, die bisherige Version bleibt.")
+    c.Turbo._auspacken(t / name, name, t / "p")
+    return c.llama_probe(t / "p" / "llama-server", ver)
+
+
+async def _bst_up_ruflo() -> None:
+    if _code_runs or RUFLO.busy:
+        raise RuntimeError("Gerade läuft ein Programmier-Auftrag, danach geht es.")
+    f = await _bst_install(["ruflo"])
+    await RUFLO.stop()       # der nächste Aufruf startet die neue Version
+    if f.get("ruflo"):
+        raise RuntimeError(f["ruflo"])
+
+
+def _bst_up_rea(was: str):
+    async def up() -> None:
+        if any(j.get("status") == "läuft" for j in _rea_jobs.values()):
+            raise RuntimeError("Das RE-Labor arbeitet gerade, danach geht es.")
+        j = _rea_jobs["einrichten"] = {"was": "einrichten", "status": "läuft", "text": "Neue Version", "prozent": 0}   # solange startet dort nichts anderes
+
+        def fs(t, p):
+            j.update(text=t, prozent=p)
+            _bst_text(was, t)
+        try:
+            v = await asyncio.to_thread(_rea().aktualisieren, was, fs)
+            j.update(status="fertig", prozent=100, text=f"{_rea_mod().NAMEN[was]} {v} ist bereit.")
+        except Exception as exc:
+            j.update(status="fertig", prozent=100, text="Die bisherige Version bleibt.")
+            if isinstance(exc, _rea_mod().ReaPasstNicht):
+                raise BausteinPasstNicht(exc.version, str(exc)) from None
+            raise
+    return up
+
+
 def _bst_eintraege() -> list[dict]:
     """Alle Bausteine mit Weg und Funktion für die installierte Version."""
     m, r = _bst(), _bst_wurzel()
-    fest_da = {"firebreak": lambda: SPOT_FB.split("==")[-1], "mediapipe": _mp_ver,
-               "llamacpp": lambda: next(iter(_re.findall(r"/download/(b\d+)/", m.lies(HERE / "assets" / "jarvis_cluster.py"))), ""),
+    fest_da = {"firebreak": _spot_fb_soll, "mediapipe": _mp_ver,
+               "llamacpp": lambda: str(_bst_eigen("llamacpp").get("version") or getattr(_clu_modul(), "LL_VER", "")),
                "rea": lambda: rea_status().get("version") or "", "ghidra": lambda: rea_status().get("ghidra") or ""}
+    ups = {"mediapipe": mp_aktualisieren, "firebreak": _bst_up_firebreak, "llamacpp": _bst_up_llama, "ruflo": _bst_up_ruflo,
+           "rea": _bst_up_rea("rea"), "ghidra": _bst_up_rea("ghidra")}
     out = [{"id": "jarvis", "name": "Jarvis-Server", "gruppe": "Grundlage", "weg": "start", "info": "alles, was Kirakodo/Jarvis_AMP liefert",
             "installiert": lambda: _vname(_current_version()), "quelle": {"art": "jarvis"}}]
     for e in m.LISTE:
-        if e["id"] == "mediapipe":
-            e = {**e, "update": mp_aktualisieren}
+        if e["id"] in ups:
+            e = {**e, "update": ups[e["id"]]}
         out.append({**e, "installiert": fest_da.get(e["id"]) or (lambda b=e["id"]: m.installiert(b, r))})
     out += [
         {"id": "strix", "name": "Strix", "gruppe": "KI", "weg": "hud", "info": "Sicherheitstests", "quelle": {"art": "pypi", "paket": "strix-agent"},
@@ -131677,8 +131884,9 @@ def _bst_eintraege() -> list[dict]:
         out.append({"id": "jadx", "name": "jadx", "gruppe": "RE-Labor", "weg": "hud", "info": "Android-Apps lesbar machen", "quelle": {"art": "github", "repo": "skylot/jadx"},
                     "installiert": _bst_jadx_lib, "update": _bst_up_jadx})
     else:
-        out.append({"id": "jadx", "name": "jadx", "gruppe": "RE-Labor", "weg": "fest", "info": "Android-Apps lesbar machen", "quelle": {"art": "github", "repo": "skylot/jadx"},
-                    "fest": "Feste Prüfsumme, kommt mit REA.", "installiert": lambda: rea_status().get("jadx") or ""})
+        out.append({"id": "jadx", "name": "jadx", "gruppe": "RE-Labor", "weg": "hud", "info": "Android-Apps lesbar machen", "quelle": {"art": "github", "repo": "skylot/jadx"},
+                    "probe": "Übersetzt vorher ein kleines Testprogramm zurück.", "umbau": "server/hud/assets/jarvis_rea.py (java_quellcode); tests/rea_test.py",
+                    "installiert": lambda: rea_status().get("jadx") or "", "update": _bst_up_rea("jadx")})
     da = {e["id"] for e in out}
     for x in BAUSTEINE_EXTRA:
         if isinstance(x, dict) and _re.fullmatch(r"[a-z0-9]{2,24}", str(x.get("id") or "")) and x["id"] not in da and callable(x.get("installiert")):
@@ -131769,14 +131977,58 @@ async def _bst_selbst_anpassen(ids: list[str]) -> None:
                 print(f"[Bausteine] {i} anpassen: {exc!r}", flush=True)
 
 
-def _bst_zurueck(bid: str) -> dict:
-    """Von Hand geholte Version verwerfen, die mit Jarvis gelieferte gilt wieder."""
-    if bid != "mediapipe" or _mp_ver() == MP_VER:
+def _bst_zurueck_ver(bid: str) -> str:
+    """Zu welcher Version der Knopf „Zurück“ führt, "" = es läuft die mit Jarvis gelieferte."""
+    m, w = _bst(), _bst_wurzel()
+    if bid == "mediapipe":
+        return MP_VER if _mp_ver() != MP_VER else ""
+    if bid == "firebreak":
+        return SPOT_FB_VER if _spot_fb_soll() != SPOT_FB_VER else ""
+    if bid == "llamacpp":
+        return getattr(_clu_modul(), "LL_VER", "") if _bst_eigen(bid) else ""
+    if bid in ("rea", "ghidra", "jadx"):
+        r = _rea()
+        return r.geliefert(bid) if r._wunsch(bid) and not (bid == "jadx" and _bst_jadx_lib()) else ""
+    if bid == "ruflo" and m.lies(w / "ruflo" / "eigene"):
+        return str((_json.loads(m.lies(w / "app" / "server" / "ruflo" / "package.json") or "{}").get("dependencies") or {}).get("@claude-flow/cli") or "")
+    if bid == "whisper" and (t := _re.search(r"^faster-whisper==(\S+)", m.lies(w / "tools" / "whisper.alt"), _re.M)):
+        return t[1]
+    return ""
+
+
+async def _bst_zurueck(bid: str, dev: str = "") -> dict:
+    """Selbst geholte Version verwerfen, die geprüfte davor gilt wieder. Die verworfene bietet das Fenster nicht noch einmal an."""
+    ziel = await asyncio.to_thread(_bst_zurueck_ver, bid)
+    if not ziel:
         return {"fehler": "Dafür gibt es keinen Weg zurück."}
-    v = _mp_ver()
-    _kv_set("mp_ver", "")
-    _bst_passt_nicht(bid, v, f"MediaPipe {v} hat bei dir nicht funktioniert.")
-    return {"ok": True, "meldung": f"MediaPipe läuft wieder mit {MP_VER}. Offene Fenster einmal neu laden."}
+    if _bst_job and not _bst_job.get("fertig"):
+        return {"fehler": "Es läuft gerade eine Aktualisierung, danach geht es."}
+    z = next(x for x in (await asyncio.to_thread(bausteine_stand))["zeilen"] if x["id"] == bid)
+    name, v, meldung = z["name"], z["voll"], ""
+    if bid == "mediapipe":
+        _kv_set("mp_ver", "")
+        meldung = f"MediaPipe läuft wieder mit {MP_VER}. Offene Fenster einmal neu laden."
+    elif bid in ("firebreak", "llamacpp"):
+        _bst_eigen_set(bid, None)
+        meldung = f"{name} läuft wieder mit {ziel}. PCs und Knoten holen sie beim nächsten Mal von selbst."
+    elif bid in ("rea", "ghidra", "jadx"):
+        if any(j.get("status") == "läuft" for j in _rea_jobs.values()):
+            return {"fehler": "Das RE-Labor arbeitet gerade, danach geht es."}
+        await asyncio.to_thread(_rea().zurueck, bid)
+        await rea_einrichten()
+        meldung = f"Ich hole {name} {ziel} zurück, das dauert ein paar Minuten."
+    else:   # ruflo, whisper: install.sh holt die alte Version, dafür liegt dieser Zettel bereit
+        if bid == "whisper" and not _srv_supported():
+            return {"fehler": "Dafür ist die Instanz zu alt. Einmal in AMP auf Update und dann Restart klicken."}
+        zettel = DATA_DIR / f"{bid}.zurueck"
+        zettel.write_text(ziel, encoding="utf-8")
+        r = await bausteine_aktualisieren([bid], dev, zurueck=ziel)
+        if r.get("fehler"):
+            zettel.unlink(missing_ok=True)
+            return r
+        meldung = f"{name} geht zurück auf {ziel}." + (" Jarvis startet dafür neu und ist ein paar Minuten weg." if r.get("neustart") else "")
+    _bst_passt_nicht(bid, v, f"{name} {v} hat bei dir nicht funktioniert.")
+    return {"ok": True, "meldung": meldung}
 
 
 # ---------------- Stand ----------------
@@ -131830,7 +132082,11 @@ def _bst_zeile(e: dict, gemerkt: dict) -> dict:
     else:
         z["status"] = "aktuell" if g.get("t") and art else "unbekannt"
     z["probe"], z["notizen"] = e.get("probe") or "", m.notizen(q, ist, neu) if z["status"] == "update" or z.get("neuer") else ""
-    z["zurueck"] = MP_VER if e["id"] == "mediapipe" and ist and ist != MP_VER else ""
+    try:
+        z["zurueck"] = _bst_zurueck_ver(e["id"]) if ist and (e.get("weg") != "start" or _srv_supported()) else ""
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Bausteine] {e['id']} zurück: {exc!r}", flush=True)
+        z["zurueck"] = ""
     passt = _bst_passt(e["id"])
     if passt and passt["version"] not in (_bst_ver(neu), _bst_ver(ist)):   # inzwischen gibt es eine andere Version: neuer Versuch
         passt = {}
@@ -131952,7 +132208,7 @@ def _bst_flash() -> str:
     return ""
 
 
-async def bausteine_aktualisieren(ids: list | None = None, dev: str = "") -> dict:
+async def bausteine_aktualisieren(ids: list | None = None, dev: str = "", zurueck: str = "") -> dict:
     """ids leer = alle mit Update. Startet einen Gedanken und kommt sofort zurück."""
     if IS_PC:
         return {"fehler": "Das geht nur auf dem Server."}
@@ -131967,6 +132223,8 @@ async def bausteine_aktualisieren(ids: list | None = None, dev: str = "") -> dic
             if i not in da:
                 return {"fehler": f"Den Baustein „{str(i)[:40]}“ kenne ich nicht."}
         z = [da[i] for i in dict.fromkeys(ids)]
+        if zurueck:   # Weg zurück: geht auch, wenn die Version gerade aktuell ist
+            z = [{**z[0], "knopf": "Zurück", "neu": zurueck}]
         if len(z) == 1 and not z[0]["knopf"]:
             x = z[0]
             if x["status"] == "fest":
@@ -132217,6 +132475,10 @@ async def _bst_pruefen_sagen(warten: float = 20) -> str:
     return "Ich prüfe gerade alles auf Updates und sage dir gleich das Ergebnis."
 
 
+# „Nimm wieder die alte Version von Ghidra“, „Setz Ruflo auf die vorige Version zurück“
+_R_BST_ZURUECK = _re.compile(r"^\s*(?:jarvis[,!]?\s+)?(?:bitte\s+)?(?:nimm|nutze|hol|setz\w*|stell\w*|geh)\s+(?:bitte\s+)?(?:wieder\s+)?"
+                             r"(?:(?:auf\s+)?die\s+(?:alte|vorige|vorherige|letzte)\s+version\s+von\s+(.{2,30}?)(?:\s+zurück)?|"
+                             r"(?:bei\s+)?(.{2,30}?)\s+(?:wieder\s+)?auf\s+die\s+(?:alte|vorige|vorherige|letzte)\s+version(?:\s+zurück)?)\s*[.!]?\s*$", _re.I)
 _bst_prev_phase2 = phase2_intent
 
 
@@ -132231,6 +132493,9 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Bausteine prüfen 
             elif (x := _R_BST_ANPASSEN.match(t) or _R_BST_NEUES.match(t)) and (bid := _bst_find_still(next(g for g in x.groups() if g))):
                 r = await bausteine_anpassen(bid, dev, "umbau" if _R_BST_ANPASSEN.match(t) else "neues")
                 say = r.get("fehler") or r["meldung"]
+            elif (x := _R_BST_ZURUECK.match(t)) and (bid := _bst_find_still(x.group(1) or x.group(2))):
+                r = await _bst_zurueck(bid, dev)
+                say = r.get("fehler") or r["meldung"]
             elif _R_BST_ALLE.match(t) or ((x := _R_BST_EINER.match(t)) and (bid := _bst_find_still(x.group(1)))):
                 r = await bausteine_aktualisieren(None if _R_BST_ALLE.match(t) else [bid], dev)
                 say = r.get("fehler") or r["meldung"]
@@ -132243,9 +132508,9 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Bausteine prüfen 
 
 @_tool("bausteine", "Fremde Bausteine von Jarvis (Ollama, OpenJarvis, Piper, Node, COLMAP, PrusaSlicer, Strix, OmniVoice, yt-dlp, ADB …) auf Updates prüfen und "
        "aktualisieren, alle oder einen. aktion = stand | pruefen | aktualisieren | anpassen (Jarvis an eine Version anpassen, die noch nicht passt oder fest ist) | "
-       "neues (neue Funktionen eines aktualisierten Bausteins einbauen) | fenster. name = Baustein (leer = alle mit Update). Manche starten Jarvis kurz neu, "
+       "neues (neue Funktionen eines aktualisierten Bausteins einbauen) | zurueck (vorige Version eines Bausteins) | fenster. name = Baustein (leer = alle mit Update). Manche starten Jarvis kurz neu, "
        "das steht in der Antwort. Für Jarvis samt PC und App: alles_aktualisieren.",
-       {"aktion": ("text", True, "stand, pruefen, aktualisieren, anpassen, neues oder fenster"), "name": ("text", False, "z. B. Ollama")}, "normal")
+       {"aktion": ("text", True, "stand, pruefen, aktualisieren, anpassen, neues, zurueck oder fenster"), "name": ("text", False, "z. B. Ollama")}, "normal")
 async def _t_bausteine(a, ctx):
     if IS_PC:
         return {"fehler": "Läuft nur auf dem Server."}
@@ -132260,6 +132525,9 @@ async def _t_bausteine(a, ctx):
             if not bid:
                 return {"fehler": "Für welchen Baustein? Bitte den Namen angeben."}
             return await bausteine_anpassen(bid, (ctx or {}).get("dev", ""), "neues" if akt.startswith("neu") else "umbau")
+        if akt.startswith(("zur", "alt", "vor")):
+            bid = _bst_find(a.get("name") or "")
+            return await _bst_zurueck(bid, (ctx or {}).get("dev", "")) if bid else {"fehler": "Für welchen Baustein? Bitte den Namen angeben."}
         if akt.startswith(("akt", "upd", "ern", "inst", "jetzt")):
             bid = ""
             if str(a.get("name") or "").strip() and _pc_norm(a["name"]) not in ("alle", "alles"):
@@ -132300,7 +132568,7 @@ async def j_bst_post(request: Request):
             return JSONResponse(r, status_code=409 if r.get("fehler") else 200)
         if b.get("aktion") in ("anpassen", "neues", "zurueck"):
             bid = str(b.get("id") or "")
-            r = _bst_zurueck(bid) if b["aktion"] == "zurueck" else await bausteine_anpassen(bid, request.headers.get("x-jarvis-device", ""), "neues" if b["aktion"] == "neues" else "umbau")
+            r = await _bst_zurueck(bid, request.headers.get("x-jarvis-device", "")) if b["aktion"] == "zurueck" else await bausteine_anpassen(bid, request.headers.get("x-jarvis-device", ""), "neues" if b["aktion"] == "neues" else "umbau")
             return JSONResponse(r, status_code=409 if r.get("fehler") else 200)
         if b.get("aktion") == "selbst":
             _kv_set(_BST_SELBST, bool(b.get("an")))
@@ -132325,7 +132593,7 @@ _BST_HTML = _CA_HTML.split("</style>")[0].replace("<title>Programm-Steuerung", "
 <div class="mut" id="msg" style="margin-top:8px" role="status"></div></section>
 <section class="card" id="lauf" hidden></section><div id="liste" class="wrap" style="padding:0;width:100%"></div>
 <section class="card"><h2>Gut zu wissen</h2><div class="mut">„Neustart“ heißt: Jarvis ist dafür ein paar Minuten weg und kommt von selbst wieder. Klappt ein Update nicht, bleibt die alte Version.<br>
-„Fest“ heißt: Diese Version ist mit Absicht festgehalten, der Grund steht dabei.<br>„Jarvis anpassen“ heißt: Jarvis baut sich für die neue Version um und testet es. Eingebaut wird es erst, wenn du den Pull Request freigibst.<br>Per Sprache: „Prüf alles auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Ollama“, „Passe Jarvis an Ruflo an“.</div>
+Neue Versionen werden erst ausprobiert. Läuft eine danach trotzdem nicht gut, bringt „Zurück zu …“ die vorige wieder.<br>„Jarvis anpassen“ heißt: Jarvis baut sich für die neue Version um und testet es. Eingebaut wird es erst, wenn du den Pull Request freigibst.<br>Per Sprache: „Prüf alles auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Ollama“, „Passe Jarvis an Ruflo an“.</div>
 <label class="row" style="margin-top:10px;flex-wrap:nowrap"><input type="checkbox" id="selbst"><span>Passt eine neue Version nicht, baut Jarvis sich von selbst um</span></label><div class="mut" id="tok" hidden>Dafür fehlt noch der GitHub-Zugang (Einstellungen, Zugangsdaten, GitHub).</div></section></div>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
