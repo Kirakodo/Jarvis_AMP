@@ -165,6 +165,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/ecc_test.py"]], s=25),
     dict(name="Crucible 3D (Bauen als Gedanke, Bild-Prüfung, Versionen, Video, 3D-Designer, Sprache, Fenster, MCP)", on="linux",
          cmd=[["py", "tests/crucible_test.py"]], s=30),
+    dict(name="Spiele + Blender (bauen per Sprache, selbst testen, Vorlage als Rückfall, Versionen, 3D-Designer, Abschottung, Fenster)", on="linux",
+         cmd=[["py", "tests/spiele_test.py"]], s=30),
     dict(name="CLI-Anything (Aufgabe -> Programm wählen, Rückfrage vor dem Installieren, Schutz, PC-Weg, selbst bauen, Sprache, Fenster)",
          cmd=[["py", "tests/clianything_test.py"]], s=45),
     dict(name="Programme lernen (Abläufe über mehrere Programme, Datenschutz, Standard aus, vormachen, im Hintergrund bedienen mit Rückfrage, Tastenkürzel, Sofort-Befehle)",

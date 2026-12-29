@@ -181,7 +181,7 @@ class Quelle:
                 o = p.split("/")[1] if p.count("/") > 1 else "einzelne Dateien"
                 ordner[o] = ordner.get(o, 0) + g
         neu = 0
-        for o in ("tools", "openjarvis", "tts/.venv", "weltblick", "scan3d", "slicer", "crucible", "ruflo", "ecc", "app"):
+        for o in ("tools", "openjarvis", "tts/.venv", "weltblick", "scan3d", "slicer", "crucible", "ruflo", "ecc", "spiele", "blender", "app"):
             for _, st in self._gehen(o):
                 neu += st.st_size if stat.S_ISREG(st.st_mode) else 0
         gesamt = sum(teile.values())

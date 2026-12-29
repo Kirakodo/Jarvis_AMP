@@ -17932,7 +17932,7 @@ const SHOW = (() => {
          Jarvis: keine Pfadleiste, kein „Bleibt das Fenster leer“, kein weißer Hintergrund, Farben/Schrift vom aktuellen Farbthema.
          Gilt für jede Seite vom eigenen Server, auch neue (FTHEME). Die Leisten gibt es nur noch für fremde Seiten. */
       if (FTHEME.intern(u)) {
-        body.innerHTML = `<div class="sw-web sw-intern"><iframe src="${esc(u)}" title="${esc(d.title)}" data-jt="1" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation allow-downloads"></iframe></div>`;
+        body.innerHTML = `<div class="sw-web sw-intern"><iframe src="${esc(u)}" title="${esc(d.title)}" data-jt="1" allow="fullscreen; autoplay; gamepad" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation allow-downloads allow-pointer-lock"></iframe></div>`;
         const f = body.querySelector("iframe"); f.addEventListener("load", () => FTHEME.apply(f));
         return;
       }
@@ -27259,6 +27259,15 @@ const RUND = (() => {
   }
   const seit = t => { const s = Date.now() / 1000 - t; return !t ? "noch nie" : s < 90 ? "gerade eben" : s < 5400 ? `vor ${Math.round(s / 60)} Min.` : s < 129600 ? `vor ${Math.round(s / 3600)} Std.` : "am " + new Date(t * 1000).toLocaleDateString("de-DE"); };
   const regler = (g, k, n, v) => `<label class="rund-rg"><span>${n}</span><input type="range" min="${k === "hell" ? 5 : 0}" max="100" value="${+v}" id="rund-${k}-${E(g.id)}" data-act="rund-set" data-k="${k}" data-id="${E(g.id)}" aria-label="${n}"><output>${+v} %</output></label>`;
+  /* ---------- gemerkte WLANs: das stärkste gewinnt, Passwörter kennt nur das Display ---------- */
+  function wlans(g, i) {
+    if (!(g.stufe >= 3)) return g.online ? `<details><summary>WLANs</summary>${GK.mut("Mehrere WLANs merken kann das Display mit der neuen Firmware. Bitte erst aktualisieren.")}</details>` : "";
+    const n = g.netze || [], aus = g.online ? "" : "disabled";
+    return `<details><summary>WLANs (${n.length} gemerkt)</summary>${n.map(s => `<div class="wn-row"><span class="rund-netz">${E(s)}${s === g.wlan_an && g.online ? " · verbunden" : ""}</span>${GK.btn("Vergessen", "rund-netzweg", { ...i, s }, "", n.length < 2 ? "disabled" : aus)}</div>`).join("")}
+      <div class="wn-row"><input type="text" id="rund-nn-${E(g.id)}" placeholder="WLAN-Name" maxlength="32" autocomplete="off" aria-label="Name des neuen WLANs"><input type="password" id="rund-np-${E(g.id)}" placeholder="Passwort" maxlength="63" autocomplete="new-password" aria-label="Passwort des neuen WLANs"></div>
+      <div class="gk-row">${GK.btn("WLAN hinzufügen", "rund-netzneu", i, "", aus)}${GK.btn("Am Display öffnen", "rund-tun", { ...i, t: "wlan_zeigen" }, "", aus)}</div>
+      ${GK.mut("Bis zu 8 WLANs. Das Display nimmt das stärkste, das gerade da ist (nur 2,4 GHz).")}</details>`;
+  }
   /* ---------- je Display eine Karte: Bild, Zustand, Regler, Schalter, Knöpfe ---------- */
   function karte(g) {
     const z = g.zustand || {}, i = { id: g.id }, neu = g.update && g.update !== g.version;
@@ -27269,7 +27278,7 @@ const RUND = (() => {
           ${g.online && g.rssi != null ? GK.bar("WLAN", GK.sig(g.rssi), GK.sig(g.rssi) + " %") : ""}${g.online && g.akku != null ? GK.bar(g.laedt ? "Akku, lädt" : "Akku", g.akku, g.akku + " %") : ""}${g.online && (g.codec === false || g.mikro === false) ? '<div class="gk-fe">Ton oder Mikrofon meldet sich nicht. „Neu starten“ hilft oft.</div>' : ""}</div></div>
         ${regler(g, "laut", "Lautstärke", z.laut)}${regler(g, "hell", "Helligkeit", z.hell)}
         <div class="gk-row">${sw("mikro", "Mikrofon", !z.mikro_aus)}${sw("wachwort", "Hört auf „Jarvis“", z.wachwort)}${sw("dnd", "Nicht stören", z.dnd)}</div>
-        <details><summary>Name, Drehung, etwas sagen</summary>
+        ${wlans(g, i)}<details><summary>Name, Drehung, etwas sagen</summary>
           <div class="wn-row"><input type="text" id="rund-name-${E(g.id)}" value="${E(g.name)}" maxlength="30" autocomplete="off" aria-label="Name">${GK.btn("Umbenennen", "rund-name", i)}</div>
           <div class="wn-row"><span>Drehung</span><select data-act="rund-set" data-k="drehung" data-id="${E(g.id)}" aria-label="Drehung">${[0, 90, 180, 270].map(w => `<option value="${w}" ${+z.drehung === w ? "selected" : ""}>${w}°</option>`).join("")}</select></div>
           <div class="wn-row"><input type="text" id="rund-text-${E(g.id)}" placeholder="z. B. Essen ist fertig" maxlength="900" autocomplete="off" aria-label="Was soll das Display sagen?">${GK.btn("Sagen", "rund-sagen", i, "", g.online ? "" : "disabled")}</div></details>`,
@@ -27357,6 +27366,15 @@ const RUND = (() => {
     if (a === "rund-name") { if (melde(await post({ aktion: "setzen", id, name: wert("rund-name-" + id) }))) { document.activeElement?.blur(); load(false); } return; }
     if (a === "rund-sagen") { const t = wert("rund-text-" + id); if (!t) return toast("Bitte erst einen Text eintragen.", "warn"); if (melde(await post({ aktion: "sagen", id, text: t }))) $("#rund-text-" + id).value = ""; return; }
     if (a === "rund-tun") { melde(await post({ aktion: b.dataset.t, id })); return load(false, true); }
+    if (a === "rund-netzneu") {
+      const pw = $("#rund-np-" + id), ssid = wert("rund-nn-" + id); if (!ssid) return toast("Bitte erst den WLAN-Namen eintragen.", "warn");
+      if (melde(await post({ aktion: "wlan_neu", id, ssid, passwort: pw?.value || "" }))) { $("#rund-nn-" + id).value = ""; if (pw) pw.value = ""; document.activeElement?.blur(); }
+      return;
+    }
+    if (a === "rund-netzweg") {
+      if (!(await jConfirm(`Soll „${ein(id).name || "Das Display"}“ das WLAN „${b.dataset.s}“ vergessen?`, { title: "WLAN vergessen", ok: "Vergessen", danger: true }))) return;
+      return void melde(await post({ aktion: "wlan_weg", id, ssid: b.dataset.s }));
+    }
     if (a === "rund-weg") {
       if (!(await jConfirm(`„${ein(id).name || "Display"}“ aus Jarvis entfernen? Es kommt dann nicht mehr an Jarvis heran. Neu verbinden geht per USB-Kabel.`, { title: "Rundes Display", ok: "Entfernen", danger: true }))) return;
       melde(await post({ aktion: "entfernen", id })); return load(false);
@@ -27405,6 +27423,7 @@ try { renderSheet(); } catch {}
 <style>
   #rund-dlg .rund-kopf { display: flex; gap: 12px; align-items: center; margin: 8px 0; } #rund-dlg .rund-kopf > div { flex: 1 1 0; min-width: 0; }
   #rund-dlg .rund-bild { width: 96px; height: 96px; border-radius: 50%; background: #000; flex: none; box-shadow: 0 0 0 3px #111, 0 0 0 4px rgba(255,255,255,.15); }
+  #rund-dlg .rund-netz { flex: 1 1 0 !important; min-width: 0; overflow-wrap: anywhere; }
   #rund-dlg .rund-neu { color: #fbbf24; }
   #rund-dlg .rund-rg { display: grid; grid-template-columns: 78px 1fr 46px; gap: 8px; align-items: center; margin: 4px 0; font-size: 13px; }
   #rund-dlg .rund-rg input { width: 100%; min-width: 0; } #rund-dlg .rund-rg output { text-align: right; font-variant-numeric: tabular-nums; }
@@ -27701,9 +27720,9 @@ const SPOT = (() => {
     meldungen: "Meldungen", kamera: "Kameras", welt: "Weltuhr", zaehler: "Zähler", wuerfel: "Würfel", lampe: "Lampe", system: "Server", design: "Aussehen", geraet: "Gerät" };
   const RTUN = { ...Object.fromEntries(Object.entries(RSEITEN).map(([k, n]) => [k, "Öffnen: " + n])), sprechen: "Mit Jarvis sprechen", jarvis: "Jarvis zeigen", seite: "Nächste Seite", vorige: "Vorige Seite",
     mikro: "Mikrofon aus/an", dnd: "Nicht stören", stumm: "Ton aus/an", lauter: "Lauter", leiser: "Leiser", heller: "Heller", dunkler: "Dunkler", wetter_sagen: "Jarvis sagt das Wetter",
-    ueberblick_sagen: "Jarvis sagt den Tagesüberblick", zeit_sagen: "Jarvis sagt die Uhrzeit", musik_pause: "Musik: Pause/weiter", musik_weiter: "Musik: nächstes Lied", licht_aus: "Alle Lichter aus",
+    ueberblick_sagen: "Jarvis sagt den Tagesüberblick", zeit_sagen: "Jarvis sagt die Uhrzeit", musik_pause: "Musik: Pause/weiter", musik_weiter: "Musik: nächstes Lied", licht_aus: "Alle Lichter aus", schreiben: "Jarvis schreiben (Tastatur)", wlan: "WLANs am Display",
     naechste_vorlage: "Nächste Vorlage", befehl_1: "Eigener Befehl 1", befehl_2: "Eigener Befehl 2", befehl_3: "Eigener Befehl 3", nichts: "Nichts" };
-  const RKNOPF = { ...RSEITEN, mikro: "Mikrofon", sprechen: "Sprechen", dnd: "Nicht stören", stumm: "Stumm" };
+  const RKNOPF = { ...RSEITEN, mikro: "Mikrofon", sprechen: "Sprechen", schreiben: "Schreiben (Tastatur)", dnd: "Nicht stören", stumm: "Stumm", wlan: "WLANs" };
   const OPT_R = { ...Object.fromEntries(["tippen", "doppeltippen", "lange_druecken", "wisch_links", "wisch_rechts", "wisch_hoch", "wisch_runter", "taste_kurz", "taste_doppelt", "taste_lang", "ein_kurz", "ein_lang", "schuetteln"]
       .map(k => [k, RTUN])), seiten: RSEITEN, apps: RSEITEN, menue_knoepfe: RKNOPF, schuettel_kraft: { leicht: "Leicht reicht", mittel: "Mittel", fest: "Nur fest" },
     klingeln: { alle: "Alle von Jarvis", eigene: "Nur hier gestellte", aus: "Nie" }, klingelton: { glocke: "Glocke", sanft: "Sanft", digital: "Digital", tief: "Tief" },
@@ -27711,7 +27730,7 @@ const SPOT = (() => {
   const oname = (k, o) => (rund() && (OPT_R[k] || {})[o]) || (OPT_K[k] || {})[o] || O[o] || o;
   const HILFE = { seiten: "In dieser Reihenfolge wischst du von der Uhr aus durch.", welt_zonen: "Zeitzonen mit Komma, z. B. America/New_York, Asia/Tokyo. Ein eigener Name geht so: Oma=Europe/Rome", licht_nur: "Leer = alle Lampen aus Home Assistant.",
     befehl_1: "Ein Satz wie beim Sprechen, z. B. „Mach das Licht im Wohnzimmer an“. Danach oben bei einer Geste oder Taste „Eigener Befehl 1“ wählen.",
-    wisch_links: "Wischen gilt auf der Uhr. Auf den anderen Seiten blätterst du damit weiter oder zurück.", ein_kurz: "Tasten doppelt, PWR und Schütteln brauchen die neue Firmware auf dem Display.",
+    wisch_links: "Wischen gilt auf der Uhr. Auf den anderen Seiten blätterst du damit weiter oder zurück.", schuettel_kraft: "Tasten doppelt, PWR, Schütteln und „Jarvis schreiben“ brauchen die neue Firmware auf dem Display.",
     firmware_auto: "Zwischen 3 und 5 Uhr, nur wenn du das Display gerade nicht benutzt. Klappt es nicht, bleibt die alte Firmware." };
   const OPT_K = { visi_platz: { baustein: "Als Baustein (Reihenfolge)", gross: "Groß hinter allem", unten: "Unten in der Mitte", ecke: "Klein in der Ecke" },
     visi_ausschnitt: { face: "Nur Gesicht", bust: "Kopf und Oberkörper" },
@@ -38559,7 +38578,7 @@ const HUB = (() => {
     /* Sven (21.12.): alles fürs Programmieren in einer eigenen Gruppe "Develop" (Programmieren, Claude-Aufträge, Sicherheitstests, RE-Labor). */
     { id: "g-dev", n: "Develop", i: "i-git", g: "tools", hub: ["code", "claude", "sx", "re"], say: ["develop", "die develop-gruppe", "develop-gruppe", "entwicklung", "entwickeln", "programmier-gruppe", "programmier-werkzeuge", "programmierwerkzeuge"] },
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
-    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible", "mcn", "dcb"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
+    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "spiele", "avatar", "crucible", "mcn", "dcb"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "clia", "plern", "voice", "stimmelernen", "audio"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
   ];
@@ -38576,6 +38595,7 @@ const HUB = (() => {
     { id: "code", n: "Programmieren", i: "i-git", run: () => SHOW.open({ type: "web", title: "Programmieren", url: "/j/code/fenster" }) },
     { id: "claude", n: "Claude-Aufträge", i: "i-bolt", run: () => SHOW.open({ type: "web", title: "Claude-Aufträge", url: "/j/claude/fenster" }) },
     { id: "crucible", n: "Crucible", i: "i-cube", run: () => SHOW.open({ type: "web", title: "Crucible", url: "/j/crucible/fenster" }) },
+    { id: "spiele", n: "Spiele", i: "i-cube", run: () => SHOW.open({ type: "web", title: "Spiele", url: "/j/spiele/fenster" }) },
     /* Verbund-Geist (Server /j/geist/fenster): alle Geräte als ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern, Lage, Not-Aus */
     { id: "geist", n: "Verbund-Geist", i: "i-brain", run: () => SHOW.open({ type: "web", title: "Verbund-Geist", url: "/j/geist/fenster" }) },
     /* Cluster (Server /j/cluster/fenster): PC und Raspberry Pi rechnen mit */
@@ -38606,7 +38626,7 @@ const HUB = (() => {
   const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
   /* Mitglieder, die ein Anzeige-Fenster öffnen (keine eigene Ansicht: Web-Fenster vom Server, Kamera-Fenster …):
      bekommen die Reiter oben im Anzeige-Fenster und öffnen am PC groß wie die übrigen Gruppen-Fenster. */
-  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster", updates: "/j/bausteine/fenster", umzug: "/j/umzug/fenster", regeln: "/j/regeln/fenster" };
+  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", spiele: "/j/spiele/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster", updates: "/j/bausteine/fenster", umzug: "/j/umzug/fenster", regeln: "/j/regeln/fenster" };
   const SWT = { camwin: d => d.type === "cam", mimik: d => d.type === "tile" && d.id === "camera", vrules: d => d.type === "vrules", vxwin: d => d.type === "vx", meeting: d => d.type === "meeting", show: d => d.type === "ask" };
   const ohneAnker = u => String(u || "").split("#")[0];   // „…/fenster#auftrag“ (Sprache, Push) ist dieselbe Funktion
   const webWin = id => {
@@ -40580,6 +40600,115 @@ const ZULETZT = (() => {
   setInterval(merken, 2000);   // auch wenn der PC einfach ausgeht
   addEventListener("pagehide", merken);
   return { jetzt, merken, get bereit() { return bereit; } };
+})();
+</script>
+<style>
+  #rtast { position: fixed; inset: 0; z-index: 2147483100; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; font-family: inherit; }
+  #rtast[hidden] { display: none; }
+  #rtast .rt-rund { position: absolute; left: 50%; top: 50%; width: 100vmin; height: 100vmin; transform: translate(-50%, -50%); font-size: 5.6vmin; color: #e8f6ff; }
+  #rtast .rt-titel { position: absolute; left: 24%; right: 24%; top: 5.4%; text-align: center; font-size: 4.6vmin; line-height: 1.3; color: var(--accent, #22d3ee); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #rtast .rt-feld { position: absolute; left: 16%; width: 68%; top: 13.2%; height: 10.8%; box-sizing: border-box; padding: 0 4.5vmin; border-radius: 6vmin; background: #0f2430; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  #rtast .rt-feld span { flex: 0 1 auto; overflow: hidden; white-space: pre; display: flex; justify-content: flex-end; }
+  #rtast .rt-feld i { flex: none; width: .6vmin; height: 6vmin; margin-left: .4vmin; background: var(--accent, #22d3ee); animation: rt-blink 1s steps(2) infinite; }
+  @keyframes rt-blink { 50% { opacity: 0; } }
+  #rtast .rt-t { position: absolute; box-sizing: border-box; border: .4vmin solid #000; border-radius: 3.4vmin; background: #0c2430; display: flex; align-items: center; justify-content: center; }
+  #rtast .rt-t.s { background: #12303e; } #rtast .rt-t.an, #rtast .rt-t.ok { background: var(--accent, #22d3ee); color: #04101a; }
+  #rtast .rt-blase { position: absolute; width: 15%; height: 14%; border-radius: 4.4vmin; background: var(--accent, #22d3ee); color: #04101a; font-size: 9vmin; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  #rtast .rt-blase[hidden] { display: none; }
+</style>
+<script>
+/* ================= Runde Tastatur (Sven 29.12.: „eigene Tastatur passend für runde Displays bei allem, wo Eingaben sind“) =================
+   Auf runden Bildschirmen (Echo Spot) statt der eckigen Android-Tastatur. Dieselbe Anordnung wie am AMOLED-Display (rund-firmware/jarvis-rund/tastatur.cpp):
+   Die Reihen folgen dem Kreis. Lange drücken: oberste Reihe = Ziffern, s = ß, ⇧ = feststellen. */
+const RTAST = (() => {
+  const REIHEN = { abc: ["qwertzuiop", "asdfghjklöä", "⇧yxcvbnmü⌫", "1,_.ß", "XO"], ABC: ["QWERTZUIOP", "ASDFGHJKLÖÄ", "⇧YXCVBNMÜ⌫", "1,_.ß", "XO"],
+    zahl: ["1234567890", "-/:;()&@\"'+", "#.,?!‗=%⌫", "a,_.*", "XO"], zeichen: ["[]{}♯%^*+=", "‗\\|~<>$€`§°", "1.,?!'\":⌫", "a,_.*", "XO"], nur: ["123", "456", "789", "⌫0O", ",X-"] };
+  const ZEIGT = { "1": "123", "#": "#+=", a: "abc", _: "⎵", X: "✕", O: "OK", "‗": "_", "♯": "#" };
+  const OBEN = [124, 186, 248, 310, 374], OBEN_N = [118, 186, 254, 322, 392];
+  const S = { el: null, ebene: "abc", fest: false, text: "", dran: null, tap: 0, uhr: 0, erledigt: false };
+  const aktiv = () => document.body.classList.contains("rund");
+  const passt = e => !!e && !e.readOnly && !e.disabled && (e.tagName === "TEXTAREA" || (e.tagName === "INPUT" && /^(text|search|password|email|url|tel|number|)$/.test(e.getAttribute("type") || "")));
+  const steuer = (r, z) => S.ebene === "nur" ? "⌫OX".includes(z) : r === 4 || (r === 3 && "1a_".includes(z)) || (r === 2 && ("⇧⌫".includes(z) || (S.ebene === "zahl" && z === "#") || (S.ebene === "zeichen" && z === "1")));
+  const sehne = y => { const q = 229 * 229 - (y - 233) ** 2; return q > 0 ? 2 * Math.sqrt(q) : 0; };
+  let W = null;
+  function bauen() {
+    if (W) return;
+    W = document.createElement("div"); W.id = "rtast"; W.hidden = true; W.setAttribute("role", "dialog"); W.setAttribute("aria-label", "Tastatur");
+    W.innerHTML = '<div class="rt-rund"><div class="rt-titel"></div><div class="rt-feld"><span></span><i></i></div><div class="rt-tasten"></div><div class="rt-blase" hidden></div></div>';
+    document.body.append(W);
+    W.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); try { W.setPointerCapture(e.pointerId); } catch {} S.erledigt = false; S.liegt = true; waehle(e); });
+    W.addEventListener("pointermove", e => { if (S.liegt && !S.erledigt) waehle(e); });
+    W.addEventListener("pointerup", e => { e.preventDefault(); if (!S.liegt) return; S.liegt = false; const t = S.dran; los(); if (t && !S.erledigt) druecken(t); });
+    W.addEventListener("pointercancel", () => { S.liegt = false; los(); });
+    for (const n of ["mousedown", "touchstart", "click", "contextmenu"]) W.addEventListener(n, e => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+  }
+  function tasten() {
+    const n = S.ebene === "nur", p = v => (v / 4.66).toFixed(2) + "%", aus = [];
+    REIHEN[S.ebene].forEach((r, i) => {
+      const o = (n ? OBEN_N : OBEN)[i], h = n ? (i === 4 ? 50 : 64) : i === 4 ? 58 : 60, w = Math.min(sehne(o), sehne(o + h), n ? (i === 4 ? 200 : 300) : i === 4 ? 236 : i === 3 ? 380 : 460);
+      const g = [...r].map(z => !steuer(i, z) ? 1 : z === "_" ? 4.2 : "1#a".includes(z) ? 1.7 : "⇧⌫".includes(z) && !n ? 1.25 : 1), je = w / g.reduce((a, b) => a + b, 0);
+      let x = 233 - w / 2;
+      [...r].forEach((z, k) => { const s = steuer(i, z), b = g[k] * je;
+        aus.push(`<div class="rt-t ${s ? "s" : ""} ${s && z === "O" ? "ok" : ""} ${s && z === "⇧" && S.ebene === "ABC" ? "an" : ""}" data-r="${i}" data-z="${escapeHtml(z)}" ${s ? 'data-s="1"' : ""} style="left:${p(x)};top:${p(o)};width:${p(b)};height:${p(h)}">${escapeHtml(s || "‗♯".includes(z) ? (z === "⇧" && S.fest ? "⇪" : ZEIGT[z] || z) : z)}</div>`); x += b; });
+    });
+    W.querySelector(".rt-tasten").innerHTML = aus.join("");
+  }
+  function zeigen() {
+    const pw = S.el && S.el.type === "password", t = [...S.text];
+    W.querySelector(".rt-feld span").textContent = pw && t.length ? "•".repeat(t.length - 1) + t[t.length - 1] : S.text.replace(/\n/g, " ");
+  }
+  function waehle(e) {   // die nächste Taste zählt, auch knapp daneben
+    let best = null, wie = innerWidth * .055;
+    for (const t of W.querySelectorAll(".rt-t")) { const r = t.getBoundingClientRect(), dx = Math.max(r.left - e.clientX, 0, e.clientX - r.right), dy = Math.max(r.top - e.clientY, 0, e.clientY - r.bottom);
+      if (dx + dy < wie) { wie = dx + dy; best = t; } }
+    if (best === S.dran) return;
+    los(); S.dran = best; if (!best) return;
+    best.classList.add("an");
+    if (!best.dataset.s && S.ebene !== "nur") { const B = W.querySelector(".rt-blase"), l = parseFloat(best.style.left) + parseFloat(best.style.width) / 2 - 7.5;
+      B.textContent = best.textContent; B.style.left = Math.max(8, Math.min(77, l)) + "%"; B.style.top = parseFloat(best.style.top) - 16.5 + "%"; B.hidden = false; }
+    const lang = () => { const z = best.dataset.z, buch = S.ebene === "abc" || S.ebene === "ABC";
+      if (best.dataset.s && z === "⌫") { S.erledigt = true; weg(); S.uhr = setTimeout(lang, 90); return; }
+      if (!buch) return;
+      if (best.dataset.r === "0") dazu(REIHEN.zahl[0][[...REIHEN[S.ebene][0]].indexOf(z)]); else if (z === "s") dazu("ß");
+      else if (best.dataset.s && z === "⇧") { S.ebene = "ABC"; S.fest = true; tasten(); } else return;
+      S.erledigt = true; los(); };
+    S.uhr = setTimeout(lang, 550);
+  }
+  function los() { clearTimeout(S.uhr); if (S.dran) { S.dran.classList.toggle("an", S.dran.dataset.z === "⇧" && S.ebene === "ABC"); S.dran = null; } W.querySelector(".rt-blase").hidden = true; }
+  function setzen(t) {
+    const max = S.el.maxLength; if (max > 0 && t.length > max) return;
+    S.text = t; S.el.value = S.el.type === "number" ? t.replace(",", ".") : t;
+    S.el.dispatchEvent(new Event("input", { bubbles: true })); zeigen();
+  }
+  function dazu(z) { setzen(S.text + z); if (S.ebene === "ABC" && !S.fest) { S.ebene = "abc"; tasten(); } }
+  function weg() { setzen([...S.text].slice(0, -1).join("")); }
+  function druecken(t) {
+    const z = t.dataset.z;
+    if (!t.dataset.s) return dazu({ "‗": "_", "♯": "#" }[z] || z);
+    if (z === "O" || z === "X") return zu(z === "O");
+    if (z === "⌫") return weg();
+    if (z === "_") return dazu(" ");
+    if (z === "⇧") { S.ebene = S.ebene === "ABC" ? "abc" : "ABC"; S.fest = false; } else S.ebene = { "1": "zahl", "#": "zeichen", a: "abc" }[z];
+    tasten();
+  }
+  function auf(el) {
+    bauen(); S.el = el; S.text = el.value || ""; S.fest = false;
+    const num = el.type === "number" || el.type === "tel" || /^(numeric|decimal)$/.test(el.dataset.rtMode || "");
+    S.ebene = num ? "nur" : S.text || /^(password|email|url)$/.test(el.type) ? "abc" : "ABC";
+    const l = (el.labels && el.labels[0] && el.labels[0].textContent.trim()) || el.getAttribute("aria-label") || el.placeholder || "Eingabe";
+    W.querySelector(".rt-titel").textContent = l.slice(0, 60); W.hidden = false; tasten(); zeigen();
+  }
+  function zu(ok) {
+    const el = S.el; S.el = null; W.hidden = true; if (!el) return;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    if (ok) { const frei = el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true })); if (frei && el.form && el.tagName === "INPUT") try { el.form.requestSubmit(); } catch {} }
+    el.blur();
+  }
+  const ruhig = el => { if (el.inputMode !== "none") { el.dataset.rtMode = el.getAttribute("inputmode") || ""; el.setAttribute("inputmode", "none"); } };   // Android-Tastatur bleibt zu
+  document.addEventListener("pointerdown", e => { S.tap = Date.now(); if (aktiv() && passt(e.target)) ruhig(e.target); }, true);
+  document.addEventListener("focusin", e => { if (!aktiv() || !passt(e.target)) return; ruhig(e.target); if (Date.now() - S.tap < 900) auf(e.target); });   // nur nach einem Tippen, nicht wenn das HUD selbst ein Feld wählt
+  document.addEventListener("click", e => { if (aktiv() && passt(e.target) && (!W || W.hidden)) auf(e.target); });
+  return { auf, zu, get offen() { return !!W && !W.hidden; } };
 })();
 </script>
 </body>

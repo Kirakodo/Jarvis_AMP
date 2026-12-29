@@ -188,6 +188,8 @@ class Samsung:
             if "NETZ_DA" in s:
                 self.p["ohne_netz"] = self.p.get("ohne_netz", 0) - 1
                 return 0, "NETZ_DA" if self.p["ohne_netz"] < 0 and not self.p.get("nie_online") else ""
+            if "warranty_bit" in s:
+                return 0, self.p.get("knox", "")
             if s == "getprop ro.build.version.sdk":
                 return 0, self.p["sdk"]
             if s == "cmd wifi status":
@@ -419,7 +421,7 @@ class PerQr(Samsung):
     def run(self, cmd, timeout=30):
         c = list(cmd)
         if self.zug < 9 and c[1:2] == ["devices"]:
-            if self.job.get("qr") or self.zug:
+            if self.job.get("hinweis") == jh.WILLKOMMEN or self.zug:
                 self.gesehen += ((self.job.get("hinweis") or "", self.job.get("qr") or ""),)
                 self.zug += 1
             return 0, "List of devices attached\n" + (f"{self.serie}\tunauthorized\n" if self.zug > 4 else "")
@@ -432,9 +434,19 @@ s.h.merken(serie=s.serie, modell="SM-G973F", offen=True)
 s.h.apk_holen = lambda job, log, a, *_p: (s.h.d.ordner.mkdir(parents=True, exist_ok=True), (s.h.d.ordner / "jarvis_helfer.apk").write_bytes(signiert(b"Z")), s.h.d.ordner / "jarvis_helfer.apk")[2]
 r = s.h.umflashen(s.job, lambda t, p=None: prot.append(str(t)), {"serie": s.serie, "id": "hd-0123456789", "token": "T" * 40, "url": "https://1.2.3.4:8765", "fp": "ab", "apk": "https://x/helfer.apk",
                                                               "ja": "SM-G973F", "ssid": "Netz", "passwort": "streng-geheim", "qr": True})
-check(r.startswith("Alles gelöscht, Jarvis-Firmware") and any("6-mal" in t and "streng-geheim" in q for t, q in s.gesehen), "Handy auf „Willkommen!“: Jarvis zeigt den QR-Code und macht danach selbst weiter")
-check(s.gesehen[-1][0] == jh.FRAGE and not s.gesehen[-1][1] and not s.job.get("qr"), "Handy hat USB-Debugging an: nur noch die eine Frage, der Code verschwindet")
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.gesehen[0][0] == jh.WILLKOMMEN and not any(q for _t, q in s.gesehen), "entsperrtes Samsung auf „Willkommen!“: gleich die Schritte von Hand, kein QR-Code, danach geht es von selbst weiter")
+check(s.gesehen[-1][0] == jh.FRAGE and not s.gesehen[-1][1] and not s.job.get("qr"), "Handy hat USB-Debugging an: nur noch die eine Frage")
 check(not any("streng-geheim" in t for t in prot), "WLAN-Passwort steht nicht im Protokoll")
+
+apk, qa = s.h.apk_holen(s.job, None, {}), {"apk": "https://x/helfer.apk", "ssid": "Netz", "passwort": "streng-geheim", "qr": True}
+for w, da in (({}, True), ({"knox": "1"}, False), ({"sperre": "0", "vb": "orange"}, False)):
+    s = Samsung({**S10, **w}, tmp / f"knox{len(w)}")
+    s.h._qr_bauen(lambda t, p=None: prot.append(str(t)), qa, apk, s.serie)
+    s.modus, s.job = "aus", {}
+    text = s.h._frisch(s.job, s.serie)
+    check(("6-mal" in text and "streng-geheim" in s.job["qr"]) if da else (text == jh.WILLKOMMEN and not s.job["qr"]),
+          "nie entsperrt: QR-Code nach dem Löschen" if da else f"schon einmal entsperrt ({w}): kein QR-Code, sondern Schritte von Hand")
+check(not any("streng-geheim" in t for t in prot), "WLAN-Passwort steht auch dann nicht im Protokoll")
 
 # ---- Jarvis tippt selbst (Sven 29.12.: „Das soll Jarvis alles selber machen“, „Bei allen Handys“). Nachgebauter Bildschirm: uiautomator liest, input tippt ----
 class Bildschirm:

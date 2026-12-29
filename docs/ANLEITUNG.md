@@ -284,7 +284,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | Kommunikation | Postfach · Mail-Designer |
 | **Develop** | Programmieren · Claude-Aufträge · Sicherheitstests · RE-Labor |
 | Labore | Verbund-Geist · Daten-Labor · Acumen · Digitaler Zwilling |
-| Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) · Minecraft-Netzwerk · Discord-Bots |
+| Kreativ | 3D-Scan · Spiele (mit Blender) · Avatar-Modus · Crucible (3D-Szenen) · Minecraft-Netzwerk · Discord-Bots |
 | Anzeige | Anzeige · Monitorwand · Bildschirm · Weltblick (Karten-Seite) |
 | KI & Stimme | KI-Werkzeuge · Programm-Steuerung · Programme lernen · Stimme |
 
@@ -493,6 +493,41 @@ Jarvis nutzt sie für ganze Szenen: Landschaften, Räume, Produkte, Stimmungsbil
 Browser ohne Fenster (vorhandenes Chrome/Chromium, sonst Chrome Headless Shell, fehlende Bibliotheken ohne root).
 Aus mit `JARVIS_CRUCIBLE=0` in `data/settings.env`, feste Version mit `JARVIS_CRUCIBLE_VERSION`. Szenen liegen in
 `jarvis/data/crucible/szenen/`. Ohne Grafikkarte rendert Crucible auf der CPU (langsamer, geht aber).
+
+## Spiele und Blender (aus einem Satz)
+
+„Bau mir ein Spiel, in dem ein Fuchs auf einer Insel Kristalle sammelt“: Jarvis schreibt das Spiel, spielt es im Browser auf
+dem Server selbst zur Probe, bessert Fehler nach, schaut sich das Bild an und schickt eine Push, wenn es fertig ist. Es läuft
+im Browser am PC (Tastatur, Maus, Gamepad) und am Handy (Knöpfe auf dem Bildschirm). Fenster **Spiele** in der Gruppe **Kreativ**.
+
+Jarvis wählt die Technik selbst und lädt je Spiel nur, was es braucht:
+
+| Baustein | Wofür |
+| --- | --- |
+| [three.js](https://github.com/mrdoob/three.js) | 3D-Bild |
+| [Rapier](https://github.com/dimforge/rapier) | Physik: Autos, Kisten, Springen, Stoßen |
+| [three-geospatial](https://github.com/takram-design-engineering/three-geospatial) | echter Himmel und Wolken je Uhrzeit |
+| [three.quarks](https://github.com/Alchemist0823/three.quarks) | Feuer, Rauch, Explosionen |
+| [postprocessing](https://github.com/pmndrs/postprocessing) | Kino-Look |
+| [howler.js](https://github.com/goldfire/howler.js) | Ton |
+| [MCP for Blender](https://github.com/ahujasid/mcp-for-blender) | 3D-Modelle aus einem Satz |
+
+- **Spielen, ändern:** „Starte das Spiel“, „Zeig mir meine Spiele“, „Ändere das Spiel: mehr Gegner und Nacht“. Jede Änderung
+  ist eine neue Version, zurück geht immer. Misslingt eine Änderung, bleibt das Spiel, wie es war.
+- **Klappt ein neues Spiel gar nicht,** liegt dort die passende von fünf Vorlagen und Jarvis sagt das auch so.
+- **Fehler beim Spielen:** Im Fenster erscheint „Reparieren lassen“.
+- **Grafik:** automatisch, hoch, mittel oder niedrig. Jarvis senkt sie selbst, wenn das Gerät zu langsam ist.
+- **Sicher:** Spiele laufen abgeschottet, ohne Zugriff auf Jarvis, Anmeldung oder Internet.
+- **Programmieren:** Bei 3D, Browser-Spielen, Effekten oder Ton kennt die Programmier-KI dieselben, zueinander passenden Pakete.
+
+**Blender** ist groß (450 MB laden, 1,1 GB auf der Platte) und kommt deshalb nur auf deinen Wunsch: „Installiere Blender“ oder
+der Knopf im Fenster **Spiele → Blender-Modelle**. Danach: „Modelliere mir einen sitzenden Fuchs“, „… zum Drucken“ (landet im
+3D-Designer). Braucht ein Spiel ein echtes Modell, baut Jarvis es von selbst mit. Blender läuft ohne Schlüssel und ohne Netz,
+nach 10 Minuten ohne Arbeit beendet es sich. Geht nur auf Servern mit x86_64-Prozessor.
+
+**Installation:** Der Baukasten (25 MB) kommt mit dem Update nach `jarvis/spiele/`, aus mit `JARVIS_SPIELE=0` in
+`data/settings.env`. Spiele liegen in `jarvis/data/spiele/`, Modelle in `jarvis/data/blender/`. Neue Versionen holt der Knopf unter
+**Updates**: Jarvis probiert sie vorher aus, „Zurück“ holt die geprüften wieder.
 
 ## Programm-Steuerung (CLI-Anything)
 
@@ -2568,7 +2603,7 @@ So geht es:
 | Taste PWR kurz | Uhr |
 
 Alles davon ist umstellbar: Aussehen → Bedienung, Wischen, Tasten am Display. Möglich sind jede Seite, sprechen, lauter/leiser, heller/dunkler,
-Mikrofon, Nicht stören, Musik, alle Lichter aus, Wetter/Uhrzeit/Tag vorlesen, nächste Vorlage, nichts und drei **eigene Befehle** (ein Satz wie beim Sprechen).
+Mikrofon, Nicht stören, Musik, alle Lichter aus, Wetter/Uhrzeit/Tag vorlesen, Jarvis schreiben, WLANs, nächste Vorlage, nichts und drei **eigene Befehle** (ein Satz wie beim Sprechen).
 Auch Schütteln lässt sich belegen. Wischen gilt auf der Uhr, auf den anderen Seiten blättert es.
 
 **Seiten:** Timer, Wecker, Stoppuhr, Fokus-Timer, Musik, Licht (mit Helligkeit und Farbe), Szenen, Vorhersage, Sonne und Mond, Kalender, Einkauf, Aufgaben,
@@ -2583,17 +2618,22 @@ Notizen, Meldungen, Kameras, Weltuhr, Zähler, Würfel, Lampe, Server, Aussehen,
 | „Zeig auf dem runden Display den Timer“ | jede Seite öffnen |
 | „Doppelt drücken am runden Display soll die Musik öffnen“ | Tasten und Gesten belegen, auch mit eigenem Satz |
 | „Sag auf dem runden Display: Essen ist fertig“ | Durchsage |
+| „Zeig die WLANs auf dem runden Display“ | WLAN-Liste am Display öffnen |
+| „Zeig die Benachrichtigungen auf dem runden Display“ | alle Meldungen mit ihren Aktionen |
 | „Setz das runde Display aufs Original zurück“ | Software vom Hersteller oder die eigene Sicherung |
 
 - **Aussehen:** Knopf „Aussehen“ oder Designer → Rundes Display. Die Vorschau ist genau das Bild, das das Display bekommt.
-- **Neues WLAN oder neue Server-Adresse:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
+- **Mehrere WLANs:** am Display „Alle Funktionen“ → Gerät → WLANs. Netz antippen, Passwort auf der runden Tastatur eintippen, OK. Bis zu 8 merkt es sich und nimmt das stärkste, das gerade da ist. Findet es keins, reicht ein Tipp auf den Bildschirm. Geht auch in Jarvis auf der Karte des Displays unter „WLANs“. Die Passwörter bleiben auf dem Display.
+- **Tastatur:** überall, wo etwas einzugeben ist: „+ Neu“ bei Einkauf, Aufgaben und Notizen, „Andere Zeit“ beim Timer, „Eintippen“ beim Zähler, Name vom Display, Frage an Jarvis. Lange drücken: oberste Reihe gibt Ziffern, s gibt ß, Umschalten stellt Großbuchstaben fest. Am Echo Spot (runder Bildschirm) erscheint dieselbe Tastatur bei jedem Eingabefeld in Jarvis, in den Android-Einstellungen nicht.
+- **Benachrichtigungen:** Seite Meldungen. Antippen öffnet eine, hoch und runter wischen blättert durch alle, nach rechts geht zurück zur Liste. Der große Knopf ist die passendste Aktion (Mail vorlesen, Kamera ansehen, Erledigt …), dazu Vorlesen, alle Aktionen (etwas dazu schreiben, in 10 Minuten nochmal, als Aufgabe merken) und Ausblenden. Links öffnen sich am Handy. Ausgeblendetes lässt sich zurückholen, solange es nicht älter als einen Tag ist.
+- **Neues WLAN oder neue Server-Adresse per USB:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
 - **Meldungen ausblenden:** Aussehen → „Meldungen von oben einblenden“ aus, oder „Blende die Benachrichtigungen auf dem runden Display aus“. Dann leuchtet das Display bei neuen Meldungen nicht auf und zeigt keinen Text.
 - **WLAN weg:** Das Display verbindet sich von selbst neu und startet dafür bei Bedarf sein Funkteil neu.
 - **Kommt nicht ins WLAN:** Das Display zeigt den Grund (WLAN nicht gefunden, Passwort falsch …). Am USB-Kabel steht er auch in Jarvis auf der Karte unter „Am USB-Kabel“, samt den Netzen, die das Display sieht, wenn du neu einrichtest.
 - **Design:** 25 Vorlagen, 8 Uhren (digital, analog, Wörter, übereinander, drei Ringe, Planeten, Reaktor, binär), 17 Hintergründe oder ein eigenes Bild, vier Karten-Stile.
 - **Timer und Wecker** klingeln am Display mit „Stopp“ und „Noch 5 Minuten“. Ob nur eigene oder alle, stellst du unter Aussehen → „Timer, Wecker und Updates“ ein.
 - **Updates** kommen über WLAN von selbst: zwischen 3 und 5 Uhr, nur wenn das Display seit 30 Minuten nicht benutzt wurde und gleich kein Wecker klingelt. Klappt es nicht, bleibt die alte Firmware. Abschaltbar unter Aussehen, sofort geht es mit „Aktualisieren“ oder „Aktualisiere alles“.
-- **Braucht die neue Firmware:** Wischen auf Funktionen, Taste doppelt, PWR-Taste, Schütteln, Akku-Anzeige, laufende Sekunden bei Timer und Stoppuhr, mehr als drei Seiten neben der Uhr.
+- **Braucht die neue Firmware:** Wischen auf Funktionen, Taste doppelt, PWR-Taste, Schütteln, Akku-Anzeige, laufende Sekunden bei Timer und Stoppuhr, mehr als drei Seiten neben der Uhr, Tastatur, WLAN-Liste, Wischen durch Meldungen und Listen.
 - **Display wird nicht gefunden:** BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen, dann „Neu prüfen“.
 - **Sicherungen** liegen auf dem PC in `~/.openjarvis/rund/`.
 
@@ -3154,8 +3194,8 @@ Dazwischen wartet es. Chat-Antworten macht es kaum schneller.
   baut die Konsole ein. Das System stammt von Hobby-Entwicklern (LineageOS 18.1, Android 11), offiziell gibt es für diese Handys keins mehr.
 - **Jarvis tippt selbst:** Es schaltet „OEM-Entsperrung“ ein, setzt auf Werkseinstellungen zurück, schaltet das Handy aus und holt es aus dem falschen Download-Modus.
 - **Gesperrt oder nie online:** Vor der Recovery prüft Jarvis am Handy, ob es wirklich entsperrt ist und nach dem Löschen im Internet war. Steht rot „Blocked By OEM Lock“ auf dem Handy, ist es noch gesperrt. Ist es entsperrt, auf dem Warnbild „Lauter“ nur **kurz** drücken, lange drücken sperrt es wieder.
-  Nur PIN oder Passwort, die Tasten zum Entsperren, den QR-Code nach dem Löschen und die Frage zum USB-Debugging verlangt das Handy von dir selbst.
-- **QR-Code nach dem Löschen:** Steht das Handy auf „Willkommen!“, 6-mal schnell auf dieselbe leere Stelle tippen und den Code aus dem Fenster „Alte Handys“ scannen.
+  Nur PIN oder Passwort, die Tasten zum Entsperren, die Einrichtung nach dem Löschen und die Frage zum USB-Debugging verlangt das Handy von dir selbst.
+- **QR-Code nach dem Löschen:** Nur bei „Alles löschen, nur Konsole“ und nur, wenn das Handy nie entsperrt war. Danach lehnt Samsung den Code für immer ab, Jarvis zeigt dann die Schritte von Hand. Steht das Handy auf „Willkommen!“, 6-mal schnell auf dieselbe leere Stelle tippen und den Code aus dem Fenster „Alte Handys“ scannen.
   WLAN, Helfer-App und USB-Debugging richtet das Handy dann selbst ein, du bestätigst nur noch „USB-Debugging zulassen“. Jarvis macht ohne Neustart weiter.
   Der Code braucht ein eingetragenes WLAN und enthält dessen Passwort. Geht keine Kamera auf, sagt Jarvis die Schritte von Hand.
 - **Fragt das Handy nach dem Löschen nach dem alten Konto**, dort einmal mit dem früheren Google- oder Samsung-Konto anmelden.

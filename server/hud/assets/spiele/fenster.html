@@ -1,0 +1,145 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spiele</title><style>
+:root{--bg:#070b12;--pan:#0d1522;--pan2:#0a111c;--line:#1d2b40;--txt:#d8e6f5;--mut:#7f93ab;--acc:#3ad1ff;--ok:#3ddc97;--bad:#ff5c7a;--warn:#ffc65c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+a{color:var(--acc)}.top{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.top h1{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--acc);margin:0 10px 0 0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tabs button.on{border-color:var(--acc);background:#0f3b55}
+.wrap{display:grid;grid-template-columns:280px minmax(0,1fr);gap:12px;padding:12px;max-width:1500px;margin:0 auto}
+.card{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
+h2{margin:0 0 8px;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.mut{color:var(--mut);font-size:12px}
+input,textarea,select{background:var(--pan2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;min-width:0}
+textarea{width:100%;min-height:70px;resize:vertical}input.grow{flex:1 1 180px}input.num{width:90px}
+button,a.k{background:#11233a;color:var(--txt);border:1px solid #24496e;border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer;white-space:nowrap;text-decoration:none}
+button:hover,a.k:hover{border-color:var(--acc)}button.pri{background:#0f3b55;border-color:var(--acc)}button:disabled{opacity:.5;cursor:default}
+.list{display:flex;flex-direction:column;gap:6px;max-height:calc(100vh - 90px);overflow:auto}
+.sz{display:flex;gap:8px;align-items:center;padding:6px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:var(--pan);min-width:0;color:inherit;text-align:left;white-space:normal}
+.sz.on{border-color:var(--acc);background:#0f2a40}.sz img,.sz .ph{width:72px;height:46px;object-fit:cover;border-radius:6px;background:#050910;flex:none}
+.sz .t{flex:1;min-width:0}.sz .t b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.st{font-size:11px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}.st.baut{color:var(--acc)}.st.fertig{color:var(--ok)}
+.st.fehler,.st.unterbrochen{color:var(--warn)}.st.archiv{color:var(--mut)}
+.view{position:relative;background:#050910;border:1px solid var(--line);border-radius:10px;overflow:hidden;aspect-ratio:16/9;width:100%;max-height:78vh}
+.view img,.view iframe{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:contain}
+.view .start{position:absolute;inset:0;margin:auto;width:max-content;height:max-content;font-size:17px;padding:12px 26px;background:#0f3b55ee;border-color:var(--acc)}
+.view.voll{position:fixed;inset:0;z-index:50;max-height:none;border:0;border-radius:0;aspect-ratio:auto;height:100%}
+.view .zu{display:none;position:absolute;right:8px;top:8px;z-index:2;opacity:.75}.view.voll .zu{display:block}
+.steps{font:12px ui-monospace,Consolas,monospace;color:var(--mut);max-height:160px;overflow:auto;margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.25);overflow-wrap:anywhere}
+.main{display:grid;gap:12px;min-width:0;align-content:start}.hide{display:none!important}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.chips button{font-size:12px;padding:4px 9px}
+.warnbox{border:1px solid var(--warn);border-radius:10px;padding:8px 10px;margin-top:8px;color:var(--warn);overflow-wrap:anywhere}
+.mt{margin-top:8px}
+@media(max-width:800px){.wrap{grid-template-columns:minmax(0,1fr)}.list{flex-direction:row;overflow-x:auto;max-height:none}.sz{min-width:220px}.view{aspect-ratio:4/5;max-height:70vh}.view.bildnur{aspect-ratio:16/9}}
+</style></head><body>
+<div class="top"><h1>Spiele</h1><div class="tabs" id="tabs"><button data-t="spiel" class="on">Spiele</button><button data-t="modell">Blender-Modelle</button></div>
+<button class="pri" id="b-neu" style="margin-left:auto">Neu</button></div>
+<div class="wrap"><div class="list" id="liste"></div><div class="main">
+<section class="card hide" id="fehlt"><h2 id="fehlt-t"></h2><div id="fehlt-x"></div><div class="row mt"><button class="pri hide" id="b-inst">Blender installieren</button></div></section>
+<section class="card hide" id="neu"><h2 id="neu-t"></h2><textarea id="n-text" maxlength="3000"></textarea>
+<div class="row mt"><input class="grow" id="n-titel" maxlength="60" placeholder="Name (optional)"><label class="row mut hide" id="n-dl"><input type="checkbox" id="n-druck"> für den 3D-Drucker</label><button class="pri" id="b-bauen">Bauen</button></div>
+<div class="chips" id="beisp"></div></section>
+<section class="card hide" id="det"><div class="row"><b id="d-titel" style="font-size:16px;flex:1;min-width:0"></b><span class="mut" id="d-rek"></span><span class="st" id="d-st"></span></div>
+<div class="mut" id="d-besch" style="margin:4px 0 8px"></div>
+<div class="view" id="view"></div>
+<div class="row mt" id="leiste"><button id="b-voll">Vollbild</button><button id="b-stumm">Ton aus</button><select id="stufe" aria-label="Grafik"><option value="">Grafik: automatisch</option><option value="hoch">Grafik: hoch</option><option value="mittel">Grafik: mittel</option><option value="niedrig">Grafik: niedrig</option></select><button id="b-neustart">Neu starten</button><span class="mut" id="fps"></span></div>
+<div class="warnbox hide" id="lauf"><div id="lauf-t"></div><button class="pri mt" id="b-rep">Reparieren lassen</button></div>
+<div class="warnbox hide" id="d-fehler"></div><div class="steps" id="d-steps"></div></section>
+<section class="card hide" id="det2"><h2>Ändern</h2><textarea id="aend" maxlength="3000"></textarea>
+<div class="row mt"><button class="pri" id="b-aend">Ändern</button><button id="b-stopp">Stopp</button><select id="vers" aria-label="Version"></select><button id="b-vers">Zurück auf Version</button></div>
+<div class="row mt" id="dl"></div><div class="row mt"><button id="b-arch"></button></div></section>
+<div class="mut" id="msg" role="status"></div></div></div>
+<script src="/j/spiele/rahmen.js"></script><script>
+const $ = i => document.getElementById(i), merk = (k, v) => { try { return v === undefined ? localStorage.getItem("spiele_" + k) : localStorage.setItem("spiele_" + k, v); } catch { return null; } };
+let D = null, art = "spiel", id = "", neu = false, rahmen = null, spielt = "", stumm = merk("stumm") === "1", fehler = "", ansicht = "";
+const ST = { baut: "wird gebaut", fertig: "fertig", fehler: "Fehler", unterbrochen: "unterbrochen", archiv: "archiviert" };
+const BEI = { spiel: ["Ein Jump-and-Run auf schwebenden Inseln, bei dem man Sterne sammelt", "Ein Autorennen am Abend an der Küste gegen die Zeit", "Eine Burg gegen Wellen von Robotern verteidigen, mit vielen Explosionen", "Ein Boot durch Sturm und Eisberge steuern"],
+  modell: ["Ein sitzender Fuchs im Low-Poly-Stil", "Ein kleiner Traktor, rot mit gelben Felgen", "Eine alte Holztruhe mit Goldbeschlägen", "Ein freundlicher Roboter mit runden Augen"] };
+const el = (t, k, x) => { const e = document.createElement(t); if (k) e.className = k; if (x !== undefined) e.textContent = x; return e; };
+const zeig = (i, an) => $(i).classList.toggle("hide", !an), liste = () => (D ? D[art === "spiel" ? "spiele" : "modelle"] : []), akt = () => liste().find(x => x.id === id);
+async function tu(b) {
+  $("msg").textContent = "";
+  try {
+    const r = await fetch("/j/spiele/aktion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ art, id, ...b }) }), j = await r.json();
+    $("msg").textContent = j.fehler || j.meldung || ""; await lade(); return j;
+  } catch { $("msg").textContent = "Jarvis antwortet gerade nicht."; return { fehler: 1 }; }
+}
+function stopp() { rahmen?.remove(); rahmen = null; spielt = ""; $("view").classList.remove("voll"); $("fps").textContent = ""; ansicht = ""; fehler = ""; zeig("lauf", false); }
+async function start() {
+  const s = akt(); if (!s?.dateien.code) return;
+  let code; try { const r = await fetch(s.dateien.code); if (!r.ok) throw 0; code = await r.text(); } catch { $("msg").textContent = "Das Spiel lädt nicht. Bitte noch einmal."; return; }
+  stopp();
+  rahmen = el("iframe"); rahmen.setAttribute("sandbox", "allow-scripts allow-pointer-lock"); rahmen.allow = "autoplay; gamepad; fullscreen"; rahmen.title = s.titel;
+  rahmen.srcdoc = spielRahmen(code, { stand: D.stand, stufe: $("stufe").value, rekord: s.rekord || 0, stumm });
+  rahmen.onload = () => rahmen?.focus(); spielt = s.id + ":" + s.version; male();
+}
+addEventListener("message", e => {
+  const d = e.data || {}; if (!rahmen || e.source !== rahmen.contentWindow || !d.spiel) return;
+  const sid = spielt.split(":")[0];
+  if (d.art === "modell") spielModell(rahmen, d, `/j/spiele/datei/spiel/${sid}/m-`);
+  else if (d.art === "stand") $("fps").textContent = `${Math.round(d.fps) || 0} Bilder/s, Grafik ${String(d.stufe || "").slice(0, 10)}`;
+  else if (d.art === "neustart") start();
+  else if (d.art === "ende" && +d.punkte > 0) fetch("/j/spiele/aktion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aktion: "rekord", id: sid, punkte: +d.punkte }) }).then(lade, () => {});
+  else if (d.art === "fehler" && !fehler) { fehler = String(d.text || "").slice(0, 1200); $("lauf-t").textContent = "Im Spiel ist ein Fehler aufgetreten: " + fehler.split("\n")[0]; zeig("lauf", true); }
+});
+function male() {
+  if (!D) return;
+  for (const b of $("tabs").children) b.classList.toggle("on", b.dataset.t === art);
+  const sp = art === "spiel", bereit = sp ? D.bereit : D.blender.bereit, L = $("liste"), alle = liste(), x = L.scrollLeft, y = L.scrollTop;
+  if (!akt() && !neu) id = (alle.find(s => s.status !== "archiv") || {}).id || "";
+  L.replaceChildren(...[...alle.filter(s => s.status !== "archiv"), ...alle.filter(s => s.status === "archiv")].map(s => {
+    const b = el("button", "sz" + (s.id === id && !neu ? " on" : "")), t = el("div", "t"), bild = s.dateien.bild ? el("img") : el("div", "ph");
+    if (s.dateien.bild) { bild.src = s.dateien.bild; bild.alt = ""; }
+    t.append(el("b", "", s.titel), el("span", "st " + s.status, ST[s.status] || s.status)); b.append(bild, t);
+    b.onclick = () => { if (id !== s.id) stopp(); id = s.id; neu = false; male(); }; return b;
+  })); L.scrollLeft = x; L.scrollTop = y;
+  zeig("fehlt", !bereit); $("fehlt-t").textContent = sp ? "Baukasten fehlt" : "Blender fehlt noch";
+  $("fehlt-x").textContent = sp ? "Der Spiele-Baukasten kommt mit dem nächsten Server-Update." : D.blender.laedt ? D.blender.text : (D.blender.text ? D.blender.text + " " : "") + "Mit Blender baut Jarvis 3D-Modelle aus einem Satz. Es lädt 450 MB und braucht danach 1,1 GB auf dem Server.";
+  zeig("b-inst", !sp && !D.blender.laedt);
+  const s = neu ? null : akt(), form = bereit && !s; zeig("neu", form); $("b-neu").disabled = !bereit;
+  if (form && $("neu").dataset.a !== art) {
+    $("neu").dataset.a = art; $("neu-t").textContent = sp ? "Neues Spiel" : "Neues 3D-Modell"; zeig("n-dl", !sp); $("n-text").placeholder = sp ? "Beschreibe dein Spiel: Welt, Figur, Ziel, Gegner, Stimmung" : "Beschreibe das Modell: Form, Haltung, Stil, Farben";
+    $("beisp").replaceChildren(...BEI[art].map(t => { const b = el("button", "", t); b.style.whiteSpace = "normal"; b.onclick = () => { $("n-text").value = t; $("n-text").focus(); }; return b; }));
+  }
+  zeig("det", !!s); zeig("det2", !!s); if (!s) return;
+  $("d-titel").textContent = s.titel; $("d-besch").textContent = s.beschreibung; $("d-st").textContent = ST[s.status] || s.status; $("d-st").className = "st " + s.status;
+  $("d-rek").textContent = s.rekord ? "Rekord: " + s.rekord : s.masse || "";
+  const V = $("view"), a = rahmen ? "spiel:" + spielt : [s.id, s.dateien.bild, !!s.dateien.code].join("|");
+  if (a !== ansicht) {
+    ansicht = a; const zu = el("button", "zu", "Schließen"); zu.onclick = voll; V.replaceChildren(); V.classList.toggle("bildnur", !rahmen);
+    if (rahmen) V.append(rahmen, zu);
+    else { if (s.dateien.bild) { const i = el("img"); i.src = s.dateien.bild; i.alt = "Bild von " + s.titel; V.append(i); } if (sp && s.dateien.code) { const b = el("button", "start", "Spielen"); b.onclick = start; V.append(b); } }
+  }
+  zeig("leiste", sp && !!rahmen); $("b-stumm").textContent = stumm ? "Ton an" : "Ton aus";
+  zeig("d-fehler", !!(s.vorlage || s.fehler)); $("d-fehler").textContent = s.vorlage ? `Dein Wunsch hat noch nicht geklappt, das hier ist meine Vorlage „${s.vorlage}“. Beschreib unten, was anders sein soll.` : s.fehler || "";
+  const S = $("d-steps"), text = (s.schritte || []).map(z => new Date(z.t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + "  " + z.text).join("\n");
+  if (S.dataset.t !== text) { S.dataset.t = text; S.style.whiteSpace = "pre-wrap"; S.textContent = text; S.scrollTop = S.scrollHeight; }
+  $("aend").placeholder = sp ? "z. B. „Mehr Gegner, es soll Nacht sein und regnen“" : "z. B. „Der Schwanz soll buschiger sein“";
+  $("b-aend").disabled = s.laeuft || !bereit; $("b-rep").disabled = s.laeuft; zeig("b-stopp", s.laeuft);
+  const alt = (s.versionen || []).filter(v => v.v !== s.version), k = s.id + alt.length + s.version; zeig("vers", sp && alt.length); zeig("b-vers", sp && alt.length);
+  if ($("vers").dataset.k !== k) { $("vers").dataset.k = k; $("vers").replaceChildren(...alt.reverse().map(v => { const o = el("option", "", `Version ${v.v}: ${v.notiz.slice(0, 40)}`); o.value = v.v; return o; })); }
+  const dl = []; if (!sp) for (const [n, t] of [["modell", "GLB laden"], ["blend", "Blender-Datei laden"]]) { const u = n === "blend" ? s.dateien.blend : s.dateien.modell; if (u) { const l = el("a", "k", t); l.href = u; l.download = ""; dl.push(l); } }
+  if (!sp && s.dateien.modell) { const b = el("button", "", "An 3D-Designer"); b.onclick = () => tu({ aktion: "drucken" }); dl.push(b); }
+  if ($("dl").dataset.k !== k + dl.length) { $("dl").dataset.k = k + dl.length; $("dl").replaceChildren(...dl); }
+  $("b-arch").textContent = s.status === "archiv" ? "Zurückholen" : "Archivieren"; $("b-arch").disabled = s.laeuft;
+}
+function voll() {
+  const V = $("view"), an = !V.classList.contains("voll"); V.classList.toggle("voll", an);
+  if (an) V.requestFullscreen?.().catch(() => {}); else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  rahmen?.focus();
+}
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) $("view").classList.remove("voll"); });
+async function lade() { try { const r = await fetch("/j/spiele/stand"); if (r.ok) { D = await r.json(); male(); } } catch { /* nächster Versuch gleich */ } }
+$("tabs").onclick = e => { const t = e.target.dataset.t; if (t && t !== art) { stopp(); art = t; id = ""; neu = false; male(); } };
+$("b-neu").onclick = () => { stopp(); neu = true; male(); $("n-text").focus(); };
+$("b-bauen").onclick = async () => { const j = await tu({ aktion: "bauen", id: "", text: $("n-text").value, titel: $("n-titel").value, druck: $("n-druck").checked }); if (j.id) { id = j.id; neu = false; $("n-text").value = $("n-titel").value = ""; male(); } };
+$("b-inst").onclick = () => tu({ aktion: "blender_einrichten" });
+$("b-aend").onclick = async () => { const j = await tu({ aktion: "aendern", text: $("aend").value }); if (j.ok) $("aend").value = ""; };
+$("b-rep").onclick = async () => { const j = await tu({ aktion: "reparieren", text: fehler }); if (j.ok) { stopp(); male(); } };
+$("b-stopp").onclick = () => tu({ aktion: "stopp" }); $("b-vers").onclick = () => { stopp(); tu({ aktion: "version", nr: +$("vers").value }); };
+$("b-arch").onclick = () => { stopp(); tu({ aktion: akt()?.status === "archiv" ? "zurueckholen" : "archivieren" }); };
+$("b-voll").onclick = voll; $("b-neustart").onclick = start; $("stufe").value = merk("stufe") || ""; $("stufe").onchange = () => { merk("stufe", $("stufe").value); start(); };
+$("b-stumm").onclick = () => { stumm = !stumm; merk("stumm", stumm ? "1" : "0"); rahmen?.contentWindow.postMessage({ art: "stumm", an: stumm }, "*"); male(); rahmen?.focus(); };
+document.addEventListener("visibilitychange", () => { if (document.hidden) rahmen?.contentWindow.postMessage({ art: "pause" }, "*"); });
+function anker() { const m = location.hash.match(/^#(spiel|modell|blender)(?:=([\w-]+))?/); if (!m) return; stopp(); art = m[1] === "spiel" ? "spiel" : "modell"; id = m[2] || ""; neu = false; male(); }
+addEventListener("hashchange", anker); anker(); lade(); (async function takt() { await new Promise(r => setTimeout(r, liste().some(s => s.laeuft) || D?.blender.laedt ? 2500 : 15000)); if (!document.hidden) await lade(); takt(); })();
+</script></body></html>

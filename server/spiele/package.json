@@ -1,0 +1,15 @@
+{
+  "name": "jarvis-spiele",
+  "private": true,
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "@takram/three-atmosphere": "0.19.1",
+    "@takram/three-clouds": "0.7.6",
+    "@takram/three-geospatial": "0.9.1",
+    "howler": "2.2.4",
+    "postprocessing": "6.39.6",
+    "quarks.core": "0.18.0",
+    "three": "0.187.0",
+    "three.quarks": "0.18.0"
+  }
+}
