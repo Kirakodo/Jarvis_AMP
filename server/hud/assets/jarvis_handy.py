@@ -14,6 +14,7 @@ am USB-Kabel sieht (nie über WLAN), und nie ein Handy mit SIM-Karte oder normal
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import re
@@ -40,6 +41,15 @@ RISIKO_LEEREN = ("Das löscht ALLES auf dem Handy: Fotos, Chats, Apps, Konten. D
 HOBBY = ("Das System dafür baut ein Hobby-Entwickler (fakemanoan), nicht LineageOS selbst. Root-Rechte (KernelSU) sind darin eingebaut. "
          "Jarvis nimmt nur genau die geprüfte Fassung.")
 ENTWICKLER = ("Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen. Danach Einstellungen → Entwickleroptionen")
+WACH = "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"
+CODE = re.compile(r"pinEntry|passwordEntry|password_entry|lockPattern|bouncer|keyguard", re.I)   # PIN, Muster oder Passwort: tippt nur der Mensch
+WERK = re.compile(r"Werkseinstellung|Werksreset|factory (data )?reset|erase all data", re.I)
+ALLES_WEG = re.compile(r"(Alles|Alle|Alle Daten) löschen|(Delete|Erase) (all|everything|all data)", re.I)
+RESET_KNOPF = re.compile(r"(Handy |Telefon |Smartphone |Gerät )?zurücksetzen|Reset( phone| device)?|Alle Daten löschen|Erase all data", re.I)
+RESET_ZEILE = re.compile(r"(Auf )?Werkseinstellungen( zurücksetzen)?|Zurücksetzen auf Werkseinstellungen|Alle Daten löschen( \(.*\))?|Factory data reset|Erase all data( \(.*\))?", re.I)
+# Menüs auf dem Weg dorthin, wenn Android keinen direkten Sprung kennt (Samsung: Allgemeine Verwaltung → Zurücksetzen, sonst System → Optionen zum Zurücksetzen)
+RESET_WEG = re.compile(r"Allgemeine Verwaltung|General management|System|Erweitert|Advanced|Zurücksetzen|Reset|(Optionen zum Zurücksetzen|Reset options)|Sichern (&|und) zurücksetzen|Backup (&|and) reset", re.I)
+RESET_SEITEN = ("-n 'com.android.settings/.Settings$FactoryResetActivity'", "-a android.settings.BACKUP_AND_RESET_SETTINGS", "-a android.settings.SETTINGS")
 PROPS = {"hersteller": "ro.product.manufacturer", "modell": "ro.product.model", "geraet": "ro.product.device", "name": "ro.product.marketname", "android": "ro.build.version.release",
          "sdk": "ro.build.version.sdk", "abi": "ro.product.cpu.abi", "oneui": "ro.build.version.oneui", "sperre": "ro.boot.flash.locked", "vb": "ro.boot.verifiedbootstate",
          "oem": "sys.oem_unlock_allowed", "boot": "ro.boot.bootloader", "lineage": "ro.lineage.version", "serie": "ro.serialno"}
@@ -278,6 +288,256 @@ class Handy:
             return None
         return f
 
+    # ---------------- Am Handy tippen: Jarvis liest den Bildschirm über adb und tippt selbst ----------------
+    def _schirm(self, serie: str) -> list[dict]:
+        """Alles, was gerade auf dem Bildschirm steht. Leer = Android verrät es gerade nicht. Alte Handys sind langsam: nochmal lesen, „App reagiert nicht“ mit „Warten“ wegtippen."""
+        k: list[dict] = []
+        for _ in range(4):
+            k = self._lesen(serie)
+            if k and not (w := next((n for n in k if (n.get("resource-id") or "").endswith("/aerr_wait")), None)):
+                return k
+            if k:
+                self._tippen(serie, w)
+            time.sleep(self.takt)
+        return k
+
+    def _lesen(self, serie: str) -> list[dict]:
+        f = "/data/local/tmp/jarvis-ui.xml"
+        out = self.sh(serie, f"rm -f {f}; uiautomator dump {f} >/dev/null 2>&1; cat {f}; rm -f {f}", 40)
+        r = []
+        for n in re.findall(r"<node\b[^>]*>", out):
+            x = {k: html.unescape(v) for k, v in re.findall(r'([\w-]+)="([^"]*)"', n)}
+            if m := re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", x.get("bounds", "")):
+                x["b"] = [int(v) for v in m.groups()]
+                r.append(x)
+        return r
+
+    def _tippen(self, serie: str, n: dict) -> None:
+        a, b, c, d = n["b"]
+        self.sh(serie, f"input tap {(a + c) // 2} {(b + d) // 2}")
+        time.sleep(self.takt / 2)
+
+    def _weiter_unten(self, serie: str, knoten: list[dict]) -> None:
+        w, h = max(n["b"][2] for n in knoten), max(n["b"][3] for n in knoten)
+        self.sh(serie, f"input swipe {w // 3} {h * 7 // 10} {w // 3} {h * 35 // 100} 600")
+        time.sleep(self.takt / 4)
+
+    @staticmethod
+    def _code(knoten: list[dict]) -> bool:
+        return any(n.get("password") == "true" or CODE.search(n.get("resource-id") or "") for n in knoten)
+
+    def _gesperrt(self, serie: str) -> bool:
+        """Fragt das Handy nach PIN, Muster oder Passwort? Ein Sperrbild zum Wischen räumt Jarvis selbst weg."""
+        if not self._code(self._schirm(serie)):
+            return False
+        self.sh(serie, WACH)
+        time.sleep(self.takt / 2)
+        return self._code(self._schirm(serie))
+
+    @staticmethod
+    def _einst(knoten: list[dict]) -> bool:
+        return any(n.get("package") == "com.android.settings" for n in knoten)
+
+    def _seite(self, job: dict, serie: str, ziel: str) -> bool:
+        """Seite der Einstellungen öffnen und warten, bis sie wirklich da ist. Alte Handys brauchen dafür lange, vorher darf Jarvis nirgends tippen."""
+        start = lambda: self.sh(serie, WACH + "; am force-stop com.android.settings; am start " + ziel)  # noqa: E731
+        out = start()
+        if "unable to resolve" in out:   # gleich nach dem Beenden kennt Android 7 die Seite kurz nicht
+            time.sleep(self.takt * 2)
+            out = start()   # nicht „am start -S“: Android 7 findet damit keine Seite
+        if re.search(r"Error|Exception", out):
+            return False
+        for _ in range(12):
+            self._halt(job)
+            time.sleep(self.takt)
+            k = self._schirm(serie)
+            if self._code(k) or self._einst(k):
+                return True
+        return False
+
+    def _halt(self, job: dict) -> None:
+        if job.get("abbrechen") and job.get("abbrechbar"):
+            raise self.d.Stop()
+
+    def _oem_schalter(self, job: dict, serie: str, name: str = r"\bOEM\b") -> str:
+        """Entwickleroptionen öffnen, „OEM-Entsperrung“ suchen und einschalten. an | grau | fehlt | code (PIN nötig) | leer = nicht lesbar"""
+        if self._gesperrt(serie):
+            return "code"
+        if not self._seite(job, serie, "-a com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key oem_unlock_enable"):
+            return ""
+        vorher, getippt = None, 0
+        for _ in range(100):   # die Liste ist lang, auf kleinen Bildschirmen über 40-mal wischen
+            self._halt(job)
+            k = self._schirm(serie)
+            if self._code(k):
+                return "code"
+            if not self._einst(k):   # Einstellungen nicht (mehr) vorn: nirgends sonst tippen
+                return ""
+            ja = next((n for n in k if n.get("resource-id") == "android:id/button1"), None)
+            if ja and getippt:   # „OEM-Entsperrung zulassen?“
+                self._tippen(serie, ja)
+                continue
+            schalter = None
+            for t in (n for n in k if re.search(name, n.get("text") or "")):
+                m = (t["b"][1] + t["b"][3]) // 2
+                schalter = schalter or next((n for n in k if (n.get("class", "").endswith("Switch") or n.get("checkable") == "true") and n["b"][1] - 60 <= m <= n["b"][3] + 60), None)
+            if schalter:
+                if schalter.get("checked") == "true":
+                    return "an"
+                if schalter.get("enabled") == "false":
+                    return "grau"
+                if getippt >= 3:
+                    return ""
+                getippt += 1
+                self._tippen(serie, schalter)
+                continue
+            jetzt = [(n.get("text"), n["b"]) for n in k]
+            if jetzt == vorher:
+                return "fehlt"
+            vorher = jetzt
+            self._weiter_unten(serie, k)
+        return ""
+
+    def _oem_warten(self, job: dict, log, serie: str, dauer: float, hand: str, wlan: bool, fertig=lambda: False) -> None:
+        """Bis die OEM-Entsperrung an ist. Jarvis schaltet selbst, der Mensch nur, wo Android es verlangt (PIN) oder der Bildschirm nicht lesbar ist."""
+        st = {"naechst": 0.0, "wlan": False, "zuletzt": None}
+        normal = job.get("hinweis") or ""
+        aus = ("Das Handy meldet, dass „OEM-Entsperrung“ noch AUS ist, so lässt es sich nicht entsperren. Bitte einschalten: " + ENTWICKLER + " → „OEM-Entsperrung“. Ist der Schalter grau oder fehlt er: "
+               "alle Google- und Samsung-Konten entfernen (Einstellungen → Konten), " + ("WLAN einschalten, " if wlan else "") + "Handy neu starten und nochmal schauen."
+               + (" Manche Handys zeigen ihn erst nach einer Woche im WLAN." if wlan else ""))
+
+        def an():
+            if fertig():
+                return True
+            if not self.ist(serie, "device"):
+                return False
+            if self.info(serie).get("oem") == "1":
+                return True
+            if time.time() < st["naechst"]:
+                return False
+            r = self._oem_schalter(job, serie)
+            if r != st["zuletzt"]:
+                st["zuletzt"] = r
+                log({"an": "Am Handy geprüft: „OEM-Entsperrung“ ist an.", "code": "Das Handy fragt nach PIN, Muster oder Passwort.", "grau": "„OEM-Entsperrung“ ist grau, Samsung gibt sie noch nicht frei.",
+                     "fehlt": "„OEM-Entsperrung“ fehlt in den Entwickleroptionen.", "": "Der Bildschirm ist gerade nicht lesbar."}[r])
+            if r == "an":
+                return self.info(serie).get("oem") != "0"   # sagt das Handy selbst „aus“, zählt das
+            st["naechst"] = time.time() + self.takt * {"code": 2, "an": 2, "": 15}.get(r, 150)
+            if r in ("grau", "fehlt") and wlan and not st["wlan"]:   # Sven 28.12.: mit alten Daten nicht ins WLAN. Deshalb nur mit seinem Ja.
+                job["hinweis"] = ("Samsung gibt „OEM-Entsperrung“ auf diesem Handy nur mit Internet frei. Dafür muss es mit den alten Daten kurz ins WLAN. "
+                                  "Einverstanden? Dann „Erledigt, weiter“ drücken, Jarvis schaltet das WLAN ein und schaut nochmal.")
+                return False
+            job["hinweis"] = "Bitte am Handy PIN, Muster oder Passwort eingeben. Den Rest tippt Jarvis selbst." if r == "code" else normal if r == "an" else aus if r else hand
+            return False
+        ende = time.time() + dauer
+        while True:
+            self.warte(job, an, max(0.0, ende - time.time()), "Die OEM-Entsperrung ist noch aus. Es wurde nichts verändert.", weiter=True)
+            if job.get("weiter") and wlan and not st["wlan"] and st["zuletzt"] in ("grau", "fehlt") and self.ist(serie, "device"):
+                st["wlan"], st["naechst"], job["hinweis"] = True, time.time() + self.takt * 10, "Jarvis hat das WLAN eingeschaltet und schaut gleich nochmal nach dem Schalter."
+                self.sh(serie, "svc wifi enable")
+                log("WLAN am Handy eingeschaltet.")
+                continue
+            if not (job.get("weiter") and self.ist(serie, "device") and self.info(serie).get("oem") == "0"):
+                return
+            log("Das Handy meldet: OEM-Entsperrung ist noch aus.")
+            job["hinweis"], st["naechst"] = aus, time.time() + self.takt * 15
+
+    def _alles_loeschen(self, job: dict, serie: str, druecken: bool = True) -> str:
+        for ziel in RESET_SEITEN:
+            if self._seite(job, serie, ziel) and (r := self._zuruecksetzen(job, serie, druecken)):
+                return r
+        return ""
+
+    def _zuruecksetzen(self, job: dict, serie: str, druecken: bool = True) -> str:
+        """Von der offenen Seite der Einstellungen bis „Alles löschen“ durchtippen. los | code (PIN nötig) | leer = kommt nicht weiter | bereit = letzter Knopf ist da (druecken=False)"""
+        vorher, zeile, werk, menues, erste, letzte, mal = None, False, False, set(), None, 0, 0   # erste = Seite mit dem ersten Knopf, letzte = wie oft der letzte gedrückt ist
+        for _ in range(50):
+            self._halt(job)
+            k = self._schirm(serie)
+            if self._code(k):
+                return "code"
+            if not self._einst(k):
+                return "los" if letzte else ""
+            texte = [n.get("text") for n in k if n.get("text")]
+            passt = lambda rx, art="": [n for n in k if rx.fullmatch((n.get("text") or n.get("content-desc") or "").strip()) and n.get("enabled") != "false" and n.get("class", "").endswith(art)]  # noqa: E731
+            werk = werk or any(WERK.search(n.get("text") or n.get("content-desc") or "") for n in k)
+            if erste and texte != erste and (n := passt(ALLES_WEG, "Button") or passt(RESET_KNOPF, "Button")):   # beide Seiten haben oft denselben Knopf
+                if not druecken:
+                    return "bereit"
+                if letzte >= 2:
+                    return "los"
+                letzte += 1
+                self._tippen(serie, n[-1])
+            elif werk and not letzte and (n := passt(RESET_KNOPF, "Button")):
+                erste, mal = texte, mal + 1
+                if mal > 5:   # der Knopf tut nichts
+                    return ""
+                self._tippen(serie, n[-1])
+            elif not zeile and not erste and (n := passt(RESET_ZEILE)) and len([x for x in k if x.get("text")]) > 1 and vorher is not None:
+                zeile = True
+                self._tippen(serie, n[-1])
+            elif not werk and (n := [x for x in passt(RESET_WEG) if (x.get("text") or "").strip() and x["text"].strip().lower() not in menues]):
+                menues.add(n[-1]["text"].strip().lower())
+                vorher = None
+                self._tippen(serie, n[-1])
+            else:
+                jetzt = [(n.get("text"), n["b"]) for n in k]
+                if jetzt == vorher:
+                    return "los" if letzte else ""
+                vorher = jetzt
+                self._weiter_unten(serie, k)
+        return ""
+
+    def _aus(self, job: dict, log, serie: str) -> bool:
+        """Handy ausschalten, damit der Mensch nur noch die Tasten halten muss."""
+        if not self.ist(serie, "device"):
+            return False
+        self.pruefen_eigen(serie)
+        self.sh(serie, "reboot -p")
+        t0 = time.time()
+        while time.time() - t0 < self.takt * 20:
+            self._halt(job)
+            if not self.ist(serie, "device"):
+                log("Jarvis hat das Handy ausgeschaltet.")
+                return True
+            time.sleep(self.takt / 2)
+        return False
+
+    def _aus_download(self, log, exe: str) -> bool:
+        """Normalen Download-Modus verlassen: samloader liest nur die Aufteilung und startet das Handy dann neu. Geschrieben wird nichts."""
+        wie = self.download_da(exe)   # prüft auch: genau eins und das richtige Modell
+        if not wie:
+            return False
+        c, out = self.d.run(self._sam(exe, *wie, "print-pit"), 90)
+        log("Das Handy war im normalen Download-Modus. Jarvis startet es neu." if c == 0 else f"Neustart aus dem Download-Modus ging nicht: {out[-160:]}")
+        return c == 0
+
+    def _wlan(self, log, serie: str, a: dict) -> None:
+        """Nach dem Löschen: WLAN aus dem Fenster eintragen, ab Android 11 geht das übers Kabel."""
+        sdk = self.sh(serie, "getprop ro.build.version.sdk")
+        self.sh(serie, "svc wifi enable")
+        if a.get("ssid") and sdk.isdigit() and int(sdk) >= 30:
+            r = self.sh(serie, f"cmd wifi connect-network {q(a['ssid'])} " + (f"wpa2 {q(a['passwort'])}" if a.get("passwort") else "open"), 40)
+            log(f"WLAN „{a['ssid']}“: {r[-120:] or 'eingetragen'}")
+
+    def _nach_loeschen(self, job: dict, log, serie: str, a: dict, pct: float) -> None:
+        """Samsung nimmt fremde Systeme erst an, wenn der Schalter „OEM-Entsperrung“ nach dem Löschen wieder zu sehen ist (braucht Internet)."""
+        self._wlan(log, serie, a)
+        self.d.step(job, log, "OEM-Entsperrung nochmal prüfen", pct, "Jarvis prüft das selbst, das Handy bitte nur eingeschaltet lassen.")
+        st = {"naechst": 0.0}
+
+        def da():
+            if not self.ist(serie, "device") or time.time() < st["naechst"]:
+                return False
+            st["naechst"] = time.time() + self.takt * 15
+            r = self._oem_schalter(job, serie)
+            if r in ("an", "grau", ""):   # grau = schon entsperrt
+                return True
+            job["hinweis"] = ("Bitte am Handy PIN, Muster oder Passwort eingeben." if r == "code" else
+                              "Das Handy muss einmal ins Internet, vorher nimmt Samsung kein neues System an. Bitte am Handy mit dem WLAN verbinden. Jarvis prüft dann von selbst weiter.")
+            return False
+        self.warte(job, da, 7200, "Das Handy zeigt „OEM-Entsperrung“ noch nicht wieder an. Es muss im WLAN sein. Danach einfach nochmal starten, es geht dann hier weiter.", weiter=True)
+
     def helfer_stand(self, serie: str) -> dict:
         """Was die Helfer-App über sich sagt: verbunden, verbindung, wlan, besitzer, gesperrt, zeilen"""
         x = re.findall(r"^\s*jarvis\.(\w+)=(.*?)\s*$", self.sh(serie, f"dumpsys activity service {PKG}/.Dienst", 20), re.M)
@@ -436,15 +696,40 @@ class Handy:
             self.d.ordner.mkdir(parents=True, exist_ok=True)
             merk.write_text(json.dumps(alt), encoding="utf-8")
         if kennung() == alt["kennung"]:
-            for ziel in ("-n 'com.android.settings/.Settings$FactoryResetActivity'", "-a android.settings.BACKUP_AND_RESET_SETTINGS", "-a android.settings.SETTINGS"):   # die passende Seite gleich öffnen
-                if not re.search(r"Error|Exception", self.sh(serie, "am start " + ziel)):
-                    break
-            self.d.step(job, log, "Alles löschen", 15, "Jetzt am Handy: erst dein Google- und Samsung-Konto entfernen (Einstellungen → Konten). Dann Einstellungen → Allgemeine Verwaltung (oder System) → "
-                        "Zurücksetzen → „Auf Werkseinstellungen zurücksetzen“ → „Alles löschen“. Danach startet es neu: Einrichtung überspringen, KEIN Konto und KEIN WLAN. " + ENTWICKLER
-                        + " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen.")
+            danach = (" Danach startet es neu: Einrichtung überspringen, KEIN Konto und KEIN WLAN. " + ENTWICKLER + " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen. Den Rest macht Jarvis.")
+            hand = ("Jetzt am Handy: Einstellungen → Allgemeine Verwaltung (oder System) → Zurücksetzen → „Auf Werkseinstellungen zurücksetzen“ → „Alles löschen“. "
+                    "Fragt es nach einem Konto, dort abmelden (Einstellungen → Konten)." + danach)
+            self.d.step(job, log, "Alles löschen", 15, "Jarvis tippt sich selbst zum Zurücksetzen auf Werkseinstellungen durch, bitte nicht dazwischen tippen." + danach)
+            v = {"mal": 0, "naechst": 0.0, "los": 0.0}
 
             def neu():
-                return self.ist(serie, "device") and (k := kennung()) and k != alt["kennung"]
+                if not self.ist(serie, "device") or not (k := kennung()):
+                    return False
+                if k != alt["kennung"]:
+                    return True
+                if v["los"] and time.time() - v["los"] > self.takt * 90:   # bestätigt, aber es läuft einfach weiter
+                    v.update(los=0.0, mal=v["mal"] + 1)
+                    log("Das Handy hat trotz Bestätigung nicht gelöscht.")
+                    if v["mal"] >= 3:
+                        job["hinweis"] = hand
+                if v["los"] or v["mal"] >= 3 or time.time() < v["naechst"]:
+                    return False
+                r = "code" if self._gesperrt(serie) else ""
+                if not r:
+                    self.pruefen_eigen(serie)
+                    r = self._alles_loeschen(job, serie)
+                v["naechst"] = time.time() + self.takt * (2 if r == "code" else 10)
+                if r == "code":
+                    job["hinweis"] = "Bitte am Handy PIN, Muster oder Passwort eingeben, dann geht es weiter. Fragt es nach dem Samsung-Konto, dessen Passwort eingeben." + danach
+                elif r == "los":
+                    v["los"] = time.time()
+                    log("Jarvis hat das Löschen am Handy bestätigt.")
+                else:
+                    v["mal"] += 1
+                    if v["mal"] >= 3:
+                        log("Jarvis kommt in den Einstellungen dieses Handys nicht selbst weiter.")
+                        job["hinweis"] = hand
+                return False
             self.warte(job, neu, 14400, "Das Handy meldet sich noch nicht gelöscht zurück. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
         log("Das Handy ist komplett gelöscht (neue Android-Kennung).")
         text = self.einrichten(job, log, {**a, "serie": serie, "konsole": True}, 45, 99)
@@ -600,9 +885,9 @@ class Handy:
             log(f"LineageOS {dat['version']} für {e['code']} ist geladen und geprüft.")
             if not self.ist(serie, "sideload"):
                 if not st.get("recovery"):
-                    self._entsperren(job, log, serie, e, st)
+                    self._entsperren(job, log, exe, serie, e, st, a)
                     if e["art"] == "qcom" and not self.stand().get("vbmeta"):
-                        self._vbmeta(job, log, exe, serie, e, dat)
+                        self._vbmeta(job, log, exe, serie, e, dat, a)
                     self._recovery(job, log, exe, serie, e, dat)
                 else:
                     self._ins_recovery(job, log, serie, e)
@@ -696,10 +981,10 @@ class Handy:
         log(f"LineageOS {f['version']} für {e['code']} und TWRP sind geladen und geprüft.")
         if not self._in_twrp(serie):
             if self.ist(serie, "device") and not self.stand().get("offen"):
-                self.sh(serie, "am start -a com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS")
-                d.step(job, log, "OEM-Entsperrung prüfen", 31, "Am Handy in den Entwickleroptionen muss „OEM-Entsperrung“ AN sein (WLAN brauchst du dafür nicht). Sind sie nicht offen: " + ENTWICKLER
-                       + ". Ist der Schalter an, hier „Erledigt, weiter“ drücken. Danach wird alles auf dem Handy gelöscht.")
-                self.warte(job, lambda: None, 7200, "Die OEM-Entsperrung wurde nicht bestätigt. Es wurde nichts verändert.", weiter=True)
+                hand = ("Am Handy in den Entwickleroptionen muss „OEM-Entsperrung“ AN sein (WLAN brauchst du dafür nicht). Sind sie nicht offen: " + ENTWICKLER
+                        + ". Ist der Schalter an, hier „Erledigt, weiter“ drücken. Danach wird alles auf dem Handy gelöscht.")
+                d.step(job, log, "OEM-Entsperrung prüfen", 31, "Jarvis öffnet die Entwickleroptionen und schaltet „OEM-Entsperrung“ selbst ein (WLAN brauchst du dafür nicht). Danach wird alles auf dem Handy gelöscht.")
+                self._oem_warten(job, log, serie, 7200, hand, wlan=False)   # mit alten Daten nie ins WLAN
                 self.merken(offen=True)
             wie = self.in_download(job, log, exe, serie, e, 33)
             d.step(job, log, "Werkzeug-System TWRP aufspielen", 35, "")
@@ -809,62 +1094,84 @@ class Handy:
         self.merken(system=version)
         log(f"LineageOS {version} ist vollständig drauf.")
 
-    def _entsperren(self, job: dict, log, serie: str, e: dict, st: dict) -> None:
-        """Bootloader entsperren. Das Entscheidende passiert mit Absicht am Handy selbst: Schalter umlegen, Taste halten, bestätigen."""
-        i = self.info(serie) if self.ist(serie, "device") else {}
+    def _entsperren(self, job: dict, log, exe: str, serie: str, e: dict, st: dict, a: dict) -> None:
+        """Bootloader entsperren. Jarvis macht alles, was über das Kabel geht. Tasten halten und bestätigen verlangt Samsung am Handy selbst."""
         offen = lambda x: x.get("sperre") == "0" or x.get("vb") == "orange"  # noqa: E731
-        if offen(i) or st.get("offen"):
+        if st.get("offen"):
+            log("Der Bootloader ist schon entsperrt.")
+            return
+        if not self.ist(serie, "device") and self._aus_download(log, exe):   # vom letzten Versuch noch im Download-Modus
+            self.d.step(job, log, "Handy startet neu", 36, "Das Handy war im Download-Modus. Jarvis startet es gerade normal, du musst nichts tun.")
+            self.warte(job, lambda: self.ist(serie, "device"), 600, "Das Handy meldet sich nach dem Neustart nicht. „Leiser“ + „Ein/Aus“ länger als 7 Sekunden halten, bis es neu startet, dann nochmal starten.")
+        i = self.info(serie) if self.ist(serie, "device") else {}
+        if offen(i):
             self.merken(offen=True)
             log("Der Bootloader ist schon entsperrt.")
             return
         if i.get("oem") != "1":
             datum = "Zuerst Einstellungen → Allgemeine Verwaltung → Datum und Uhrzeit: von Hand auf heute vor 2 Jahren stellen und das Handy neu starten. Dann " if e["art"] == "a21s" else ""
-            self.d.step(job, log, "OEM-Entsperrung einschalten", 36, "Jetzt am Handy, WLAN muss an sein: " + datum + ENTWICKLER + " → „OEM-Entsperrung“ einschalten."
-                        + (" Das Handy löscht sich dabei." if e["art"] == "universal7904" else "") + " Fehlt der Schalter, das Handy eine Woche lang im WLAN eingeschaltet lassen und dann nochmal schauen.")
-            ende = time.time() + 7200
-            while True:
-                self.warte(job, lambda: (self.ist(serie, "device") and self.info(serie).get("oem") == "1") or (e["art"] == "universal7904" and not self.usb()), max(0.0, ende - time.time()),
-                           "Die OEM-Entsperrung ist noch aus. Es wurde nichts verändert.", weiter=True)
-                if not (job.get("weiter") and self.ist(serie, "device") and self.info(serie).get("oem") == "0"):
-                    break
-                log("Das Handy meldet: OEM-Entsperrung ist noch aus.")
-                job["hinweis"] = ("Das Handy meldet, dass „OEM-Entsperrung“ noch AUS ist, so lässt es sich nicht entsperren. Bitte einschalten: " + ENTWICKLER + " → „OEM-Entsperrung“. Ist der Schalter grau oder fehlt er: "
-                                  "alle Google- und Samsung-Konten entfernen (Einstellungen → Konten), WLAN einschalten, Handy neu starten und nochmal schauen. Manche Handys zeigen ihn erst nach einer Woche im WLAN.")
-        nochmal = "Danach löscht sich das Handy und startet neu. Dann: Einrichtung überspringen, mit dem WLAN verbinden, kein Konto anmelden. " + ENTWICKLER + \
-            ": „OEM-Entsperrung“ muss noch an sein, dazu „USB-Debugging“ einschalten und die Frage am Handy bestätigen."
+            hand = ("Jetzt am Handy: " + datum + ENTWICKLER + " → „OEM-Entsperrung“ einschalten."
+                    + (" Das Handy löscht sich dabei." if e["art"] == "universal7904" else "") + " Fehlt der Schalter, das Handy eine Woche lang im WLAN eingeschaltet lassen und dann nochmal schauen.")
+            self.d.step(job, log, "OEM-Entsperrung einschalten", 36, hand if datum else "Jarvis öffnet die Entwickleroptionen und schaltet „OEM-Entsperrung“ selbst ein. Fragt das Handy nach der PIN, bitte eingeben.")
+            self._oem_warten(job, log, serie, 7200, hand, wlan=True, fertig=lambda: e["art"] == "universal7904" and not self.usb())
+        sdk = str(i.get("sdk") or "")
+        selbst = bool(a.get("ssid")) and sdk.isdigit() and int(sdk) >= 30
+        nochmal = "Danach löscht sich das Handy und startet neu. Dann: Einrichtung überspringen, kein Konto anmelden" + (". " if selbst else ", mit dem WLAN verbinden. ") + ENTWICKLER + \
+            " → „USB-Debugging“ einschalten und die Frage am Handy bestätigen. Den Rest macht Jarvis."
         if e["art"] == "universal7904":
             self.d.step(job, log, "Handy neu einrichten", 42, nochmal)
             self.warte(job, lambda: self.ist(serie, "device") and self.info(serie).get("oem") == "1", 14400, "Das Handy meldet sich noch nicht. Ist USB-Debugging an, einfach nochmal starten.")
         else:
-            self.d.step(job, log, "Bootloader am Handy entsperren", 42, "Jetzt wird das Handy gelöscht. " + e["down"] + " Auf dem Warnbild „Lauter“ LANG drücken, bis die Frage zum Entsperren kommt, "
-                        "dann mit „Lauter“ bestätigen. " + nochmal)
-            normal = job["hinweis"]
+            tasten = lambda: (e["down"].replace("Handy ausschalten.", "Jarvis hat das Handy ausgeschaltet. Das USB-Kabel abziehen.") if self._aus(job, log, serie) else e["down"]) \
+                + " Auf dem Warnbild „Lauter“ LANG drücken, bis die Frage zum Entsperren kommt, dann mit „Lauter“ bestätigen. Das verlangt Samsung am Handy selbst. " + nochmal  # noqa: E731
+            self.d.step(job, log, "Bootloader am Handy entsperren", 42, "Jetzt wird das Handy gelöscht. " + tasten())
             falsch = ("Das Handy ist im normalen Download-Modus („Downloading…“), dort lässt es sich NICHT entsperren. „Leiser“ + „Ein/Aus“ länger als 7 Sekunden halten, bis es neu startet. "
-                      "In den Entwickleroptionen prüfen, dass „OEM-Entsperrung“ an ist, und alle Google-Konten entfernen. Dann nochmal: " + e["down"]
-                      + " Auf dem Warnbild „Lauter“ LANG halten, nicht kurz drücken, bis die Frage zum Entsperren kommt, und mit „Lauter“ bestätigen. " + nochmal)
+                      "Dann nochmal: " + e["down"] + " Auf dem Warnbild „Lauter“ LANG halten, nicht kurz drücken, bis die Frage zum Entsperren kommt, und mit „Lauter“ bestätigen. " + nochmal)
+            v = {"seit": 0.0, "mal": 0, "wieder": False}
 
             def entsperrt():
                 if self.ist(serie, "device"):
-                    i = self.info(serie)
-                    if job["hinweis"] == falsch:
-                        job["hinweis"] = normal
-                    return offen(i)
-                if job["hinweis"] != falsch and any(p in DOWNLOAD_PIDS for p in self.usb()):
-                    log("Das Handy ist im normalen Download-Modus statt auf dem Bild zum Entsperren.")
+                    v["seit"] = 0.0
+                    x = self.info(serie)
+                    if offen(x):
+                        return True
+                    if v["wieder"] and x.get("modell") and self.sh(serie, "getprop sys.boot_completed") == "1":   # Jarvis hat es aus dem Download-Modus geholt: neuer Anlauf
+                        v["wieder"] = False
+                        if x.get("oem") == "0":
+                            log("„OEM-Entsperrung“ ist wieder aus, Jarvis schaltet sie nochmal ein.")
+                            self._oem_schalter(job, serie)
+                        job["hinweis"] = "Nochmal, das Handy war im falschen Modus („Lauter“ wurde nur kurz gedrückt). " + tasten()
+                    return False
+                if not any(p in DOWNLOAD_PIDS for p in self.usb()):
+                    v["seit"] = 0.0
+                    return False
+                v["seit"] = v["seit"] or time.time()
+                if job["hinweis"] == falsch or time.time() - v["seit"] < self.takt * 5:   # kurz warten: vielleicht ist es noch unterwegs
+                    return False
+                log("Das Handy ist im normalen Download-Modus statt auf dem Bild zum Entsperren.")
+                v["mal"] += 1
+                if v["mal"] <= 5 and self._aus_download(log, exe):
+                    v.update(wieder=True, seit=0.0)
+                    job["hinweis"] = "Das Handy war im falschen Modus. Jarvis startet es neu und schaltet es dann wieder aus, bitte kurz warten."
+                else:
                     job["hinweis"] = falsch
+                    v["wieder"] = True
                 return False
             self.warte(job, entsperrt, 14400,
                        "Das Handy meldet sich noch nicht entsperrt. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
         self.merken(offen=True)
+        if e["art"] != "qcom":   # Snapdragon wird gleich nochmal gelöscht und danach geprüft
+            self._nach_loeschen(job, log, serie, a, 44)
 
-    def _vbmeta(self, job: dict, log, exe: str, serie: str, e: dict, dat: dict) -> None:
+    def _vbmeta(self, job: dict, log, exe: str, serie: str, e: dict, dat: dict, a: dict) -> None:
         wie = self.in_download(job, log, exe, serie, e, 46)
         self.d.step(job, log, "Prüfung beim Start abschalten (vbmeta)", 48, "")
         self.flash(job, log, exe, wie, "VBMETA", dat["vbmeta"], 48, 50, False)
         self.merken(vbmeta=True)
-        self.d.step(job, log, "Handy nochmal neu einrichten", 50, "Das Handy verlangt jetzt „Auf Werkseinstellungen zurücksetzen“: bestätigen. Dann wieder: Einrichtung überspringen, WLAN, kein Konto. "
-                    + ENTWICKLER + ": „OEM-Entsperrung“ muss an sein, „USB-Debugging“ einschalten und die Frage bestätigen.")
+        self.d.step(job, log, "Handy nochmal neu einrichten", 50, "Das Handy verlangt jetzt „Auf Werkseinstellungen zurücksetzen“: bestätigen. Dann wieder: Einrichtung überspringen, kein Konto. "
+                    + ENTWICKLER + " → „USB-Debugging“ einschalten und die Frage bestätigen. Den Rest macht Jarvis.")
         self.warte(job, lambda: self.ist(serie, "device"), 14400, "Das Handy meldet sich noch nicht. Ist USB-Debugging an, einfach nochmal starten, es geht dann hier weiter.")
+        self._nach_loeschen(job, log, serie, a, 51)
 
     def _recovery(self, job: dict, log, exe: str, serie: str, e: dict, dat: dict) -> None:
         wie = self.in_download(job, log, exe, serie, e, 52)

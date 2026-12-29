@@ -312,28 +312,200 @@ check(any("beyond1lte" in u and len(h) == 64 for u, h in s.geladen) and not any(
 check(s.job["schritte"].index("Bootloader am Handy entsperren") < s.job["schritte"].index("Lineage-Recovery aufspielen") < s.job["schritte"].index("LineageOS aufspielen"), "Reihenfolge stimmt")
 check(s.h.stand().get("fertig") and s.job["geraet"]["lineage"] == "23.0", "Stand gemerkt")
 
-# Svens S10 am 29.12.: „Erledigt, weiter“ gedrückt, obwohl der Schalter aus war, dann 2 Stunden im normalen Download-Modus ohne Hinweis
-class S10falsch(Samsung):
+# ---- Jarvis tippt selbst (Sven 29.12.: „Das soll Jarvis alles selber machen“, „Bei allen Handys“). Nachgebauter Bildschirm: uiautomator liest, input tippt ----
+class Bildschirm:
+    """Einstellungen eines Handys als Liste von Zeilen, davon sind 6 auf einmal zu sehen."""
+    seite, oben, pin, schalter = "start", 0, False, "da"   # schalter: da | fehlt | grau
+
+    def zeilen(self):
+        z = {"start": ["Uhr"],
+             "entwickler": [f"Option {n}" for n in range(9)] + ([] if self.schalter == "fehlt" else [("OEM-Entsperrung", self.p["oem"] == "1")]) + [f"Option {n}" for n in range(9, 14)],
+             "frage": ["OEM-Entsperrung zulassen?", "#Abbrechen", "#Aktivieren"], "code": ["PIN eingeben", "!"],
+             "haupt": [f"Menü {n}" for n in range(8)] + ["Allgemeine Verwaltung", "Menü 9"], "verwaltung": ["Allgemeine Verwaltung", "Datum und Uhrzeit", "Zurücksetzen"],
+             "liste": ["Zurücksetzen", "Alle Einstellungen zurücksetzen", "Netzwerkeinstellungen zurücksetzen", "Auf Werkseinstellungen zurücksetzen"],
+             "reset": ["Auf Werkseinstellungen zurücksetzen", "Alle Daten werden gelöscht"] + [f"App {n}" for n in range(9)] + ["#Zurücksetzen"], "alles": ["Alle Daten löschen?", "#" + self.p.get("letzter", "Alles löschen")]}
+        return z[self.seite][self.oben:self.oben + 6]
+
+    def bild(self):
+        r = ['<node text="" class="android.widget.FrameLayout" package="com.android.settings" bounds="[0,0][1080,2000]" />']
+        for n, z in enumerate(self.zeilen()):
+            y = 200 + n * 250
+            x = f'package="com.android.settings" bounds="[40,{y}][700,{y + 100}]"'
+            if isinstance(z, tuple):
+                r += [f'<node text="{z[0]}" class="android.widget.TextView" checkable="false" {x} />',
+                      f'<node text="" class="android.widget.Switch" checkable="true" checked="{str(z[1]).lower()}" enabled="{str(self.schalter != "grau").lower()}" package="com.android.settings" bounds="[900,{y}][1040,{y + 100}]" />']
+            elif z == "!":
+                r.append(f'<node text="" class="android.widget.EditText" password="true" {x} />')
+            else:
+                r.append(f'<node text="{z.strip("#")}" class="android.widget.{"Button" if z[0] == "#" else "TextView"}" ' + ('resource-id="android:id/button1" ' if z == "#Aktivieren" else "") + x + " />")
+        return "<?xml version='1.0'?><hierarchy>" + "".join(r) + "</hierarchy>"
+
+    def tipp(self, y):
+        n = (y - 200) // 250
+        z = (self.zeilen() + [""] * 9)[n]
+        self.getippt = [*getattr(self, "getippt", []), z if isinstance(z, str) else z[0]]
+        if isinstance(z, tuple) and self.schalter == "da":
+            self.auf("code" if self.pin else "frage")
+        elif z == "#Aktivieren":
+            self.p["oem"] = "1"
+            self.auf("entwickler")
+        elif z == "Allgemeine Verwaltung" and self.seite == "haupt":
+            self.auf("verwaltung")
+        elif z == "Zurücksetzen" and self.seite == "verwaltung":
+            self.auf("liste")
+        elif z == "Auf Werkseinstellungen zurücksetzen" and self.seite == "liste":
+            self.auf("reset")
+        elif z == "#Zurücksetzen" and self.seite == "reset":
+            self.auf("code" if self.pin else "alles")
+        elif self.seite == "alles" and z[0:1] == "#":
+            self.p["kennung"] = "00000000deadbeef"
+            self.apps.clear()
+            self.auf("start")
+
+    def auf(self, seite):
+        self.seite, self.oben = seite, 0
+
+    def finger(self, s):
+        """Antwort auf einen Befehl für Bildschirm und Tasten, None = etwas anderes"""
+        if "uiautomator dump" in s:
+            return self.bild()
+        if s.startswith("input tap"):
+            self.tipp(int(s.split()[3]))
+        elif s.startswith("input swipe"):
+            self.oben = max(0, min(self.oben + 3, {"entwickler": 9 if self.schalter != "fehlt" else 8, "reset": 6, "haupt": 4}.get(self.seite, 0)))
+        elif "APPLICATION_DEVELOPMENT_SETTINGS" in s:
+            self.auf("entwickler")
+        elif "FactoryResetActivity" in s:
+            if self.p.get("nur_liste"):
+                return "Error: Activity class does not exist"
+            self.auf("reset")
+        elif s.endswith("android.settings.SETTINGS"):
+            self.auf("haupt")
+        elif "BACKUP_AND_RESET" in s:
+            if self.p.get("nur_liste") == "haupt":
+                return "Error: Intent does not match any activities"
+            self.auf("liste")
+        elif s == "reboot -p":
+            self.modus, self.ausgeschaltet = "aus", getattr(self, "ausgeschaltet", 0) + 1
+        elif s == "svc wifi enable" and self.p.get("oem") == "0" and self.schalter in ("fehlt", "grau"):
+            self.schalter = "da"
+        else:
+            return None
+        return ""
+
+
+class SelbstTipper(Bildschirm, Samsung):
+    """Der Mensch drückt nur, was Samsung am Gerät verlangt. Beim ersten Mal drückt er „Lauter“ zu kurz."""
+    zu_kurz, neu_gestartet = 1, 0
+
+    def run(self, cmd, timeout=30):
+        c = list(cmd)
+        if "print-pit" in c:
+            assert self.modus == "download" and "--no-reboot" not in c
+            self.modus, self.neu_gestartet = "device", self.neu_gestartet + 1
+            return 0, "Releasing device"
+        if c[3:4] == ["shell"] and c[1:3] == ["-s", self.serie] and self.modus == "device":
+            r = self.finger(c[4])
+            if r is not None:
+                self.shell.append(c[4])
+                return 0, r
+        return super().run(cmd, timeout)
+
+    def mensch(self, name, hinweis):
+        if name == "Bootloader am Handy entsperren":
+            self.erst = hinweis
+            assert self.modus == "aus" and "LANG" in hinweis and "gelöscht" in hinweis
+            threading.Thread(target=self.tasten, daemon=True).start()
+        elif name != "OEM-Entsperrung einschalten" and name != "Alles löschen":
+            super().mensch(name, hinweis)
+
+    def tasten(self):
+        for _ in range(self.zu_kurz):
+            self.modus = "download"
+            n = self.ausgeschaltet
+            while self.ausgeschaltet == n:
+                time.sleep(0.01)
+        self.zweit = self.job["hinweis"]
+        self.p.update(sperre="0", vb="orange")
+        self.modus = "device"
+
+
+s = SelbstTipper({**S10, "oem": "0"}, tmp / "b2")
+r = s.los("umflashen", ja="SM-G973F", ssid="Netz", passwort="geheim")
+alle = "\n".join(s.shell)
+check(r.startswith("Alles gelöscht, Jarvis-Firmware") and s.getippt[:2] == ["OEM-Entsperrung", "#Aktivieren"] and not s.job.get("weiter"), "S10: Jarvis findet den Schalter „OEM-Entsperrung“ und legt ihn selbst um")
+check("ausgeschaltet" in s.erst and "WLAN" not in s.erst and s.ausgeschaltet == 2, "S10: Jarvis schaltet das Handy selbst aus, WLAN muss niemand eintippen")
+check(s.neu_gestartet == 1 and s.geflasht == [("RECOVERY", True)], "S10: aus dem normalen Download-Modus holt Jarvis es selbst heraus, ohne etwas zu schreiben")
+check("OEM-Entsperrung nochmal prüfen" in s.job["schritte"] and "cmd wifi connect-network 'Netz' wpa2 'geheim'" in alle and alle.index("cmd wifi") > alle.rindex("reboot -p"), "S10: WLAN trägt Jarvis erst nach dem Löschen ein")
+
+for w in ("fehlt", "grau"):
+    s = SelbstTipper({**S10, "oem": "0"}, tmp / ("b3" + w))
+    s.schalter, s.zu_kurz = w, 0
+    vorher = []
+
+    def einverstanden():
+        while "Einverstanden" not in s.job.get("hinweis", ""):
+            time.sleep(0.01)
+        vorher.append("svc wifi enable" in s.shell)
+        s.job["weiter"] = True
+
+    threading.Thread(target=einverstanden, daemon=True).start()
+    s.los("umflashen", ja="SM-G973F")
+    check(vorher == [False] and s.p["oem"] == "1" and s.shell.index("svc wifi enable") < s.shell.index("reboot -p"), f"Schalter {w}: mit alten Daten erst nach dem Ja ins WLAN, dann schaut Jarvis nochmal")
+
+s = SelbstTipper({**S10, "oem": "0"}, tmp / "b4")
+s.pin, s.zu_kurz = True, 0
+
+
+def pin():
+    bis_ = time.time() + 20
+    while not (s.seite == "code" and "PIN" in s.job.get("hinweis", "")) and time.time() < bis_:
+        time.sleep(0.01)
+    s.hinweis_pin, s.pin = s.job["hinweis"], False
+    s.auf("frage")
+    s.tipp(200 + 2 * 250)
+
+
+threading.Thread(target=pin, daemon=True).start()
+s.los("umflashen", ja="SM-G973F")
+check("PIN" in s.hinweis_pin and s.p["oem"] == "1", "PIN gesetzt: Jarvis bittet genau darum und macht danach weiter")
+
+s = SelbstTipper(S10, tmp / "b5")
+s.zu_kurz = 0
+s.h.merken(serie="R58M", modell="SM-G973F")
+s.modus = "download"
+s.los("umflashen", ja="SM-G973F")
+check(s.neu_gestartet == 1, "Start mit dem Handy im Download-Modus: Jarvis startet es erst normal")
+s = SelbstTipper(S10, tmp / "b6")
+s.p["falsch"], s.modus = "SM-N970F", "download"
+s.h.merken(serie="R58M", modell="SM-G973F")
+check(raises(lambda: s.los("umflashen", ja="SM-G973F"), "umgeflasht werden soll aber") and not s.neu_gestartet, "fremdes Handy im Download-Modus wird auch nicht neu gestartet")
+
+# „Erledigt, weiter“ gilt nicht, solange das Handy „aus“ meldet, und ohne lesbaren Bildschirm bittet Jarvis den Menschen
+class OhneBild(Samsung):
     def mensch(self, name, hinweis):
         if name == "OEM-Entsperrung einschalten":
             threading.Timer(0.05, lambda: self.job.update(weiter=True)).start()
-            threading.Timer(0.4, self.danach, ("aus", lambda: self.p.update(oem="1"))).start()
-        elif name == "Bootloader am Handy entsperren":
-            self.modus = "download"
-            threading.Timer(0.4, self.danach, ("falsch", lambda: (setattr(self, "modus", "device"), self.p.update(sperre="0", vb="orange")))).start()
+            threading.Timer(0.4, self.danach).start()
         else:
             super().mensch(name, hinweis)
 
-    def danach(self, was, tun):
-        self.gesehen = {**getattr(self, "gesehen", {}), was: (self.job["schritt"], self.job["hinweis"], list(self.geflasht))}
-        tun()
+    def danach(self):
+        self.gesehen = (self.job["schritt"], self.job["hinweis"])
+        self.p["oem"] = "1"
 
 
-s = S10falsch({**S10, "oem": "0"}, tmp / "b2")
+s = OhneBild({**S10, "oem": "0"}, tmp / "b7")
 r = s.los("umflashen", ja="SM-G973F")
-check(s.gesehen["aus"][0] == "OEM-Entsperrung einschalten" and "noch AUS" in s.gesehen["aus"][1], "„Erledigt, weiter“ gilt nicht, solange das Handy „OEM-Entsperrung aus“ meldet")
-check("normalen Download-Modus" in s.gesehen["falsch"][1] and "7 Sekunden" in s.gesehen["falsch"][1] and s.gesehen["falsch"][2] == [], "falscher Download-Modus: Hinweis statt stillem Warten, nichts geschrieben")
-check(r.startswith("Alles gelöscht, Jarvis-Firmware"), "danach geht es normal weiter")
+check(s.gesehen[0] == "OEM-Entsperrung einschalten" and "Entwickleroptionen" in s.gesehen[1] and r.startswith("Alles gelöscht"), "Bildschirm nicht lesbar: Anleitung für den Menschen, „Erledigt, weiter“ zählt nicht, solange der Schalter aus ist")
+
+for n, w in enumerate(({}, {"nur_liste": "1"}, {"nur_liste": "haupt"}, {"letzter": "Zurücksetzen"})):
+    s = SelbstTipper({**S10, "modell": "SM-A556B", "android": "15", "sdk": "35", **w}, tmp / f"b8{n}")
+    r = s.los("leeren", ja="SM-A556B")
+    check(r.startswith("Alles gelöscht") and s.getippt[-2:] == ["#Zurücksetzen", "#" + w.get("letzter", "Alles löschen")] and "Netzwerkeinstellungen zurücksetzen" not in s.getippt,
+          f"Alles löschen: Jarvis tippt sich selbst durch ({s.getippt})")
+s = SelbstTipper({**S10, "modell": "SM-A556B", "android": "15", "sdk": "35"}, tmp / "b9")
+check(raises(lambda: s.los("leeren", ja="SM-A525F"), "Bestätigung") and not getattr(s, "getippt", []), "ohne Bestätigung für genau dieses Modell tippt Jarvis nichts an")
 
 qc = next(m for m, e in t.items() if e.get("art") == "qcom" and not e.get("boot"))
 s = Samsung({**S10, "modell": qc, "android": t[qc]["android"][0]}, tmp / "c")

@@ -132,6 +132,49 @@ print(f"Android {sh('getprop ro.build.version.release')} (SDK {sdk}), {modell}",
 netz = {"ssid": "AndroidWifi", "passwort": ""} if sdk >= 30 else {}   # so heißt das WLAN im Emulator, ältere haben keins
 
 check(re.fullmatch(r"[0-9a-f]{8,16}", sh("settings get secure android_id")), "Kennung lesbar, daran merkt Jarvis, dass gelöscht wurde")
+# ---- Jarvis liest den echten Bildschirm und tippt selbst (vor dem Sperren auf die Konsole) ----
+sh("settings put global development_settings_enabled 1; settings put global stay_on_while_plugged_in 0")
+sh_echt = h.sh
+
+
+def sh_zeigen(serie, cmd, timeout=30):   # jeder Griff ans Handy steht im Protokoll
+    out = sh_echt(serie, cmd, timeout)
+    if "uiautomator" in cmd:
+        print("    Bildschirm:", sorted(set(re.findall(r'package="([^"]*)"', out))), [t for t in re.findall(r' text="([^"]+)"', out)][:14], "" if "<node" in out else out[-200:], flush=True)
+    else:
+        print("    >", cmd[-150:], "|", out[-200:].replace("\n", " "), flush=True)
+    return out
+
+
+h.sh = sh_zeigen
+if sdk < 26:   # wie der Mensch: 7-mal auf die Build-Nummer. Ohne das schaltet Android 7 die Entwickleroptionen gleich wieder ab
+    h._seite({}, SERIE, "-a android.settings.DEVICE_INFO_SETTINGS")
+    for _ in range(12):
+        k = h._schirm(SERIE)
+        if n := next((n for n in k if n.get("text") == "Build number"), None):
+            x, y = (n["b"][0] + n["b"][2]) // 2, (n["b"][1] + n["b"][3]) // 2
+            sh("; ".join([f"input tap {x} {y}"] * 8))
+            break
+        h._weiter_unten(SERIE, k)
+else:
+    sh("su 0 pm enable 'com.android.settings/.Settings$DevelopmentSettingsDashboardActivity'")
+r = h._oem_schalter({}, SERIE)
+bild("entwickler")
+check(r in ("an", "grau", "fehlt"), f"Entwickleroptionen bis unten gelesen, OEM-Entsperrung: {r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')][:12]}")
+r = h._oem_schalter({}, SERIE, "^Stay awake$")
+check(r == "an" and sh("settings get global stay_on_while_plugged_in") not in ("0", "null", ""), f"Schalter im echten Android selbst umgelegt ({r!r})")
+r = h._alles_loeschen({}, SERIE, druecken=False)   # letzter Knopf: erkennen, aber noch nicht drücken, sonst ist der Emulator leer
+bild("zuruecksetzen")
+check(r == "bereit", f"Zurücksetzen bis zum letzten Knopf durchgetippt ({r!r}, {[n.get('text') for n in h._schirm(SERIE) if n.get('text')]})")
+if sdk == 30:   # dieser Emulator hat keine Recovery: Android bekommt den Auftrag, löscht aber nicht wirklich. Android 14 prüft vorher einen Speicherbereich, den der Emulator nicht hat
+    lauf(["adb", "-s", SERIE, "logcat", "-c"])
+    r = h._alles_loeschen({}, SERIE)
+    time.sleep(3)
+    log = "\n".join(x for x in lauf(["adb", "-s", SERIE, "logcat", "-d"])[1].splitlines() if re.search("MasterClear|FACTORY.RESET|RecoverySystem", x))
+    check(r == "los" and re.search("MasterClear|FACTORY.RESET|RecoverySystem", log), f"letzter Knopf gedrückt, Android hat den Auftrag zum Löschen bekommen ({r!r}, {log[-600:]})")
+h.sh = sh_echt
+sh("input keyevent KEYCODE_HOME; settings put global stay_on_while_plugged_in 0")
+
 sh("settings put global device_provisioned 0; settings put secure user_setup_complete 0")   # wie direkt nach dem Umflashen, ohne Einrichtungs-Assistent
 text, job = richte_ein("A" * 40, firmware=True, **netz)
 check("mit Jarvis verbunden" in text and "nur noch die Konsole" in text and not job["offen"], "eingerichtet und wirklich verbunden")
