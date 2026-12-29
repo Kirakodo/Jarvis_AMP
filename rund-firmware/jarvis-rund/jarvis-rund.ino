@@ -59,17 +59,22 @@ static void notUhr(Streifen &s, const tm &t) {
   } else {
     text(s, KLEIN, "J.A.R.V.I.S.", 233, 210, weiss, 255);
   }
-  const char *w = !einr.ssid.length() || !einr.token.length() ? "Bitte am PC in Jarvis einrichten"
+  WlanNetz netze[MAX_NETZE];
+  const char *w = !einr.token.length() ? "Bitte am PC in Jarvis einrichten"
+                  : !netzeHolen(netze) ? "Noch kein WLAN"
                   : z.abgemeldet ? "Abgemeldet: am PC neu einrichten"
                   : !z.wlan ? wlanText()
                   : !z.online ? "Ich suche Jarvis …" : "Einen Moment …";
   text(s, KLEIN, w, 233, 330, grau, 255);
-  if (!z.wlan && einr.ssid.length()) {
-    text(s, KLEIN, einr.ssid.c_str(), 233, 366, grau, 200);
-    if (z.wlanGrund) text(s, KLEIN, z.wlanGrund == 201 ? "nur 2,4 GHz möglich" : "am PC neu eintragen", 233, 402, grau, 200);  // 201 = nicht gefunden
+  if (!z.wlan && einr.token.length()) {
+    char name[33];
+    { Sperre g; strlcpy(name, z.wlanName, sizeof name); }
+    text(s, KLEIN, name, 233, 366, grau, 200);
+    text(s, KLEIN, z.wlanGrund == 201 ? "nur 2,4 GHz möglich" : "Tippen: WLAN wählen", 233, 402, grau, 200);  // 201 = nicht gefunden
   }
 }
 
+static bool ohneBild = false;  // nur die Notfall-Uhr: Tippen öffnet dann die WLAN-Liste
 static bool lebt = false;  // auf der Seite läuft eine Zeit: öfter malen
 static void liveMalen(Streifen &s, const Live &l, double jetzt) {
   if (l.art != 2 && l.bis > l.von) {
@@ -86,7 +91,33 @@ static void liveMalen(Streifen &s, const Live &l, double jetzt) {
   text(s, MITTEL, t, 233, l.y + (MITTEL.auf - MITTEL.ab) / 2, 0xE8F6FF, 255);
 }
 
+static void hinweisMalen(Streifen &s, const char *t) {
+  int b = min(textBreite(KLEIN, t) + 44, 420);
+  rechteck(s, 233 - b / 2, 372, b, 46, 23, 0x0B1624, 235);
+  text(s, KLEIN, t, 233, 404, 0xE6F6FF, 255);
+}
+static void drehen(int &x, int &y);
+static void lokalZeigen(const uint16_t *bild) {  // WLAN-Liste oder Tastatur, schon fertig gemalt: nur noch drehen und ans Display
+  char hin[64] = "";
+  { Sperre g; if (z.hinweis[0] && (int32_t)(z.hinweisBis - millis()) > 0) strlcpy(hin, z.hinweis, sizeof hin); }
+  for (int y = 0; y < HOCH; y += STREIFEN) {
+    int h = min(STREIFEN, HOCH - y);
+    if (!z.vor.drehung) memcpy(streifen, bild + y * BREIT, BREIT * h * 2);
+    else
+      for (int j = 0; j < h; j++)
+        for (int i = 0; i < BREIT; i++) {
+          int a = i, b = y + j;
+          drehen(a, b);
+          streifen[j * BREIT + i] = bild[b * BREIT + a];
+        }
+    Streifen s = {streifen, y, h};
+    if (hin[0]) hinweisMalen(s, hin);
+    lcd->draw16bitRGBBitmap(0, y, streifen, BREIT, h);
+  }
+}
+
 static void malen() {
+  if (const uint16_t *eigen = lokalBild()) { lokalZeigen(eigen); return; }
   static Vorgaben v;                 // Kopie, damit die Sperre nur kurz gilt
   static Flaeche d;
   const uint16_t *bild = nullptr;
@@ -110,6 +141,7 @@ static void malen() {
     if (z.hinweis[0] && (int32_t)(z.hinweisBis - millis()) > 0) strlcpy(hin, z.hinweis, sizeof hin);
   }
   lebt = live.art != 0;
+  ohneBild = !bild;
   time_t ort = jetzt + v.versatz;
   tm t;
   gmtime_r(&ort, &t);
@@ -157,11 +189,7 @@ static void malen() {
     else if (ph != RUHE && (v.ringAn || ph == LADEN)) ringMalen(s, v.ring, ph, sZeit, z.laut, v.farbe[ph]);
     else if (v.mikroAus && v.ringAn && uhr) bogen(s, 227, 3, 0, 1, v.farbeMikro, 200);
     else if (v.ringRuhe && uhr && !v.rand) ringMalen(s, v.ring, RUHE, 0, 1, v.farbe[RUHE]);
-    if (hin[0]) {
-      int b = min(textBreite(KLEIN, hin) + 44, 420);
-      rechteck(s, 233 - b / 2, 372, b, 46, 23, 0x0B1624, 235);
-      text(s, KLEIN, hin, 233, 404, 0xE6F6FF, 255);
-    }
+    if (hin[0]) hinweisMalen(s, hin);
     lcd->draw16bitRGBBitmap(0, y, streifen, BREIT, h);
   }
 }
@@ -169,8 +197,16 @@ static void malen() {
 // ---------------------------------------------------------------- Bedienen
 static void tun(const char *was) {   // Aktion aus Antippen, Wischen, Taste
   if (!*was || !strcmp(was, "nichts")) return;
+  if (lokalOffen()) {  // Taste oder Schütteln, während WLAN-Liste oder Tastatur offen ist: nur schließen, sonst ginge Getipptes verloren
+    if (was != z.vor.schuetteln) lokalZu();
+    return;
+  }
   if (!strcmp(was, "sprechen")) {
     if (arbeitLaeuft()) arbeitStopp(); else arbeitSprechen();
+  } else if (!strcmp(was, "lokal:wlan")) {
+    wlanOeffnen();
+  } else if (!strncmp(was, "tipp:", 5) || !strncmp(was, "zahl:", 5)) {
+    eingabeOeffnen(was + 5, was[0] == 'z');
   } else if (!strncmp(was, "seite:", 6)) {
     geheZu(was + 6);
   } else if (!strncmp(was, "laut:", 5) || !strncmp(was, "hell:", 5)) {  // sofort am Gerät, der Server zieht nach
@@ -220,6 +256,7 @@ static void getippt(int x, int y) {
       }
     if (da && z.vor.drehung == 0) { druck = f; druckBis = millis() + 160; }
   }
+  if (ohneBild && !z.wlan && einr.token.length()) { wlanOeffnen(); return; }
   if (da) { tun(f.id); return; }
   if (arbeitLaeuft()) { arbeitStopp(); return; }
   if (strcmp(seite, "uhr")) return;
@@ -232,7 +269,7 @@ static void tippTakt() {
 }
 
 static void fingerTakt() {
-  static bool unten = false, langDa = false;
+  static bool unten = false, langDa = false, warLokal = false;
   static int x0, y0, x1, y1;
   static uint32_t seit = 0, zuletzt = 0;
   static uint32_t nochmal = 0;
@@ -245,14 +282,20 @@ static void fingerTakt() {
     int px = constrain(x[0], 0, 465), py = constrain(y[0], 0, 465);
     drehen(px, py);
     zuletzt = letzteBeruehrung = t;
+    if (lokalOffen()) { if (unten) return; warLokal = true; x1 = px; y1 = py; lokalFinger(px, py, true); return; }  // unten: lag schon vor dem Öffnen
+    if (warLokal) return;  // eben geschlossen, der Finger liegt noch
     x1 = px;
     y1 = py;
     if (!unten) { unten = true; langDa = false; x0 = px; y0 = py; seit = t; }
-    if (!langDa && t - seit > 650 && abs(x1 - x0) < 25 && abs(y1 - y0) < 25) { langDa = true; tun(z.vor.lang); }
+    if (!langDa && t - seit > 650 && abs(x1 - x0) < 25 && abs(y1 - y0) < 25) { langDa = true; if (ohneBild && !z.wlan && einr.token.length()) wlanOeffnen(); else tun(z.vor.lang); }
+  } else if (warLokal && t - zuletzt > 45) {
+    unten = false;
+    warLokal = false;
+    if (lokalOffen()) lokalFinger(x1, y1, false);
   } else if (unten && t - zuletzt > 45) {
     unten = false;
     int dx = x1 - x0, dy = y1 - y0;
-    if (langDa) return;
+    if (langDa || lokalOffen()) return;
     if (abs(dx) < 25 && abs(dy) < 25) { getippt(x0, y0); return; }
     if (abs(dx) < 55 && abs(dy) < 55) return;
     char ziel[24] = "";
@@ -325,15 +368,17 @@ void loop() {
   tippTakt();
   tasteTakt();
   teileTakt();
+  lokalTakt();
+  if (z.wlanZeigen) { z.wlanZeigen = false; if (!lokalOffen()) wlanOeffnen(); }
   if (wachGehoert) {
     wachGehoert = false;
-    if (!arbeitLaeuft()) arbeitSprechen();
+    if (!arbeitLaeuft() && !lokalOffen()) arbeitSprechen();
   }
   uint32_t t = millis();
   if (z.zeige[0]) {  // Seite vom Server verlangt: erst zeigen, wenn ihr Bild da ist
     bool da;
     { Sperre s; int i = finde(z.zeige); da = i >= 0 && bildDa(z.seiten[i].v); }
-    if (da) { char id[16]; { Sperre s; strlcpy(id, z.zeige, sizeof id); z.zeige[0] = 0; } geheZu(id); letzteBeruehrung = t; }
+    if (da) { char id[16]; { Sperre s; strlcpy(id, z.zeige, sizeof id); z.zeige[0] = 0; } if (!strcmp(id, "klingel") && lokalOffen()) lokalZu(); geheZu(id); letzteBeruehrung = t; }
   }
   if (arbeitLaeuft()) letzteBeruehrung = t;
   if (strcmp(seite, "uhr") && z.vor.zurueck > 0 && t - letzteBeruehrung > z.vor.zurueck * 1000UL) geheZu("uhr");
@@ -349,6 +394,7 @@ void loop() {
   warDruck = istDruck; warLaut = istLaut; warHinweis = istHinweis;
   if (time(nullptr) / 60 != minute) { minute = time(nullptr) / 60; z.neuMalen = 1; }
   uint32_t pause = z.phase != RUHE ? 40 : (uhr && z.vor.sekundenZeiger) || lebt ? 200 : uhr && z.vor.rand == 1 ? 500 : 10000;
+  if (lokalNeu()) z.neuMalen = 1;
   if (z.neuMalen || t - gemalt >= pause) { z.neuMalen = 0; gemalt = t; malen(); }
   delay(4);
 }

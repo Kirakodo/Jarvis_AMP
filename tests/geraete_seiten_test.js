@@ -27,7 +27,7 @@ function attrappe() {
     "/j/pi": { job: null, modelle: [{ id: "pi4", n: "Raspberry Pi 4", wlan: true }, { id: "pi5", n: "Raspberry Pi 5", wlan: true }], wlan_gemerkt: "Heimnetz", name: "Pi", leicht: false },
     "/j/r1": { wlan_gemerkt: "Heimnetz", job: null, geraet: { jarvis: true, t: jetzt - 864000, ueber: "PC", sicherung: "r1-sicherung.img" }, risiko: "Beim Umflashen kann etwas schiefgehen.", text: "" },
     "/j/spot": { wlan_gemerkt: "Heimnetz", job: null, geraet: { jarvis: true, t: jetzt - 432000 }, risiko: "Beim Umflashen kann etwas schiefgehen.", text: "", modelle: {}, wege: {}, nein: [], geste: "" },
-    "/j/rund": { geraete: [{ id: "aabbccddeeff", name: "Schreibtisch", online: true, gesehen: jetzt, version: "2.0.182", ip: "192.168.178.90", rssi: -57, akku: 76, laedt: true, codec: true, mikro: true, update: "2.0.190", zustand: { laut: 60, hell: 80, mikro_aus: false, dnd: false, wachwort: true, drehung: 0 } },
+    "/j/rund": { geraete: [{ id: "aabbccddeeff", name: "Schreibtisch", online: true, gesehen: jetzt, version: "2.0.182", ip: "192.168.178.90", rssi: -57, akku: 76, laedt: true, codec: true, mikro: true, update: "2.0.190", stufe: 3, netze: ["Heimnetz", "Garten <b>x</b>"], wlan_an: "Heimnetz", zustand: { laut: 60, hell: 80, mikro_aus: false, dnd: false, wachwort: true, drehung: 0 } },
         { id: "aabbccddee00", name: "Bad <b>oben</b>", online: false, gesehen: jetzt - 7200, version: "2.0.190", ip: "", zustand: { laut: 40, hell: 50, mikro_aus: true, dnd: false, wachwort: false, drehung: 90 } }],
       firmware: "2.0.190", job: null, wlan_gemerkt: "Heimnetz", server: "https://192.168.178.10:8443", text: "", risiko: "Die Software auf dem Display wird ersetzt.", rettung: "BOOT halten, RESET drücken.",
       schritte: ["Display prüfen", "Sicherung", "Firmware laden", "Firmware aufspielen", "Display startet", "WLAN und Server eintragen", "Verbindung prüfen"], seiten: { uhr: "Uhr" } },
@@ -217,6 +217,32 @@ function attrappe() {
       await js(() => [...document.querySelectorAll("button")].find(x => x.checkVisibility() && x.textContent.trim() === "Flashen").click()); ok(await da("rund-dlg", "#rund-job", "Auftrag"), `${wo}: Rund: kein Fortschritt`);
       ok(await js(() => __POST.some(([, b]) => b.aktion === "flash" && b.ja === true && b.port === "COM7" && b.mac === "aabbccddee11" && b.ssid === "Neues Netz" && b.server === "192.168.178.11:8443")), `${wo}: Rund: WLAN/Server/Anschluss gehen beim Flashen verloren`); await bild("rund-flashen");
       await js(() => { __D["/j/rund"].job = null; });
+      /* mehrere WLANs je Display, Eingaben auf einem runden Bildschirm (Echo Spot) mit der runden Tastatur */
+      await js(() => { __D["/j/rund"].job = null; RUND.open(true); }); await da("rund-dlg", '[data-act="rund-netzneu"]', "Rund");
+      ok(await js(() => { const d = document.querySelector('#rund-dlg [data-act="rund-netzneu"][data-id="aabbccddeeff"]').closest("details"); d.open = true; d.scrollIntoView(); return /Heimnetz · verbunden/.test(d.innerText) && /Garten <b>x<\/b>/.test(d.innerText); }), `${wo}: Rund: WLAN-Liste fehlt`); await warte(300); await bild("rund-wlans");
+      await js(() => { __POST.length = 0; const q = s => document.querySelector(s); q("#rund-nn-aabbccddeeff").value = "Werkstatt"; q("#rund-np-aabbccddeeff").value = "geheim-1234"; q('#rund-dlg [data-act="rund-netzneu"][data-id="aabbccddeeff"]').click(); });
+      ok(await bis(() => js(() => __POST.some(([, b]) => b.aktion === "wlan_neu" && b.id === "aabbccddeeff" && b.ssid === "Werkstatt" && b.passwort === "geheim-1234") && !document.querySelector("#rund-np-aabbccddeeff").value), 4000, "").catch(() => false), `${wo}: Rund: WLAN hinzufügen`);
+      await c("Emulation.setDeviceMetricsOverride", { width: 480, height: 480, deviceScaleFactor: 1, mobile: true });
+      const tast = await js(async () => {
+        const w = ms => new Promise(r => setTimeout(r, ms)), aus = [], P = (el, t, x, y) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 1, clientX: x, clientY: y }));
+        const f = document.createElement("input"); f.setAttribute("aria-label", "Probe"); f.style.cssText = "position:fixed;left:200px;top:200px;z-index:2147483000"; let enter = 0, eing = 0; f.addEventListener("keydown", e => { if (e.key === "Enter") enter++; }); f.addEventListener("input", () => eing++);
+        document.body.append(f); f.focus(); await w(50); if (RTAST.offen) aus.push("geht ohne runden Bildschirm auf"); f.blur();
+        document.body.classList.add("rund"); await w(1000); f.focus(); await w(50); if (RTAST.offen) aus.push("geht ohne Tippen auf"); f.blur();
+        P(f, "pointerdown", 210, 210); f.focus(); f.click(); await w(80);
+        if (!RTAST.offen || f.inputMode !== "none") aus.push("geht beim Tippen nicht auf");
+        const T = document.querySelector("#rtast"), taste = async (z, ms = 20) => { const t = [...T.querySelectorAll(".rt-t")].find(x => x.dataset.z === z); if (!t) { aus.push("fehlt: " + z); return; } const r = t.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; P(T, "pointerdown", x, y); await w(ms); P(T, "pointerup", x, y); };
+        for (const e of ["abc", "zahl", "zeichen"]) { for (const t of T.querySelectorAll(".rt-t")) { const r = t.getBoundingClientRect(); for (const [x, y] of [[r.left, r.top], [r.right, r.top], [r.left, r.bottom], [r.right, r.bottom]]) if (Math.hypot(x - 240, y - 240) > 241) aus.push("Taste ragt über den Kreis: " + e + t.textContent); } await taste(e === "abc" ? "1" : e === "zahl" ? "#" : "a"); }
+        f.value = ""; RTAST.auf(f);
+        for (const z of ["O", "m", "a", "_", "ö", "1", "&", "#", "‗", "a", "ß"]) await taste(z);
+        await taste("w", 650); await taste("x"); await taste("⌫");
+        if (f.value !== "Oma ö&_ß2") aus.push("getippt wurde „" + f.value + "“"); if (eing < 8) aus.push("Eingabe-Ereignis fehlt");
+        window.__rt = { f, enter: () => enter, taste }; return aus; });
+      await bild("rund-tastatur");
+      const tast2 = await js(async () => { const { f, enter, taste } = window.__rt; await taste("O"); const aus = []; if (![...document.querySelectorAll("#rtast .rt-t")].length) aus.push("leer"); const okT = [...document.querySelectorAll("#rtast .rt-t")].at(-1), r = okT.getBoundingClientRect(), T = document.querySelector("#rtast");
+        if (RTAST.offen) for (const t of ["pointerdown", "pointerup"]) T.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 1, clientX: r.left + 9, clientY: r.top + 9 }));
+        if (RTAST.offen || enter() !== 1 || document.activeElement === f) aus.push("OK schließt nicht oder schickt nicht ab"); f.remove(); document.body.classList.remove("rund"); return aus; });
+      ok(!tast.length && !tast2.length, `${wo}: Runde Tastatur: ${[...tast, ...tast2].join(", ")}`);
+      await c("Emulation.setDeviceMetricsOverride", { width: mob ? 412 : 1440, height: mob ? 830 : 900, deviceScaleFactor: BILDER ? 2 : 1, mobile: mob });
       /* und im Designer */
       await js(() => { SHOW.closeAll(); FRONT.clear(); DS.open(true); }); await bis(() => js(() => { const b = document.querySelector('#ds-ziel [data-ziel="rund"]'); if (b) b.click(); return !!b; }), 6000, "").catch(() => 0);
       ok(await bis(() => js(() => { const i = document.querySelector("#ds-dev .spot-prev img"); return i && i.naturalWidth === 466; }), 9000, "").catch(() => false), `${wo}: Rund: fehlt im Designer`); await bild("rund-designer"); await js(() => DS.open(false));

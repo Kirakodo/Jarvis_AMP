@@ -391,6 +391,9 @@ static void auftraege(cJSON *liste) {
     else if (was == "hoeren") arbeitSprechen();
     else if (was == "meldung") phaseSetzen(MELDUNG);
     else if (was == "finden") arbeitTon("finden");
+    else if (was == "wlan_neu") { if (!netzMerken(txt(a, "ssid"), txt(a, "pw"), false)) hinweis("WLAN-Liste ist voll"); }
+    else if (was == "wlan_weg") { WlanNetz k[MAX_NETZE]; if (netzeHolen(k) > 1) netzVergessen(txt(a, "ssid")); }  // das letzte nie aus der Ferne
+    else if (was == "wlan_zeigen") z.wlanZeigen = true;
     else if (was == "neustart") { delay(300); ESP.restart(); }
     else if (was == "update") { aktualisieren(a); return; }
   }
@@ -463,7 +466,7 @@ const char *wlanText() {
 }
 
 // WLAN neu verbinden. ganz = Funkteil aus und wieder an: hilft, wenn sich der Chip nach einem Router-Neustart festgefahren hat.
-static void wlanNeu(bool ganz) {
+static void wlanNeu(bool ganz, const WlanNetz &n) {
   takt.zu();
   WiFi.disconnect();
   if (ganz) {
@@ -473,23 +476,75 @@ static void wlanNeu(bool ganz) {
     WiFi.setAutoReconnect(true);
     WiFi.setSleep(false);
   }
-  WiFi.begin(einr.ssid.c_str(), einr.pw.length() ? einr.pw.c_str() : nullptr);
+  WiFi.begin(n.ssid, *n.pw ? n.pw : nullptr);
 }
 
+// Welches gemerkte WLAN als Nächstes? Erst der Wunsch vom Display, sonst das stärkste in Reichweite; was gerade nicht ging, kommt nach hinten.
+static bool wlanWaehlen(WlanNetz &ziel, const char *zuletzt) {
+  WlanNetz k[MAX_NETZE];
+  int n = netzeHolen(k);
+  if (!n) return false;
+  char wunsch[33];
+  { Sperre s; kopie(wunsch, z.wlanWunsch); z.wlanWunsch[0] = 0; }
+  int nimm = -1, war = -1;
+  for (int i = 0; i < n; i++) {
+    if (*wunsch && !strcmp(k[i].ssid, wunsch)) nimm = i;
+    if (!strcmp(k[i].ssid, zuletzt)) war = i;
+  }
+  if (nimm < 0 && n == 1) nimm = 0;
+  if (nimm < 0) {
+    int best = -999, da = 0;
+    if (!z.wlanSuche) {  // nicht, während das Display selbst sucht
+      WiFi.setAutoReconnect(false);  // während eines Verbindungsversuchs lehnt der Chip die Suche ab
+      WiFi.disconnect();
+      delay(100);
+      da = WiFi.scanNetworks();
+      WiFi.setAutoReconnect(true);
+    }
+    for (int f = 0; f < da; f++)
+      for (int i = 0; i < n; i++)
+        if (WiFi.SSID(f) == k[i].ssid) {
+          int g = WiFi.RSSI(f) - (i == war ? 200 : 0);
+          if (g > best) { best = g; nimm = i; }
+        }
+    if (!z.wlanSuche) WiFi.scanDelete();
+    if (nimm < 0) nimm = (war + 1) % n;  // keins zu sehen (oder versteckt): reihum
+  }
+  ziel = k[nimm];
+  return true;
+}
+
+static bool netzeMelden = true;  // dem Server sagen, welche WLANs das Gerät kennt (nur die Namen)
 static void netzTask(void *) {
   uint32_t warte = 1000, wlanSeit = 0, start = millis();
   uint32_t ohneServer = 0, serverPause = 180000;  // verbunden, aber der Server antwortet nicht: seit wann, und wann neu verbinden
   int versuche = 0;
-  String verbunden;
+  bool verbunden = false;
+  uint32_t liste = 0;
+  static WlanNetz jetzt, k[MAX_NETZE];
+  jetzt.ssid[0] = 0;
   for (;;) {
-    if (!einr.ssid.length() || !einr.url.length()) { z.wlan = z.online = false; vTaskDelay(500); continue; }
+    if (!netzeHolen(k) || !einr.url.length()) { z.wlan = z.online = false; vTaskDelay(500); continue; }
     if (z.wlanSuche == 1) { vTaskDelay(100); continue; }  // während eines Verbindungsversuchs kann der Chip nicht suchen
-    if (z.wlanSuche == 2) { z.wlanSuche = 0; if (WiFi.status() != WL_CONNECTED) verbunden = ""; }
-    String soll = einr.ssid + "\n" + einr.pw;
-    if (soll != verbunden) {
+    if (z.wlanSuche == 2) { z.wlanSuche = 0; if (WiFi.status() != WL_CONNECTED) verbunden = false; }
+    if (liste != z.wlanStand) {  // Liste geändert: nur wechseln, wenn es das jetzige Netz trifft oder gewünscht ist
+      liste = z.wlanStand;
+      bool bleibt = false;
+      int n = netzeHolen(k);
+      for (int i = 0; i < n; i++) bleibt |= !strcmp(k[i].ssid, jetzt.ssid) && !strcmp(k[i].pw, jetzt.pw);
+      Sperre s;
+      if (!bleibt || (*z.wlanWunsch && strcmp(z.wlanWunsch, jetzt.ssid)) || WiFi.status() != WL_CONNECTED) verbunden = false;
+      else z.wlanWunsch[0] = 0;
+      netzeMelden = true;
+    }
+    if (!verbunden) {
+      WlanNetz neu;
+      if (!wlanWaehlen(neu, jetzt.ssid)) continue;
+      jetzt = neu;
+      { Sperre s; kopie(z.wlanName, jetzt.ssid); }
       versuche++;
-      wlanNeu(versuche % 3 == 0);  // jeder dritte Versuch mit Funkteil-Neustart
-      verbunden = soll;
+      wlanNeu(versuche % 3 == 0, jetzt);  // jeder dritte Versuch mit Funkteil-Neustart
+      verbunden = true;
       wlanSeit = millis();
       stand = 0;
     }
@@ -497,12 +552,13 @@ static void netzTask(void *) {
       if (z.wlan) { z.neuMalen = 1; wlanSeit = millis(); }  // erst 20 s von selbst verbinden lassen
       z.wlan = z.online = false;
       ohneServer = 0;
-      if (millis() - wlanSeit > 20000 && WiFi.scanComplete() != WIFI_SCAN_RUNNING) verbunden = "";  // ganz neu verbinden
+      if (millis() - wlanSeit > 20000 && WiFi.scanComplete() != WIFI_SCAN_RUNNING) verbunden = false;  // ganz neu verbinden
       vTaskDelay(300);
     } else {
       if (!z.wlan) { z.wlan = true; z.neuMalen = 1; }
       versuche = 0;
       if (taktEinmal()) {
+        if (netzeMelden) netzeMelden = !arbeitMelden("netze", "");
         warte = 1000;
         ohneServer = 0;
         serverPause = 180000;
@@ -513,7 +569,7 @@ static void netzTask(void *) {
         else if (!ohneServer) ohneServer = millis();
         else if (millis() - ohneServer > serverPause) {  // „verbunden“, aber es kommt nichts durch
           versuche = 2;
-          verbunden = "";
+          verbunden = false;
           ohneServer = 0;
           serverPause = min<uint32_t>(serverPause * 2, 1800000);
         }
@@ -531,24 +587,31 @@ static void netzTask(void *) {
 }
 
 // ---------------------------------------------------------------- Arbeit: Ereignisse, Sprechen, Töne (eigene Verbindung)
-enum ArbeitArt : uint8_t { A_EREIGNIS, A_SPRECHEN, A_TON };
-struct Auftrag { ArbeitArt art; char ev[12]; char id[48]; int wert; };
+enum ArbeitArt : uint8_t { A_EREIGNIS, A_SPRECHEN, A_TON };  // text: am Gerät getippt, gehört dem Auftrag (free)
+struct Auftrag { ArbeitArt art; char ev[12]; char id[48]; int wert; char *text; };
 static QueueHandle_t arbeitQ;
 static volatile bool stopp, laeuft;
 
 bool arbeitMelden(const char *ev, const char *id, int wert) {
-  Auftrag a = {A_EREIGNIS, "", "", wert};
+  Auftrag a = {A_EREIGNIS, "", "", wert, nullptr};
   kopie(a.ev, ev);
   kopie(a.id, id);
   return xQueueSend(arbeitQ, &a, 0) == pdTRUE;
 }
+bool arbeitEingabe(const char *wohin, const char *text) {
+  Auftrag a = {A_EREIGNIS, "eingabe", "", 0, strdup(text)};
+  kopie(a.id, wohin);
+  if (a.text && xQueueSend(arbeitQ, &a, 0) == pdTRUE) return true;
+  free(a.text);
+  return false;
+}
 bool arbeitSprechen() {
   if (laeuft) return false;
-  Auftrag a = {A_SPRECHEN, "", "", 0};
+  Auftrag a = {A_SPRECHEN, "", "", 0, nullptr};
   return xQueueSend(arbeitQ, &a, 0) == pdTRUE;
 }
 bool arbeitTon(const char *id) {
-  Auftrag a = {A_TON, "", "", 0};
+  Auftrag a = {A_TON, "", "", 0, nullptr};
   kopie(a.id, id);
   return xQueueSend(arbeitQ, &a, 0) == pdTRUE;
 }
@@ -647,6 +710,16 @@ static void arbeitTask(void *) {
       cJSON_AddStringToObject(j, "ev", a.ev);
       cJSON_AddStringToObject(j, "id", a.id);
       cJSON_AddNumberToObject(j, "wert", a.wert);
+      if (a.text) { cJSON_AddStringToObject(j, "text", a.text); free(a.text); }
+      if (!strcmp(a.ev, "netze")) {
+        static WlanNetz k[MAX_NETZE];
+        int n = netzeHolen(k);
+        cJSON *l = cJSON_AddArrayToObject(j, "netze");
+        for (int i = 0; i < n; i++) cJSON_AddItemToArray(l, cJSON_CreateString(k[i].ssid));
+        char an[33];
+        { Sperre s; kopie(an, z.wlanName); }
+        cJSON_AddStringToObject(j, "an", an);
+      }
       char *t = cJSON_PrintUnformatted(j);
       if (z.wlan) { arbeit.anfrage("POST", "/j/rund/ereignis", (const uint8_t *)t, strlen(t)); arbeit.leeren(); }
       cJSON_free(t);

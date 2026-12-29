@@ -8,6 +8,73 @@
 
 Einrichtung einr;
 static Preferences prefs;
+static WlanNetz netze[MAX_NETZE];  // unter Sperre
+static int nNetze = 0;
+
+static void netzeSpeichern() {
+  WlanNetz k[MAX_NETZE];
+  int n = netzeHolen(k);
+  Preferences p;
+  p.begin("rund", false);
+  p.putUChar("nn", n);
+  for (int i = 0; i < MAX_NETZE; i++) {
+    char s[4] = {'n', (char)('0' + i)}, w[4] = {'p', (char)('0' + i)};
+    if (i < n) { p.putString(s, k[i].ssid); p.putString(w, k[i].pw); }
+    else if (p.isKey(s)) { p.remove(s); p.remove(w); }
+  }
+  p.putString("ssid", n ? k[0].ssid : "");  // auch leer, sonst käme ein vergessenes WLAN beim nächsten Start zurück
+  p.putString("pw", n ? k[0].pw : "");
+  p.end();
+}
+int netzeHolen(WlanNetz *ziel) {
+  Sperre s;
+  memcpy(ziel, netze, sizeof netze);
+  return nNetze;
+}
+static bool vorn(const char *ssid, const char *pw) {  // an die erste Stelle, unter Sperre; pw = nullptr: Passwort behalten
+  int i = 0;
+  while (i < nNetze && strcmp(netze[i].ssid, ssid)) i++;
+  if (i == nNetze && (!pw || nNetze == MAX_NETZE)) return false;
+  WlanNetz n;
+  if (i < nNetze) n = netze[i]; else nNetze++;
+  strlcpy(n.ssid, ssid, sizeof n.ssid);
+  if (pw) strlcpy(n.pw, pw, sizeof n.pw);
+  memmove(netze + 1, netze, sizeof(WlanNetz) * i);
+  netze[0] = n;
+  return true;
+}
+bool netzMerken(const char *ssid, const char *pw, bool gleich) {
+  if (!*ssid || strlen(ssid) > 32 || strlen(pw) > 64) return false;
+  {
+    Sperre s;
+    if (!vorn(ssid, pw)) return false;
+    if (gleich) strlcpy(z.wlanWunsch, ssid, sizeof z.wlanWunsch);
+    z.wlanStand++;
+  }
+  netzeSpeichern();
+  return true;
+}
+void netzWaehlen(const char *ssid) {
+  {
+    Sperre s;
+    if (!vorn(ssid, nullptr)) return;
+    strlcpy(z.wlanWunsch, ssid, sizeof z.wlanWunsch);
+    z.wlanStand++;
+  }
+  netzeSpeichern();
+}
+void netzVergessen(const char *ssid) {
+  {
+    Sperre s;
+    int i = 0;
+    while (i < nNetze && strcmp(netze[i].ssid, ssid)) i++;
+    if (i == nNetze) return;
+    memmove(netze + i, netze + i + 1, sizeof(WlanNetz) * (--nNetze - i));
+    memset(netze + nNetze, 0, sizeof(WlanNetz));
+    z.wlanStand++;
+  }
+  netzeSpeichern();
+}
 
 void einrLaden() {
   prefs.begin("rund", false);
@@ -17,7 +84,19 @@ void einrLaden() {
   einr.fp = prefs.getString("fp", "");
   einr.token = prefs.getString("token", "");
   einr.name = prefs.getString("name", "");
+  nNetze = min<int>(prefs.getUChar("nn", 0), MAX_NETZE);
+  for (int i = 0; i < nNetze; i++) {
+    char s[4] = {'n', (char)('0' + i)}, w[4] = {'p', (char)('0' + i)};
+    strlcpy(netze[i].ssid, prefs.getString(s, "").c_str(), sizeof netze[i].ssid);
+    strlcpy(netze[i].pw, prefs.getString(w, "").c_str(), sizeof netze[i].pw);
+  }
   prefs.end();
+  // am PC eingetragen oder noch von einer älteren Firmware: gehört in die Liste
+  if (einr.ssid.length() && einr.ssid.length() < 33 && (!nNetze || einr.ssid != netze[0].ssid || einr.pw != netze[0].pw)) {
+    if (nNetze == MAX_NETZE) nNetze--;  // das älteste macht Platz
+    vorn(einr.ssid.c_str(), einr.pw.c_str());
+    netzeSpeichern();
+  }
 }
 void einrSpeichern() {
   prefs.begin("rund", false);
@@ -58,9 +137,15 @@ static void status(const char *zu) {  // nie Passwort oder Schlüssel ausgeben
   cJSON_AddStringToObject(j, "version", RUND_VERSION);
   cJSON_AddStringToObject(j, "id", geraeteId().c_str());
   cJSON_AddStringToObject(j, "name", einr.name.c_str());
-  cJSON_AddStringToObject(j, "ssid", einr.ssid.c_str());
+  WlanNetz k[MAX_NETZE];
+  int n = netzeHolen(k);
+  char an[33];
+  { Sperre s; strlcpy(an, z.wlanName, sizeof an); }
+  cJSON_AddStringToObject(j, "ssid", z.wlan ? an : n ? k[0].ssid : "");
+  cJSON *l = cJSON_AddArrayToObject(j, "netze");
+  for (int i = 0; i < n; i++) cJSON_AddItemToArray(l, cJSON_CreateString(k[i].ssid));
   cJSON_AddStringToObject(j, "url", einr.url.c_str());
-  cJSON_AddBoolToObject(j, "eingerichtet", einr.ssid.length() && einr.url.length() && einr.token.length());
+  cJSON_AddBoolToObject(j, "eingerichtet", n && einr.url.length() && einr.token.length());
   cJSON_AddBoolToObject(j, "wlan", z.wlan);
   cJSON_AddNumberToObject(j, "wlan_status", WiFi.status());
   cJSON_AddNumberToObject(j, "wlan_grund", z.wlanGrund);
@@ -80,6 +165,7 @@ static void status(const char *zu) {  // nie Passwort oder Schlüssel ausgeben
 }
 
 static void wlanSuche() {
+  if (lokalOffen()) lokalZu();  // sucht vielleicht selbst gerade
   // Ohne Verbindung versucht das Gerät es dauernd neu, und so lange lehnt der Chip jede Suche ab: Versuche kurz anhalten.
   bool halt = WiFi.status() != WL_CONNECTED;
   z.wlanSuche = 1;
@@ -113,6 +199,8 @@ static void befehl(const char *t) {
   s("was", was);
   if (was == "hallo" || was == "status") status(was.c_str());
   else if (was == "setzen") {
+    WlanNetz k[MAX_NETZE];
+    if (netzeHolen(k)) { einr.ssid = k[0].ssid; einr.pw = k[0].pw; }  // am Display zuletzt gewählt
     s("ssid", einr.ssid);
     s("pw", einr.pw);
     s("url", einr.url);

@@ -74,7 +74,7 @@ BLEIBT = ("timer", "stoppuhr", "fokus", "kamera", "lampe", "klingel")  # springt
 AKTIONEN = {"nichts": "", "sprechen": "sprechen", "jarvis": "sprechen", "menue": "seite:menue", "uhr": "seite:uhr", "mikro": "mikro", "dnd": "dnd",
             "lauter": "laut:+10", "leiser": "laut:-10", "stumm": "x:geraet:stumm", "heller": "hell:+15", "dunkler": "hell:-15",
             "wetter_sagen": "sag:wetter", "ueberblick_sagen": "sag:ueberblick", "zeit_sagen": "sag:zeit", "musik_pause": "x:musik:play", "musik_weiter": "x:musik:next",
-            "licht_aus": "x:licht:aus", "naechste_vorlage": "x:design:v", "befehl_1": "befehl:1", "befehl_2": "befehl:2", "befehl_3": "befehl:3",
+            "licht_aus": "x:licht:aus", "schreiben": "tipp:frage", "wlan": "lokal:wlan", "naechste_vorlage": "x:design:v", "befehl_1": "befehl:1", "befehl_2": "befehl:2", "befehl_3": "befehl:3",
             **{s: "auf:" + s for s in ("wetter", "heute", "zuhause", *APPS.SEITEN_NAMEN)}}
 ICONS = ("mic", "mute", "speaker", "sun", "bell", "cal", "home", "chat", "cloud", "bulb", "plug", "power", "clock", "gear",
          "cam", "play", "pause", "next", "prev", "stop", "timer", "apps", "globe", "brush", "note", "refresh", "plus", "news", "mail", "mond",
@@ -612,8 +612,14 @@ def _bloecke(b: Blatt, d: dict) -> list[tuple[float, object]]:
             out.append((36, jahr))
         elif was == "meldung" and a.get("meldungen") and a.get("popups", True) and d.get("meldung"):
             px, f = 22 * sk, farbe("meldung_farbe", b.akzent)
-            for s in umbruch(b, d["meldung"], px, 330, b.art(), a.get("meldung_zeilen") or 2):
-                zeile(s, px, f)
+            zz = umbruch(b, d["meldung"], px, 330, b.art(), a.get("meldung_zeilen") or 2)
+
+            def popup(y, br, zz=zz, px=px, f=f):  # antippen = Meldung mit ihren Aktionen öffnen
+                h = px * 1.3
+                for i, s in enumerate(zz):
+                    b.schreib(N / 2, y + (i - (len(zz) - 1) / 2) * h, s, px, f, b.art())
+                b.tipp(N / 2 - 165, y - len(zz) * h / 2 - 5, 330, len(zz) * h + 10, "auf:meldungen" + (f":{d['meldung_id']}" if d.get("meldung_id") else ""))
+            out.append((len(zz) * px * 1.3 + 4, popup))
         elif was == "kreis" and a.get("kreis"):
             g = 26 * (a.get("kreis_groesse") or 100) / 100
             out.append((g * 2 + 8, lambda y, br, g=g: _kreis(b, N / 2, y, g)))
@@ -999,7 +1005,7 @@ def seite_zuhause(a: dict, d: dict, t: dt.datetime, seiten: list[str]) -> Blatt:
     return b
 
 
-MENUE_KNOEPFE = ("mikro", "sprechen", "dnd", "stumm", "wetter", "heute", "zuhause", *APPS.SEITEN_NAMEN)
+MENUE_KNOEPFE = ("mikro", "sprechen", "schreiben", "dnd", "stumm", "wlan", "wetter", "heute", "zuhause", *APPS.SEITEN_NAMEN)
 
 
 def seite_menue(a: dict, d: dict, t: dt.datetime, z: dict, wisch=("uhr", "wetter", "heute")) -> Blatt:
@@ -1017,6 +1023,8 @@ def seite_menue(a: dict, d: dict, t: dt.datetime, z: dict, wisch=("uhr", "wetter
                 ic, name, was, an = "mic", "Mikro aus" if z.get("mikro_aus") else "Mikro an", "mikro", bool(z.get("mikro_aus"))
             elif k == "sprechen":
                 ic, name, was = "chat", "Sprechen", "sprechen"
+            elif k in ("schreiben", "wlan"):
+                ic, name, was = ("note", "Schreiben", AKTIONEN[k]) if k == "schreiben" else ("globe", "WLANs", AKTIONEN[k])
             elif k == "dnd":
                 ic, name, was, an = "mond", "Nicht stören", "dnd", bool(z.get("dnd"))
             elif k == "stumm":
@@ -1168,6 +1176,8 @@ class Geraet:
         self.schloss = asyncio.Lock()
         self.update_ab = 0.0
         self.offen: dict | None = None       # geöffnete Seite: id, arg, t (zuletzt benutzt), gemalt
+        self.fest: dict | None = None        # feste Seite neben der Uhr, auf der gerade geblättert wurde: id, arg, t
+        self.gesten: dict[str, dict] = {}    # Seite -> wohin Wischen dort blättert (v vor, r rück, z zurück)
         self.beruehrt = 0.0
         self.klingelt: dict | None = None    # Timer oder Wecker, der gerade klingelt
         self.weiter_ab = 0.0                 # nächster Seitenwechsel von selbst
@@ -1194,7 +1204,7 @@ class Geraet:
         self.wecken()
 
     def stufe(self) -> int:
-        """Was die Firmware kann: 1 = nur Bilder, 2 = malt laufende Zeiten selbst, Gesten und Tasten frei belegbar."""
+        """Was die Firmware kann: 1 = nur Bilder, 2 = malt laufende Zeiten selbst, Gesten und Tasten frei belegbar, 3 = Tastatur und WLAN-Liste."""
         return int(self.info.get("k") or 1)
 
     def wisch(self, a: dict) -> list[str]:
@@ -1202,7 +1212,7 @@ class Geraet:
         return seiten_liste(a, 3 if self.stufe() < 2 else max(3, min(8, int(self.info.get("pl") or 9) - 6)))
 
     async def seite_daten(self, seite: str, arg: str = "") -> dict:
-        x = {**APPS.zustand(self), "arg": arg, "live": self.stufe() >= 2 and not self.z.get("drehung"), "timer": []}
+        x = {**APPS.zustand(self), "arg": arg, "live": self.stufe() >= 2 and not self.z.get("drehung"), "timer": [], "stufe": self.stufe() if self.online() else 3}
         if self.klingelt:
             x["klingel"] = self.klingelt
         if SEITE_DATEN:
@@ -1226,7 +1236,7 @@ class Geraet:
             seiten = [*liste, "menue"] + (["klingel"] if self.klingelt else [self.offen["id"]] if self.offen else [])
             alt = {e["id"]: e for e in self.seiten}
             malen_ = [s for s in seiten if not nur or s == nur or s not in alt]
-            extra = {s: await self.seite_daten(s, self.offen["arg"] if self.offen and self.offen["id"] == s else "") for s in malen_ if s in APPS.MALEN}
+            extra = {s: await self.seite_daten(s, self.arg_von(s)) for s in malen_ if s in APPS.MALEN}
 
             def ziel(k: str) -> str:
                 name, std = {"links": ("wisch_links", "seite"), "rechts": ("wisch_rechts", "vorige"), "hoch": ("wisch_hoch", "apps"), "runter": ("wisch_runter", "menue")}[k]
@@ -1243,6 +1253,8 @@ class Geraet:
                 if s in liste:
                     i = liste.index(s)
                     e["links"], e["rechts"] = liste[(i + 1) % len(liste)], liste[i - 1]
+                ges = getattr(b, "gesten", None) or {}
+                self.gesten[s] = ges
                 if s == "uhr":
                     e.update({k: ziel(k) for k in ("links", "rechts", "hoch", "runter")})
                     n = t0 + dt.timedelta(minutes=1)
@@ -1251,6 +1263,8 @@ class Geraet:
                     e.pop("runter")
                 elif s not in liste and s != "klingel":
                     e["rechts"] = "uhr"
+                if self.stufe() >= 2:
+                    e.update({k: f"x:{g}:{s}" for g, k in (("v", "hoch"), ("r", "runter"), ("z", "rechts")) if g in ges})
                 return e
 
             def alle():
@@ -1278,6 +1292,14 @@ class Geraet:
             return "seite:" + liste[(1 if was == "seite" else -1) % len(liste)]
         return "seite:" + was if was in liste and len(was) < 10 else AKTIONEN.get(was, "")
 
+    def arg_von(self, seite: str) -> str:
+        return next((o["arg"] for o in (self.offen, self.fest) if o and o["id"] == seite), "")
+
+    def arg_setzen(self, seite: str, arg: str) -> None:
+        for o in (self.offen, self.fest):
+            if o and o["id"] == seite:
+                o["arg"] = arg
+
     async def oeffnen(self, seite: str, arg: str = "", zeigen: bool = True) -> None:
         """Eine Seite malen und am Gerät zeigen."""
         if seite not in SEITEN and seite != "klingel":
@@ -1286,6 +1308,7 @@ class Geraet:
             self.offen = {"id": seite, "arg": arg, "t": time.time(), "gemalt": 0.0}
             await self.zeichnen(nur=seite)
         elif seite in APPS.MALEN and seite != "klingel":  # liegt fest neben der Uhr: Blättern geht trotzdem
+            self.fest = {"id": seite, "arg": arg, "t": time.time()} if arg else None
             await self.zeichnen(nur=seite)
         if zeigen:
             self.auftrag("zeige", seite=seite)
@@ -1327,6 +1350,9 @@ class Geraet:
                 self.auftrag("ton", id=self.ton_ablegen(APPS.klingelton("sanft")))
             await self.oeffnen("fokus")
             return
+        if self.fest and n - max(self.fest["t"], self.beruehrt) > 60:  # fertig geblättert: feste Seite wieder auf Anfang
+            war, self.fest = self.fest["id"], None
+            await self.zeichnen(nur=war)
         o = self.offen
         if o:
             zeigt, ruhe = self.info.get("seite"), n - max(o["t"], self.beruehrt)
@@ -1430,6 +1456,10 @@ class Geraet:
                 await self.sagen(r.get("sag") or r["text"])
         elif art == "x":
             seite, tat, w = teile[0], teile[1], teile[2]
+            if seite in ("v", "r", "z"):
+                if (hin := self.gesten.get(tat, {}).get(seite)) is not None:
+                    await self.oeffnen(tat, hin, zeigen=False)
+                return True
             hin = ""
             try:
                 if seite == "geraet" and tat in ("drehen", "wachwort", "stumm"):
@@ -1448,18 +1478,62 @@ class Geraet:
                 await self.sagen(hin, zeigen=False)
             if seite == "timer" and tat == "neu" and self.offen:
                 self.offen["arg"] = ""
+            if seite == "meldungen" and tat in ("weg", "alle", "holen"):
+                vergessen()  # die Meldung auf der Uhr auch
             if self.offen or seite in self.wisch(ansicht()):
                 await self.zeichnen(nur=self.offen["id"] if self.offen else seite)
+        elif art in ("tipp", "zahl", "lokal"):  # macht die Firmware ab Stufe 3 selbst, hier kommt es nur von einer älteren an
+            await self.sagen("Dafür braucht das Display die neue Firmware. Öffne die Seite Gerät und tippe auf Firmware.")
         else:
             return False
         return True
 
-    async def ereignis(self, ev: str, was: str, wert: int):
+    async def eingabe(self, ziel: str, text: str) -> None:
+        """Am Gerät getippt: Frage an Jarvis oder etwas für eine Seite."""
+        text = " ".join(text.split())
+        if not text:
+            return
+        try:
+            if ziel == "frage":
+                self.auftrag("meldung")
+                r = await BEFEHL(text, self) if BEFEHL else {}
+                hin = r.get("sag") or r.get("text") or ""
+            elif ziel == "zaehler":
+                self.g["zaehler"] = max(-9999, min(99999, int(text)))
+                self.merken()
+                hin = ""
+            elif ziel == "name":
+                await self.einstellen({"name": text})
+                hin = await TUN(self, "eingabe", ziel, text) if TUN else ""
+            else:
+                hin = await TUN(self, "eingabe", ziel, text) if TUN else ""
+        except Exception as exc:  # noqa: BLE001
+            LOG(f"Rundes Display: Eingabe für {ziel} ging nicht ({type(exc).__name__})")
+            hin = "Das hat nicht geklappt." if isinstance(exc, (ValueError, KeyError)) else str(exc)[:200] or "Das hat nicht geklappt."
+        if hin:
+            await self.sagen(hin, zeigen=False)
+        seite = {"name": "geraet"}.get(ziel, ziel)
+        if seite in APPS.MALEN:
+            await self.oeffnen(seite, zeigen=not hin)
+
+    async def ereignis(self, ev: str, was: str, wert: int, mehr: dict | None = None):
+        mehr = mehr or {}
+        if ev == "netze":  # gemerkte WLANs, nur die Namen; das ist keine Berührung
+            l = [str(n)[:32] for n in (mehr.get("netze") or [])[:8] if n]
+            if (l, mehr.get("an")) != (self.g.get("netze"), self.g.get("wlan_an")):
+                self.g["netze"], self.g["wlan_an"] = l, str(mehr.get("an") or "")[:32]
+                sichern()
+                GEAENDERT()
+            return
         self.gesehen = self.beruehrt = time.time()
         if self.offen:
             self.offen["t"] = self.beruehrt
         if ev in ("laut", "hell"):
             self.z[ev] = max(0 if ev == "laut" else 5, min(100, int(wert)))
+        elif ev == "eingabe":
+            await self.eingabe(was, str(mehr.get("text") or "")[:300])
+            GEAENDERT()
+            return
         elif ev == "mikro":
             self.z["mikro_aus"] = bool(wert)
         elif ev == "stopp":
@@ -1607,7 +1681,7 @@ class Geraet:
         return {"id": self.id, "name": self.name, "online": self.online(), "gesehen": int(self.gesehen or self.g.get("gesehen") or 0),
                 "version": i.get("fw") or self.g.get("version") or "", "ip": i.get("ip") or self.g.get("ip") or "", "rssi": i.get("rssi"),
                 "laeuft": i.get("an"), "sr": i.get("sr"), "mikro": i.get("mikro"), "codec": i.get("codec"), "heap": i.get("heap"), "psram": i.get("psram"),
-                "seit": self.g.get("seit"), "zustand": self.z, "akku": i.get("akku"), "laedt": i.get("laedt"), "stufe": self.stufe(), "update": i.get("update") or "",
+                "seit": self.g.get("seit"), "zustand": self.z, "akku": i.get("akku"), "laedt": i.get("laedt"), "stufe": self.stufe(), "netze": self.g.get("netze") or [], "wlan_an": self.g.get("wlan_an") or "", "update": i.get("update") or "",
                 "aktualisiert": bool(self.update_ab and time.time() - self.update_ab < 240)}
 
 
