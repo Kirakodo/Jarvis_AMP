@@ -406,6 +406,30 @@ static bool taktEinmal() {
   return true;
 }
 
+// Der Chip nennt bei jedem Fehlversuch einen Grund. Den merken: fürs Display und für die Prüfung am PC.
+static void wlanEreignis(arduino_event_id_t ev, arduino_event_info_t info) {
+  if (ev == ARDUINO_EVENT_WIFI_STA_GOT_IP) { z.wlanGrund = 0; return; }
+  uint8_t g = info.wifi_sta_disconnected.reason;
+  if (ev != ARDUINO_EVENT_WIFI_STA_DISCONNECTED || g == WIFI_REASON_ASSOC_LEAVE || g == z.wlanGrund) return;  // LEAVE = selbst getrennt
+  z.wlanGrund = g;
+  z.neuMalen = 1;
+}
+const char *wlanText() {
+  switch (z.wlanGrund) {
+    case 0: return "Ich suche das WLAN …";
+    case WIFI_REASON_NO_AP_FOUND: return "WLAN nicht gefunden";
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_MIC_FAILURE:
+    case WIFI_REASON_AUTH_FAIL: return "WLAN-Passwort falsch?";
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD: return "WLAN-Sicherheit passt nicht";
+  }
+  static char t[40];
+  snprintf(t, sizeof t, "WLAN geht nicht (Grund %d)", z.wlanGrund);
+  return t;
+}
+
 // WLAN neu verbinden. ganz = Funkteil aus und wieder an: hilft, wenn sich der Chip nach einem Router-Neustart festgefahren hat.
 static void wlanNeu(bool ganz) {
   takt.zu();
@@ -427,6 +451,8 @@ static void netzTask(void *) {
   String verbunden;
   for (;;) {
     if (!einr.ssid.length() || !einr.url.length()) { z.wlan = z.online = false; vTaskDelay(500); continue; }
+    if (z.wlanSuche == 1) { vTaskDelay(100); continue; }  // während eines Verbindungsversuchs kann der Chip nicht suchen
+    if (z.wlanSuche == 2) { z.wlanSuche = 0; if (WiFi.status() != WL_CONNECTED) verbunden = ""; }
     String soll = einr.ssid + "\n" + einr.pw;
     if (soll != verbunden) {
       versuche++;
@@ -616,6 +642,8 @@ void netzStart() {
   mbedtls_platform_set_calloc_free(psCalloc, heap_caps_free);
   arbeitQ = xQueueCreate(12, sizeof(Auftrag));
   WiFi.persistent(false);
+  WiFi.onEvent(wlanEreignis, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  WiFi.onEvent(wlanEreignis, ARDUINO_EVENT_WIFI_STA_GOT_IP);
   WiFi.mode(WIFI_STA);
   WiFi.setHostname((String("jarvis-rund-") + geraeteId().substring(8)).c_str());
   WiFi.setAutoReconnect(true);
