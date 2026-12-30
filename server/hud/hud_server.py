@@ -15038,6 +15038,7 @@ async def _chk_devsven(x: dict) -> dict:
         j = await _dsv_call(x, "liste")   # App-Liste + letzter Stand je App
         _dsv_store(x["id"], j)
         kik_anstoss(j.get("ki_pruefen"))
+        zgp_von_devsven(j.get("zugaenge_pruefung"))
     except Exception as exc:  # noqa: BLE001
         dsv_err = str(exc) if isinstance(exc, DsvError) else _err_name(exc)
         c = _dsv_cache.get(x["id"])
@@ -140004,6 +140005,11 @@ async def zg_alle_testen() -> dict:
                 return e, {"ok": False, "msg": "Zeitüberschreitung"}
     res = await asyncio.gather(*(einer(e) for e in zg_eintraege()))
     res += [({"projekt": "Jarvis", "name": _PROV_NAMES.get(r["anbieter"], r["anbieter"])}, {"ok": r["ok"], "msg": _zg_sauber(r["text"])}) for r in await kik_stand()]
+    async def dienst(name, fn, a):
+        async with sem:
+            return await _zgp_einer(name, fn, a)
+    for z in await asyncio.gather(*(dienst(*t) for b, v in _zgp_tests().items() if b not in ("zg", "ki") for t in v)):   # Dienste aus dem Fenster „Zugangsdaten“
+        res += [({"projekt": "Jarvis", "name": x["name"]}, {"ok": x["ok"], "msg": x["text"]}) for x in z]
     gut, schlecht = sum(1 for _e, r in res if r["ok"]), [(e, r) for e, r in res if r["ok"] is False]
     return {"ok": True, "gut": gut, "ohne_test": sum(1 for _e, r in res if r["ok"] is None),
             "gestoert": [f"{e['projekt']}, {e['name']}: {r['msg']}" for e, r in schlecht],
@@ -140260,6 +140266,350 @@ async def j_zg_einlesen(d: dict):
     n = _zg_speichern(frisch) if frisch else 0
     return {"ok": True, "neu": [_zg_public(e) for e in frisch], "msg": (f"{n} Zugänge eingetragen" if n != 1 else "1 Zugang eingetragen") + (f", {len(neue) - n} gab es schon" if len(neue) > n else "")
             + (f". Nichts gefunden in: {', '.join(leer)}" if leer else "") + "."}
+
+
+# ---------------- Bereiche, gleiche Schlüssel und tägliche Prüfung (Sven 30.12.) ----------------
+# Jeder Bereich im Fenster „Zugangsdaten“ hat einen Punkt: grün = geht, gelb = ein Schlüssel steckt noch woanders, rot = geht nicht.
+# „So gewollt“ macht gelb grün, bis sich einer der Werte ändert. Einmal am Tag prüft Jarvis alles, ohne KI-Anfragen zu bezahlen und ohne
+# Nachrichten zu verschicken, und meldet sich nur bei neuen Fehlern. Die Zugänge von devsven.de prüft die Webseite selbst (Aktion „liste“).
+ZGP_BEREICHE = {"zg": "Zugänge", "ki": "Externe KI", "claude": "Claude-Kosten", "wa": "WhatsApp", "sms": "SMS", "telefon": "Telefon", "mail": "E-Mail-Konten",
+                "google": "Google-Anmeldung", "maps": "Google Maps", "ical": "iCal-Kalender", "ha": "Home Assistant", "ruview": "RuView", "weathernow": "WeatherNow",
+                "regalblick": "Regalblick", "github": "GitHub", "systeme": "Überwachte Systeme", "devsven": "devsven.de", "spotify": "Spotify", "filme": "Filme und Serien",
+                "onedrive": "OneDrive", "meshy": "3D-Scan (Meshy)", "avatar": "Avatar-Modus", "hf": "Stimme lernen", "amp": "AMP-Steuerung", "root": "Root-Server", "lecks": "Datenleck-Prüfung"}
+ZGP_FELDER = {**{f"ai_{p}_key": ("ki", AI_PRESETS[p]["name"]) for p in AI_PRESETS}, "claude_admin_key": ("claude", "Claude-Kosten"), "whatsapp_key": ("wa", "WhatsApp"),
+              "sms_token": ("sms", "Twilio"), "tel_key": ("telefon", "Telefon"), "gcal_client_secret": ("google", "Google-Anmeldung"), "gm_key": ("maps", "Google Maps"),
+              "ha_token": ("ha", "Home Assistant"), "rv_token": ("ruview", "RuView"), "wn_token": ("weathernow", "WeatherNow"), "rb_token": ("regalblick", "Regalblick"),
+              "github_token": ("github", "GitHub"), "tmdb_key": ("filme", "TMDB"), "trakt_client_secret": ("filme", "Trakt"), "meshy_key": ("meshy", "Meshy"),
+              "elevenlabs_key": ("avatar", "ElevenLabs"), "did_key": ("avatar", "D-ID"), "hf_token": ("hf", "Hugging Face"), "amp_pass": ("amp", "AMP-Steuerung"),
+              "cy_hibp_key": ("lecks", "Datenleck-Prüfung"), "cy_fritz_pass": ("lecks", "Fritzbox")}
+_zgp: dict = {"laeuft": False, "fertig": 0, "von": 0}
+
+
+def _zgp_konto(host: str, benutzer: str) -> str:
+    h = _re.sub(r"^\w+://", "", str(host or "").lower()).split("/")[0].split(":")[0]
+    return f"{str(benutzer or '').lower()}@{h}" if benutzer else ""
+
+
+def _zgp_geheimnisse() -> list[dict]:
+    """Alle Keys, Tokens und Passwörter mit ihrem Platz. konto: dieselbe Anmeldung an zwei Stellen ist nicht doppelt."""
+    s, out = _secrets_load(), []
+
+    def dazu(bereich, kid, name, wert, konto="", fremd=False):
+        w = str(wert or "").strip()
+        if len(w) >= 6:
+            out.append({"bereich": bereich, "id": kid, "name": name, "wert": w, "konto": konto or kid, "fremd": fremd})
+    for k, (b, n) in ZGP_FELDER.items():
+        dazu(b, k, n, s.get(k), _zgp_konto(s.get("amp_url"), s.get("amp_user")) if k == "amp_pass" else "")
+    for a in _mail_accounts_all(s):
+        dazu("mail", f"mail:{a['address']}", f"Postfach {a['address']}", a.get("password"), "mail:" + a["address"].lower())
+    for x in _sys_list(s):
+        dazu("devsven" if x["type"] == "devsven" else "systeme", f"sys:{x['id']}", x.get("name") or SYS_TYPES.get(x["type"]) or "System", x.get("password"), _zgp_konto(x["url"], x.get("user")))
+    for x in _rs_list(s):
+        dazu("root", f"rs:{x['id']}", x.get("name") or x["host"], x.get("password"), _zgp_konto(x["host"], x.get("user")))
+    for e in zg_eintraege():
+        f = e["felder"]
+        konto = "mail:" + str(f.get("benutzer") or "").lower() if e["art"] in ("mail", "imap") else _zgp_konto(f.get("host") or f.get("url"), f.get("benutzer"))
+        for w in dict.fromkeys(str(f.get(k) or "").strip() for k, _l, g in ZG_ARTEN[e["art"]][1] if g):
+            dazu("zg", f"zg:{e['id']}", f"{e['projekt']}: {e['name']}", w, konto, e["id"].startswith("d"))
+    return out
+
+
+def zgp_gleiche() -> list[dict]:
+    """Gruppen mit demselben Wert. Nur Zugänge von devsven.de unter sich zeigt schon die Webseite."""
+    je: dict = {}
+    for g in _zgp_geheimnisse():
+        je.setdefault(g["wert"], {}).setdefault(g["id"], g)
+    ok, out = _kv_get("zgp_ok", {}) or {}, []
+    for wert, m in je.items():
+        t = sorted(m.values(), key=lambda g: g["id"])
+        if len({g["konto"] for g in t}) < 2 or all(g["fremd"] for g in t):
+            continue
+        fp = hashlib.sha256("|".join([wert] + [g["id"] for g in t]).encode()).hexdigest()[:16]
+        out.append({"fp": fp, "namen": list(dict.fromkeys(g["name"] for g in t)), "bereiche": sorted({g["bereich"] for g in t}), "ok": fp in ok})
+    return out
+
+
+async def _zgp_http(name: str, url: str, kopf: dict, gut: str = "Schlüssel gilt.") -> tuple:
+    async with httpx.AsyncClient(timeout=20.0) as c:
+        r = await c.get(url, headers=kopf)
+    if r.status_code in (401, 403):
+        return name, False, "Schlüssel ungültig oder gelöscht."
+    return (name, True, gut) if r.status_code < 300 else (name, False, f"Der Dienst antwortet mit HTTP {r.status_code}.")
+
+
+async def _zgp_ki(p: str) -> tuple:
+    """Nur die Modell-Liste abrufen: zeigt, ob der Schlüssel gilt, und kostet nichts."""
+    conf, name = _kia_prev_ai_one(_secrets_load(), p), AI_PRESETS[p]["name"]
+    if not conf:
+        return name, False, "Es fehlt noch etwas (Adresse oder Modell)."
+    try:
+        if p == "openrouter":   # die Modell-Liste geht dort auch ohne Schlüssel
+            return await _zgp_http(name, conf["url"] + "/key", _ai_headers(conf))
+        await _ai_models(conf)
+        return name, True, "Schlüssel gilt."
+    except httpx.HTTPStatusError as exc:
+        n = exc.response.status_code
+        if n in (400, 401, 403):
+            return name, False, "Schlüssel ungültig oder gelöscht."
+        return (name, None, "Limit erreicht, später noch einmal.") if n == 429 else (name, False, f"Der Dienst antwortet mit HTTP {n}.")
+
+
+async def _zgp_msg(name: str, coro) -> tuple:
+    r = await coro
+    if isinstance(r, Response):
+        r = _json.loads(r.body)
+    return name, r.get("ok"), str(r.get("msg") or "")
+
+
+async def _zgp_geht(name: str, coro, gut: str) -> tuple:
+    await coro
+    return name, True, gut
+
+
+async def _zgp_mail() -> list[tuple]:
+    c = await mail_list(force=True)
+    return [(i["address"], not i["error"], str(i["error"] or "Anmeldung klappt.")) for i in c["accounts"]]
+
+
+async def _zgp_ical() -> tuple:
+    _ical_cache["t"] = 0.0
+    evs, errs = await calendar_events(14)
+    return "iCal-Kalender", not errs, "; ".join(errs) if errs else f"{len(evs)} Termine in 14 Tagen."
+
+
+async def _zgp_ssh(x: dict) -> tuple:
+    (await _rs_connect(x)).close()
+    return x.get("name") or x["host"], True, "Anmeldung klappt."
+
+
+async def _zgp_dsv(x: dict) -> tuple:
+    await _dsv_call(x, "liste", timeout=30)
+    return "devsven.de", True, "Verbunden."
+
+
+async def _zgp_zg(e: dict) -> tuple:
+    r = await zg_testen(e)
+    return f"{e['projekt']}: {e['name']}", r["ok"], r["msg"]
+
+
+def _zgp_tests() -> dict[str, list]:
+    """Bereich -> Tests. Nur, was eingerichtet ist. Nichts davon verschickt Nachrichten oder ruft an."""
+    s, t = _secrets_load(), {}
+
+    def dazu(b, name, fn, *a):
+        t.setdefault(b, []).append((name, fn, a))
+    gm = {"User-Agent": "JarvisHUD"}
+    for e in zg_eintraege():
+        if not e["id"].startswith("d") and e["art"] not in ZG_NUR_ANSEHEN:
+            dazu("zg", f"{e['projekt']}: {e['name']}", _zgp_zg, e)
+    for p in AI_PRESETS:
+        if s.get(f"ai_{p}_key") and p not in regel_ki_verboten():
+            dazu("ki", AI_PRESETS[p]["name"], _zgp_ki, p)
+    if _cl_key(s):
+        dazu("claude", "Claude-Kosten", lambda: _zgp_msg("Claude-Kosten", claude_test()))
+    c = _sms_conf(s)
+    if c["sid"] and c["token"]:
+        for b, name, an in (("sms", "SMS", c["anbieter"] == "twilio"), ("telefon", "Telefon", _tel_conf(s)["anbieter"] == "twilio")):
+            if an:
+                dazu(b, name, lambda n=name: _zgp_geht(n, _twilio("GET", ".json", c), "Twilio-Konto erreichbar."))
+    if _mail_accounts(s):
+        dazu("mail", "E-Mail-Konten", _zgp_mail)
+    if s.get("gcal_refresh_token"):
+        dazu("google", "Google-Anmeldung", lambda: _zgp_geht("Google-Anmeldung", _gcal("GET", "users/me/calendarList", params={"maxResults": "1"}), "Angemeldet."))
+    if s.get("gm_key"):
+        dazu("maps", "Google Maps", lambda: _zgp_msg("Google Maps", j_google_maps_test()))
+    if s.get("ical_urls"):
+        dazu("ical", "iCal-Kalender", _zgp_ical)
+    if _ha_ready(s):
+        dazu("ha", "Home Assistant", lambda: _zgp_geht("Home Assistant", ha_req("GET", "config"), "Verbunden."))
+    if s.get("rv_url") and _flag(s, "rv_use", True):
+        dazu("ruview", "RuView", lambda: _zgp_msg("RuView", rv_test()))
+    if _wn_conf():
+        dazu("weathernow", "WeatherNow", lambda: _zgp_msg("WeatherNow", wn_test()))
+    if _rb_conf():
+        dazu("regalblick", "Regalblick", lambda: _zgp_msg("Regalblick", rb_test()))
+    if s.get("github_token"):
+        dazu("github", "GitHub", _zgp_http, "GitHub", "https://api.github.com/rate_limit", {**gm, "Authorization": f"Bearer {s['github_token']}"})
+    if _dsv_sys():
+        dazu("devsven", "devsven.de", _zgp_dsv, _dsv_sys())
+    if s.get("spotify_refresh_token"):
+        dazu("spotify", "Spotify", lambda: _zgp_geht("Spotify", _sp("GET", "/me"), "Angemeldet."))
+    if s.get("tmdb_key"):
+        dazu("filme", "TMDB", lambda: _zgp_msg("TMDB", streaming_test()))
+    if _tr_ready(s):
+        dazu("filme", "Trakt", lambda: _zgp_geht("Trakt", _tr("GET", "/users/settings"), "Angemeldet."))
+    if _od_ready(s):
+        dazu("onedrive", "OneDrive", lambda: _zgp_geht("OneDrive", _od_get("/me"), "Angemeldet."))
+    if s.get("meshy_key"):
+        dazu("meshy", "Meshy", lambda: _zgp_geht("Meshy", _meshy("GET", "/openapi/v1/balance", s["meshy_key"]), "Schlüssel gilt."))
+    if s.get("elevenlabs_key") or s.get("did_key"):
+        dazu("avatar", "Avatar-Modus", lambda: _zgp_msg("Avatar-Modus", av_test()))
+    if s.get("hf_token"):
+        dazu("hf", "Hugging Face", _zgp_http, "Hugging Face", "https://huggingface.co/api/whoami-v2", {**gm, "Authorization": f"Bearer {s['hf_token']}"})
+    if s.get("cy_hibp_key"):
+        dazu("lecks", "Datenleck-Prüfung", _zgp_http, "Datenleck-Prüfung", "https://haveibeenpwned.com/api/v3/subscription/status", {**gm, "hibp-api-key": s["cy_hibp_key"]})
+    if _amp_conf():
+        dazu("amp", "AMP-Steuerung", lambda: _zgp_msg("AMP-Steuerung", amp_test()))
+    for x in _rs_list(s):
+        dazu("root", x.get("name") or x["host"], _zgp_ssh, x)
+    return t
+
+
+async def _zgp_einer(name: str, fn, a: tuple) -> list[dict]:
+    try:
+        r = await asyncio.wait_for(fn(*a), 45)
+    except asyncio.TimeoutError:
+        r = (name, False, "Keine Antwort (Zeitüberschreitung).")
+    except httpx.HTTPStatusError as exc:
+        n = exc.response.status_code
+        r = (name, False, "Anmeldung abgelehnt." if n in (400, 401, 403) else f"Der Dienst antwortet mit HTTP {n}.")
+    except httpx.HTTPError as exc:
+        r = (name, False, _err_name(exc))
+    except Exception as exc:  # noqa: BLE001
+        r = (name, False, str(exc) or _err_name(exc))
+    return [{"name": n, "ok": ok, "text": _zg_sauber(t)[:240]} for n, ok, t in (r if isinstance(r, list) else [r])]
+
+
+async def zgp_pruefen(bereich: str = "", noch_einmal: bool = False) -> dict:
+    """Einen Bereich oder alle prüfen und den Stand merken: {bereich: {"t", "zeilen"}}. noch_einmal: Fehler nach kurzer Pause bestätigen."""
+    tests = {b: v for b, v in _zgp_tests().items() if not bereich or b == bereich}
+    sem = asyncio.Semaphore(4)
+    _zgp.update(fertig=0, von=sum(map(len, tests.values())))
+
+    async def einer(x):
+        async with sem:
+            z = await _zgp_einer(*x)
+            if noch_einmal and any(y["ok"] is False for y in z):
+                await asyncio.sleep(ZGP_PAUSE)
+                z = await _zgp_einer(*x)
+        _zgp["fertig"] += 1
+        return z
+
+    async def einbereich(b, v):
+        return b, {"t": time.time(), "zeilen": [z for g in await asyncio.gather(*(einer(x) for x in v)) for z in g]}
+    neu = dict(await asyncio.gather(*(einbereich(b, v) for b, v in tests.items())))
+    _kv_set("zgp_stand", {**(_kv_get("zgp_stand", {}) or {}), **neu} if bereich else neu)
+    return neu
+
+
+ZGP_PAUSE = 20.0
+
+
+def zgp_stand() -> dict:
+    """Farbe und Text je Bereich, dazu die Zahlen für die Übersicht."""
+    stand, gleich, da = _kv_get("zgp_stand", {}) or {}, zgp_gleiche(), _zgp_tests()
+    mit_wert = {g["bereich"] for g in _zgp_geheimnisse()}
+    out = {}
+    for b, name in ZGP_BEREICHE.items():
+        z = (stand.get(b) or {}).get("zeilen") or []
+        fehler, eigene = [x for x in z if x["ok"] is False], [g for g in gleich if b in g["bereiche"]]
+        if b not in da and b not in mit_wert:
+            farbe, fehler, z = "leer", [], []
+        elif fehler:
+            farbe = "rot"
+        elif any(not g["ok"] for g in eigene):
+            farbe = "gelb"
+        else:
+            farbe = "gruen" if any(x["ok"] for x in z) else "neutral"
+        out[b] = {"name": name, "farbe": farbe, "test": b in da, "t": (stand.get(b) or {}).get("t") or 0, "zeilen": z, "gleich": eigene}
+    f = [x["farbe"] for x in out.values()]
+    return {"bereiche": out, "laeuft": _zgp["laeuft"], "fertig": _zgp["fertig"], "von": _zgp["von"], "rot": f.count("rot"), "gelb": f.count("gelb"),
+            "t": _kv_get("zgp_t", 0) or 0, "devsven": (_kv_get("zgp_devsven", {}) or {}).get("fehler") or []}
+
+
+def zgp_melden(quelle: str, fehler: list[dict]) -> bool:
+    """Nur melden, wenn etwas neu ausgefallen ist. Was wieder geht, wird vergessen."""
+    alt, jetzt = set((_kv_get("zgp_gemeldet", {}) or {}).get(quelle) or []), [f["titel"] for f in fehler]
+    neu = [f for f in fehler if f["titel"] not in alt]
+    _kv_set("zgp_gemeldet", {**(_kv_get("zgp_gemeldet", {}) or {}), quelle: sorted(set(jetzt))})
+    if neu:
+        n = len(neu)
+        announce(("Ein Zugang funktioniert" if n == 1 else f"{n} Zugänge funktionieren") + " nicht mehr: " + "; ".join(f"{f['titel']} ({str(f['text']).rstrip('.')})" for f in neu[:4])
+                 + (f" und {n - 4} weitere" if n > 4 else "") + (". Beheben auf devsven.de unter System, Zugänge." if quelle == "devsven" else ". Beheben unter Einstellungen, Zugangsdaten."),
+                 "warn", push_too=True, source="Zugänge")
+    return bool(neu)
+
+
+def zgp_von_devsven(p) -> None:
+    """Ergebnis der täglichen Prüfung der Webseite, kommt mit der App-Liste."""
+    if IS_PC or not isinstance(p, dict) or not p.get("t") or p["t"] == (_kv_get("zgp_devsven", {}) or {}).get("t"):
+        return
+    fehler = [{"titel": str(f.get("titel") or "Zugang")[:80], "text": _zg_sauber(f.get("text") or "")[:160]} for f in p.get("fehler") or [] if isinstance(f, dict)]
+    _kv_set("zgp_devsven", {"t": p["t"], "fehler": fehler})
+    zgp_melden("devsven", fehler)
+
+
+async def zgp_taeglich() -> None:
+    _zgp["laeuft"] = True
+    try:
+        r = await zgp_pruefen(noch_einmal=True)
+        _kv_set("zgp_t", time.time())
+        zgp_melden("jarvis", [{"titel": z["name"] if b in ("zg", "ki", "mail", "root") else ZGP_BEREICHE[b], "text": z["text"]} for b, v in r.items() for z in v["zeilen"] if z["ok"] is False])
+    finally:
+        _zgp["laeuft"] = False
+
+
+@app.on_event("startup")
+async def _zgp_start() -> None:
+    if IS_PC:
+        return
+
+    async def loop():
+        while True:
+            await asyncio.sleep(300)
+            try:
+                jetzt = _dt.datetime.now(_tz())
+                tag = jetzt.date().isoformat()
+                if 5 <= jetzt.hour and _kv_get("zgp_tag", "") != tag and not _zgp["laeuft"]:   # nachts ab 5 Uhr, war Jarvis aus: danach
+                    _kv_set("zgp_tag", tag)
+                    await zgp_taeglich()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Zugänge] tägliche Prüfung: {exc}", flush=True)
+    asyncio.create_task(loop())
+
+
+@app.get("/j/zg/bereiche")
+async def j_zgp():
+    return JSONResponse(await asyncio.to_thread(zgp_stand), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/zg/pruefen")
+@_zg_resp
+async def j_zgp_pruefen(d: dict):
+    b = str(d.get("bereich") or "")
+    if b:
+        if b not in ZGP_BEREICHE:
+            raise ZgError("Unbekannter Bereich.")
+        z = [x for v in (await zgp_pruefen(b)).values() for x in v["zeilen"]]
+        if not z:
+            return {"ok": False, "msg": "Noch nicht eingerichtet."}
+        ok = not any(x["ok"] is False for x in z)
+        return {"ok": ok, "msg": " ".join((f"{x['name']}: " if len(z) > 1 else "") + x["text"] for x in z if ok or x["ok"] is False)[:400], "zeilen": z}
+    if not _zgp["laeuft"]:
+        _zgp.update(laeuft=True, fertig=0, von=0)
+
+        async def lauf():
+            try:
+                await zgp_pruefen()
+                _kv_set("zgp_t", time.time())
+            finally:
+                _zgp["laeuft"] = False
+        _dcs_task(lauf())
+    return {"ok": True, "laeuft": True, "msg": "Prüfe alles…"}
+
+
+@app.post("/j/zg/gleich")
+@_zg_resp
+async def j_zgp_gleich(d: dict):
+    """„So gewollt“ (an) oder rückgängig (aus)."""
+    fp, da = str(d.get("fp") or ""), {g["fp"] for g in zgp_gleiche()}
+    if fp not in da:
+        raise ZgError("Die Schlüssel haben sich inzwischen geändert.")
+    ok = {k: v for k, v in (_kv_get("zgp_ok", {}) or {}).items() if k in da and k != fp}
+    if d.get("an"):
+        ok[fp] = time.time()
+    _kv_set("zgp_ok", ok)
+    return {"ok": True, "msg": "Gemerkt." if d.get("an") else "Zurückgenommen."}
 
 
 # --- KI-Werkzeuge ---
