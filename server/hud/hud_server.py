@@ -139388,8 +139388,8 @@ async def zg_alle_testen() -> dict:
 
 # ---------------- KI-Schlüssel über devsven.de prüfen und ersetzen (Sven 30.12.) ----------------
 # „Alles prüfen“ unter System › Zugänge erreicht Jarvis nicht direkt. Darum fragt Jarvis dort nach (Aktion „ki“), sobald eine neue
-# Prüfung ansteht: neue Schlüssel übernehmen, alle eigenen KIs testen, Ergebnis melden (nie die Schlüssel). Den Anstoß bringt der
-# Botserver sofort, sonst die Abfrage alle 5 Minuten. Der Botserver bekommt danach die KIs von Jarvis, ohne dass seine Bots neu starten.
+# Prüfung ansteht: neue Schlüssel übernehmen, alle eigenen KIs testen, Ergebnis melden (nie die Schlüssel, nur einen Kurzcode zum Vergleichen). Den Anstoß bringt der
+# Botserver sofort, sonst die Abfrage alle 5 Minuten. Der Botserver bekommt danach die KIs von Jarvis, ohne dass seine Bots neu starten; seinen eigenen Schlüssel behält er.
 _kik: dict = {"laeuft": False, "zeit": 0.0, "bot": ""}
 
 
@@ -139412,7 +139412,9 @@ async def kik_stand() -> list[dict]:
             t = "ok"
         elif _re.search(r"HTTP 401|401 Unauthorized|400 Bad Request|API[ _]?key", t, _re.I):
             t = "Schlüssel ungültig oder gelöscht"
-        return {"anbieter": p, "modell": str(r.get("model") or ""), "ok": bool(r.get("ok")), "text": t[:200]}
+        k = str(_secrets_load().get(f"ai_{p}_key") or "")
+        return {"anbieter": p, "modell": str(r.get("model") or ""), "ok": bool(r.get("ok")), "text": t[:200],
+                "fp": hashlib.sha256(k.encode()).hexdigest()[:12] if k else ""}   # Kurzcode: teilen sich zwei Apps einen Schlüssel?
     return list(await asyncio.gather(*(einer(p) for p in kik_anbieter())))
 
 

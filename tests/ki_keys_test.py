@@ -2,6 +2,7 @@
 Schlüssel und gibt die KIs an den Botserver weiter. Alle Werte sind erfunden, kein Netz nötig. Aufruf: python tests/ki_keys_test.py
 """
 import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -76,6 +77,7 @@ async def main():
     st = rufe[-1]["stand"]
     check(rufe[-1]["zeit"] == 100.5 and rufe[-1]["wer"] == "jarvis" and st[0]["anbieter"] == "gemini", "Ergebnis mit Prüfzeit gemeldet")
     check(not st[0]["ok"] and "ungültig" in st[0]["text"], "toter Schlüssel erkannt: " + st[0]["text"])
+    check(st[0]["fp"] == hashlib.sha256(ALT.encode()).hexdigest()[:12], "Kurzcode zum Vergleichen dabei")
     check(ALT not in json.dumps(rufe), "nie ein Schlüssel in der Meldung")
     check(bot and bot[-1][1] == "/api/ki" and bot[-1][2]["ki"][0]["key"] == ALT, "Botserver bekommt die KIs")
 
