@@ -8052,7 +8052,7 @@ function listHtml(src) { return renderMarkdown(String(src || "")).replace(/<p>([
 /* Textfeld mit Verlauf/Aufzählung als Liste zeigen (sonst unverändert als Text) */
 function jlOut(el, txt) {
   if (!el) return; txt = String(txt ?? ""); const h = listHtml(txt);
-  if (/<[ou]l class="jl">/.test(h)) { el.innerHTML = h; el.classList.add("jl-out"); } else { el.textContent = txt; el.classList.remove("jl-out"); }
+  if (/<[ou]l class="jl">/.test(h)) { el.innerHTML = h; el.classList.add("jl-out"); } else { if (el.childElementCount || el.textContent !== txt) el.textContent = txt; el.classList.remove("jl-out"); }   // gleichen Text nie neu setzen: jlAuto beobachtet und liefe sonst endlos (Gedächtnis › Dateien fror ein)
 }
 /* Überall: Hinweis-/Status-Felder, in die ein langer Verlauf als Fließtext geschrieben wird, werden automatisch zur Liste */
 (function jlAuto() {
@@ -16859,7 +16859,7 @@ window.DSZ = DSZ;
   #as-dlg .as-grp { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; }
   #as-dlg .as-tool { display: grid; grid-template-columns: minmax(140px, 200px) 1fr 90px 130px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
   #as-dlg .as-tool b { font-family: var(--mono); font-weight: 500; word-break: break-all; }
-  #as-dlg .as-tool small { color: var(--muted); }
+  #as-dlg .as-tool small { color: var(--muted); overflow-wrap: anywhere; }
   #as-dlg .as-risk { font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); text-align: center; }
   #as-dlg .as-risk.lesen { color: var(--ok, #5fd38d); } #as-dlg .as-risk.kritisch { color: var(--warn); border-color: var(--warn); }
   #as-dlg table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -17885,10 +17885,22 @@ const FTHEME = (() => {
     const schrift = F("Orbitron", "orbitron", "400 900") + F("Rajdhani", "rajdhani-400", 400) + F("Rajdhani", "rajdhani-500", 500) + F("Rajdhani", "rajdhani-600", "600 700") + F("JetBrains Mono", "jetbrains-mono", "100 800");
     return schrift + `:root{color-scheme:dark;--acc:${acc};--accent:${acc};--txt:${txt};--text:${txt};--mut:${mut};--muted:${mut};--line:${line};--ls:${ls};--hi:${hi};--bg:${bg};--acc-rgb:${rgb}}
 html{background:${bg} !important}body{font-family:${font} !important}
-::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:rgba(${rgb},.25);border-radius:8px}::-webkit-scrollbar-track{background:transparent}` + bausteine({ rgb, disp, mono, dk });
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:rgba(${rgb},.25);border-radius:8px}::-webkit-scrollbar-track{background:transparent}` + bausteine({ rgb, disp, mono, dk }) + (document.body.matches(".mobile:not(.echo)") ? FINGER : "");
   }
   /* Bausteine der /fenster-Seiten (Programmieren, Claude-Aufträge, Crucible, Verbund-Geist …) wie in jedem Dialog (.devx, .am-card):
      Reiter mit Strich, Karten, kleine Orbitron-Überschriften, Knöpfe, Felder. Der eigene Seitentitel entfällt, er steht schon im Fensterkopf. */
+  /* Handy: Bedienfelder groß genug für den Finger (wie <style id="tk-finger"> im HUD) */
+  const FINGER = `
+html[data-jf] body :is(button,select,input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file])){min-height:38px;box-sizing:border-box}
+html[data-jf] body :is(input[type=checkbox],input[type=radio]){flex:none;position:relative}
+html[data-jf] body :is(input[type=checkbox],input[type=radio]):not(.sw){width:24px;height:24px;vertical-align:middle;accent-color:var(--acc)}
+html[data-jf] body input.sw::before{content:"";position:absolute;inset:-8px -4px}
+html[data-jf] body label:has(>input:is([type=checkbox],[type=radio])){display:inline-flex;align-items:center;gap:8px;min-height:38px}
+html[data-jf] body summary{padding-top:9px;padding-bottom:9px;min-height:38px;box-sizing:border-box}
+html[data-jf] body :is(.card,.k){min-width:0}
+html[data-jf] body :is(input,select,textarea){max-width:100%}
+html[data-jf] body :is(code:not(pre code),a){overflow-wrap:anywhere}
+html[data-jf] body .chips button{max-width:100%;white-space:normal;text-align:left}`;
   const bausteine = ({ rgb, disp, mono, dk }) => `
 html[data-jf] body{font-size:15px;background:linear-gradient(180deg,rgba(${rgb},.05),transparent 140px) !important}
 html[data-jf] body h2{font:600 10.5px/1.4 ${disp};letter-spacing:.16em;text-transform:uppercase;color:var(--acc);opacity:.9}
@@ -40999,6 +41011,58 @@ HOLOSET.load();
   /* Schnellknöpfe unter dem Kreis (Handy) nur auf der Hauptansicht, nie über offenen Fenstern/Gruppen/Einstellungen (Sven 21.12.) */
   body.mobile.qc-zu .qc-float { display: none !important; }
   body.mobile .tk-nsy { overflow-y: hidden !important; } body.mobile .tk-nsx { overflow-x: hidden !important; }
+</style>
+<style id="tk-finger">
+  /* Handy: alles mit dem Finger gut zu treffen (Sven 30.12.: „überall immer prüfen, ob Einstellen und Bedienen am Handy gut ist“).
+     Eine Regel für alle Fenster, auch neue. Geprüft von tests/handy_bedienung_test.js: Bedienfelder mindestens 36 px, erreichbar, nicht abgeschnitten.
+     Eigene Server-Seiten (/j/…/fenster) bekommen dasselbe über FTHEME. Echo/R1 haben eigene Größen. */
+  body.mobile:not(.echo) { --jf-cb: 24px; }
+  body.mobile:not(.echo) .mem-row { --jf-cb: 24px; }
+  html body.mobile:not(.echo) :is(section.dlg, section.lab, aside.drawer, #ds, #kg, #s3, #wb, #hub-pop, .sw, .wl-bar, .wl-pop, .jarvis-dlg) button:not(.rst-k, .jf-sw *),
+  html body.mobile:not(.echo) :is(.small-btn, .dev-chip:is(button), .nt-add button, .panel .tabs button, .mic-ctl .mc-seg button) { min-height: 38px; }
+  html body.mobile:not(.echo) :is(section.dlg, section.lab, aside.drawer, #ds, #kg, #s3, #wb, #hub-pop, .sw, .wl-bar) :is(.icon-btn, .mv, .small-btn, .ac button, .gs-zoom button, .wl-seg button) { min-width: 38px; }
+  html body.mobile:not(.echo) a.small-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
+  html body.mobile:not(.echo) :is(section.dlg, section.lab, aside.drawer, #ds, #kg, #s3, #wb, #hub-pop, .sw, .nt-add) :is(input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file]), select) { min-height: 40px; }
+  /* Kleine Häkchen, Schalter, Punkte: Tippfläche unsichtbar größer als das Zeichen */
+  html body.mobile:not(.echo) .switch { width: 46px; height: 28px; border-radius: 14px; }
+  html body.mobile:not(.echo) .switch::after { width: 24px; height: 24px; }
+  html body.mobile:not(.echo) .switch:checked::after { left: 20px; }
+  html body.mobile:not(.echo) :is(input[type=checkbox], input[type=radio]):not([data-native])::before { content: ""; position: absolute; inset: -7px; }
+  html body.mobile:not(.echo) #ds-dev .rst-k::before { content: ""; position: absolute; inset: -8px -2px; }
+  html body.mobile:not(.echo) .ue-chip button { position: relative; min-width: 30px; min-height: 36px; }
+  html body.mobile:not(.echo) :is(section.dlg, section.lab, aside.drawer, #ds, .sw, .panel) summary { padding-top: 9px; padding-bottom: 9px; min-height: 38px; box-sizing: border-box; }
+  html body.mobile:not(.echo) input[type=color]:not([data-native]) { height: 38px; min-width: 38px; }
+  /* Felder ohne eigenen Look (grau vom System): wie alle anderen */
+  :where(section.dlg, section.lab, .drawer, .ds, .sw) :where(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=url], input[type=email], textarea) {
+    background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; color: var(--text); }
+  /* Designer: Kachel-Name ganz lesbar, Knöpfe darunter; Titel links wie überall */
+  html body.mobile:not(.echo) .ds-tile:has(> select):not(.gr *) { flex-wrap: wrap; }
+  html body.mobile:not(.echo) .ds-tile:has(> select):not(.gr *) .nm { flex: 1 1 calc(100% - 60px); }
+  html body.mobile:not(.echo) .ds-tile:has(> select):not(.gr *) .nm + * { margin-left: auto; }
+  html body.mobile:not(.echo) .ds-head > h2 { margin-right: auto; }
+  html body.mobile:not(.echo) #ds-visi .vd-gal { grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); }
+  html body.mobile:not(.echo) #as-dlg .tabs button { padding: 9px 2px; font-size: 11px; letter-spacing: .03em; }
+  html body.mobile:not(.echo) #wb > .kg-head { flex-wrap: nowrap; } html body.mobile:not(.echo) #wb > .kg-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  html body.mobile:not(.echo) #opt-quietfrom, html body.mobile:not(.echo) #opt-quietto { width: 118px !important; }
+  html body.mobile:not(.echo) .mic-ctl .mc-s { flex: 1 1 100%; } html body.mobile:not(.echo) .mic-ctl .mc-s input { flex: 1; width: auto; min-width: 110px; }
+  html body.mobile:not(.echo) #gs-dlg .drawer-head > span .dv-pill { white-space: nowrap; }
+  /* Häkchen mit Beschriftung: die ganze Zeile ist die Tippfläche */
+  html body.mobile:not(.echo) :is(.r1-chk, .mm-opt, label.vr-ck, .ue-check, .gk-sw) { min-height: 38px; align-items: center !important; }
+  html body.mobile:not(.echo) .r1-chk { margin: 4px 0; }
+  html body.mobile:not(.echo) :is(.s3-how, .s3-adv) summary { min-height: 38px; }
+  html body.mobile:not(.echo) .panel-head .tc-gear, html body.mobile:not(.echo) :is(.tm-add, .nt-add) .small-btn { min-width: 38px; }
+  html body.mobile:not(.echo) #mdes-dlg .mdes-col input { width: 44px; height: 38px; }
+  html body.mobile:not(.echo) #vx-dlg .row input[type=text], html body.mobile:not(.echo) .vr .row input[type=text] { flex: 1 1 140px; min-width: 120px; }
+  html body.mobile:not(.echo) #ds-dev .sf-kreis { min-width: 38px; }
+  /* Gedächtnis: Knöpfe rechts nicht hinter dem Rand, Zeichen mittig */
+  html body.mobile:not(.echo) .mem-row { grid-template-columns: 26px minmax(0, 1fr) 40px; }
+  html body.mobile:not(.echo) .mem-btns { min-width: 0; } html body.mobile:not(.echo) .x-btn { align-items: center; justify-content: center; }
+  /* Einstellungen: Auswahl und Eingabe über die ganze Breite, damit der Text ganz zu lesen ist */
+  html body.mobile:not(.echo) .drawer .row > select { flex: 1 1 200px; width: auto; min-width: 0; max-width: 100%; }
+  html body.mobile:not(.echo) .gest-list .row { flex-wrap: wrap; } html body.mobile:not(.echo) .gest-list .row :is(label, input) { flex: 1 1 100%; }
+  html body.mobile:not(.echo) #gs-head { display: none; }
+  html body.mobile:not(.echo) .vx-kz input { flex: 1 1 100%; } html body.mobile:not(.echo) .vx-kz select { flex: 1 1 140px; }
+  html body.mobile:not(.echo) .s3-new { flex-wrap: wrap; } html body.mobile:not(.echo) .s3-new input { flex: 1 1 130px; }
 </style>
 <script id="noscroll">
 /* NOSCROLL: am Handy nur echtes Scrollen erlauben.

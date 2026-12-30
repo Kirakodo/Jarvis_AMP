@@ -13,3 +13,9 @@
 - `version-basis.txt` nur bei großen Schritten von Hand erhöhen (z. B. `2.0` → `2.1`), dann beginnt `N` wieder bei 0. Sonst nichts tun.
 - Android-App: nur `main` füllt das Release `android-app` (App-Updater, Push, Download-Link). Testzweige bauen ins Release `android-app-test` mit Nummer `X.Y.N-test` (Abzweig von main). Test-Link: `https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app-test/jarvis.apk`.
 - Die HA-Integration behält ihre eigene Nummer (`custom_components/jarvis/manifest.json`, Tags `ha-v…`).
+
+# Bedienung am Handy (Sven, 30.12.2026)
+
+- Bei allem Neuen oder Geänderten immer prüfen, ob Einstellen und Bedienen auch am Handy gut geht: `node tests/handy_bedienung_test.js` (läuft auch in der CI, öffnet jedes Fenster aus dem Menü und jeden Einstellungs-Abschnitt).
+- Einzeln mit Bildern: `BILDER=ordner NUR=<ACTS-id> node tests/handy_bedienung_test.js`. Bilder ansehen, der Test sieht nicht alles.
+- Größen für alle Fenster stehen in `<style id="tk-finger">` (index.html), für Server-Fenster `/j/…/fenster` in `FTHEME` (`FINGER`).
