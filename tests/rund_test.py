@@ -328,6 +328,10 @@ def ereignisse_abwarten(c):
     return post
 
 
+async def _kein_lernen():
+    """Das echte Lernen startet 45 s nach dem Server von selbst und lief auf langsamen Windows-Runnern mitten in den Test (Licht schalten, Meldungen)."""
+    return {}
+h.learn_once = _kein_lernen
 with TestClient(h.app) as c:
     post_sofort = ereignisse_abwarten(c)
     check(c.get("/j/rund").status_code == 401, "Verwaltung nur mit HUD-Passwort")
@@ -928,8 +932,9 @@ with TestClient(h.app) as c:
     lauf(kommt(lambda: h.push_app("Kam ohne WLAN", "Jarvis")))
     check(not gezeigt() and spur("Kam ohne WLAN").get("stand") == "wartet" and "verbunden" in spur("Kam ohne WLAN")["grund"], "Display weg: die Meldung wartet " + str(spur("Kam ohne WLAN")))
     c.get(T3, headers=K2)
+    lauf(frei_werden())
     lauf(g.puls())
-    check(gezeigt() == ["meldungen"], "… und kommt, sobald es wieder da ist")
+    check(gezeigt() == ["meldungen"], f"… und kommt, sobald es wieder da ist {gezeigt()} wartet={len(g.wartet)} frei={g.frei()} online={g.online()} meldung={g.meldung}")
     ruhig()
     lauf(kommt(lambda: h.push_app("Erste", "Jarvis"), lambda: h.push_app("Zweite", "Jarvis")))
     erste = g.offen["arg"]
