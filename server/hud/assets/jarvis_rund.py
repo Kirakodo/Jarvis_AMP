@@ -32,6 +32,7 @@ import secrets
 import time
 import zlib
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -1136,6 +1137,7 @@ def rgb565(bild) -> bytes:
 STD_ZUSTAND = {"laut": 60, "hell": 80, "mikro_aus": False, "dnd": False, "wachwort": True, "drehung": 0}
 GERAETE: dict[str, "Geraet"] = {}
 _geladen = [False]
+MALER = ThreadPoolExecutor(2, thread_name_prefix="rund-maler")  # eigene Fäden: Die allgemeinen sind oft mit wartenden Netz-Anfragen belegt
 _daten_cache: dict = {"t": 0.0, "d": {}, "ab": 0.0}  # t = von wann, ab = was davor geholt wurde, gilt nicht mehr
 _daten_schloss = asyncio.Lock()
 
@@ -1349,7 +1351,7 @@ class Geraet:
                         b = blatt(antwort["id"], a, d, t0, z, antwort)
                         out.append({"id": antwort["id"], "v": packen(b.fertig(), dreh), "f": b.flaechen, "hoch": "uhr", "links": "uhr", "rechts": "uhr", "runter": "menue"})
                 return out
-            neu = await asyncio.to_thread(alle)
+            neu = await asyncio.get_running_loop().run_in_executor(MALER, alle)
             if not nur:
                 self.gemalt = time.time()
             if self.offen:

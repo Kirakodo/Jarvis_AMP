@@ -8,6 +8,7 @@
 Kein Netz nötig. Aufruf: python tests/rund_test.py
 """
 import asyncio
+import faulthandler
 import hashlib
 import json
 import os
@@ -317,7 +318,11 @@ def ereignisse_abwarten(c):
                 for g in h._rund().GERAETE.values():
                     while l := [t for t in (*g.reihe.values(), g.malt) if t and not t.done()]:
                         await asyncio.wait(l)
-            c.portal.call(ruhig)
+            faulthandler.dump_traceback_later(3)  # dauert es so lange, zeigt das Protokoll, woran es hängt
+            try:
+                c.portal.call(ruhig)
+            finally:
+                faulthandler.cancel_dump_traceback_later()
         return r
     c.post = neu
     return post
