@@ -46,6 +46,8 @@ public final class Dienst extends Service {
                 + h.kerne() + " Kerne, " + Build.SUPPORTED_ABIS[0]);
         if (!whisper.da()) LOG.zeile("Spracherkennung läuft auf diesem Prozessor nicht, Texterkennung schon");
         handy = h;
+        final Ki ki = new Ki(kiProgramm(), LOG);
+        h.ki = ki;
         kern = new Kern(LOG, h, new Kern.Speicher() {
             @Override
             public String lies(String k, String sonst) {
@@ -82,8 +84,55 @@ public final class Dienst extends Service {
                 whisper.frei();
                 ocr.frei();
             }
-        }, new File(getFilesDir(), "whisper"), name());
+        }, ki, new File(getFilesDir(), "whisper"), name());
         kern.start();
+    }
+
+    /**
+     * Das KI-Programm (llama-server aus llama.cpp) liegt bei den Bibliotheken der App, nur von dort darf Android es starten.
+     * Für neuere Prozessoren gibt es eine schnellere Fassung. Leer = dieses Handy hat keins oder es startet hier nicht.
+     */
+    private java.util.List<String> kiProgramm() {
+        java.util.List<String> aus = new java.util.ArrayList<>();
+        String merkmale = "";
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/proc/cpuinfo"))) {
+            String z;
+            while ((z = r.readLine()) != null) if (z.startsWith("Features")) merkmale = " " + z + " ";
+        } catch (Exception e) {
+            // dann die Fassung für alle
+        }
+        boolean neu = merkmale.contains(" asimddp ") && merkmale.contains(" fphp ");
+        File dir = new File(getApplicationInfo().nativeLibraryDir), f = new File(dir, "libjarvis_ki_alt.so");
+        if (neu || !f.isFile()) f = new File(dir, "libjarvis_ki.so");
+        if (!f.isFile()) return aus;
+        try {
+            Process p = new ProcessBuilder(f.getPath(), "--version").redirectErrorStream(true).start();
+            p.getOutputStream().close();
+            java.io.InputStream i = p.getInputStream();
+            byte[] weg = new byte[4096];
+            long ende = System.currentTimeMillis() + 15_000;
+            while (System.currentTimeMillis() < ende) {
+                if (i.available() > 0 && i.read(weg) < 0) break;
+                try {
+                    if (p.exitValue() >= 0) break;
+                } catch (IllegalThreadStateException e) {
+                    Thread.sleep(50);
+                }
+            }
+            int code;
+            try {
+                code = p.exitValue();
+            } catch (IllegalThreadStateException e) {
+                p.destroy();
+                code = -1;
+            }
+            if (code != 0) throw new java.io.IOException("Ende mit " + code);
+            aus.add(f.getPath());
+            LOG.zeile("KI-Programm ist da (llama.cpp" + (neu ? ", schnelle Fassung" : "") + ")");
+        } catch (Exception e) {
+            LOG.zeile("KI-Programm startet auf diesem Handy nicht (" + Kern.kurz(e) + "), Texterkennung und Aufnahmen gehen trotzdem");
+        }
+        return aus;
     }
 
     private String name() {

@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 
-/** Whisper-Modelle fürs Handy (verkleinerte Fassungen von whisper.cpp), einmal geladen und mit Prüfsumme geprüft. */
+/** Modelle fürs Handy: Whisper (verkleinerte Fassungen von whisper.cpp) und ein kleines Sprachmodell für llama.cpp. Einmal geladen und mit Prüfsumme geprüft. */
 final class Modelle {
     static final class Modell {
         final String datei, sha;
@@ -39,18 +39,31 @@ final class Modelle {
         ALLE.put("large-v3-turbo", new Modell("ggml-large-v3-turbo-q5_0.bin", 574_041_195L, 1600, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"));
     }
 
+    /** Sprachmodelle (GGUF). Gleiche Datei und Prüfsumme wie am PC (assets/jarvis_cluster.py, SCHNELL). ramMb = so viel muss frei sein. */
+    static String basisKi = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/";
+    static final Map<String, Modell> KI = new LinkedHashMap<>();
+
+    static {
+        KI.put("qwen3.5:4b", new Modell("Qwen3.5-4B-Q4_K_M.gguf", 2_740_937_888L, 3600, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"));
+    }
+
     private final File ordner;
+
+    static Modell finde(String name) {
+        Modell m = ALLE.get(name);
+        return m != null ? m : KI.get(name);
+    }
 
     Modelle(File ordner) {
         this.ordner = ordner;
     }
 
     File datei(String name) {
-        return new File(ordner, ALLE.get(name).datei);
+        return new File(ordner, finde(name).datei);
     }
 
     boolean da(String name) {
-        return ALLE.containsKey(name) && datei(name).length() == ALLE.get(name).bytes;
+        return finde(name) != null && datei(name).length() == finde(name).bytes;
     }
 
     List<String> fertig() {
@@ -61,8 +74,9 @@ final class Modelle {
 
     /** Lädt ein Modell. Fortsetzen nach Abbruch, falsche Prüfsumme = löschen. */
     void laden(String name, Protokoll log, BooleanSupplier weiter) throws Exception {
-        Modell m = ALLE.get(name);
+        Modell m = finde(name);
         if (m == null || da(name)) return;
+        String was = KI.containsKey(name) ? "KI-Modell" : "Spracherkennung";
         if (!ordner.isDirectory() && !ordner.mkdirs()) throw new IOException("Ordner für Modelle fehlt");
         if (ordner.getUsableSpace() < m.bytes + 500_000_000L) throw new IOException("Zu wenig Speicherplatz (braucht " + (m.bytes / 1_000_000 + 500) + " MB frei)");
         File teil = new File(ordner, m.datei + ".teil");
@@ -71,9 +85,9 @@ final class Modelle {
             teil.delete();
             da = 0;
         }
-        log.zeile("Lade Spracherkennung „" + name + "“ (" + m.bytes / 1_000_000 + " MB)" + (da > 0 ? ", " + 100 * da / m.bytes + " % sind schon da" : ""));
+        log.zeile("Lade " + was + " „" + name + "“ (" + m.bytes / 1_000_000 + " MB)" + (da > 0 ? ", " + 100 * da / m.bytes + " % sind schon da" : ""));
         if (da < m.bytes) {
-            HttpURLConnection c = (HttpURLConnection) new URL(basis + m.datei).openConnection();
+            HttpURLConnection c = (HttpURLConnection) new URL((KI.containsKey(name) ? basisKi : basis) + m.datei).openConnection();
             c.setConnectTimeout(20_000);
             c.setReadTimeout(60_000);
             c.setRequestProperty("User-Agent", "Mozilla/5.0");
@@ -114,6 +128,6 @@ final class Modelle {
             throw new IOException("Prüfsumme stimmt nicht, wird neu geladen");
         }
         if (!teil.renameTo(datei(name))) throw new IOException("Modell ließ sich nicht speichern");
-        log.zeile("Spracherkennung „" + name + "“ ist da und geprüft");
+        log.zeile(was + " „" + name + "“ ist da und geprüft");
     }
 }

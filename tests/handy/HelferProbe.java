@@ -15,8 +15,13 @@ public final class HelferProbe {
         final File o = new File(a[0]);
         Modelle.basis = a[4];
         for (String n : new String[]{"base", "small", "medium", "large-v3-turbo"}) Modelle.ALLE.put(n, new Modelle.Modell("probe.bin", Long.parseLong(a[5]), 1, a[6]));
+        Modelle.basisKi = a[4];
+        Modelle.KI.put("qwen3.5:4b", new Modelle.Modell("ki.bin", Long.parseLong(a[5]), 3600, a[6]));
+        Kern.kiRuheMs = 4000;
+        Kern.kiPauseMs = 2000;
         final Map<String, String> m = new ConcurrentHashMap<>();
-        Kern k = new Kern(new Protokoll(), new Kern.Geraet() {
+        final Protokoll prot = new Protokoll();
+        Kern k = new Kern(prot, new Kern.Geraet() {
             public JSONObject werte() {
                 return new JSONObject().put("os", "Android 12").put("geraet", "samsung SM-G973F").put("cpu", 5).put("cpu_jarvis", 5).put("ram_gb", 8).put("ram_belegt_gb", 3)
                         .put("disk_gb", 100).put("disk_belegt_gb", 20).put("akku", 81).put("strom", true).put("app", "2.0.1")
@@ -36,8 +41,16 @@ public final class HelferProbe {
                 return 8;
             }
 
+            public int schnelleKerne() {
+                return 4;
+            }
+
             public long freiMb() {
-                return 4000;
+                try {
+                    return Long.parseLong(new String(Files.readAllBytes(new File(o, "frei").toPath()), "UTF-8").trim());
+                } catch (Exception e) {
+                    return 4000;
+                }
             }
 
             public void update(String version, String url) {
@@ -78,7 +91,7 @@ public final class HelferProbe {
             public void frei() {
                 System.out.println("FREI");
             }
-        }, new File(o, "whisper"), "Altes S10");
+        }, new Ki(a.length > 8 ? java.util.Arrays.asList(a[7], a[8]) : new java.util.ArrayList<String>(), prot), new File(o, "whisper"), "Altes S10");
         k.einrichten(a[1], "", a[2], a[3]);
         k.start();
         while (!new File(o, "ende").exists()) {
@@ -86,5 +99,6 @@ public final class HelferProbe {
             Files.write(new File(o, "stand").toPath(), (k.zustand() + "|" + k.verbindung() + "|" + k.erledigt() + "|" + k.anteil()).getBytes("UTF-8"));
         }
         k.ende();
+        System.exit(0);
     }
 }

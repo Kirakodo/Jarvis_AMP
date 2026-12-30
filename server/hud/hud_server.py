@@ -126845,11 +126845,34 @@ def _clu_ersetzbar(m: str) -> bool:
     return not code_cfg()["codemodell"] and _kia_wahl()["code"] == "auto" and m == _clu_modell(code_modell())
 
 
+# Alte Handys mit genug Arbeitsspeicher rechnen mit dem kleinen Modell Hintergrund-Arbeit, wenn der Server selbst beschäftigt ist (Sven 30.12.: „Ich sehe
+# die Handys immer nur bei 0 %“: Sie bekamen nur Texterkennung, 295 s Rechenzeit gegen 81.738 s am PC). Nie eine Antwort, auf die jemand wartet.
+CLU_HANDY_MAX_S = 240.0   # länger soll ein Auftrag auf dem Handy nicht dauern, sonst hat ihn der Server längst selbst fertig
+
+
+def _clu_handy_ki(h: dict, m: str, body: dict | None, aufgabe: str) -> str:
+    st = h["status"]
+    if _MDL_SCHNELL not in (st.get("modelle") or {}) or aufgabe == "bild" or (m != _MDL_SCHNELL and (not clu_cfg()["schnell"] or not _clu_ersetzbar(m) or _clu_braucht_gross(aufgabe))):
+        return ""
+    msgs = (body or {}).get("messages") or []
+    if any(x.get("images") for x in msgs) or int(((body or {}).get("options") or {}).get("num_ctx") or 0) > int(st.get("ki_ctx") or 8192):
+        return ""
+    lesen, schreiben = float(st.get("ki_lesen") or 0), _clu_tps(h, _MDL_SCHNELL) or float(st.get("ki_tempo") or 0)
+    if body is not None and lesen > 0 and schreiben > 0:   # Deutsch: etwa 3 Zeichen je Token
+        tok = sum(len(str(x.get("content") or "")) for x in msgs) / 3 + len(_json.dumps(body.get("tools") or "", ensure_ascii=False)) / 3
+        n = int((body.get("options") or {}).get("num_predict") or 0)
+        if tok > int(st.get("ki_ctx") or 8192) * 0.8 or tok / lesen + (n if n > 0 else 300) / schreiben > CLU_HANDY_MAX_S:
+            return ""
+    return _MDL_SCHNELL
+
+
 def _clu_welches(h: dict, m: str, body: dict | None = None, aufgabe: str | None = None) -> str:
     """Mit welchem Modell rechnet dieser Helfer eine Frage an m? "" = gar nicht."""
     m, tu = _clu_modell(m), _clu_turbo(h)
     if not h["status"].get("ki"):
         return ""
+    if h["status"].get("art") == "handy":
+        return _clu_handy_ki(h, m, body, _KI_TASK.get() if aufgabe is None else aufgabe)
     if tu:
         aufgabe = _KI_TASK.get() if aufgabe is None else aufgabe
         bilder = [b for x in (body or {}).get("messages") or [] for b in x.get("images") or []]
@@ -126903,6 +126926,8 @@ def _clu_waehle(m: str, live: bool, body: dict | None = None) -> dict | None:
     best, eigen, best_tps = None, None, 0.0
     for h in _clu_bereit():
         if not live and h["annehmen"].get("nur_live"):   # kleine Grafikkarte und jemand sitzt am PC: keine Hintergrund-Arbeit
+            continue
+        if h["status"].get("art") == "handy" and (live or not (_clu["lokal"] or _ki_live["n"])):   # nur Hintergrund, und nur wenn der Server selbst zu tun hat
             continue
         z = _clu_welches(h, m, body)
         # Auf Qwen 4 am PC bleibt immer ein Platz für dich frei: zwei Antworten gleichzeitig halbieren dort das Tempo
@@ -127450,7 +127475,8 @@ async def _clu_wunsch(handy: bool = False) -> dict:
         except Exception as exc:  # noqa: BLE001
             print(f"[Cluster] Modellliste: {exc}", flush=True)
     # Alte Handys laden die Spracherkennung gleich nach dem Einrichten, sonst käme sie für die erste lange Aufnahme zu spät
-    return {**_clu["wunsch"], "schnell": clu_cfg()["schnell"], "whisper": _stt_wanted() if handy or time.time() - _clu["whisper_t"] < 3600 else ""}
+    return {**_clu["wunsch"], "schnell": clu_cfg()["schnell"], "whisper": _stt_wanted() if handy or time.time() - _clu["whisper_t"] < 3600 else "",
+            **({"ki": _MDL_SCHNELL if clu_cfg()["schnell"] else ""} if handy else {})}
 
 
 def _clu_darf(request: Request, hid: str) -> bool:
@@ -127485,6 +127511,9 @@ async def j_cluster_holen(request: Request):
     if pf.get("version") and (pf["version"], pf.get("auftrag")) == ((e := _bst_eigen("llamacpp")).get("version"), e.get("t")):   # die neue llama.cpp-Version läuft dort nicht
         _bst_eigen_weg("llamacpp", f"{str(st.get('name'))[:40]}: {str(pf.get('text') or '')[:240]}")
     h.update(t=time.time(), status=st, annehmen=b.get("annehmen") or {}, name=cfg.get("name") or str(st.get("name") or "PC")[:40])
+    if hid.startswith("hd-") and st.get("ki") and float(st.get("ki_tempo") or 0) > 0 and _MDL_SCHNELL not in h["tempo"]:   # eigene Messung des Handys
+        h["tempo"][_MDL_SCHNELL] = round(float(st["ki_tempo"]), 1)
+        _clu["dirty"] = True
     if int(st.get("ts") or 0) > int(cfg.get("ts") or 0) or not cfg:   # am Gerät umgestellt: gilt
         cfg = _clu_cfg_geraet(hid, an=bool(st.get("an")), anteil=int(st.get("anteil") or 50), ts=int(st.get("ts") or 0), art=st.get("art"),
                               name=cfg.get("name") or h["name"])
@@ -127561,7 +127590,7 @@ def clu_uebersicht() -> dict:
         st = h["status"] if an_netz else {}
         ger.append({**{k: st.get(k) for k in ("os", "zustand", "grund", "cpu", "cpu_jarvis", "kerne", "threads", "ram_gb", "ram_belegt_gb", "disk_gb",
                                               "disk_belegt_gb", "gpus", "gpu", "gpu_jarvis", "vram_gb", "vram_belegt_gb", "ki", "ki_eigen", "ocr", "whisper", "setup", "turbo", "schutz", "geheilt",
-                                              "akku", "strom", "app", "geraet")},
+                                              "akku", "strom", "app", "geraet", "ki_tempo", "ki_lesen", "ki_grund", "whisper_probe")},
                     "konsole": [str(z)[:240] for z in (st.get("konsole") or [])[-40:]] if hid.startswith("hd-") else [],
                     "id": hid, "name": g.get("name") or "Gerät", "art": g.get("art") or ("handy" if hid.startswith("hd-") else hid[:2]), "online": an_netz, "an": g.get("an", True), "anteil": g.get("anteil", 50),
                     "tempo": _clu_tps(h, _clu_welches(h, LOCAL_MODEL, None, "chat")) if h else 0, "tempo_qwen4": h["tempo"].get(_MDL_QWEN4, 0) if h else 0, "tempo_schnell": h["tempo"].get(_MDL_SCHNELL, 0) if h and _MDL_SCHNELL in _clu_turbo(h) else 0, "zahl": h["zahl"] if h else (_kv_get("cluster_zahl", {}) or {}).get(hid) or {},
@@ -127736,6 +127765,8 @@ def clu_text() -> str:
             z.append(f"{g['name']}: macht gerade Platz ({g['grund']})")
         else:
             q = (g.get("turbo") or {}).get("modelle") and " mit Qwen 4 (35B)"
+            if g["art"] == "handy" and (g.get("ki_tempo") or 0) > 0 and not g.get("ki_grund"):
+                q = " mit kleinem Sprachmodell für Hintergrund-Arbeit"
             z.append(f"{g['name']}: {'rechnet gerade mit' if g['zustand'] == 'rechnet' else 'bereit'}{q or ''}, Jarvis nutzt {round(g['cpu_jarvis'] or 0)} % der CPU"
                      + (f" und {round(g['gpu_jarvis'] or 0)} % der Grafikkarte" if g.get("gpus") else ""))
     if _schutz["grund"]:
@@ -127912,7 +127943,7 @@ button:disabled{opacity:.5}select{background:#0b1624;color:var(--txt);border:1px
 Raspberry Pi und alte Handys helfen bei Texterkennung und Aufnahmen, für das Sprachmodell sind sie zu langsam.</li></ul>
 <div class="mut">Deine Programme gehen immer vor: Brauchen sie den Rechner, läuft ein Spiel oder ist der Laptop auf Akku, hört Jarvis nach spätestens 3 Sekunden auf, und der Server macht weiter. Spiele erkennt er auch im Fenster.</div></div>
 <div class="k"><h2>SCHUTZ</h2><ul><li><b>Temperatur:</b> Ab 85 °C an der CPU (Raspberry Pi 80 °C) oder 80 °C an der Grafikkarte macht Jarvis Pause, bis es 10 °C kühler ist. Ist eine Temperatur nicht lesbar, nimmt er höchstens die halbe CPU und macht auf der Grafikkarte regelmäßig Pausen.</li>
-<li><b>Handy:</b> Es rechnet nur am Ladegerät und ab 20 % Ladung. Wird der Akku 40 °C warm, macht es Pause, bis er bei 36 °C ist.</li>
+<li><b>Handy:</b> Es rechnet nur am Ladegerät und ab 20 % Ladung. Wird der Akku 40 °C warm, macht es Pause, bis er bei 36 °C ist. Texterkennung dauert dort unter einer Sekunde, darum steht die CPU meist bei 0 %. Handys mit genug Arbeitsspeicher laden zusätzlich ein kleines Sprachmodell und schreiben Hintergrund-Arbeit, wenn der Server beschäftigt ist. Auf Antworten, auf die du wartest, sind sie zu langsam.</li>
 <li><b>Speicher:</b> Ein Teil von RAM und Grafikspeicher bleibt immer frei. Übrig gebliebene KI-Prozesse beendet Jarvis selbst, und braucht er selbst immer mehr Speicher, startet er den Teil neu.</li>
 <li><b>Kleine Grafikkarte (unter 8 GB):</b> Solange du am PC sitzt, rechnet er dort nur Antworten, auf die du wartest. Einfache Fragen beantwortet dort ein kleines, schnelles Modell, schwierige Qwen 4. Der Wechsel dauert ein paar Sekunden.</li></ul></div>
 <script>
@@ -127928,6 +127959,9 @@ function qwen(g){const t=g.turbo;if(!t||g.art!=="pc")return"";const n="Qwen 4 (3
  return `<div class="mut"><b>${n}</b>: ${z}${g.tempo_qwen4?`, ${R(g.tempo_qwen4)} Wörter/s`:""}${t.bild?", sieht auch Bilder":""}</div>`+(kl||U.schnell===false?`<div class="mut"><b>Qwen 3.5 (4B)</b>: ${U.schnell===false?"aus, Qwen 4 beantwortet alles":`beantwortet einfache Fragen${g.tempo_schnell?`, ${R(g.tempo_schnell)} Wörter/s`:""}`}</div><div class="row" style="margin:6px 0"><button data-s="${U.schnell===false?1:0}">${U.schnell===false?"Einfache Fragen schneller beantworten":"Immer Qwen 4 nehmen"}</button></div>`:"")+(g.nur_hintergrund?`<div class="mut">Schreibt langsamer als der Server, hilft darum nur im Hintergrund.</div>`:"")+(da<2?`<div class="mut">Ohne Filter: ${t.ohne_filter?E(t.ohne_filter)+", macht der Server":"noch nicht geladen"}</div>`:"")+(t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:"");}
 function schutz(g){const x=g.schutz;if(!x)return"";if(x.akku)return `<div class="mut">Akku: ${R(g.akku)} %${g.strom?", lädt":""} · ${x.akku.grad} °C (Pause ab ${x.akku.grenze} °C)</div>`;const T=(n,w)=>w.grad===null?`${n} nicht lesbar`:`${n} ${w.grad} °C (Pause ab ${w.grenze} °C)`;
  return `<div class="mut">Temperatur: ${T("CPU",x.cpu)}${(g.gpus||[]).length?" · "+T("Grafik",x.gpu):""}</div>`+(g.geheilt||[]).map(h=>`<div class="mut">🔧 ${new Date(h[0]*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})} ${E(h[1])}</div>`).join("");}
+function handy(g){if(g.art!=="handy")return"";const n="<b>Qwen 3.5 (4B)</b>: ",k=(g.zahl||{}).ki||0;
+ return g.ki_tempo>0&&!g.ki_grund?`<div class="mut">${n}hilft bei Hintergrund-Arbeit, wenn der Server beschäftigt ist, ${String(Math.round(g.ki_tempo*10)/10).replace(".",",")} Wörter/s${k?`, ${k} Antworten geschrieben`:""}</div>`:
+  g.ki_grund?`<div class="mut">${n}läuft hier nicht, ${E(g.ki_grund)}</div>`:U.schnell===false?"":g.ki_tempo===undefined||g.ki_tempo===null?"":`<div class="mut">${n}wird eingerichtet und gemessen</div>`;}
 const kauf=new Set();document.addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)e.target.open?kauf.add(k):kauf.delete(k)},true);
 const kons=g=>(g.konsole||[]).length?`<details data-k="${E(g.id)}" ${kauf.has(g.id)?"open":""} style="margin-top:6px"><summary class="mut" style="cursor:pointer">Konsole vom Handy (Neuestes oben)</summary><pre class="mut" style="margin:6px 0 0;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">${E(g.konsole.slice().reverse().join("\n"))}</pre></details>`:"";
 function karte(g){const s=g.id==="server",z=!g.online?["offline","aus"]:!g.an?Z.aus:Z[g.zustand]||Z.bereit,u=g.setup||{},n=(g.zahl||{}).n||0;
@@ -127935,7 +127969,7 @@ function karte(g){const s=g.id==="server",z=!g.online?["offline","aus"]:!g.an?Z.
  (g.online?(g.grund&&g.an?`<div class="mut">${E(g.grund)}</div>`:"")+bar("CPU",g.cpu,g.cpu_jarvis,R(g.cpu)+" %"+(s?"":` (Jarvis ${R(g.cpu_jarvis)} %)`))+
  bar("RAM",100*g.ram_belegt_gb/(g.ram_gb||1),0,`${R(g.ram_belegt_gb)} / ${R(g.ram_gb)} GB`)+((g.gpus||[]).length&&g.gpu!==null?bar("Grafik",g.gpu,g.gpu_jarvis,`${R(g.gpu)} % (Jarvis ${R(g.gpu_jarvis)} %)`):"")+
  (g.geraet?`<div class="mut">${E(g.geraet)}, ${E(g.os)}${g.app?", App "+E(g.app):""}</div>`:"")+`<div class="mut">${g.kerne} Kerne${(g.gpus||[]).map(x=>" · "+E(x.name)+(x.vram_gb?` ${R(x.vram_gb)} GB`:"")).join("")}</div>`+
- `<div class="mut">${g.tempo?`Sprachmodell: ${R(g.tempo)} Wörter/s`:s?"Sprachmodell: noch nicht gemessen":g.ki?"Sprachmodell wird gemessen":g.art==="pc"?"Noch keine KI auf diesem Gerät":"Hilft bei Texterkennung und Aufnahmen"}</div>`+(s?"":qwen(g))+schutz(g)+kons(g):"")+
+ `<div class="mut">${g.tempo?`Sprachmodell: ${R(g.tempo)} Wörter/s`:s?"Sprachmodell: noch nicht gemessen":g.ki?"Sprachmodell wird gemessen":g.art==="pc"?"Noch keine KI auf diesem Gerät":"Hilft bei Texterkennung und Aufnahmen"}</div>`+(s?"":qwen(g)+handy(g))+schutz(g)+kons(g):"")+
  (s?"":`<div class="mut">${n} Aufgaben erledigt${g.zahl&&g.zahl.sek?` (${Math.round(g.zahl.sek/60)} Min. Rechenzeit)`:""}</div>
  <div class="row" style="margin-top:8px"><button data-an="${g.an?0:1}" data-g="${E(g.id)}">${g.an?"⏻ Ausschalten":"⏻ Einschalten"}</button><select data-t="${E(g.id)}" title="So viel der CPU-Kerne darf Jarvis höchstens nehmen">${[25,50,75,100].concat([25,50,75,100].includes(g.anteil)?[]:[g.anteil]).sort((a,b)=>a-b).map(v=>`<option value="${v}" ${v===g.anteil?"selected":""}>höchstens ${v} %</option>`).join("")}</select>`+
  (g.online?u.laeuft?`<span class="mut">${E(u.schritt)} ${u.p||0} %</span>`:g.art==="pc"?(g.ki_eigen?`<button data-w="${E(g.id)}">KI entfernen</button>`:"")+((g.turbo||{}).passt&&(g.turbo.da||[]).filter(x=>/qwen4/i.test(x)).length<(g.turbo.ohne_filter?1:2)?`<button data-q="${E(g.id)}">Qwen 4 einrichten</button>`:"")+`<button data-e="${E(g.id)}">${g.ki?"KI-Modelle abgleichen":"KI auf diesem PC einrichten"}</button>`:g.art==="handy"?`<button data-v="${E(g.id)}">Entfernen</button>`:g.ocr?"":`<button data-e="${E(g.id)}">Texterkennung einrichten</button>`:`<button data-v="${E(g.id)}">Aus der Liste nehmen</button>`)+
