@@ -77,8 +77,8 @@ Details: [Einrichtung](docs/ANLEITUNG.md#einrichtung), [echtes Zertifikat (optio
 
 ## Updates
 
-Im HUD oben auf **Update** tippen oder sagen: „Aktualisiere alles“. Jarvis aktualisiert zuerst den Server, danach das Gerät,
-auf dem du gerade bist. Server, PC-Programm und Handy-App aktualisieren sich außerdem von selbst, wenn Jarvis gerade nicht benutzt wird.
+Im HUD oben auf **Update** tippen oder sagen: „Aktualisiere alles“. Jarvis aktualisiert zuerst den Server, danach alle verbundenen Geräte
+und Home Assistant. Das geht auch per Alexa. Server, PC-Programm und Handy-App aktualisieren sich außerdem von selbst, wenn Jarvis gerade nicht benutzt wird.
 Von Hand in AMP: **Update**, dann **Restart**. Gedächtnis und Einstellungen in `jarvis/data/` bleiben dabei erhalten.
 
 Mehr dazu: [Updates](docs/ANLEITUNG.md#updates).

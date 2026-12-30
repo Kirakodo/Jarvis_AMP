@@ -335,9 +335,16 @@ async def lauf():
         return None
     alt_davor, h._bst_prev_phase2 = h._bst_prev_phase2, davor
     rufe.clear()
+    komplett = []
+
+    async def ku(von=""):
+        komplett.append(von)
+        return {"ok": True, "meldung": "Los."}
+    alt_ku, h.ku_start = h.ku_start, ku
     for satz in ("Aktualisiere alles", "Aktualisiere dich", "Aktualisiere alle Modelle", "Aktualisiere die Einkaufsliste", "Gibt es Updates zum Spiel gestern?"):
         await h.phase2_intent(satz, "handy")
-    check(not rufe and len(vorher) == 5, "Andere Sätze bleiben, wie sie waren")
+    h.ku_start = alt_ku
+    check(not rufe and len(vorher) == 3 and len(komplett) == 2, "Andere Sätze bleiben, wie sie waren („Aktualisiere alles“ startet das Komplett-Update)")
     h._bst_prev_phase2 = alt_davor
     for satz in ("Prüf alles auf Updates", "Prüfe alle Bausteine auf Updates", "Gibt es Updates?", "Such nach Updates", "Welche Bausteine sind veraltet?"):
         r = await h.phase2_intent(satz, "handy")

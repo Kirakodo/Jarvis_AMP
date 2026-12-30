@@ -36,10 +36,10 @@ public final class Update extends BroadcastReceiver {
         return l;
     }
 
-    static void pruefen(final Context c, final String version, final String url) {
+    static void pruefen(final Context c, final String version, final String url, boolean jetzt) {
         if (laeuft || !url.startsWith(NUR) || !neuer(version, Handy.version(c))) return;
         SharedPreferences p = Dienst.prefs(c);
-        if (System.currentTimeMillis() - p.getLong("update_t", 0) < PAUSE_MS) return;
+        if (!jetzt && System.currentTimeMillis() - p.getLong("update_t", 0) < PAUSE_MS) return;
         p.edit().putLong("update_t", System.currentTimeMillis()).apply();
         laeuft = true;
         new Thread(() -> {

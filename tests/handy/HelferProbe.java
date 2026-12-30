@@ -53,7 +53,7 @@ public final class HelferProbe {
                 }
             }
 
-            public void update(String version, String url) {
+            public void update(String version, String url, boolean jetzt) {
                 m.put("update", version + " " + url);
                 System.out.println("UPDATE " + version + " " + url);
             }

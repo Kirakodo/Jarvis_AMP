@@ -158,7 +158,7 @@ final class Handy implements Kern.Geraet {
     }
 
     @Override
-    public void update(String version, String url) {
-        Update.pruefen(c, version, url);
+    public void update(String version, String url, boolean jetzt) {
+        Update.pruefen(c, version, url, jetzt);
     }
 }

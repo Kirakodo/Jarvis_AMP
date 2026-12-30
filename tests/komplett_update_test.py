@@ -44,6 +44,7 @@ def check(ok, was):
 h.IS_PC = False
 h._KU_TAKT = 0.01
 h._KU_WARTEN = 0.3
+h._KU_HELFER = 1.5
 folge, pushes = [], []
 geraete = [
     dict(id="pc-1", name="Büro-PC", online=True, art="pc"), dict(id="app-1", name="Handy", online=True, art="app"),
@@ -128,6 +129,17 @@ h._esp_alle, h.esp_latest, h.esp_update_viele = (lambda art: esps), _latest, _vi
 h._esp_public = lambda x: {"update": x["neu"]}
 h.nf_devices, h._devb_devices, h._devb_art = (lambda: geraete), _devs, lambda d: d["art"]
 h.geraet_befehl, h._devb_ha, h._ha_ready = _befehl, _ha, lambda: True
+# Helfer-Handys: eins alt und an (holt die App, sobald der Server „jetzt“ sagt), eins aktuell, eins alt und aus
+handys = [dict(id="hd-0000000001", name="S10", online=True, app="2.0.5"), dict(id="hd-0000000002", name="S8", online=True, app="2.0.9"),
+          dict(id="hd-0000000003", name="S6", online=False, app="2.0.1")]
+h._handy_liste = lambda: handys
+h._handy_app = lambda: {"version": "2.0.9", "url": "https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis_helfer.apk"}
+
+
+async def _appv(force=False):
+    folge.append("helfer")
+    return "2.0.9"
+h._app_latest_version = _appv
 
 
 async def fertig(sek=8):
@@ -147,9 +159,13 @@ def neu():
     h._srv_upd["state"] = ""
     bst.update(zeilen=[], antwort=None, neustart=False)
     kaputt["id"] = ""
+    handys[0]["app"] = "2.0.5"
+    h._kv_set("handy_geraete", {g["id"]: {} for g in handys})
+    h._clu_helfer.clear()
+    h._clu_helfer["hd-0000000001"] = {"id": "hd-0000000001", "ev": asyncio.Event(), "t": time.time(), "warte": [], "zurueck": 0, "tempo": {}, "zahl": {}}
 
 
-REST = ["display", ("esp", ("e1",)), ("pc-1", "update"), ("app-1", "update"), ("kn-1", "update"), ("ha", "ha_update")]
+REST = ["display", ("esp", ("e1",)), ("pc-1", "update"), ("app-1", "update"), ("kn-1", "update"), "helfer", ("ha", "ha_update")]
 
 
 def st(z):
@@ -173,6 +189,28 @@ async def main():
     check(folge == ["pruefen", "bausteine", *REST], f"Reihenfolge stimmt: {folge}")
     check("GAT" in tx(z)["esp"] and "Laptop" in tx(z)["geraete"], "USB-Gerät und ausgeschalteter PC werden genannt")
     check(len(pushes) == 1 and "Jarvis" in pushes[0], "Genau ein Push am Ende")
+    hh = h._clu_helfer["hd-0000000001"]
+    check(hh.get("app_jetzt") and hh["ev"].is_set() and "Lädt noch" in tx(z)["helfer"] and "S10" in tx(z)["helfer"] and "S6" in tx(z)["helfer"] and "S8" not in tx(z)["helfer"],
+          f"Helfer-Handy mit alter App bekommt sofort Bescheid, ausgeschaltetes wird genannt: {tx(z)['helfer']}")
+    # das Handy fragt nach Arbeit: Die Antwort sagt „jetzt“, aber nur einmal
+    h._handy_ausweis = lambda request: "hd-0000000001"
+    h.CLU_AN = True
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app, client=("127.0.0.1", 1)), base_url="http://127.0.0.1") as c:
+        frage = {"status": {"id": "hd-0000000001", "name": "S10", "an": True, "ts": 0}, "warten": 0}
+        a1 = (await c.post("/j/cluster/holen", json=frage)).json().get("app") or {}
+        a2 = (await c.post("/j/cluster/holen", json=frage)).json().get("app") or {}
+    check(a1.get("jetzt") is True and a1.get("version") == "2.0.9" and "jetzt" not in a2 and a2.get("version") == "2.0.9", f"Helfer-App bekommt „jetzt“ genau einmal: {a1} {a2}")
+    neu()
+    bst["antwort"] = {"ok": True, "aktuell": True}
+
+    async def laden():
+        while not h._clu_helfer["hd-0000000001"].get("app_jetzt"):   # erst wenn der Server „jetzt“ gesagt hat
+            await asyncio.sleep(0.01)
+        handys[0]["app"] = "2.0.9"
+    asyncio.create_task(laden())
+    await h.ku_start("Test")
+    z = await fertig()
+    check(tx(z)["helfer"].startswith("Aktualisiert: S10."), f"Hat das Handy die neue App, steht das da: {tx(z)['helfer']}")
 
     # 2. Server startet neu: Rest erst danach, kein zweiter Neustart
     neu()
@@ -226,7 +264,7 @@ async def main():
     bst["zeilen"] = [dict(id="jarvis", name="Jarvis", status="update", knopf="")]
     await h.ku_start("Test")
     z = await fertig()
-    check(st(z) == dict(server="fehler", display="fertig", esp="fertig", geraete="fehler", ha="fertig"), f"Fehler halten den Rest nicht auf: {st(z)}")
+    check(st(z) == dict(server="fehler", display="fertig", esp="fertig", geraete="fehler", helfer="fertig", ha="fertig"), f"Fehler halten den Rest nicht auf: {st(z)}")
     check("AMP" in tx(z)["server"] and "Büro-PC (keine Antwort)" in tx(z)["geraete"] and "Handy" in tx(z)["geraete"], "Gründe stehen dabei")
     check("nicht alles" in pushes[0], "Der Push sagt, dass nicht alles geklappt hat")
 
@@ -239,9 +277,9 @@ async def main():
         check(r.status_code == 200 and not r.json()["teile"]["esp"] and "quatsch" not in r.json()["teile"], "Auswahl speichern")
         r = await c.post("/j/komplett-update", json={"aktion": "start", "von": "Home Assistant"}, headers=ha)
         z = await fertig()
-        check(r.status_code == 200 and folge[2:] == [("pc-1", "update"), ("app-1", "update"), ("kn-1", "update"), ("ha", "update_neustart")], f"Start über HTTP mit Auswahl: {folge}")
+        check(r.status_code == 200 and folge[2:] == [("pc-1", "update"), ("app-1", "update"), ("kn-1", "update"), "helfer", ("ha", "update_neustart")], f"Start über HTTP mit Auswahl: {folge}")
         r = await c.get("/j/komplett-update")
-        check(r.json()["laeuft"] is False and len(r.json()["teile"]) == 6 and r.json()["lauf"]["von"] == "Home Assistant", "Stand über HTTP")
+        check(r.json()["laeuft"] is False and len(r.json()["teile"]) == 7 and r.json()["lauf"]["von"] == "Home Assistant", "Stand über HTTP")
         check((await c.post("/j/komplett-update", json={"aktion": "x"})).status_code == 400, "Unbekannte Aktion wird abgewiesen")
         neu()
         alt, h._bst_flash = h._bst_flash, lambda: "„Display beschreiben“ läuft noch."
@@ -260,7 +298,7 @@ async def main():
         return {"ok": True, "meldung": "Los."}
     echt, h.ku_start = h.ku_start, start
     for satz, dev, soll in (("Aktualisiere wirklich alles", "handy", True), ("Jarvis, mach ein Komplett-Update", "handy", True),
-                            ("Aktualisiere alles", "homeassistant", True), ("Aktualisiere alles", "handy", False),
+                            ("Aktualisiere alles", "homeassistant", True), ("Aktualisiere alles", "handy", True), ("Bring alles auf den neuesten Stand", "pc", True),
                             ("Aktualisiere wirklich alles", "discord", False), ("Aktualisiere die Einkaufsliste", "homeassistant", False)):
         starts.clear()
         try:
@@ -273,9 +311,14 @@ async def main():
     w = h.TOOLS["alles_aktualisieren"]
     f = w.get("fn") or w.get("run") if isinstance(w, dict) else w[0]
     starts.clear()
-    await f({"aktion": "komplett"}, {"dev": "handy"})
-    r = await f({"aktion": "komplett"}, {"dev": "discord"})
-    check(len(starts) == 1 and r.get("fehler"), "Werkzeug startet, aber nicht über Discord")
+    r1 = await f({"aktion": "jetzt"}, {"dev": "handy"})
+    r = await f({"aktion": "jetzt"}, {"dev": "discord"})
+    r2 = await f({}, {"dev": "discord"})
+    check(len(starts) == 1 and r.get("fehler") and r2.get("fehler") and r1["_client"] == {"update_all": "start"}, "Werkzeug startet das Komplett-Update und die Leiste, aber nicht über Discord")
+    r = await h.phase2_intent("Aktualisiere alles", "handy")
+    check(r.get("update_all") == "start", "Per Sprache zeigt das HUD die Leiste")
+    hud = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
+    check('jpost("/j/komplett-update", { aktion: "start", von: "HUD" })' in hud and "startAlt" in hud, "Knopf und Chip im HUD starten das Komplett-Update")
     await f({"aktion": "teil_aus", "teil": "ha"}, {"dev": "handy"})
     check(h.ku_teile()["ha"] is False and h.ku_teile()["server"], "Teil per Werkzeug abwählen")
     h.ku_start = echt

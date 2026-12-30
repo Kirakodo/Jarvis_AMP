@@ -31,8 +31,8 @@ final class Kern {
 
         long freiMb();
 
-        /** Es gibt eine neuere App-Version. */
-        void update(String version, String url);
+        /** Es gibt eine neuere App-Version. jetzt: Der Server will sie sofort („Aktualisiere alles“). */
+        void update(String version, String url, boolean jetzt);
     }
 
     /** Merkt sich Werte über Neustarts. */
@@ -374,7 +374,7 @@ final class Kern {
                 modellPflege();
                 kiPflege();
                 JSONObject app = r.optJSONObject("app");
-                if (app != null && !app.optString("version").isEmpty()) geraet.update(app.optString("version"), app.optString("url"));
+                if (app != null && !app.optString("version").isEmpty()) geraet.update(app.optString("version"), app.optString("url"), app.optBoolean("jetzt"));
                 JSONArray jobs = r.optJSONArray("jobs");
                 for (int i = 0; jobs != null && i < jobs.length(); i++) starten(jobs.getJSONObject(i), netz);
                 if (!f && (jobs == null || jobs.length() == 0)) warte(1000);

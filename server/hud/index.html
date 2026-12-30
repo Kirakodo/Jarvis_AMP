@@ -32023,7 +32023,7 @@ const UPDALL = (() => {
     if (!cls) { const a = $("#app-upd"); if (a && !(st && st.steps[st.i] && st.steps[st.i].k === "app")) a.hidden = true; }
   }
   const hideLater = ms => { clearTimeout(hideT); hideT = setTimeout(() => { el.hidden = true; }, ms); };
-  $("#upd-all-x").onclick = () => { el.hidden = true; };
+  $("#upd-all-x").onclick = () => { el.hidden = true; kuZu = true; };
 
   /* Was ist alt? Nur das kommt in den Ablauf. */
   async function plan() {
@@ -32043,8 +32043,51 @@ const UPDALL = (() => {
     return { steps, notes, target: (srv && srv.latest_sha) || u.latest_sha || "", tname: (srv && srv.latest_name) || u.latest_name || "", i: 0, t0: Date.now() };
   }
 
+  /* „Alles aktualisieren“ führt der Server (Komplett-Update: alle Geräte, auch über Alexa gestartet). Hier nur anstoßen und zusehen. */
+  const KU = "jarvis.updAllKu", KSYM = { fertig: "✓", fehler: "✗", "läuft": "…", neustart: "…", wartet: "○" };
+  let kuT = 0, kuAn = false, kuZu = false, kuLine = "";
+  function kuRender(text, cls) {
+    clearTimeout(hideT);
+    $("#upd-all-t").innerHTML = (kuLine ? `<b>${escapeHtml(kuLine)}</b><br>` : "") + escapeHtml(text || "");
+    el.className = cls || ""; if (!kuZu || cls) el.hidden = false;
+  }
+  const kuEnde = () => { kuAn = false; clearTimeout(kuT); try { localStorage.removeItem(KU); } catch {} };
+  async function kuFolgen() {
+    clearTimeout(kuT); kuAn = true;
+    let j = null; try { const r = await fetch("/j/komplett-update", { cache: "no-store" }); if (r.ok) j = await r.json(); } catch {}
+    const L = j && j.lauf, S = (L && L.schritte) || [];
+    if (!S.length) {  // Server startet gerade neu
+      let t0 = 0; try { t0 = +localStorage.getItem(KU) || 0; } catch {}
+      if (Date.now() - t0 > 60 * 60000) { kuEnde(); el.hidden = true; return; }
+      kuRender("Jarvis startet neu und macht gleich weiter …"); kuT = setTimeout(kuFolgen, 5000); return;
+    }
+    kuLine = S.map(x => `${x.name.split(/[ ,(]/)[0]} ${KSYM[x.status] || ""}`).join("  ·  ");
+    if (L.fertig || !j.laeuft) {
+      const bad = S.filter(x => x.status === "fehler");
+      const txt = !L.fertig ? "Das Update wurde nicht fertig. Du kannst es neu starten." : bad.length ? bad.map(x => `${x.name}: ${x.text}`).join(" ") : "Alles ist aktualisiert.";
+      const schlecht = bad.length || !L.fertig;
+      kuRender(txt, schlecht ? "bad" : "done"); toast(schlecht ? "Update: " + txt : txt, schlecht ? "err" : undefined);
+      kuEnde(); hideLater(schlecht ? 20000 : 8000);
+      try { checkUpdates(false); } catch {}
+      return;
+    }
+    const x = S.find(y => y.status === "läuft" || y.status === "neustart") || S[0];
+    kuRender(`${x.name}: ${x.text || "läuft …"}`); kuT = setTimeout(kuFolgen, 4000);
+  }
   async function start() {
+    kuZu = false;
+    if (kuAn) { el.hidden = false; return; }
     if (st) { render("Läuft schon …"); return; }
+    kuLine = ""; kuRender("Starte das Update für alles …");
+    let r, j = {};
+    try { r = await jpost("/j/komplett-update", { aktion: "start", von: "HUD" }); j = await r.json().catch(() => ({})); }
+    catch { kuRender("Jarvis ist gerade nicht erreichbar. Bitte gleich nochmal.", "bad"); hideLater(10000); return; }
+    if (r.status === 404 || r.status === 405) return startAlt();  // Server noch ohne Komplett-Update: wie früher Server, dann dieses Gerät
+    if (!r.ok) { kuRender(j.fehler || "Das Update ließ sich nicht starten.", "bad"); hideLater(15000); return; }
+    try { localStorage.setItem(KU, String(Date.now())); } catch {}
+    kuFolgen();
+  }
+  async function startAlt() {
     render("Suche nach Updates …");
     const p = await plan();
     if (p.err) { render(p.err, "bad"); hideLater(10000); return; }
@@ -32148,7 +32191,7 @@ const UPDALL = (() => {
     if (srv && srv.available && srv.auto && srv.auto.supported && srv.auto.state !== "startet") p.push("Server");
     if (u.mode === "pc" && u.available) p.push("PC");
     if (inApp() && i && i.available) p.push("App");
-    const txt = p.length > 1 ? `Alles aktualisieren (${p.join(" → ")})` : p.length ? `${p[0]} jetzt aktualisieren` : "";
+    const txt = p.length ? "Alles aktualisieren" : "";
     for (const id of ["#btn-upd-all", "#btn-upd-all2"]) { const b = $(id); if (b) { b.hidden = !p.length || !!st; b.textContent = txt; } }
     // Die alten Einzelknöpfe macht der eine Knopf jetzt mit
     if (p.length) { $("#btn-update").hidden = true; $("#btn-srv-update").hidden = true; }
@@ -32163,8 +32206,15 @@ const UPDALL = (() => {
 
   /* Nach Neuladen (Server/PC neu gestartet, App neu installiert) weitermachen */
   try { const o = JSON.parse(localStorage.getItem(KEY) || "null"); if (o && Date.now() - (o.t0 || 0) < 60 * 60000) { st = o; setTimeout(() => { render("Mache mit dem Update weiter …"); run(); }, 1500); } else localStorage.removeItem(KEY); } catch {}
+  /* läuft schon ein Komplett-Update (hier gestartet, an einem anderen Gerät oder über Alexa)? Dann zusehen */
+  setTimeout(async () => {
+    if (st || kuAn) return;
+    let hier = false; try { hier = Date.now() - (+localStorage.getItem(KU) || 0) < 60 * 60000; } catch {}
+    if (hier) return kuFolgen();
+    try { const r = await fetch("/j/komplett-update", { cache: "no-store" }); if (r.ok && (await r.json()).laeuft) kuFolgen(); } catch {}
+  }, 2500);
   setTimeout(label, 6000);
-  return { start, running: () => !!st };
+  return { start, running: () => !!st || kuAn };
 })();
 /* per Sprache: „Aktualisiere alles“ (fester Satz) oder Werkzeug alles_aktualisieren -> hier auf diesem Gerät ausführen */
 { const _cl3 = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl3(c); if (c && c.update_all) UPDALL.start(); }; }
