@@ -143719,7 +143719,8 @@ async def _kis_start() -> None:
     if not IS_PC:
         if _dsv_sys() and not _kv_get("ki_schalter_aus"):   # gleich beim ersten Start, nicht erst nach dem Abgleich
             kis_alles_aus()
-        asyncio.get_running_loop().create_task(_kis_loop())
+        if not os.environ.get("CI"):   # in den Tests kein Abgleich im Hintergrund
+            asyncio.get_running_loop().create_task(_kis_loop())
 
 
 def _kis_antwort() -> JSONResponse:
