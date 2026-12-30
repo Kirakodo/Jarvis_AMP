@@ -179,9 +179,9 @@ sh("settings put global device_provisioned 0; settings put secure user_setup_com
 text, job = richte_ein("A" * 40, firmware=True, **netz)
 check("mit Jarvis verbunden" in text and "nur noch die Konsole" in text and not job["offen"], "eingerichtet und wirklich verbunden")
 check(any(p == "/j/cluster/holen" and "A" * 40 in json.dumps([k, d]) for _t, p, k, d in anfragen), "Server hat das Handy mit seinem Schlüssel gesehen")
-# Das KI-Programm (llama.cpp) braucht Android 9. Darunter muss die App das merken und ohne weitermachen.
+# Das KI-Programm (llama.cpp) muss auf dem Handy wirklich starten (die App fragt es beim Start nach seiner Version), auch unter Android 7.
 api_stufe, zeilen = int(sh("getprop ro.build.version.sdk") or 0), "\n".join(h.helfer_stand(SERIE)["zeilen"])
-check(("KI-Programm ist da" in zeilen) if api_stufe >= 28 else ("KI-Programm startet auf diesem Handy nicht" in zeilen),
+check("KI-Programm ist da" in zeilen,
       f"KI-Programm unter Android-Stufe {api_stufe}: {[z for z in zeilen.splitlines() if 'KI-Programm' in z]}")
 s = h.helfer_stand(SERIE)
 check(s.get("besitzer") == "1" and bis(lambda: h.helfer_stand(SERIE).get("gesperrt") == "1", 30), f"App ist Geräte-Besitzer und sperrt den Bildschirm ({s})")
