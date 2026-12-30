@@ -29,18 +29,18 @@ MAX_TIPP = 14
 SEITEN_NAMEN = {"apps": "Alle Funktionen", "timer": "Timer", "stoppuhr": "Stoppuhr", "wecker": "Wecker", "fokus": "Fokus-Timer", "musik": "Musik", "licht": "Licht",
                 "szenen": "Szenen", "vorhersage": "Vorhersage", "sonne": "Sonne und Mond", "kalender": "Kalender", "einkauf": "Einkauf", "aufgaben": "Aufgaben",
                 "notizen": "Notizen", "meldungen": "Meldungen", "kamera": "Kameras", "welt": "Weltuhr", "zaehler": "Zähler", "wuerfel": "Würfel", "lampe": "Lampe",
-                "system": "Server", "design": "Aussehen", "geraet": "Gerät"}
+                "system": "Server", "cluster": "Cluster", "design": "Aussehen", "geraet": "Gerät"}
 KURZ = {"vorhersage": "Vorhers.", "sonne": "Sonne", "fokus": "Fokus", "meldungen": "Meldung", "system": "Server", "wetter": "Wetter", "heute": "Heute", "zuhause": "Zuhause", "apps": "Alles"}
 SYMBOL = {"apps": "apps", "timer": "timer", "stoppuhr": "stoppuhr", "wecker": "wecker", "fokus": "fokus", "musik": "musik", "licht": "bulb", "szenen": "szene",
           "vorhersage": "w_heiter", "sonne": "sonnenlauf", "kalender": "cal", "einkauf": "korb", "aufgaben": "aufgabe", "notizen": "note", "meldungen": "bell",
-          "kamera": "cam", "welt": "globe", "zaehler": "zaehler", "wuerfel": "wuerfel", "lampe": "lampe", "system": "server", "design": "brush", "geraet": "chip",
+          "kamera": "cam", "welt": "globe", "zaehler": "zaehler", "wuerfel": "wuerfel", "lampe": "lampe", "system": "server", "cluster": "netz", "design": "brush", "geraet": "chip",
           "wetter": "cloud", "heute": "news", "zuhause": "home"}
 # So oft (Sekunden) wird eine offene Seite von selbst frisch gemalt. Was hier fehlt, ändert sich nur durch Tippen oder die Minute.
-LEBENDIG = {"musik": 5, "system": 5, "kamera": 6, "licht": 10, "timer": 5, "stoppuhr": 3, "fokus": 5, "einkauf": 30, "aufgaben": 30, "klingel": 5, "sonne": 60, "meldungen": 15}
+LEBENDIG = {"musik": 5, "system": 5, "cluster": 5, "kamera": 6, "licht": 10, "timer": 5, "stoppuhr": 3, "fokus": 5, "einkauf": 30, "aufgaben": 30, "klingel": 5, "sonne": 60, "meldungen": 15}
 LIVE_ZEIT = ("timer", "stoppuhr", "fokus")  # malt das Gerät die Zeit selbst, reicht hier seltener
 FARBEN = ("#22d3ee", "#3b82f6", "#a78bfa", "#f472b6", "#ff5a4f", "#ffb347", "#facc15", "#5cffb0")
 LAMPE = (("#ffffff", "Weiß"), ("#ffd9a0", "Warm"), ("#ff9a3c", "Kerze"), ("#ff2a1a", "Rot"), ("#2aff6a", "Grün"), ("#3a6bff", "Blau"), ("#c04bff", "Lila"))
-ROT, GRUEN, GELB = (255, 90, 79), (52, 211, 153), (255, 197, 49)
+ROT, GRUEN, GELB, BLAU = (255, 90, 79), (52, 211, 153), (255, 197, 49), (59, 130, 246)
 DUNKEL = (4, 12, 20)
 TIMER_MIN = (1, 3, 5, 10, 15, 20, 30, 45, 60)
 MONATE = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember")
@@ -618,23 +618,106 @@ def s_lampe(b, x):
     b.tipp(0, 90, 466, 376, "x:lampe:weiter")
 
 
+def anzeige(b, xx, y, v, name: str, r: int = 48):
+    """Runde Auslastungs-Anzeige in Prozent, wird ab 75 gelb und ab 90 rot."""
+    f, k = ROT if (v or 0) > 90 else GELB if (v or 0) > 75 else b.akzent, r / 48
+    for t, c, al in ((1.0, b.matt, 50), (min(100, v or 0) / 100, f, 255)):
+        if t > 0:
+            b.d.arc(((xx - r) * 2, (y - r) * 2, (xx + r) * 2, (y + r) * 2), 135, 135 + 270 * t, fill=(*c, al), width=round(18 * k))
+    b.schreib(xx, y - 2, f"{round(v)}" if v is not None else "–", round(34 * k), art=b.art(True))
+    b.schreib(xx, y + 36 * k, name, 19, b.matt)
+
+
+def zeile(b, y, name: str, wert: str, px: int):
+    """Links wie es heißt, rechts der Wert."""
+    w = min(330, sehne(y + 14, 26))
+    b.schreib(M - w / 2, y, name, px, b.matt, anker="lm")
+    b.schreib(M + w / 2, y, kuerzen(b, wert, px, w - 14 - b.breite(name, px, b.art()), b.art(True)), px, art=b.art(True), anker="rm")
+
+
 def s_system(b, x):
     kopf(b, "Server")
     y = x.get("system") or {}
     for i, (n, k) in enumerate((("CPU", "cpu"), ("RAM", "ram"), ("Platte", "disk"))):
-        xx, v = M + (i - 1) * 124, y.get(k)
-        f = ROT if (v or 0) > 90 else GELB if (v or 0) > 75 else b.akzent
-        for t, c, al in ((1.0, b.matt, 50), ((v or 0) / 100, f, 255)):
-            if t > 0:
-                b.d.arc(((xx - 48) * 2, 104 * 2, (xx + 48) * 2, 200 * 2), 135, 135 + 270 * t, fill=(*c, al), width=18)
-        b.schreib(xx, 150, f"{round(v)}" if v is not None else "–", 34, art=b.art(True))
-        b.schreib(xx, 188, n, 19, b.matt)
+        anzeige(b, M + (i - 1) * 124, 152, y.get(k), n)
     z = [("Läuft seit", y.get("seit")), ("Temperatur", y.get("temp")), ("Geräte online", y.get("geraete")), ("Jarvis", y.get("version"))]
     for i, (n, v) in enumerate([p for p in z if p[1]]):
-        yy = 246 + i * 40
-        w = min(330, sehne(yy + 14, 26))
-        b.schreib(M - w / 2, yy, n, 23, b.matt, anker="lm")
-        b.schreib(M + w / 2, yy, str(v), 23, art=b.art(True), anker="rm")
+        zeile(b, 246 + i * 40, n, str(v), 23)
+
+
+CLU_ARBEIT = {"ki": "schreibt für Jarvis", "ocr": "liest Text aus Bildern", "abschrift": "schreibt Sprache mit"}
+
+
+def clu_stand(e: dict) -> tuple:
+    """Was ein Gerät im Cluster gerade tut, in Worten, und die Farbe dazu (None = grau)."""
+    if not e["online"]:
+        return "nicht online", None
+    if not e["an"]:
+        return "rechnet nicht mit", None
+    if e["zustand"] == "platz":
+        return "macht Pause", GELB
+    if e.get("arbeit"):
+        return CLU_ARBEIT.get(e["arbeit"][0], "rechnet"), GRUEN
+    return ("rechnet", GRUEN) if e["zustand"] == "rechnet" else ("bereit", BLAU)
+
+
+def s_cluster(b, x):
+    c = x.get("cluster")
+    if not c:
+        kopf(b, "Cluster")
+        return leer(b, "Der Cluster ist gerade nicht erreichbar.")
+    e = next((e for e in c["geraete"] if kurz(e["id"]) == x["arg"]), None)
+    su = c["summe"]
+    if not e:
+        kopf(b, "Cluster")
+        je = 4
+        n = 1 + math.ceil(len(c["geraete"]) / je)
+        s = min(x["s"], n - 1)
+        if s:
+            for i, g in enumerate(c["geraete"][(s - 1) * je:s * je]):
+                y, (was, f) = 112 + i * 66, clu_stand({**g, "an": g["an"] and (c["an"] or g["id"] == "server")})
+                w = min(396, sehne(y - 28, 12), sehne(y + 28, 12))
+                x0, da = M - w / 2, g["online"]
+                b.karte(x0, y - 28, w, 56, 18, f == GRUEN)
+                b.kreis(x0 + 22, y, 7, f or b.matt)
+                cpu = f"{round(g['cpu'])} %" if da and g["cpu"] is not None else "–"
+                b.schreib(x0 + w - 18, y, cpu, 24, b.text if da else b.matt, b.art(True), "rm")
+                platz = w - 70 - b.breite(cpu, 24, b.art(True))
+                b.schreib(x0 + 40, y - 11, kuerzen(b, g["name"], 23, platz, b.art(True)), 23, b.text if da else b.matt, b.art(True), "lm")
+                b.schreib(x0 + 40, y + 14, kuerzen(b, was, 18, platz, b.art()), 18, b.matt, anker="lm")
+                b.tipp(x0, y - 31, w, 62, f"auf:cluster:{kurz(g['id'])}")
+            return fuss(b, "cluster", s, n)
+        # Übersicht wie die Seite „Server“ (Sven 30.12.: „so wie Server, nur Cluster halt“)
+        for i, (t, k) in enumerate((("CPU", "cpu"), ("RAM", "ram"), ("Platte", "disk"))):
+            anzeige(b, M + (i - 1) * 124, 142, su[k], t)
+        grafik = f"{round(su['gpu'])} %" if su["gpu"] is not None else ""
+        z = [("Rechnen mit", f"{su['geraete']} {'Gerät' if su['geraete'] == 1 else 'Geräte'}"), ("Kerne", su["kerne"]), ("Grafikkarte", grafik),
+             ("Arbeitsspeicher", f"{round(su['ram_gb'])} GB"), ("Aufgaben erledigt", f"{su['erledigt']:,}".replace(",", "."))]
+        for i, (t, v) in enumerate([p for p in z if p[1]][:4]):
+            zeile(b, 224 + i * 34, t, str(v), 22)
+        taste(b, M, 368, 210, 42, "Cluster an" if c["an"] else "Cluster aus", "x:cluster:alle", an=c["an"], px=22)
+        return fuss(b, "cluster", s, n)
+    kopf(b, e["name"], "auf:cluster")
+    was, f = clu_stand({**e, "an": e["an"] and (c["an"] or e["id"] == "server")})
+    b.schreib(M, 84, kuerzen(b, e["grund"] or was if e["zustand"] == "platz" and e["online"] else was, 21, 330, b.art()), 21, f or b.matt)
+    voll = lambda a, g: 100 * (a or 0) / g if g else None  # noqa: E731
+    werte = [("CPU", e["cpu"]), ("RAM", voll(e["ram_belegt_gb"], e["ram_gb"])), *([("Grafik", e["gpu"])] if e["gpus"] else [("Platte", voll(e["disk_belegt_gb"], e["disk_gb"]))])]
+    for i, (n, v) in enumerate(werte):
+        anzeige(b, M + (i - 1) * 124, 152, v if e["online"] else None, n)
+    zahl = int((e.get("zahl") or {}).get("n") or 0)
+    z = [("Kerne", e["kerne"]), ("Arbeitsspeicher", f"{round(e['ram_gb'])} GB" if e["ram_gb"] else ""), ("Grafikkarte", str((e["gpus"] or [{}])[0].get("name") or "").replace("NVIDIA ", "").replace("GeForce ", "")),
+         ("Tempo", f"{round(e['tempo'])} Wörter/s" if e.get("tempo") else ""), ("Erledigt", zahl or "")]
+    for i, (n, v) in enumerate([p for p in z if p[1]][:4 if e["id"] == "server" else 3]):
+        zeile(b, 232 + i * 36, n, str(v), 21)
+    if e["id"] != "server":
+        k = kurz(e["id"])
+        if e["an"]:  # wie viel Jarvis dort höchstens nimmt
+            for dx, t, tat in ((-92, "–", "weniger"), (92, "+", "mehr")):
+                taste(b, M + dx, 350, 64, 50, t, f"x:cluster:{tat}:{k}", px=32)
+            b.schreib(M, 342, f"{e['anteil']} %", 25, art=b.art(True))
+            b.schreib(M, 364, "höchstens", 16, b.matt)
+        taste(b, M, 412, 216, 50, "Rechnet mit" if e["an"] else "Rechnet nicht mit", f"x:cluster:um:{k}", an=e["an"], px=22)
+    return None
 
 
 def s_design(b, x):
@@ -703,7 +786,8 @@ def beispiel(t: dt.datetime, a: dict) -> dict:
     """Daten für die Vorschau in Jarvis, wenn es (noch) nichts Echtes gibt."""
     n = time.time()
     return {"live": False, "timer": [{"id": 0, "kind": "timer", "text": "Nudeln", "von": n - 180, "due": n + 420}, {"id": 0, "kind": "alarm", "text": "", "von": n, "due": n + 30000}],
-            "klingel": {"id": 0, "kind": "timer", "text": "Nudeln"}, "info": {}, "stufe": 3}
+            "klingel": {"id": 0, "kind": "timer", "text": "Nudeln"},
+            "info": {}, "stufe": 3}
 
 
 # ---------------------------------------------------------------- Zustand am Gerät und was ein Tippen tut
