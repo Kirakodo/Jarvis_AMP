@@ -84699,16 +84699,22 @@ async def _rund_tippen(g, seite: str, tat: str, wert: str) -> str:
         await ha_states()
         alle = _rund_lichter(a)
         art, _x, farbe = wert.partition(":")
+        async def gleich(ids: list, neu: str) -> None:  # sofort zeigen, danach gilt, was HA sagt
+            for x in _ha_cache["states"]:
+                if x.get("entity_id") in ids:
+                    x["state"] = neu
+            if g.offen and g.offen["id"] == "licht":
+                await g.zeichnen(nur="licht")
         if tat == "aus":
             an = [e["id"] for e in alle if e["an"]]
             if an:
-                await ha_req("POST", "services/light/turn_off", {"entity_id": an})
+                await asyncio.gather(ha_req("POST", "services/light/turn_off", {"entity_id": an}), gleich(an, "off"))
         else:
             e = next((e for e in alle if kurz(e["id"]) == art), None)
             if not e:
                 return ""
             if tat == "um":
-                await ha_req("POST", "services/light/" + ("turn_off" if e["an"] else "turn_on"), {"entity_id": e["id"]})
+                await asyncio.gather(ha_req("POST", "services/light/" + ("turn_off" if e["an"] else "turn_on"), {"entity_id": e["id"]}), gleich([e["id"]], "off" if e["an"] else "on"))
             elif tat in ("heller", "dunkler"):
                 h = max(1, min(100, (e["hell"] if e["an"] else 0) + (15 if tat == "heller" else -15)))
                 await ha_req("POST", "services/light/turn_on", {"entity_id": e["id"], "brightness_pct": h})
@@ -84899,7 +84905,9 @@ async def rund_takt(request: Request):
     info = {"fw": (q.get("fw") or "").strip('"')[:20], "ip": (q.get("ip") or "")[:40], "rssi": zahl("rssi"), "heap": zahl("heap"), "psram": zahl("psram"), "an": zahl("an"),
             "sr": zahl("sr") == 1, "mikro": zahl("mikro") == 1, "codec": zahl("codec") == 1, "k": max(1, min(9, zahl("k"))), "pl": max(0, min(40, zahl("pl"))),
             "seite": (q.get("seite") or "")[:20], "akku": min(100, zahl("akku")) if (q.get("akku") or "").isdigit() else None, "laedt": zahl("laedt") == 1}
-    return JSONResponse(await g.takt(zahl("n"), zahl("a"), info), headers=_RUND_KEIN)
+    if len(ms := [int(x) for x in (q.get("ms") or "").split(",") if x.isdecimal() and len(x) < 6]) == 3:
+        info["ms"] = {"bild": ms[0], "teil": ms[1], "netz": ms[2]}  # wie lange das Display für ein ganzes Bild, eine Bewegung und das Laden braucht
+    return JSONResponse(await g.takt(zahl("n"), zahl("a"), info, q.get("w") != "0"), headers=_RUND_KEIN)
 
 
 @app.get("/j/rund/bild")
@@ -84917,7 +84925,7 @@ async def rund_ereignis(request: Request):
         return _rund_nein()
     try:
         d = _json.loads((await _rund_body(request, 4096)) or b"{}")
-        await g.ereignis(str(d.get("ev") or "")[:20], str(d.get("id") or "")[:120], int(d.get("wert") or 0), d)
+        g.annehmen(str(d.get("ev") or "")[:20], str(d.get("id") or "")[:120], int(d.get("wert") or 0), d)
     except (ValueError, TypeError, AttributeError):
         return JSONResponse({"fehler": "Anfrage unlesbar"}, status_code=400)
     return JSONResponse({"ok": True}, headers=_RUND_KEIN)
@@ -84951,12 +84959,14 @@ async def rund_antwort(request: Request, id: str = ""):  # noqa: A002
 
 
 @app.get("/j/rund/ton")
-async def rund_ton(request: Request, id: str = ""):  # noqa: A002
+async def rund_ton(request: Request, id: str = "", teil: int | None = None):  # noqa: A002
     g = _rund_wer(request)
     if not g:
         return _rund_nein()
-    b = await g.ton(id)
-    return Response(b, media_type="audio/l16", headers=_RUND_KEIN) if b else Response("", status_code=404)
+    b = await g.ton(id, teil)
+    if b is None or (not b and teil is None):
+        return Response("", status_code=404)
+    return Response(b, media_type="audio/l16", headers=_RUND_KEIN)
 
 
 @app.get("/j/rund/firmware")
@@ -85192,7 +85202,8 @@ def rund_status_text() -> str:
         return "Es ist noch kein rundes Display eingerichtet." + (f" Letzter Versuch: {j.get('meldung')}" if j and j.get("ok") is False else "")
     return " ".join(f"„{g['name']}“ ist {'verbunden' if g['online'] else 'nicht verbunden'}" + (f", Firmware {g['version']}" if g["version"] else "")
                     + (f", Lautstärke {g['zustand']['laut']} %" if g["online"] else "") + (", Mikrofon aus" if g["zustand"]["mikro_aus"] else "")
-                    + (f", Akku {g['akku']} %" + (" (lädt)" if g["laedt"] else "") if g["online"] and g["akku"] is not None else "") + "." for g in gs)
+                    + (f", Akku {g['akku']} %" + (" (lädt)" if g["laedt"] else "") if g["online"] and g["akku"] is not None else "")
+                    + (f", ein Bild malen dauert {g['ms']['bild']} ms, eines laden {g['ms']['netz']} ms" if g["online"] and g.get("ms") else "") + "." for g in gs)
 
 
 @app.get("/j/rund")

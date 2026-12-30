@@ -292,10 +292,10 @@ h._r1_targets = lambda dev: [("pc-1", "Büro-PC")]
 AUTH = ("jarvis", "geheim-test")
 
 
-def takt_bis(c, kopf, ok):
+def takt_bis(c, kopf, ok, pfad="/j/rund/takt?n=0&a=0"):
     """Neu gemalt wird im Hintergrund: Takt holen, bis die Änderung da ist (wie das Gerät)."""
     for _ in range(60):
-        t = c.get("/j/rund/takt?n=0&a=0", headers=kopf).json()
+        t = c.get(pfad, headers=kopf).json()
         if ok(t):
             break
         _sleep(0.1)
@@ -306,7 +306,25 @@ async def _warte(co):
     return await co
 
 
+def ereignisse_abwarten(c):
+    """Der Server antwortet aufs Tippen sofort und erledigt es nebenbei. Die Tests sehen erst hin, wenn alles fertig ist."""
+    post = c.post
+
+    def neu(url, *a, **k):
+        r = post(url, *a, **k)
+        if url == "/j/rund/ereignis" and r.status_code == 200:
+            async def ruhig():
+                for g in h._rund().GERAETE.values():
+                    while l := [t for t in (*g.reihe.values(), g.malt) if t and not t.done()]:
+                        await asyncio.wait(l)
+            c.portal.call(ruhig)
+        return r
+    c.post = neu
+    return post
+
+
 with TestClient(h.app) as c:
+    post_sofort = ereignisse_abwarten(c)
     check(c.get("/j/rund").status_code == 401, "Verwaltung nur mit HUD-Passwort")
     for p in ("takt", "bild?v=x", "antwort?id=x", "ton?id=x", "firmware"):
         check(c.get("/j/rund/" + p).status_code == 401, f"/j/rund/{p}: ohne Schlüssel gesperrt")
@@ -353,7 +371,7 @@ with TestClient(h.app) as c:
     t1 = c.get(f"/j/rund/takt?n={n}&a=0", headers=K).json()
     check(t1["vor"]["laut"] == 35 and t1["n"] > n, "Lautstärke am Gerät geändert, Server weiß es")
     c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"ha": ["light.kueche", "sensor.x"], "farbe": "#ff0000", "visi_platz": "gross", "tippen": "menue"}})
-    t2 = takt_bis(c, K, lambda t: any(s["id"] == "zuhause" for s in t["seiten"]))
+    t2 = takt_bis(c, K, lambda t: any(f[4] == "ha:light.kueche" for s in t["seiten"] for f in s["f"]))
     z = next(s for s in t2["seiten"] if s["id"] == "zuhause")
     check(any(f[4] == "ha:light.kueche" for f in z["f"]) and not any("sensor.x" in f[4] for f in z["f"]) and t2["vor"]["tippen"] == "seite:menue" and t2["vor"]["ring"]["hoert"] == "#ff0000",
           "Aussehen geändert: Seite Zuhause da, nur Schaltbares tippbar, Farbe und Tippen übernommen")
@@ -557,12 +575,83 @@ with TestClient(h.app) as c:
     check(g.stufe() == 1 and max(len(x["f"]) for x in t["seiten"]) <= 14, "Alte Firmware: höchstens 14 Flächen")
     c.get(T2, headers=K2)
     stelle({})
-    t = takt_bis(c, K2, lambda t: seite(t, "timer"))
-    c.get(T2, headers=K2)
-    t = c.get(T2, headers=K2).json()
+    t = takt_bis(c, K2, lambda t: seite(t, "timer") and seite(t, "musik"), T2)
     check(g.stufe() == 2 and seite(t, "timer") and seite(t, "musik"), "Neue Firmware: alle gewählten Seiten " + str([x["id"] for x in t["seiten"]]))
     check(seite(t, "uhr")["links"] == "musik" and seite(t, "uhr")["hoch"] == "timer", "Wischen in jede Richtung wie eingestellt")
     check(g.bericht()["akku"] == 77 and g.bericht()["laedt"] is True and "Akku 77 %" in h.rund_status_text(), "Akku steht im Fenster und per Sprache")
+
+    # Nichts hält das Tippen auf (Sven 30.12.: „er laggt und reagiert verzögert“)
+    bremse = {"s": 0.0, "wetter": 0.0}
+    seiten_daten, alle_daten, stimme_alt = m.SEITE_DATEN, m.DATEN, m.STIMME
+
+    async def langsam(s, g_, arg=""):
+        if s == "musik":
+            await asyncio.sleep(bremse["s"])
+        return await seiten_daten(s, g_, arg)
+
+    async def langsam_daten():
+        await asyncio.sleep(bremse["wetter"])
+        return await alle_daten()
+    m.SEITE_DATEN, m.DATEN = langsam, langsam_daten
+    bremse.update(s=1.5, wetter=1.5)
+
+    async def bremsen():
+        m.vergessen()
+        asyncio.create_task(g.zeichnen())  # Minutenwechsel: holt Wetter und Musik, beides langsam
+        await asyncio.sleep(0.05)
+    lauf(bremsen())
+    t0_ = time.time()
+    r = post_sofort("/j/rund/ereignis", headers=K2, json={"ev": "tippen", "id": "auf:system"})
+    dauer = time.time() - t0_
+    t = takt_bis(c, K2, lambda t: seite(t, "system"), T2)
+    check(r.status_code == 200 and dauer < 0.3 and seite(t, "system") and time.time() - t0_ < 1.2, f"Seite öffnet sich, obwohl Wetter und Musik noch laden ({dauer:.2f} s, {time.time() - t0_:.2f} s)")
+    t0_ = time.time()
+    lauf(g.antwort_zeigen("Test?", "Ja."))
+    check(time.time() - t0_ < 1, f"Antwort steht sofort da ({time.time() - t0_:.2f} s)")
+    t0_ = time.time()
+    r = c.get(T2.replace("n=0", f"n={g.n}").replace("a=0", f"a={g.nr}") + "&w=0&ms=48,12,130", headers=K2).json()
+    check(time.time() - t0_ < 1 and r["w"] == 1 and g.bericht()["ms"] == {"bild": 48, "teil": 12, "netz": 130}, "Kurzer Takt wartet nicht, Messwerte kommen an")
+    bremse.update(s=0.0, wetter=0.0)
+
+    async def schnell_langsam():  # langsam geholt und dann überholt: das Neuere bleibt stehen
+        bremse["s"] = 0.6
+        a_ = asyncio.create_task(g.zeichnen(nur="musik"))
+        await asyncio.sleep(0.05)
+        bremse["s"] = 0.0
+        await g.zeichnen(nur="musik")
+        nr = g.gemalt_nr["musik"]
+        await a_
+        return g.gemalt_nr["musik"] == nr
+    check(lauf(schnell_langsam()), "Ältere Daten überschreiben keine neueren")
+    m.SEITE_DATEN, m.DATEN = seiten_daten, alle_daten
+
+    # Stimme Satz für Satz
+    check(m.saetze("Ja. Morgen, am 3. Mai, wird es schön und warm. Abends regnet es. Nimm einen Schirm mit.") ==
+          ["Ja. Morgen, am 3. Mai, wird es schön und warm.", "Abends regnet es. Nimm einen Schirm mit."] and m.saetze("  ") == [], "Text in Sätze teilen")
+    gebaut = []
+
+    async def stimme(s):
+        gebaut.append(s)
+        if "kaputt" in s:
+            raise RuntimeError("weg")
+        await asyncio.sleep(0.4 if len(gebaut) > 1 else 0)
+        return s.encode()
+
+    async def redet(s):
+        return g.reden(s)
+    m.STIMME = stimme
+    k = lauf(redet("Der erste Satz ist sofort fertig. Der zweite Satz braucht etwas länger als der erste."))
+    t0_ = time.time()
+    teil = lambda n: c.get(f"/j/rund/ton?id={k}&teil={n}", headers=K2)  # noqa: E731
+    erster = teil(0)
+    dauer = time.time() - t0_
+    check(erster.content.decode() == "Der erste Satz ist sofort fertig." and dauer < 0.3 and teil(1).content.decode().startswith("Der zweite") and teil(2).status_code == 404 and teil(-1).status_code == 404,
+          f"Erster Satz kommt, bevor der zweite fertig ist ({dauer:.2f} s)")
+    check(c.get(f"/j/rund/ton?id={k}", headers=K2).content.decode().count("Satz") == 2, "Ältere Firmware bekommt alles am Stück")
+    k = lauf(redet("Dieser Satz ist leider kaputt gegangen. Dieser Satz geht aber trotzdem noch."))
+    check(teil(0).status_code == 200 and teil(0).content == b"" and b"trotzdem" in teil(1).content, "Ein Satz ohne Stimme: es geht mit dem nächsten weiter")
+    m.STIMME = stimme_alt
+    lauf(g.oeffnen("uhr"))
 
     # Belegung per Sprache
     r = lauf(tool("spot_taste", geraet="rund", taste="boot", art="doppelt", aktion="musik"))
