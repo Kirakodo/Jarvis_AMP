@@ -38,5 +38,11 @@ void rechteck(Streifen &s, int x, int y, int w, int h, int rund, uint32_t rgb, i
 int textBreite(const Schrift &f, const char *t);
 void text(Streifen &s, const Schrift &f, const char *t, int xMitte, int yGrund, uint32_t rgb, int alpha);
 
+// Teil einer Zeilengruppe, der neu ans Display muss: x0 (dabei) bis x1 (nicht mehr dabei), immer gerade (verlangt der Display-Chip)
+struct Spanne { int x0, x1; };
+int spanneDazu(Spanne *l, int n, int x0, int x1);              // aufnehmen, Überlappendes zusammenlegen; l hat Platz für 6, gibt die neue Anzahl zurück
+int ringSpannen(int y0, int h, float innen, Spanne *l, int n);  // alles außerhalb des Radius „innen“
+float ringInnen(const Ring &r);                                 // so weit nach innen reicht der Ring samt Glanz
+
 // Lichtring am Rand. t = Sekunden, laut = 0..1 (Stimme bzw. Lautstärke/Fortschritt)
 void ringMalen(Streifen &s, const Ring &r, Phase p, float t, float laut, uint32_t rgb);

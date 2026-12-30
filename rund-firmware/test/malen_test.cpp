@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 static std::vector<uint16_t> bild(BREIT *HOCH);
 
@@ -118,6 +119,43 @@ int main(int argc, char **argv) {
     }
     pruef(!anders && !strcmp(t.text, "qö "), ("Tastatur bei " + std::to_string(d) + " Grad: Bild und Finger passen").c_str());
     if (!ordner.empty()) speichern(ordner + "/tasten_" + std::to_string(d) + ".ppm");
+  }
+  // Animationen schicken nur Stücke: Alles, was der Ring malt, muss darin liegen, sonst bleiben Reste stehen
+  {
+    int draussen = 0, krumm = 0;
+    long gross = 0, bilder = 0;
+    for (int stil = 0; stil < 5; stil++) for (int p = 0; p < 8; p++) for (int d : {0, 90, 180, 270}) for (float breite : {0.5f, 1.0f, 2.0f}) {
+      Ring r;
+      r.stil = stil;
+      r.breite = breite;
+      leer();
+      malen([&](Streifen &s) { ringMalen(s, r, (Phase)p, 0.37f * p + stil, 1, 0xFFFFFF); }, d);
+      bilder++;
+      for (int y = 0; y < HOCH; y += 16) {
+        int h = y + 16 > HOCH ? HOCH - y : 16;
+        Spanne t[6];
+        int n = ringSpannen(y, h, ringInnen(r), t, 0);
+        for (int k = 0; k < n; k++) { krumm += (t[k].x0 & 1) || (t[k].x1 & 1) || t[k].x0 < 0 || t[k].x1 > BREIT || t[k].x0 >= t[k].x1; gross += (t[k].x1 - t[k].x0) * h; }
+        for (int j = 0; j < h; j++) for (int x = 0; x < BREIT; x++) {
+          bool drin = false;
+          for (int k = 0; k < n; k++) drin |= x >= t[k].x0 && x < t[k].x1;
+          draussen += !drin && an(x, y + j);
+        }
+      }
+    }
+    pruef(!draussen, ("Ring liegt ganz in seinen Stücken (" + std::to_string(draussen) + " Pixel daneben)").c_str());
+    pruef(!krumm, "Stücke beginnen und enden gerade und liegen im Bild");
+    printf("     im Schnitt %ld %% des Bildes\n", gross * 100 / bilder / (BREIT * HOCH));
+    Spanne t[6];
+    int n = spanneDazu(t, 0, 11, 21);
+    n = spanneDazu(t, n, 101, 121);
+    pruef(n == 2 && t[0].x0 <= 11 && t[0].x1 >= 21, "zwei getrennte Stücke");
+    n = spanneDazu(t, n, 15, 110);
+    int links = 999, rechts = 0;
+    for (int k = 0; k < n; k++) { links = std::min(links, t[k].x0); rechts = std::max(rechts, t[k].x1); }
+    pruef(n == 1 && links <= 11 && rechts >= 121, "überlappende Stücke werden eins");
+    for (int i = 0; i < 12; i++) n = spanneDazu(t, n, 130 + i * 25, 134 + i * 25);
+    pruef(n <= 6, "nie mehr als sechs Stücke");
   }
   // Tastatur: jede Taste im Kreis, tippen, umschalten, lange drücken, löschen
   Tastatur t;

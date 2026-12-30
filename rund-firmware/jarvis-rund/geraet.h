@@ -43,7 +43,7 @@ struct Seite {
   Flaeche f[MAX_FLAECHEN];
 };
 struct Vorgaben {
-  int hell = 80, laut = 50, zurueck = 30, versatz = 3600, drehung = 0, stille = 1200;
+  int hell = 80, laut = 50, zurueck = 30, versatz = 3600, drehung = 0, stille = 900;
   bool mikroAus = false, wachwort = true, schutz = true, ringAn = true, ringRuhe = false;
   Ring ring;
   uint32_t farbe[8] = {0x22D3EE, 0x22D3EE, 0xA78BFA, 0x34D399, 0xFBBF24, 0xEF4444, 0x22D3EE, 0x22D3EE};
@@ -78,6 +78,7 @@ struct Zustand {
   char zeige[16] = "";             // Seite, die gezeigt werden soll ("" = nichts verlangt)
   char hinweis[64] = "";           // kurzer Text am Gerät (ohne Server)
   uint32_t hinweisBis = 0;
+  volatile uint16_t msBild = 0, msTeil = 0, msNetz = 0;  // Dauer: ganzes Bild, Animation, Antwort des Servers (sieht man in Jarvis)
 };
 extern Zustand z;
 struct Sperre { Sperre() { xSemaphoreTake(z.schloss, portMAX_DELAY); } ~Sperre() { xSemaphoreGive(z.schloss); } };
@@ -92,6 +93,7 @@ int bilderPlaetze();
 
 // ---- Netz
 void netzStart();
+void netzMehr();            // nach dem Ton: eigene Verbindung für Ereignisse, wenn der Speicher reicht
 const char *wlanText();     // eine Zeile fürs Display: was mit dem WLAN los ist
 bool arbeitMelden(const char *ev, const char *id, int wert = 0);  // Ereignis an den Server
 bool arbeitSprechen();      // zuhören, senden, Antwort abspielen
@@ -99,6 +101,7 @@ bool arbeitTon(const char *id);
 bool arbeitEingabe(const char *ziel, const char *text);  // am Gerät getippter Text
 void arbeitStopp();         // laufende Sprach-Runde beenden
 bool arbeitLaeuft();
+void netzWach();             // gleich kommt wohl ein Ereignis: Verbindung schon aufbauen
 
 // ---- Ton
 struct TonStatus { bool codec, mikro, sr; const char *wort; };
@@ -110,6 +113,7 @@ void tonPieps(int hz, int ms);
 void aufnahmeStart();
 size_t aufnahmeEnde();                            // gibt Samples zurück
 const int16_t *aufnahmePuffer();
+bool aufnahmeAn();
 bool aufnahmeFertig(uint32_t stilleMs);           // Ende erkannt (Pause nach dem Reden, nichts gesagt, voll)
 bool aufnahmeGesprochen();
 extern volatile bool wachGehoert;
