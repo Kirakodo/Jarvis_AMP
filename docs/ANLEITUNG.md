@@ -2675,7 +2675,7 @@ Mikrofon, Nicht stören, Musik, alle Lichter aus, Wetter/Uhrzeit/Tag vorlesen, J
 Auch Schütteln lässt sich belegen. Wischen gilt auf der Uhr, auf den anderen Seiten blättert es.
 
 **Seiten:** Timer, Wecker, Stoppuhr, Fokus-Timer, Musik, Licht (mit Helligkeit und Farbe), Szenen, Vorhersage, Sonne und Mond, Kalender, Einkauf, Aufgaben,
-Notizen, Meldungen, Kameras, Weltuhr, Zähler, Würfel, Lampe, Server, Aussehen, Gerät. Unter Aussehen → „Seiten und Menü“ wählst du, welche neben der Uhr liegen
+Notizen, Meldungen, Kameras, Weltuhr, Zähler, Würfel, Lampe, Server, Cluster, Aussehen, Gerät. Unter Aussehen → „Seiten und Menü“ wählst du, welche neben der Uhr liegen
 (bis zu 8), welche unter „Alle Funktionen“ stehen und welche Knöpfe das Schnellmenü hat.
 
 | Sprache | Was passiert |
@@ -2693,10 +2693,14 @@ Notizen, Meldungen, Kameras, Weltuhr, Zähler, Würfel, Lampe, Server, Aussehen,
 - **Aussehen:** Knopf „Aussehen“ oder Designer → Rundes Display. Die Vorschau ist genau das Bild, das das Display bekommt.
 - **Startseite selbst gestalten:** Designer → Rundes Display → **Startseite**.
   1. Element im Bild mit Finger oder Maus dorthin ziehen, wo du es haben willst. An der Mitte rastet es ein.
-  2. „Element hinzufügen“: Uhrzeit, Zeigeruhr, Datum, Wetter, Regen, Termine, Aufgaben, Timer, letzte Meldung, Gerät aus Home Assistant, Knopf, Jarvis-Kreis, eigener Text und mehr (bis zu 16).
+  2. „Element hinzufügen“: Uhrzeit, Zeigeruhr, Datum, Wetter, Regen, Termine, Aufgaben, Timer, letzte Meldung, Gerät aus Home Assistant, Knopf, Jarvis-Kreis, eigener Text Ringe, Linien, Flächen und mehr (bis zu 20).
   3. Element antippen: Größe, Farbe, Inhalt und was beim Antippen am Display passiert.
-  - Sieben Vorlagen zum Anfangen, „Rückgängig“ geht jederzeit. Das Display übernimmt alles sofort. Ausschalten zeigt wieder das normale Zifferblatt, deine Startseite bleibt gespeichert.
+  4. „Farben, Hintergrund und Schrift“ gilt nur für deine Startseite. „wie Zifferblatt“ nimmt, was dort eingestellt ist.
+  - 57 Vorlagen mit Vorschaubild in neun Gruppen (Einfach, Große Zahlen, Mein Tag, Wetter, Zuhause, Bedienen, Zeiger, Ringe, Stil). Antippen übernimmt sie samt Farben, „Rückgängig“ geht jederzeit.
+  - Am Handy: Element im Bild antippen, die Einstellungen kommen darunter. Mit den Pfeilen verschiebst du genau.
+  Das Display übernimmt alles sofort. Ausschalten zeigt wieder das normale Zifferblatt, deine Startseite bleibt gespeichert.
   - Per Sprache: „Pack das Wetter oben auf die Startseite vom runden Display“, „Mach dort die Uhr größer“, „Nimm die Termine von der Startseite“, „Nimm für die Startseite die Vorlage Knöpfe“.
+- **Cluster:** Seite wie „Server“, nur für alle Geräte zusammen: CPU, RAM, Platte, Kerne, erledigte Aufgaben. Weiterblättern zeigt jedes Gerät und was es gerade tut. Antippen öffnet es: Mitrechnen an oder aus und wie viel Jarvis dort höchstens nimmt.
 - **Seiten wechseln nie von selbst**, auch am Echo Spot und R1: nur durch Wischen, Tippen, Tasten oder Sprache. Meldungen, Anrufe, Timer und Antworten kommen kurz groß, danach ist die Seite von vorher wieder da.
 - **Mehrere WLANs:** am Display „Alle Funktionen“ → Gerät → WLANs. Netz antippen, Passwort auf der runden Tastatur eintippen, OK. Bis zu 8 merkt es sich und nimmt das stärkste, das gerade da ist. Findet es keins, reicht ein Tipp auf den Bildschirm. Geht auch in Jarvis auf der Karte des Displays unter „WLANs“. Die Passwörter bleiben auf dem Display.
 - **Tastatur:** überall, wo etwas einzugeben ist: „+ Neu“ bei Einkauf, Aufgaben und Notizen, „Andere Zeit“ beim Timer, „Eintippen“ beim Zähler, Name vom Display, Frage an Jarvis. Lange drücken: oberste Reihe gibt Ziffern, s gibt ß, Umschalten stellt Großbuchstaben fest. Am Echo Spot (runder Bildschirm) erscheint dieselbe Tastatur bei jedem Eingabefeld in Jarvis, in den Android-Einstellungen nicht.

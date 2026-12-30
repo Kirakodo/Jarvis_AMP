@@ -3,7 +3,8 @@
 Sven (30.12.): „lass mich die Startseite beim AMOLED selbst designen, was ich dort sehen will“.
 Die Startseite ist eine Liste von Elementen, jedes frei auf dem runden Bild (466 x 466) platziert:
   art = was es zeigt (ARTEN), x/y = Mitte, g = Größe in Prozent, f = Farbe ("" = wie das Aussehen),
-  w = Wert (eigener Text, HA-Entität, Zeitzone …), t = was Antippen tut (Schlüssel aus AKTIONEN, "" = wie sonst auf der Uhr)
+  w = Wert (eigener Text, HA-Entität, Zeitzone, Form …), t = was Antippen tut (Schlüssel aus AKTIONEN, "" = wie sonst auf der Uhr)
+Dazu ein eigenes Aussehen (LOOK: Hintergrund, Farben, Schrift, Uhr-Stil). Was dort fehlt, ist wie beim Zifferblatt.
 Gemalt wird auf dem Server wie jede andere Seite. malen() schreibt für jedes Element seinen Kasten in b.kisten, daran zieht der Designer.
 """
 from __future__ import annotations
@@ -14,19 +15,31 @@ import re
 
 N = 466
 M = N / 2
-HOECHSTENS = 16      # Elemente
+HOECHSTENS = 20      # Elemente
 MAX_TIPP = 14        # so viele Tippflächen je Bild kennt auch ältere Firmware
 # art: (Name, Gruppe, Art des Werts, Antippen am Anfang)
 ARTEN = {
     "uhr": ("Uhrzeit", "Zeit", "", ""), "analog": ("Zeigeruhr", "Zeit", "", ""), "datum": ("Datum", "Zeit", "", ""), "woche": ("Wochentage", "Zeit", "", ""),
+    "stunde": ("Nur Stunde", "Zeit", "", ""), "minute": ("Nur Minute", "Zeit", "", ""), "wortuhr": ("Uhrzeit in Worten", "Zeit", "", ""), "binaer": ("Binäruhr", "Zeit", "", ""),
+    "wochentag": ("Wochentag", "Zeit", "", ""), "monatstag": ("Tag im Monat", "Zeit", "", "kalender"), "monatsname": ("Monat", "Zeit", "", "kalender"), "kw": ("Kalenderwoche", "Zeit", "", "kalender"),
+    "monat": ("Monatskalender", "Zeit", "", "kalender"), "zeitringe": ("Drei Zeitringe", "Zeit", "", ""), "minutenring": ("Minutenring", "Zeit", "", ""), "stundenring": ("Stundenring", "Zeit", "", ""),
+    "tagesring": ("Tagesring", "Zeit", "", ""),
     "zone": ("Zweite Zeitzone", "Zeit", "zone", "welt"), "countdown": ("Countdown", "Zeit", "countdown", ""), "mond": ("Mondphase", "Zeit", "", "sonne"), "jahr": ("Jahresfortschritt", "Zeit", "", ""),
     "wetter": ("Wetter", "Wetter", "", "wetter"), "wettertext": ("Wetter in Worten", "Wetter", "", "wetter"), "minmax": ("Tiefst- und Höchstwert", "Wetter", "", "wetter"),
+    "temperatur": ("Temperatur groß", "Wetter", "", "wetter"), "wettersymbol": ("Wettersymbol", "Wetter", "", "wetter"), "gefuehlt": ("Gefühlte Temperatur", "Wetter", "", "wetter"),
+    "feuchte": ("Luftfeuchte", "Wetter", "", "wetter"),
     "regen": ("Regen", "Wetter", "", "wetter"), "wind": ("Wind", "Wetter", "", "wetter"),
     "termin": ("Nächster Termin", "Mein Tag", "", "heute"), "termine": ("Terminliste", "Mein Tag", "", "heute"), "aufgaben": ("Aufgaben", "Mein Tag", "", "aufgaben"),
     "timer": ("Laufender Timer", "Mein Tag", "", "timer"), "meldung": ("Letzte Meldung", "Mein Tag", "", "meldungen"),
     "ha": ("Gerät aus Home Assistant", "Zuhause", "ha", ""), "knopf": ("Knopf", "Bedienen", "", "licht"), "kreis": ("Jarvis-Kreis", "Bedienen", "", "sprechen"),
     "gruss": ("Begrüßung", "Text", "", ""), "text": ("Eigener Text", "Text", "text", ""), "akku": ("Akku", "Gerät", "", "geraet"),
+    "flaeche": ("Fläche", "Formen", "form", ""), "strich": ("Linie", "Formen", "strich", ""), "kranz": ("Ring", "Formen", "", ""),
 }
+FORMEN = ("flaeche", "strich", "kranz", "zeitringe", "minutenring", "stundenring", "tagesring")   # liegen hinter allem anderen
+WAHL = {"form": {"": "Breit", "quadrat": "Quadrat", "hoch": "Hoch", "rund": "Rund", "streifen": "Streifen"}, "strich": {"": "Waagerecht", "senkrecht": "Senkrecht", "schraeg": "Schräg"}}
+# Aussehen, das zur eigenen Startseite gehört (Schlüssel wie beim Zifferblatt)
+LOOK = {"hintergrund": "schwarz", "hintergrund_farbe": "#061018", "farbe": "", "text_farbe": "", "schrift": "standard", "schrift_dicke": "normal", "uhr_stil": "duenn", "uhr_verlauf": False,
+        "analog_stil": "striche", "zeiger_stil": "normal", "analog_rahmen": False, "karten": "glas", "kreis_stil": "punkt"}
 BEISPIEL = {"timer": "Kein Timer", "meldung": "Keine Meldung", "termin": "Kein Termin", "termine": "Keine Termine", "aufgaben": "Keine Aufgaben", "countdown": "Countdown", "akku": "Akku", "text": "Eigener Text",
             "ha": "Gerät wählen", "zone": "Ort wählen"}
 KNOPF = {"sprechen": ("mic", "Sprechen"), "jarvis": ("mic", "Jarvis"), "menue": ("gear", "Menü"), "uhr": ("clock", "Uhr"), "mikro": ("mute", "Mikrofon"), "dnd": ("mond", "Ruhe"), "stumm": ("speaker", "Ton"),
@@ -39,15 +52,95 @@ def _e(art, x, y, g=100, **k):
     return {"art": art, "x": x, "y": y, "g": g, "f": "", "w": "", "t": ARTEN[art][3], **k}
 
 
+def _l(hintergrund: str, farbe: str, **k) -> dict:
+    return {**LOOK, "hintergrund": hintergrund, "farbe": farbe, **k}
+
+
+def _k(tun: str, x, y, g=100, **k):
+    return _e("knopf", x, y, g, **{"t": tun, **k})
+
+
+# Schlüssel: (Name, Elemente, Aussehen, Gruppe). Ohne Aussehen ({}) gilt das vom Zifferblatt.
 VORLAGEN = {
-    "klassisch": ("Klassisch", [_e("datum", 233, 92), _e("uhr", 233, 178), _e("wetter", 233, 268, 120), _e("termin", 233, 326), _e("kreis", 233, 398)]),
-    "tag": ("Mein Tag", [_e("gruss", 233, 66), _e("uhr", 233, 138, 80), _e("datum", 233, 198, 85), _e("termine", 233, 276), _e("wetter", 150, 368), _e("aufgaben", 300, 368, 80)]),
-    "wetter": ("Wetter", [_e("uhr", 233, 92, 75), _e("wetter", 233, 200, 250), _e("wettertext", 233, 272), _e("minmax", 233, 318), _e("regen", 160, 372), _e("wind", 306, 372)]),
-    "knoepfe": ("Knöpfe", [_e("uhr", 233, 98, 90), _e("datum", 233, 158, 85), *(_e("knopf", x, y, 100, t=t) for x, y, t in ((103, 238, "licht"), (190, 238, "musik"), (277, 238, "timer"), (364, 238, "kamera"),
-                                                                                                                            (146, 354, "szenen"), (233, 354, "sprechen"), (320, 354, "einkauf")))]),
-    "zeiger": ("Zeigeruhr", [_e("analog", 233, 233, 240), _e("datum", 233, 150, 80), _e("wetter", 233, 312, 90)]),
-    "ruhig": ("Nur Uhr", [_e("uhr", 233, 222, 150), _e("datum", 233, 320, 100)]),
-    "leer": ("Leer", []),
+    "klassisch": ("Klassisch", [_e("datum", 233, 92), _e("uhr", 233, 178), _e("wetter", 233, 268, 120), _e("termin", 233, 326), _e("kreis", 233, 398)], {}, "Einfach"),
+    "tag": ("Mein Tag", [_e("gruss", 233, 66), _e("uhr", 233, 138, 80), _e("datum", 233, 198, 85), _e("termine", 233, 276), _e("wetter", 150, 368), _e("aufgaben", 300, 368, 80)], {}, "Mein Tag"),
+    "wetter": ("Wetter", [_e("uhr", 233, 92, 75), _e("wetter", 233, 200, 250), _e("wettertext", 233, 272), _e("minmax", 233, 318), _e("regen", 160, 372), _e("wind", 306, 372)], {}, "Wetter"),
+    "knoepfe": ("Knöpfe", [_e("uhr", 233, 98, 90), _e("datum", 233, 158, 85), _k("licht", 103, 238), _k("musik", 190, 238), _k("timer", 277, 238), _k("kamera", 364, 238),
+                           _k("szenen", 146, 354), _k("sprechen", 233, 354), _k("einkauf", 320, 354)], {}, "Bedienen"),
+    "zeiger": ("Zeigeruhr", [_e("analog", 233, 233, 240), _e("datum", 233, 150, 80), _e("wetter", 233, 312, 90)], {}, "Zeiger"),
+    "ruhig": ("Nur Uhr", [_e("uhr", 233, 222, 150), _e("datum", 233, 320, 100)], {}, "Einfach"),
+    "leer": ("Leer", [], {}, "Einfach"),
+    # Einfach
+    "schlicht": ("Schlicht schwarz", [_e("uhr", 233, 233, 175)], _l("schwarz", "#e8f6ff"), "Einfach"),
+    "strichfein": ("Feine Linie", [_e("uhr", 233, 180, 140), _e("strich", 233, 262, 180), _e("datum", 233, 302, 110)], _l("schwarz", "#7dd3fc", schrift_dicke="duenn"), "Einfach"),
+    "buch": ("Buchseite", [_e("wochentag", 233, 96, 85), _e("uhr", 233, 200, 125), _e("strich", 233, 274, 110), _e("datum", 233, 318, 95)],
+             _l("farbe", "#8a5a2b", hintergrund_farbe="#efe6d2", text_farbe="#2b2118", schrift="serif"), "Einfach"),
+    "papier": ("Heller Tag", [_e("uhr", 233, 176, 145), _e("datum", 233, 262, 105), _e("wetter", 233, 332, 125)],
+               _l("farbe", "#0f7cc4", hintergrund_farbe="#f3f6fa", text_farbe="#14202c", uhr_stil="fett"), "Einfach"),
+    "worte": ("In Worten", [_e("wortuhr", 233, 210, 125), _e("datum", 233, 366, 95)], _l("schwarz", "#ffb347"), "Einfach"),
+    "wortewetter": ("Worte und Wetter", [_e("wettersymbol", 233, 84, 100), _e("wortuhr", 233, 226, 105), _e("temperatur", 233, 374, 75)], _l("nebel", "#a78bfa"), "Einfach"),
+    # Große Zahlen
+    "plakat": ("Plakat", [_e("stunde", 233, 146, 122), _e("minute", 233, 320, 122)], _l("schwarz", "#ff5a4f", uhr_stil="fett"), "Große Zahlen"),
+    "plakatzeile": ("Plakat mit Zeile", [_e("stunde", 233, 138, 115), _e("strich", 233, 228, 270), _e("minute", 233, 318, 115), _e("datum", 233, 412, 75)], _l("verlauf", "#22d3ee", uhr_stil="fett"), "Große Zahlen"),
+    "nebeneinander": ("Geteilt", [_e("flaeche", 233, 233, 100, w="streifen", f="#1d4ed8"), _e("stunde", 132, 233, 92), _e("strich", 233, 233, 130, w="senkrecht", f="#ffffff"), _e("minute", 334, 233, 92),
+                                  _e("wochentag", 233, 92, 80), _e("wetter", 233, 372, 110)], _l("schwarz", "#60a5fa", uhr_stil="fett"), "Große Zahlen"),
+    "tagzahl": ("Abreißkalender", [_e("flaeche", 233, 244, 205, w="quadrat", f="#ffffff"), _e("flaeche", 233, 98, 100, f="#dc2626"), _e("monatsname", 233, 98, 115, f="#ffffff"), _e("monatstag", 233, 218, 165, f="#17191d"),
+                                   _e("wochentag", 233, 318, 85, f="#17191d"), _e("uhr", 233, 408, 40)], _l("farbe", "#dc2626", hintergrund_farbe="#17191d", uhr_stil="fett", karten="voll"), "Große Zahlen"),
+    "wecker": ("Radiowecker", [_e("uhr", 233, 218, 155), _e("wochentag", 233, 126, 65), _e("wetter", 158, 326, 95), _k("wecker", 318, 334, 70)], _l("schwarz", "#ff3b30", text_farbe="#ff3b30", uhr_stil="segment"), "Große Zahlen"),
+    "digital80": ("Digital 80er", [_e("flaeche", 233, 222, 185), _e("wochentag", 160, 116, 60), _e("kw", 312, 116), _e("uhr", 233, 222, 128), _e("akku", 160, 330), _e("temperatur", 312, 330, 45)],
+                  _l("farbe", "#1f2a1c", hintergrund_farbe="#9fb08a", text_farbe="#1f2a1c", uhr_stil="segment", schrift="mono"), "Große Zahlen"),
+    # Mein Tag
+    "kalender": ("Monatskalender", [_e("monatsname", 233, 66, 95), _e("monat", 233, 214, 115), _e("uhr", 233, 382, 58)], _l("schwarz", "#ff5a4f"), "Mein Tag"),
+    "agenda": ("Agenda", [_e("flaeche", 233, 254, 172), _e("wochentag", 233, 72, 80), _e("uhr", 233, 128, 62), _e("termine", 233, 254, 115), _e("aufgaben", 233, 378, 80)], _l("verlauf", "#34d399"), "Mein Tag"),
+    "woche": ("Wochenblick", [_e("woche", 233, 116, 115), _e("uhr", 233, 200, 105), _e("kw", 233, 268, 90), _e("termine", 233, 340, 90)], _l("punkte", "#38bdf8"), "Mein Tag"),
+    "aufgabenliste": ("Aufgabenliste", [_e("uhr", 233, 82, 62), _e("strich", 233, 124, 160), _e("aufgaben", 233, 218, 125), _k("aufgaben", 170, 352, 85), _k("einkauf", 296, 352, 85)], _l("schwarz", "#facc15"), "Mein Tag"),
+    "morgen": ("Guten Morgen", [_e("gruss", 233, 86, 125), _e("uhr", 233, 176, 120), _e("wetter", 233, 264, 125), _e("termin", 233, 316, 105), _k("ueberblick_sagen", 233, 378, 72)], _l("sonnenuntergang", "#ffb347", schrift="rund"), "Mein Tag"),
+    "buero": ("Büro", [_e("minutenring", 233, 233, 226), _e("datum", 233, 84, 85), _e("uhr", 233, 154, 90), _e("termine", 233, 246, 95), _k("fokus", 160, 346, 78), _k("timer", 306, 346, 78)], _l("schwarz", "#60a5fa"), "Mein Tag"),
+    "vorfreude": ("Vorfreude", [_e("kranz", 233, 233, 212), _e("uhr", 233, 158, 105), _e("strich", 233, 222, 90), _e("countdown", 233, 268, 108), _e("jahr", 233, 340, 105)], _l("sterne", "#f472b6"), "Mein Tag"),
+    "meldungen": ("Neuigkeiten", [_e("uhr", 233, 100, 95), _e("flaeche", 233, 224, 150), _e("meldung", 233, 224, 105), _e("timer", 233, 318, 110), _k("meldungen", 170, 376, 65), _k("mikro", 296, 376, 65)], _l("nebel", "#ffc531"), "Mein Tag"),
+    # Wetter
+    "wettergross": ("Temperatur groß", [_e("wettersymbol", 233, 96, 120), _e("temperatur", 240, 214, 180), _e("wettertext", 233, 302, 110), _e("minmax", 233, 342), _e("uhr", 233, 400, 42)], _l("ozean", "#4dd0e1", uhr_stil="fett"), "Wetter"),
+    "wetterkarten": ("Wetterkarten", [_e("uhr", 233, 78, 62), _e("flaeche", 162, 188, 108, w="quadrat"), _e("flaeche", 304, 188, 108, w="quadrat"), _e("wettersymbol", 162, 188, 115), _e("temperatur", 308, 188, 88),
+                                      _e("flaeche", 162, 316, 100, w="quadrat"), _e("flaeche", 304, 316, 100, w="quadrat"), _e("regen", 162, 316, 105), _e("wind", 304, 316, 90), _e("gefuehlt", 233, 408, 85)], _l("verlauf", "#38bdf8"), "Wetter"),
+    "himmel": ("Abendhimmel", [_e("uhr", 233, 128, 115), _e("datum", 233, 194, 90), _e("wettersymbol", 158, 288, 115), _e("temperatur", 292, 288, 95), _e("minmax", 233, 372, 95)], _l("sonnenuntergang", "#ffd166"), "Wetter"),
+    "mondnacht": ("Mondnacht", [_e("mond", 233, 126, 380, f="#f5f0dc"), _e("uhr", 233, 298, 100), _e("wetter", 233, 372, 100)], _l("sterne", "#c7d2fe"), "Wetter"),
+    "station": ("Wetterstation", [_e("tagesring", 233, 233, 222), _e("uhr", 233, 118, 70), _e("wettersymbol", 154, 212, 95), _e("temperatur", 288, 212, 95), _e("strich", 233, 266, 190), _e("regen", 160, 300, 95), _e("wind", 306, 300, 95),
+                                  _e("feuchte", 233, 344, 90)], _l("schwarz", "#2dd4bf"), "Wetter"),
+    # Zuhause und Bedienen
+    "haus": ("Mein Zuhause", [_e("uhr", 233, 86, 72), _e("ha", 112, 204), _e("ha", 233, 204), _e("ha", 354, 204), _e("ha", 160, 330, 90), _e("ha", 306, 330, 90)], _l("verlauf", "#34d399"), "Zuhause"),
+    "zentrale": ("Schaltzentrale", [_e("kranz", 233, 233, 78), _e("uhr", 233, 233, 48), _k("licht", 233, 78, 80), _k("szenen", 370, 150, 80), _k("kamera", 370, 296, 80), _k("musik", 233, 372, 80), _k("timer", 96, 296, 80),
+                                    _k("zuhause", 96, 150, 80)], _l("schwarz", "#22d3ee"), "Zuhause"),
+    "messwerte": ("Messwerte", [_e("strich", 233, 254, 230), _e("strich", 233, 258, 190, w="senkrecht"), _e("uhr", 233, 86, 70), _e("ha", 142, 184, 85), _e("ha", 324, 184, 95), _e("ha", 142, 316, 85), _e("ha", 324, 316, 95)],
+                  _l("raster", "#facc15", schrift="mono"), "Zuhause"),
+    "gutenacht": ("Gute Nacht", [_e("mond", 233, 86, 120), _e("uhr", 233, 200, 110), _k("licht_aus", 130, 318), _k("wecker", 233, 338), _k("dnd", 336, 318)], _l("sterne", "#818cf8"), "Zuhause"),
+    "musikbox": ("Musik", [_e("uhr", 233, 104, 80), _k("leiser", 100, 244, 95), _k("musik_pause", 233, 244, 160), _k("musik_weiter", 366, 244, 95), _k("musik", 170, 368, 65), _k("lauter", 296, 368, 65)], _l("aurora", "#5cffb0"), "Bedienen"),
+    "kueche": ("Küche", [_e("uhr", 233, 90, 80), _e("timer", 233, 152, 110), _k("timer", 150, 232, 120), _k("einkauf", 316, 232, 120), _k("zeit_sagen", 122, 362, 70), _k("sprechen", 233, 366, 75), _k("wetter", 344, 362, 70)], _l("schwarz", "#fb923c", karten="voll"), "Bedienen"),
+    "sprechen": ("Sprich mit mir", [_e("uhr", 233, 74, 55), _e("kreis", 233, 226, 390), _e("text", 233, 382, 95, w="Tippen und sprechen")], _l("schwarz", "#22d3ee", kreis_stil="kern"), "Bedienen"),
+    "befehle": ("Meine Befehle", [_e("flaeche", 233, 158, 128), _e("uhr", 233, 158, 78), _k("befehl_1", 110, 292, 105), _k("befehl_2", 233, 312, 105), _k("befehl_3", 356, 292, 105)], _l("waben", "#a78bfa", karten="umriss"), "Bedienen"),
+    # Zeiger
+    "zifferblatt": ("Bahnhofsuhr", [_e("analog", 233, 233, 250)], _l("farbe", "#e2001a", hintergrund_farbe="#f7f7f5", text_farbe="#111111", zeiger_stil="breit"), "Zeiger"),
+    "roemisch": ("Römisch", [_e("analog", 233, 233, 240), _e("monatstag", 233, 322, 30)], _l("farbe", "#d4af37", hintergrund_farbe="#14110a", text_farbe="#e9d9a6", schrift="serif", analog_stil="roemisch", analog_rahmen=True, zeiger_stil="schmal"), "Zeiger"),
+    "taucher": ("Tiefsee", [_e("analog", 233, 233, 240), _e("temperatur", 233, 320, 40)], _l("ozean", "#4dd0e1", analog_stil="punkte", zeiger_stil="breit"), "Zeiger"),
+    "zwei": ("Zwei Uhren", [_e("analog", 233, 138, 105), _e("analog", 138, 306, 70), _e("temperatur", 326, 288, 70), _e("wettersymbol", 326, 340, 50), _e("datum", 233, 410, 72)], _l("schwarz", "#ffb347", analog_stil="viertel", analog_rahmen=True), "Zeiger"),
+    "halbhalb": ("Zeiger und Zahlen", [_e("analog", 233, 162, 135), _e("uhr", 233, 338, 70), _e("wetter", 233, 398, 85)], _l("nebel", "#818cf8", analog_stil="zahlen"), "Zeiger"),
+    # Ringe
+    "ringe": ("Drei Ringe", [_e("zeitringe", 233, 233, 222), _e("uhr", 233, 214, 72), _e("datum", 233, 274, 72)], _l("schwarz", "#22d3ee"), "Ringe"),
+    "minuten": ("Minutenkranz", [_e("minutenring", 233, 233, 224), _e("uhr", 233, 200, 130), _e("wetter", 233, 296, 125)], _l("schwarz", "#5cffb0"), "Ringe"),
+    "tachometer": ("Cockpit", [_e("stundenring", 233, 233, 224), _e("minutenring", 233, 233, 196, f="#ffffff"), _e("uhr", 233, 204, 100), _e("akku", 160, 288), _e("temperatur", 306, 288, 45), _e("kw", 233, 346, 80)], _l("schwarz", "#ff5a4f", uhr_stil="fett"), "Ringe"),
+    "ringkarten": ("Kleine Ringe", [_e("uhr", 233, 108, 100), _e("minutenring", 128, 258, 58), _e("stundenring", 233, 306, 58, f="#f472b6"), _e("tagesring", 338, 258, 58, f="#facc15"), _e("minute", 128, 258, 28), _e("stunde", 233, 306, 28, f="#f472b6"),
+                                    _e("monatstag", 338, 258, 26), _e("wetter", 233, 408, 90)], _l("schwarz", "#22d3ee"), "Ringe"),
+    # Stil
+    "neon": ("Neon", [_e("uhr", 233, 200, 140), _e("wochentag", 233, 288, 85, f="#ff4fd8"), _e("wetter", 233, 350, 110), _e("strich", 233, 112, 120, f="#ff4fd8")], _l("raster", "#22e0ff", uhr_stil="neon"), "Stil"),
+    "matrix": ("Matrix", [_e("uhr", 233, 176, 150), _e("text", 233, 252, 85, w="Wach auf …"), _e("binaer", 233, 344, 92)], _l("matrix", "#39ff6a", text_farbe="#b6ffc8", schrift="mono", uhr_stil="fett"), "Stil"),
+    "binaer": ("Binär", [_e("binaer", 233, 206, 185), _e("uhr", 233, 386, 45)], _l("schwarz", "#a78bfa", schrift="mono"), "Stil"),
+    "polarlicht": ("Polarlicht", [_e("uhr", 233, 258, 155), _e("datum", 233, 344, 95), _e("temperatur", 233, 404, 40)], _l("aurora", "#5cffb0", uhr_verlauf=True), "Stil"),
+    "synthwave": ("Synthwave", [_e("flaeche", 233, 156, 150, w="rund", f="#c2410c"), _e("flaeche", 233, 300, 92, w="streifen", f="#4c1d95"), _e("uhr", 233, 158, 120, f="#ffffff"), _e("wochentag", 233, 300, 100, f="#ff8ae2"), _e("wetter", 233, 384, 100)],
+                  _l("sonnenuntergang", "#ff4fd8", uhr_stil="zweifarbig", karten="voll"), "Stil"),
+    "umriss": ("Umriss", [_e("uhr", 233, 190, 165), _e("datum", 233, 290, 100), _e("kreis", 233, 372, 120)], _l("kreuz", "#ffb347", uhr_stil="umriss", kreis_stil="ring"), "Stil"),
+    "kapitaen": ("Logbuch", [_e("kranz", 233, 233, 216), _e("wochentag", 233, 84, 75), _e("strich", 233, 118, 120), _e("uhr", 233, 186, 105), _e("strich", 233, 246, 120), _e("wettertext", 233, 284, 95), _e("wind", 160, 330, 90), _e("minmax", 302, 330, 80),
+                             _e("mond", 233, 378, 60)], _l("wellen", "#d4af37", text_farbe="#f1e6c8", schrift="serif"), "Stil"),
+    "jarvis": ("Jarvis-Kern", [_e("stundenring", 233, 233, 224), _e("kranz", 233, 233, 190), _e("kreis", 233, 154, 190), _e("uhr", 233, 268, 80), _e("datum", 233, 328, 80), _e("ha", 233, 372, 60)],
+               _l("ringe", "#22d3ee", kreis_stil="kern"), "Stil"),
 }
 
 
@@ -69,11 +162,38 @@ def sauber(liste, aktionen) -> list[dict]:
                 return std
         art, w, f, t = e["art"], " ".join(str(e.get("w") or "").split())[:120], str(e.get("f") or "").lower(), str(e.get("t") or "")
         wert = ARTEN[art][2]
-        if (wert == "ha" and not ist_entitaet(w)) or not wert:
+        if (wert == "ha" and not ist_entitaet(w)) or (wert in WAHL and w not in WAHL[wert]) or not wert:
             w = ""
-        aus.append({"art": art, "x": zahl("x", 10, N - 10, 233), "y": zahl("y", 10, N - 10, 233), "g": zahl("g", 40, 300, 100),
+        aus.append({"art": art, "x": zahl("x", 10, N - 10, 233), "y": zahl("y", 10, N - 10, 233), "g": zahl("g", 25, 400, 100),
                     "f": f if re.fullmatch(r"#[0-9a-f]{6}", f) else "", "w": w if wert != "zone" else w[:60], "t": t if t in aktionen and t != "nichts" else ""})
     return aus
+
+
+def fuellen(felder: list[dict], ha) -> list[dict]:
+    """Vorlagen haben freie Plätze für Geräte. Dort hinein kommt, was schon fürs Zifferblatt gewählt ist."""
+    frei = [w for w in ha or [] if ist_entitaet(w)]
+    return [{**e, "w": frei.pop(0)} if e["art"] == "ha" and not e["w"] and frei else dict(e) for e in felder]
+
+
+def finden(name: str, norm) -> str:
+    """Schlüssel einer Vorlage nach Name, auch ungefähr („Nimm die Vorlage Mondnacht“)."""
+    v = norm(name)
+    return next((k for k, x in VORLAGEN.items() if v in (k, norm(x[0]))), "") or next((k for k, x in VORLAGEN.items() if len(v) > 3 and v in norm(x[0])), "")
+
+
+BEISPIEL_HA = (("light.b1", "Wohnzimmer", "on", "An"), ("sensor.b2", "Bad", "21.5", "21,5 °C"), ("switch.b3", "Kaffee", "off", "Aus"), ("sensor.b4", "Strom", "412", "412 W"),
+               ("light.b5", "Küche", "off", "Aus"), ("sensor.b6", "Außen", "3.4", "3,4 °C"), ("cover.b7", "Rollo", "closed", "Zu"), ("scene.b8", "Kino", "", ""))
+
+
+def beispiel(felder: list[dict], d: dict, t: dt.datetime) -> tuple[list[dict], dict]:
+    """Für die kleinen Vorschaubilder: Wo gerade nichts Echtes da ist, stehen Beispiele."""
+    tag = lambda n, h: (t + dt.timedelta(days=n)).replace(hour=h, minute=30, second=0, microsecond=0).isoformat()  # noqa: E731
+    d = {**d, "wetter": d.get("wetter") or {"temp": 7, "feel": 5, "desc": "Leicht bewölkt", "icon": "⛅", "min": 2, "max": 9, "rain": 20, "wind": 12, "hum": 71},
+         "termine": d.get("termine") or [{"title": n, "start": w} for n, w in (("Zahnarzt", tag(0, 14)), ("Einkaufen", tag(0, 17)), ("Kino", tag(1, 20)), ("Essen bei Oma", tag(2, 12)))],
+         "aufgaben": d.get("aufgaben") or ["Paket wegbringen", "Blumen gießen", "Müll rausstellen"], "meldung": d.get("meldung") or "Die Waschmaschine ist fertig",
+         "ha_eigen": {**(d.get("ha_eigen") or {}), **{e: {"id": e, "name": n, "roh": r, "wert": w} for e, n, r, w in BEISPIEL_HA}}}
+    felder = [{**e, "w": f"24.12.{t.year + (t.month == 12 and t.day > 24)} Weihnachten"} if e["art"] == "countdown" and not e["w"] else e for e in fuellen(felder, [x[0] for x in BEISPIEL_HA])]
+    return felder, d
 
 
 def entitaeten(a: dict) -> list[str]:
@@ -91,7 +211,7 @@ R: dict = {}         # Hilfen aus jarvis_rund.py (Blatt, _digital …)
 
 def anschliessen(g: dict):
     R.update({k: g[k] for k in ("sehne", "kuerzen", "umbruch", "rgb", "_mix", "grad", "wetter_symbol", "mond_phase", "datum_text", "gruss_text", "countdown_text", "termin_zeit", "ha_an",
-                                "_digital", "_kreis", "AKTIONEN", "SEITEN_NAMEN", "SCHALTBAR", "APPS")})
+                                "_digital", "_kreis", "_font", "wort_uhr", "TAGE", "MONATE", "AKTIONEN", "SEITEN_NAMEN", "SCHALTBAR", "APPS")})
 
 
 def _platz(x: float, y: float, h: float) -> float:
@@ -163,6 +283,123 @@ def _analog(b, e, g, f):
     b.kreis(x, y, max(3.5, 10 * k), z)
     b.kreis(x, y, max(1.5, 4 * k), b.akzent)
     return r * 2, r * 2
+
+
+def _bogen(b, x, y, r, dicke, von, bis, farbe, alpha=255):
+    """Bogen um x/y, von und bis in Umdrehungen ab 12 Uhr."""
+    b.d.arc(((x - r) * 2, (y - r) * 2, (x + r) * 2, (y + r) * 2), von * 360 - 90, max(bis, von + 0.003) * 360 - 90, fill=(*farbe[:3], alpha), width=max(1, round(dicke * 2)))
+
+
+def _ring(b, e, g, f, art: str):
+    """Fortschritt als Ring: Minuten, Stunden, ganzer Tag oder alle drei. Größe 100 = Radius 100."""
+    x, y, t = e["x"], e["y"], b.jetzt
+    r = max(24.0, min(100 * g, 229 - math.hypot(x - M, y - M)))
+    mix, std, tag = R["_mix"], (t.hour % 12 + t.minute / 60) / 12, (t.hour * 60 + t.minute) / 1440
+    d = max(4.0, r * 0.075)
+    if art == "kranz":
+        b.kreis(x, y, r, None, rand=f, dicke=max(1.5, r * 0.012))
+        return 2 * r, 2 * r
+    if art == "zeitringe":
+        farben = (f, f, f) if b.nacht else (f, mix(f, (255, 80, 160), 0.55), mix(f, (255, 200, 60), 0.6))
+        ringe = [(r - i * d * 1.45, v, c) for i, (v, c) in enumerate(zip((t.minute / 60, std, tag), farben))]
+    elif art == "stundenring":
+        for i in range(12):
+            an = i < (t.hour % 12 or 12)
+            _bogen(b, x, y, r, d if an else d * 0.45, i / 12 + 0.008, (i + 1) / 12 - 0.008, f, 240 if an else 80)
+        return 2 * r, 2 * r
+    else:
+        ringe = [(r, t.minute / 60 if art == "minutenring" else tag, f)]
+    for rr, v, c in ringe:
+        _bogen(b, x, y, rr, d, 0, 1, c, 42)
+        _bogen(b, x, y, rr, d, 0, v, c)
+        for w in (0, v * 2 * math.pi):
+            b.kreis(x + math.sin(w) * (rr - d / 2), y - math.cos(w) * (rr - d / 2), d / 2, c)
+    if art == "tagesring":
+        for h in range(0, 24, 6):
+            w = math.radians(h * 15)
+            b.schreib(x + math.sin(w) * (r - d * 2.3), y - math.cos(w) * (r - d * 2.3), str(h), max(13, r * 0.09), b.matt)
+    return 2 * r, 2 * r
+
+
+def _flaeche(b, e, g, f):
+    w, h = {"quadrat": (120, 120), "hoch": (110, 200), "rund": (120, 120), "streifen": (466, 60)}.get(e["w"], (220, 84))
+    w, h, x, y = min(466, w * g), h * g, e["x"], e["y"]
+    if e["f"] and not b.nacht:  # eigene Farbe = voll gefüllt, sonst im Karten-Stil
+        b.kasten(x - w / 2, y - h / 2, w, h, w / 2 if e["w"] == "rund" else 0 if e["w"] == "streifen" else min(w, h) * 0.13, f)
+    elif e["w"] == "rund":
+        b.rund(x, y, w / 2, f)
+        if (b.a.get("karten") or "glas") == "glas":
+            b.kreis(x, y, w / 2, f, 14)
+    else:
+        b.karte(x - w / 2, y - h / 2, w, h, 0 if e["w"] == "streifen" else 22, farbe=f)
+    return w, h
+
+
+def _strich(b, e, g, f):
+    n, x, y, d = 60 * g, e["x"], e["y"], max(2, 2.5 * g)
+    dx, dy = {"senkrecht": (0, n), "schraeg": (n * 0.5, -n * 0.8)}.get(e["w"], (n, 0))
+    b.linie(x - dx, y - dy, x + dx, y + dy, d, f)
+    return 2 * abs(dx) + d, 2 * abs(dy) + d
+
+
+def _ziffern(b, e, g, f, txt: str, px: float):
+    """Große Zahl, Ziffern genau in der Mitte. Folgt dem Uhr-Stil."""
+    stil = b.a.get("uhr_stil") or "duenn"
+    art = "segment" if stil == "segment" else b.a["schrift"] if b.a.get("schrift") in ("mono", "serif") else "fett" if stil in ("fett", "neon", "zweifarbig") else "duenn" if stil == "duenn" else "normal"
+    px *= g * (0.72 if art == "segment" else 0.8 if art in ("mono", "serif") else 1)
+    w = b.breite(txt, px, art)
+    br = _platz(e["x"], e["y"], px * 0.62)
+    if w > br:
+        px, w = px * br / w, br
+    k = b.d.textbbox((0, 0), "0", font=R["_font"](art, px * 2), anchor="ls")
+    b.schreib(e["x"], e["y"] - (k[1] + k[3]) / 4, txt, px, f, art, "ms")
+    return w, (k[3] - k[1]) / 2
+
+
+def _wortuhr(b, e, g, f):
+    """„Es ist / zwanzig nach / sechs“, das Wichtige hell."""
+    w = R["wort_uhr"](b.jetzt).split(" ")
+    zeilen = ["Es ist", " ".join(w[2:-1]), w[-1]] if len(w) > 3 else ["Es ist", " ".join(w[2:])]
+    px = 52 * g
+    h = px * 0.98
+    y0, br = e["y"] - (len(zeilen) - 1) * h / 2, 0
+    for i, z in enumerate(zeilen):
+        z, p = _passt(b, z, px * (0.62 if i == 0 else 1), _platz(e["x"], y0 + i * h, px), b.art(i > 0))
+        b.schreib(e["x"], y0 + i * h, z, p, b.matt if i == 0 else f if i == len(zeilen) - 1 else b.text, b.art(i > 0))
+        br = max(br, b.breite(z, p, b.art(i > 0)))
+    return br, len(zeilen) * h
+
+
+def _binaer(b, e, g, f):
+    t, s = b.jetzt, 34 * g
+    for i, c in enumerate(f"{t.hour:02d}{t.minute:02d}"):
+        x = e["x"] + (-1.95, -0.85, 0.85, 1.95)[i] * s * 1.05
+        for j, w in enumerate((8, 4, 2, 1)):
+            if (i == 0 and w > 2) or (i == 2 and w > 4):
+                continue
+            an, y = int(c) & w, e["y"] + (j - 1.5) * s
+            if an:
+                b.kreis(x, y, s * 0.44, f, 60)
+            b.kreis(x, y, s * 0.34, f if an else R["_mix"]((0, 0, 0), f, 0.25))
+    return s * 5, s * 4
+
+
+def _monat(b, e, g, f):
+    """Der ganze Monat, heute hervorgehoben."""
+    import calendar  # noqa: PLC0415
+    t, ab, h = b.jetzt, 38 * g, 29 * g
+    wochen = calendar.monthcalendar(t.year, t.month)
+    y0 = e["y"] - len(wochen) * h / 2
+    for i, n in enumerate(("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")):
+        b.schreib(e["x"] + (i - 3) * ab, y0, n, 18 * g, f, b.art(True))
+    for z, woche in enumerate(wochen):
+        for i, tag in enumerate(woche):
+            if tag:
+                x, y, an = e["x"] + (i - 3) * ab, y0 + (z + 1) * h, tag == t.day
+                if an:
+                    b.kreis(x, y, 15 * g, f)
+                b.schreib(x, y, str(tag), 20 * g, (4, 12, 20) if an else b.matt if i > 4 else b.text, b.art(an))
+    return ab * 7, (len(wochen) + 1) * h
 
 
 def _woche(b, e, g, f):
@@ -259,6 +496,40 @@ def _element(b, e, d, x, seiten):
         return _analog(b, e, g, f)
     if art == "woche":
         return _woche(b, e, g, eigen or b.akzent)
+    if art in ("zeitringe", "minutenring", "stundenring", "tagesring", "kranz"):
+        return _ring(b, e, g, eigen or b.akzent, art)
+    if art == "flaeche":
+        return _flaeche(b, e, g, eigen or b.akzent)
+    if art == "strich":
+        return _strich(b, e, g, eigen or b.akzent)
+    if art in ("stunde", "minute"):
+        std = t.hour % 12 or 12 if a.get("uhr_12h") else t.hour
+        return _ziffern(b, e, g, f if art == "stunde" else eigen or b.akzent, f"{std:02d}" if art == "stunde" else f"{t.minute:02d}", 190)
+    if art == "monatstag":
+        return _ziffern(b, e, g, f, str(t.day), 120)
+    if art == "wortuhr":
+        return _wortuhr(b, e, g, eigen or b.akzent)
+    if art == "binaer":
+        return _binaer(b, e, g, eigen or b.akzent)
+    if art == "monat":
+        return _monat(b, e, g, eigen or b.akzent)
+    if art == "wochentag":
+        return z(R["TAGE"][t.weekday()], 40, dick=True)
+    if art == "monatsname":
+        return z(R["MONATE"][t.month - 1], 32, b.akzent)
+    if art == "kw":
+        return z(f"KW {t.isocalendar()[1]}", 24, b.matt)
+    if art == "temperatur":
+        return _ziffern(b, e, g, f, R["grad"](w["temp"], a), 100) if w.get("temp") is not None else None
+    if art == "wettersymbol":
+        if not w.get("icon"):
+            return None
+        b.icon(R["wetter_symbol"](w["icon"]), e["x"], e["y"], 80 * g, eigen or b.akzent)
+        return 80 * g, 80 * g
+    if art == "gefuehlt":
+        return z(f"gefühlt {R['grad'](w['feel'], a)}", 24, b.matt) if w.get("feel") is not None else None
+    if art == "feuchte":
+        return z(f"Feuchte {round(float(w['hum']))} %", 24, b.matt) if w.get("hum") is not None else None
     if art == "datum":
         return z(R["datum_text"](a, t), 28, b.matt)
     if art == "gruss":
@@ -274,7 +545,7 @@ def _element(b, e, d, x, seiten):
         ph, name = R["mond_phase"](t)
         r = 20 * g
         b.mond(e["x"], e["y"], r, ph, f)
-        tx, p = _passt(b, name, 19 * max(0.8, g), _platz(e["x"], e["y"] + r + 14, 20), b.art())
+        tx, p = _passt(b, name, 19 * max(0.8, min(1.4, g)), _platz(e["x"], e["y"] + r + 14, 20), b.art())
         b.schreib(e["x"], e["y"] + r + p * 0.8, tx, p, b.matt)
         return max(2 * r, b.breite(tx, p, b.art())), (r, r + p * 1.4)
     if art == "jahr":
@@ -339,7 +610,7 @@ def malen(b, d: dict, x: dict | None = None, seiten=("uhr",), probe: bool = Fals
     a, x = b.a, x or {}
     felder = list(a.get("eigen") or [])
     if b.nacht and a.get("nacht_nur_uhr", True):
-        felder = [e for e in felder if e["art"] in ("uhr", "analog")][:1] or [_e("uhr", 233, 233)]
+        felder = [e for e in felder if e["art"] in ("uhr", "analog", "wortuhr")][:1] or [_e("uhr", 233, 233)]
     b.kisten, tipps = [], []
     for i, e in enumerate(felder):
         if b.nacht and e["art"] in ("uhr", "analog"):
