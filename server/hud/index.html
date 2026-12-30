@@ -2015,6 +2015,26 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   #ds-dev .dsd-vorl { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
   #ds-dev .dsd-vk { padding: 12px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #ds-dev .dsd-vk:hover { border-color: var(--accent); } #ds-dev .dsd-vk b { font-size: 13.5px; }
+  /* Startseite des runden Displays selbst gestalten (Modul RSTART) */
+  #ds-dev .rst-rund { position: relative; width: min(340px, 78vw); aspect-ratio: 1; margin: 6px auto 8px; border-radius: 50%; background: #000; box-shadow: 0 0 0 6px #111, 0 0 0 7px rgba(255,255,255,.15); user-select: none; -webkit-user-select: none; }
+  #ds-dev .rst-rund > img { display: block; width: 100%; height: 100%; border-radius: 50%; pointer-events: none; }
+  #ds-dev .rst-ebene { position: absolute; inset: 0; isolation: isolate; }
+  #ds-dev .rst-k { position: absolute; padding: 0; min-width: 0; min-height: 0; border: 1px dashed rgba(255,255,255,.16); border-radius: 8px; background: transparent; box-shadow: none; cursor: grab; touch-action: none; }
+  #ds-dev .rst-k:hover { border-color: rgba(255,255,255,.5); }
+  #ds-dev .rst-k.on, #ds-dev .rst-k:focus-visible { border: 2px solid var(--accent); outline: none; }
+  #ds-dev .rst-rund.zieht .rst-k { cursor: grabbing; }
+  #ds-dev .rst-rund > i { position: absolute; background: var(--accent); opacity: .7; pointer-events: none; }
+  #ds-dev .rst-v { top: 0; bottom: 0; width: 1px; } #ds-dev .rst-h { left: 0; right: 0; height: 1px; }
+  #ds-dev .rst-an { font-weight: 600; margin: 4px 0 6px; }
+  #ds-dev .rst-karte { border: 1px solid var(--accent); border-radius: 12px; padding: 8px 12px 10px; margin: 8px 0; }
+  #ds-dev .rst-kopf { display: flex; align-items: center; justify-content: space-between; gap: 8px; } #ds-dev .rst-kopf b, #ds-dev .rst-ha { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ds-dev .rst-knoepfe { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } #ds-dev .rst-knoepfe button { white-space: nowrap; } #ds-dev .rst-weg { color: var(--bad, #ff6b6b); }
+  #ds-dev .rst-treffer { display: grid; gap: 4px; } #ds-dev .rst-t { display: flex; flex-direction: column; align-items: flex-start; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; text-align: left; min-width: 0; }
+  #ds-dev .rst-t small { color: var(--muted); overflow-wrap: anywhere; } #ds-dev .rst-gr > span { display: block; color: var(--muted); font-size: 12px; margin: 6px 0 4px; }
+  #ds-dev .rst .dsd-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  :is(#spot-dlg, #ds-dev) .rst-hin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; }
+  :is(#spot-dlg, #ds-dev) .rst-hin span { flex: 1 1 200px; } :is(#spot-dlg, #ds-dev) .rst-hin button { white-space: nowrap; }
+  body.mobile #ds-dev .rst .dsd-pv { position: sticky; top: 45px; z-index: 4; } body.mobile #ds-dev .rst-rund { width: min(270px, 70vw); }   /* am Handy: Bild bleibt beim Einstellen sichtbar */
   /* Größe je Kachel */
   .panel.sz-s .panel-body { max-height: 190px; overflow-y: auto; }
   .panel.sz-l { flex: 1 1 auto; min-height: 340px; }
@@ -16648,7 +16668,7 @@ const DSZ = (() => {
     const h = $("#ds .ds-head h2"); if (h) h.innerHTML = `<svg class="i"><use href="#i-brush"/></svg> Designer <small>${NAME[Z.ziel] || ""}</small>`;
   }
   const TABS_F = k => [["kacheln", "Kacheln"], ["leiste", k === "handy" ? "Menü" : "Leiste"], ["gruppen", "Gruppen"], ["aussehen", "Aussehen"], ["vorlagen", "Vorlagen"]];
-  const TABS_D = [["ansicht", "Zifferblatt"], ["bedienung", "Bedienung"], ["ring", "Lichtring"], ["vorlagen", "Vorlagen"], ["gruppen", "Gruppen"]];
+  const TABS_D = [["ansicht", "Zifferblatt"], ["start", "Startseite"], ["bedienung", "Bedienung"], ["ring", "Lichtring"], ["vorlagen", "Vorlagen"], ["gruppen", "Gruppen"]];
   /* Handy: Kopfteile in den Scroll-Bereich legen, sonst bleibt für die Einstellungen nur ein schmaler Streifen. PC: fest darüber. */
   function platz() {
     const b = $("#ds .ds-body"), mob = document.body.classList.contains("mobile"), teile = ["#ds-ziel", "#ds-pv", "#ds-tabs-z", "#ds-tabs-hud"].map(q => $(q));
@@ -16671,12 +16691,15 @@ const DSZ = (() => {
     if (eig) { pv(); return; }
     document.querySelectorAll("#ds [data-dspane]").forEach(p => p.hidden = p.dataset.dspane !== "z");
     if (typeof VISI !== "undefined") try { VISI.zu(); } catch {}
-    const tabs = hudArt(Z.ziel) ? TABS_F(Z.ziel) : TABS_D, cur = hudArt(Z.ziel) ? Z.ftab : Z.dtab;
+    if (Z.dtab === "start" && Z.ziel !== "rund") Z.dtab = "ansicht";   // selbst gestalten geht nur am runden Display
+    const tabs = hudArt(Z.ziel) ? TABS_F(Z.ziel) : TABS_D.filter(t => t[0] !== "start" || Z.ziel === "rund"), cur = hudArt(Z.ziel) ? Z.ftab : Z.dtab;
     $("#ds-tabs-z").innerHTML = tabs.map(([k, n]) => `<button data-ztab="${k}" class="${cur === k ? "on" : ""}">${n}</button>`).join("")
       + (hudArt(Z.ziel) ? "" : `<button data-zeinr class="ds-tab-x" title="${Z.ziel === "rund" ? "Flashen, WLAN, Server-Adresse" : "Umflashen, Einrichten, Android-Leisten"}">Einrichten…</button>`);
     $("#ds-fremd").hidden = !hudArt(Z.ziel) && cur !== "gruppen"; $("#ds-dev").hidden = hudArt(Z.ziel) || cur === "gruppen";
+    try { RSTART.unmount(); } catch {}
     if (cur === "gruppen") { try { SPOT.unmount(); } catch {} pv(); HUB.designer($("#ds-fremd")); return; }   // Gruppen gelten für alle Geräte: überall dieselbe Ansicht
     if (hudArt(Z.ziel)) { try { SPOT.unmount(); } catch {} fremd(); pv(); }
+    else if (cur === "start") { $("#ds-pv").hidden = true; try { SPOT.unmount(); } catch {} RSTART.mount($("#ds-dev")); }
     else { $("#ds-pv").hidden = true; try { SPOT.mount($("#ds-dev"), Z.ziel, Z.dtab); } catch (e) { $("#ds-dev").innerHTML = '<p class="bad">Echo-Ansicht nicht verfügbar.</p>'; } }
   }
 
@@ -16798,7 +16821,7 @@ const DSZ = (() => {
     else { if (tab && hudArt(Z.ziel)) Z.ftab = TABS_F(Z.ziel).some(t => t[0] === tab) ? tab : Z.ftab; if (tab && !hudArt(Z.ziel) && TABS_D.some(t => t[0] === tab)) Z.dtab = tab; zeichnen(); }
     if (tab) zumInhalt();
   }
-  function zu() { try { SPOT.unmount(); } catch {} document.body.classList.remove("ds-wide"); bald(); }
+  function zu() { try { SPOT.unmount(); RSTART.unmount(); } catch {} document.body.classList.remove("ds-wide"); bald(); }
   $("#ds-ziel").addEventListener("click", e => { const b = e.target.closest("[data-ziel]"); if (b && b.dataset.ziel !== Z.ziel) oeffnen(b.dataset.ziel); });
   $("#ds-ziel").addEventListener("change", async e => {
     if (e.target.id !== "ds-getrennt") return;
@@ -28114,8 +28137,8 @@ const SPOT = (() => {
   }
   // Bezeichnungen der Einstellungen (Schlüssel und Auswahl kommen vom Server: /j/spot/ansicht → schema)
   const L = {
-    start: "Beim Start", tippen: "Tippen aufs Zifferblatt", zurueck_sek: "Zurück zur Uhr nach (Sek., 0 = nie)", karussell: "Seiten automatisch wechseln",
-    karussell_sek: "Seite wechseln alle (Sek.)", farbe: "Akzentfarbe", text_farbe: "Textfarbe", hintergrund: "Hintergrund", hintergrund_farbe: "Hintergrundfarbe",
+    start: "Beim Start", tippen: "Tippen aufs Zifferblatt", karussell: "Auf mehrere Seiten verteilen (wischen)",
+    farbe: "Akzentfarbe", text_farbe: "Textfarbe", hintergrund: "Hintergrund", hintergrund_farbe: "Hintergrundfarbe",
     schrift: "Schriftart", schrift_groesse: "Textgröße (%)", helligkeit: "Helligkeit (%)", animation: "Animationen", pixel_schutz: "Einbrennschutz (Inhalt wandert leicht)",
     rand: "Leuchtring am Rand", rand_dicke: "Ring-Dicke", uhr: "Uhr", uhr_stil: "Ziffern-Stil", uhr_groesse: "Uhr-Größe (%)", uhr_12h: "12-Stunden-Format",
     sekunden: "Sekunden", blinken: "Doppelpunkt blinkt", analog_stil: "Zifferblatt (analog)", zeiger_farbe: "Zeigerfarbe", datum: "Datum", datum_format: "Datumsformat",
@@ -28153,7 +28176,7 @@ const SPOT = (() => {
     wisch_links: "Nach links wischen", wisch_rechts: "Nach rechts wischen", wisch_hoch: "Nach oben wischen", wisch_runter: "Nach unten wischen",
     taste_kurz: "Taste BOOT: kurz", taste_doppelt: "Taste BOOT: doppelt", taste_lang: "Taste BOOT: lang", ein_kurz: "Taste PWR: kurz", ein_lang: "Taste PWR: lang",
     schuetteln: "Display schütteln", schuettel_kraft: "Schütteln: wie fest", befehl_1: "Eigener Befehl 1", befehl_2: "Eigener Befehl 2", befehl_3: "Eigener Befehl 3",
-    seiten: "Seiten neben der Uhr (wischen)", apps: "Seite „Alle Funktionen“", menue_knoepfe: "Knöpfe im Schnellmenü", seiten_bleiben: "Timer, Stoppuhr, Kamera und Lampe bleiben offen",
+    seiten: "Seiten neben der Uhr (wischen)", apps: "Seite „Alle Funktionen“", menue_knoepfe: "Knöpfe im Schnellmenü",
     welt_zonen: "Weltuhr: Orte", licht_nur: "Licht: nur diese Lampen", fokus_min: "Fokus-Timer (Min.)", fokus_pause: "Pause danach (Min.)",
     klingeln: "Timer und Wecker klingeln", klingelton: "Klingelton", firmware_auto: "Firmware nachts selbst aktualisieren",
     karten: "Karten und Knöpfe", karten_ecken: "Ecken der Karten (%)", seiten_hintergrund: "Hintergrund der anderen Seiten",
@@ -28200,11 +28223,11 @@ const SPOT = (() => {
     meldung_ton: { aus: "Kein Ton", sanft: "Sanft", glocke: "Glocke", digital: "Digital", tief: "Tief" }, ring_ruhe: { aus: "Aus (nur wenn Jarvis etwas tut)", dezent: "Dezent sichtbar", an: "Immer an" },
     kreis_stil: { ring: "Ring" }, doppeltippen: { jarvis: "Jarvis zeigen" }, lange_druecken: { jarvis: "Jarvis zeigen" }, wetter_details: { kurz: "Nur Temperatur", normal: "Mit Beschreibung", voll: "Alles (gefühlt, Wind, Regen)" }, tippen: { jarvis: "Jarvis zeigen" } };
   const GRUPPEN = [
-    ["Bedienung", ["start", "tippen", "doppeltippen", "lange_druecken", "wischen", "zurueck_sek", "karussell", "karussell_sek", "karussell_effekt"]],
+    ["Bedienung", ["start", "tippen", "doppeltippen", "lange_druecken", "wischen", "karussell", "karussell_effekt"]],
     ["Wischen (auf der Uhr)", ["wisch_links", "wisch_rechts", "wisch_hoch", "wisch_runter"]],
     ["Tasten am Display", ["taste_kurz", "taste_doppelt", "taste_lang", "ein_kurz", "ein_lang", "schuetteln", "schuettel_kraft"]],
     ["Eigene Befehle", ["befehl_1", "befehl_2", "befehl_3"]],
-    ["Seiten und Menü", ["seiten", "apps", "menue_knoepfe", "seiten_bleiben", "licht_nur", "welt_zonen"]],
+    ["Seiten und Menü", ["seiten", "apps", "menue_knoepfe", "licht_nur", "welt_zonen"]],
     ["Timer, Wecker und Updates", ["klingeln", "klingelton", "fokus_min", "fokus_pause", "firmware_auto"]],
     ["Uhr", ["uhr", "uhr_stil", "uhr_groesse", "uhr_farbe", "uhr_verlauf", "uhr_schatten", "uhr_abstand", "uhr_12h", "uhr_fuehrende_null", "sekunden", "blinken"]],
     ["Analoguhr", ["analog_stil", "zeiger_stil", "zeiger_farbe", "sekunden_farbe", "analog_ziffern_farbe", "analog_rahmen", "analog_datum"]],
@@ -28280,7 +28303,7 @@ const SPOT = (() => {
         <div class="wn-row spot-prev-btns"><span>Ring zeigen</span><select data-act="spot-prev-ring">${[["hoert", "hört zu"], ["denkt", "denkt"], ["spricht", "spricht"], ["mikro", "Mikrofon aus"],
           ["meldung", "neue Meldung"], ["ruhe", "wartet"], ["vol", "Lautstärke"]].map(([k, n]) => `<option value="${k}" ${(S.prevRing || "hoert") === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>
         <p class="hint">Vorschau. ${DER()} übernimmt jede Änderung sofort.</p></div>
-      <div class="spot-form"><h4 class="r1-h">Vorlagen</h4>${vor}
+      <div class="spot-form">${startHin(a)}<h4 class="r1-h">Vorlagen</h4>${vor}
         ${gruppen(sch).map(([n, ks], i) => `<details class="spot-grp" ${(S.open && n in S.open ? S.open[n] : i < 2) ? "open" : ""} data-g="${E(n)}"><summary>${E(n)}</summary>${ks.map(k => feld(k, a, sch)).join("")}</details>`).join("")}
         <div class="wn-row"><button class="small-btn" data-act="spot-reset">Alles zurücksetzen</button></div>
         <p class="hint">${rund() ? "Oder sagen: „Zeig auf dem runden Display die Uhr analog“, „Rundes Display Vorlage Nachttisch“, „Ring auf dem runden Display grün“." : S.geraet === "r1" ? "Oder sagen: „Zeig auf dem R1 die Uhr analog“, „R1 Vorlage Nachttisch“, „Zeig auf dem R1 Visi groß“."
@@ -28293,9 +28316,11 @@ const SPOT = (() => {
     bedienung: n => BEDIEN.includes(n),
     ring: n => n === "Lichtring (Rand)",
   };
+  /** Weg zur selbst gestalteten Startseite, bei allem was die Uhr-Seite betrifft. */
+  const startHin = a => rund() ? `<div class="rst-hin"><span>${a.eigen_an ? "Deine eigene Startseite ist an. Uhr, Datum, Wetter und Co. stellst du dort ein, hier Farben, Schrift und Hintergrund." : "Du kannst die Startseite auch frei gestalten: jedes Element dort, wo du es willst."}</span><button class="small-btn" data-rst-auf>Startseite gestalten</button></div>` : "";
   const CHIPS = [["uhr", "Uhr"], ["datum", "Datum"], ["wetter", "Wetter"], ["termine", "Termine"], ["aufgaben", "Aufgaben"], ["meldungen", "Meldung"],
     ["gruss", "Begrüßung"], ["kreis", "Jarvis-Kreis"], ["ha", "HA-Werte"], ["woche", "Wochentage"], ["mond", "Mondphase"], ["jahr", "Jahr"], ["spruch", "Spruch"],
-    ["sekunden", "Sekunden"], ["nacht", "Nachtmodus"], ["karussell", "Seiten wechseln"]];
+    ["sekunden", "Sekunden"], ["nacht", "Nachtmodus"], ["karussell", "Mehrere Seiten"]];
   function vorschauHtml(a) {
     return `<div class="spot-prev-box"><div class="spot-prev">${prevHtml(a, prevNow())}</div><div class="echo-pv"></div></div>
       <div class="wn-row spot-prev-btns">${prevKnopf()}<button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
@@ -28316,7 +28341,7 @@ const SPOT = (() => {
         <p class="hint">${rund() ? "Oder sagen: „Rundes Display Vorlage Nachttisch“." : S.geraet === "r1" ? "Oder sagen: „R1 Vorlage Nachttisch“." : "Oder sagen: „Echo Spot Vorlage Nachttisch“."}</p>`;
     } else {
       h = `<label class="dsd-such"><svg class="i"><use href="#i-search"/></svg><input type="search" data-dsd-such placeholder="Einstellung suchen …" value="${E(S.q)}" autocomplete="off"></label>`;
-      if (t === "ansicht") h += `<div class="dsd-chips" data-dsd-chips>${CHIPS.filter(([k]) => sch[k]).map(([k, n]) => `<button class="dsd-chip ${a[k] ? "on" : ""}" data-act="spot-chip" data-k="${k}" aria-pressed="${a[k] ? "true" : "false"}">${n}</button>`).join("")}</div>`;
+      if (t === "ansicht") h += startHin(a) + `<div class="dsd-chips" data-dsd-chips>${CHIPS.filter(([k]) => sch[k]).map(([k, n]) => `<button class="dsd-chip ${a[k] ? "on" : ""}" data-act="spot-chip" data-k="${k}" aria-pressed="${a[k] ? "true" : "false"}">${n}</button>`).join("")}</div>`;
       if (t === "bedienung") h += `<p class="hint dsd-intro">${rund() ? "Was Tippen, Wischen, die zwei Tasten und Schütteln auf dem runden Display tun und welche Seiten es zeigt." : S.geraet === "r1" ? "Was Bildschirm, Rad und Seitentaste am R1 tun." : "Was Tippen, Wischen und die drei Tasten oben am Echo Spot tun."} Alles stellst du hier ein, am Gerät selbst musst du nichts tun.</p>`;
       if (t === "ring") h += `<p class="hint dsd-intro">${S.geraet === "r1" ? "Der Lichtrand des R1 (eckig)." : "Der Lichtring am Rand des runden Bildschirms, wie bei Alexa."} Wähle links unter „Ring“ einen Zustand, um ihn live zu sehen.</p>`;
       const grs = gruppen(sch).filter(([n]) => TEIL_GR[t] && TEIL_GR[t](n));
@@ -28615,7 +28640,202 @@ const SPOT = (() => {
   function unmount() { S.mount = null; }
   /* Zurück-Geste: aus Ansicht, Tasten, Umflashen … erst zur Übersicht */
   function raus() { if (S.tab === "zustand" || S.geraet !== "spot" || document.body.classList.contains("fern-side")) return false; S.tab = "zustand"; render(); uebLaden(); return true; }
-  return { open, mount, unmount, raus, voice: c => open(!!(c && c.open !== false), c && c.tab, c && c.geraet, c && c.modell) };
+  return { open, mount, unmount, raus, tun: RTUN, voice: c => c && c.tab === "startseite" ? (open(false), DS.open(true, "start", "rund")) : open(!!(c && c.open !== false), c && c.tab, c && c.geraet, c && c.modell) };
+})();
+/* ================= Startseite des runden Displays selbst gestalten (Designer › Rundes Display › Startseite) =================
+   Sven (30.12.): „lass mich die Startseite beim AMOLED selbst designen, was ich dort sehen will“.
+   Jedes Element liegt frei auf dem runden Bild. Gemalt wird auf dem Server (/j/rund/start), hier genau so, wie das Display es zeigt;
+   darüber liegen die Kästen der Elemente zum Ziehen. Gespeichert wird von selbst in der Ansicht des Displays (eigen, eigen_an). */
+const RSTART = (() => {
+  const N = 466, G = { el: null, kat: null, felder: [], an: false, sel: -1, hist: [], platz: [], nacht: false, ha: null, q: "", zieh: null, malt: false, neu: false, save: 0, offen: false, dazu: false };
+  const E = s => escapeHtml(String(s ?? ""));
+  const da = () => !!(G.el && G.el.isConnected && G.el.querySelector(".rst"));
+  const q = s => G.el && G.el.querySelector(s);
+  const kopie = f => f.map(e => ({ ...e }));
+  const haName = id => ((G.ha || []).find(x => x.id === id) || {}).name || id;
+  const name = e => { const n = ((G.kat.arten[e.art] || {}).name) || e.art; return e.art === "ha" ? (e.w ? haName(e.w) : n) : e.art === "text" && e.w ? `„${e.w}“` : e.art === "knopf" && e.t ? `Knopf: ${(SPOT.tun[e.t] || e.t).replace("Öffnen: ", "")}` : n; };
+
+  async function holen() {
+    const [k, a] = await Promise.all([fetch("/j/rund/start", { cache: "no-store" }), fetch("/j/spot/ansicht?geraet=rund", { cache: "no-store" })]);
+    if (!k.ok || !a.ok) throw 0;
+    G.kat = await k.json(); const an = (await a.json()).ansicht || {};
+    G.an = !!an.eigen_an; G.felder = kopie(an.eigen || []);
+    if (!G.felder.length && !G.an) G.felder = kopie(G.kat.vorlagen.klassisch.felder);   // Anfang: nicht vor einem leeren Kreis stehen
+  }
+  async function mount(el) {
+    G.el = el; if (!el) return;
+    if (!G.offen) { el.innerHTML = '<p class="hint">Lade…</p>'; try { await holen(); } catch { if (G.el === el) el.innerHTML = '<p class="bad">Server nicht erreichbar.</p>'; return; } }
+    if (G.el !== el) return;
+    G.sel = -1; G.hist = []; G.platz = []; G.dazu = false;
+    el.classList.remove("geraet-r1"); el.classList.add("geraet-rund");
+    el.innerHTML = `<div class="dsd rst"><div class="dsd-pv"><div class="rst-rund"><img alt="Startseite des runden Displays" draggable="false"><div class="rst-ebene"></div><i class="rst-h" hidden></i><i class="rst-v" hidden></i></div>
+        <div class="wn-row spot-prev-btns"><button class="small-btn" data-rst="zurueck" disabled>Rückgängig</button><label class="r1-chk"><input type="checkbox" data-rst="nacht" ${G.nacht ? "checked" : ""}> <span>Nacht</span></label></div></div>
+      <div class="dsd-opts spot-form"></div></div>`;
+    opts(); malen();
+    if (!G.ha) { G.ha = []; try { G.ha = (await (await fetch("/j/ha?all=1")).json()).entities || []; } catch {} if (da()) { ebene(); opts(); } }
+  }
+  function unmount() { if (G.save) { clearTimeout(G.save); senden(); } G.el = null; }
+
+  /* ---- Malen (Server) und Kästen ---- */
+  async function malen() {
+    if (G.malt) { G.neu = true; return; }
+    G.malt = true; G.neu = false;
+    const f = kopie(G.felder);
+    try {
+      const j = await (await jpost("/j/rund/start", { felder: f, nacht: G.nacht })).json(); if (!j.bild) throw 0;
+      const i = new Image(); i.src = j.bild; try { await i.decode(); } catch {}
+      if (da()) {
+        q(".rst-rund > img").src = j.bild;
+        if (f.length === G.felder.length) { G.platz = []; for (const [n, x, y, b, h] of j.kisten) if (f[n]) G.platz[n] = { dx: x - f[n].x, dy: y - f[n].y, b, h }; ebene(); }
+      }
+    } catch { if (da() && !G.fehl) { G.fehl = true; toast("Vorschau nicht erreichbar", "err"); } }
+    G.malt = false; if (G.neu && da()) malen();
+  }
+  /** Kästen über das Bild legen. Kleine liegen über großen, damit man alles greifen kann. */
+  function ebene() {
+    const l = q(".rst-ebene"); if (!l) return;
+    while (l.children.length > G.felder.length) l.lastChild.remove();
+    while (l.children.length < G.felder.length) { const b = document.createElement("button"); b.type = "button"; b.className = "rst-k"; l.append(b); }
+    G.felder.forEach((e, i) => {
+      const b = l.children[i], p = G.platz[i] || { dx: -40, dy: -18, b: 80, h: 36 }, w = Math.max(p.b, 34), h = Math.max(p.h, 30);
+      b.dataset.i = i; b.hidden = G.nacht && !G.platz[i]; b.classList.toggle("on", i === G.sel); b.setAttribute("aria-label", name(e));
+      b.style.cssText = `left:${(e.x + p.dx - (w - p.b) / 2 - 4) / N * 100}%;top:${(e.y + p.dy - (h - p.h) / 2 - 4) / N * 100}%;width:${(w + 8) / N * 100}%;height:${(h + 8) / N * 100}%;z-index:${Math.max(1, 400 - Math.round(Math.sqrt(w * h)))}`;
+    });
+  }
+
+  /* ---- Ändern, Rückgängig, Speichern ---- */
+  const merken = () => { G.hist.push(JSON.stringify(G.felder)); if (G.hist.length > 40) G.hist.shift(); const z = q('[data-rst="zurueck"]'); if (z) z.disabled = false; };
+  function geaendert(an = true) {
+    if (an && !G.an) { G.an = true; const s = q('[data-rst="an"]'); if (s) s.checked = true; }
+    ebene(); malen(); G.offen = true; clearTimeout(G.save); G.save = setTimeout(senden, 500);
+  }
+  async function senden() {
+    G.save = 0; const stand = JSON.stringify([G.an, G.felder]);
+    let r; try { r = await (await jpost("/j/spot/ansicht", { geraet: "rund", ansicht: { eigen_an: G.an, eigen: G.felder } })).json(); } catch (e) { r = { fehler: "Startseite nicht gespeichert: Server nicht erreichbar" }; }
+    if (r.fehler) return toast(r.fehler, "err");
+    if (stand === JSON.stringify([G.an, G.felder])) { G.offen = false; G.eigenT = Date.now(); }
+  }
+  function waehlen(i, ruhig) { if (G.sel === i) return; G.sel = i; G.q = ""; G.dazu = false; ebene(); if (!ruhig) opts(); }
+  function weg(i) { if (!G.felder[i]) return; merken(); G.felder.splice(i, 1); G.platz.splice(i, 1); G.sel = -1; opts(); geaendert(); }
+  /** Freie Stelle für ein neues Element: größte Lücke von oben nach unten. */
+  function frei() {
+    const l = G.felder.map((e, i) => { const p = G.platz[i] || { dy: -18, h: 36 }; return [e.y + p.dy - 4, e.y + p.dy + p.h + 4]; }).sort((a, b) => a[0] - b[0]);
+    let y = 40, best = [0, 233]; for (const [o, u] of [...l, [430, 430]]) { if (o - y > best[0]) best = [o - y, (o + y) / 2]; y = Math.max(y, u); }
+    return Math.round(best[1]);
+  }
+
+  /* ---- Bedienfeld ---- */
+  function wertHtml(e) {
+    const w = (G.kat.arten[e.art] || {}).wert;
+    if (w === "text") return `<div class="wn-row"><span>Text</span><input type="text" data-rst="w" maxlength="120" value="${E(e.w)}" placeholder="z. B. Hallo Sven" autocomplete="off"></div>`;
+    if (w === "zone") { const [n, z] = e.w.includes("=") ? e.w.split("=") : ["", e.w];
+      return `<div class="wn-row"><span>Zeitzone</span><input type="text" data-rst="zone" list="rst-zonen" value="${E(z)}" placeholder="America/New_York" autocomplete="off"><datalist id="rst-zonen">${["Europe/London", "Europe/Rome", "Europe/Istanbul", "America/New_York", "America/Los_Angeles", "Asia/Dubai", "Asia/Bangkok", "Asia/Tokyo", "Australia/Sydney"].map(x => `<option value="${x}">`).join("")}</datalist></div>
+        <div class="wn-row"><span>Name</span><input type="text" data-rst="zname" maxlength="20" value="${E(n)}" placeholder="z. B. Oma" autocomplete="off"></div>`; }
+    if (w === "countdown") { const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})\s*(.*)$/.exec(e.w) || [];
+      return `<div class="wn-row"><span>Datum</span><input type="date" data-rst="cdat" value="${m[3] ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : ""}"></div><div class="wn-row"><span>Name</span><input type="text" data-rst="cname" maxlength="40" value="${E(m[4] || "")}" placeholder="z. B. Urlaub" autocomplete="off"></div>`; }
+    if (w === "ha") return `<div class="wn-row"><span>Gerät</span><b class="rst-ha">${e.w ? E(haName(e.w)) : "noch keins"}</b></div>
+        <label class="dsd-such"><svg class="i"><use href="#i-search"/></svg><input type="search" data-rst="hasuche" value="${E(G.q)}" placeholder="In Home Assistant suchen …" autocomplete="off"></label><div class="rst-treffer">${treffer()}</div>`;
+    return "";
+  }
+  function treffer() {
+    const s = G.q.trim().toLowerCase().split(/\s+/).filter(Boolean); if (!s.length) return "";
+    const l = (G.ha || []).filter(x => s.every(w => `${x.name || ""} ${x.id} ${x.area || ""}`.toLowerCase().includes(w))).slice(0, 8);
+    return l.map(x => `<button class="rst-t" data-rst="ha" data-id="${E(x.id)}"><b>${E(x.name || x.id)}</b><small>${E(x.id)}</small></button>`).join("") || '<p class="hint">Nichts gefunden.</p>';
+  }
+  function opts() {
+    const o = q(".dsd-opts"); if (!o) return;
+    const e = G.felder[G.sel], gr = {};
+    for (const [k, a] of Object.entries(G.kat.arten)) (gr[a.gruppe] = gr[a.gruppe] || []).push([k, a.name]);
+    const voll = G.felder.length >= G.kat.hoechstens;
+    o.innerHTML = `<label class="r1-chk rst-an"><input type="checkbox" class="switch" data-rst="an" ${G.an ? "checked" : ""}> <span>Eigene Startseite verwenden</span></label>
+      <p class="hint">Zieh die Elemente im Bild dorthin, wo du sie haben willst. Antippen wählt ein Element aus. Das Display übernimmt jede Änderung sofort.</p>
+      ${e ? `<div class="rst-karte"><div class="rst-kopf"><b>${E(name(e))}</b><button class="icon-btn" data-rst="fertig" aria-label="Auswahl schließen">✕</button></div>${wertHtml(e)}
+        <div class="wn-row spot-zahl"><span>Größe</span><input type="range" min="40" max="300" step="5" data-rst="g" value="${e.g}"><output>${e.g}</output></div>
+        <div class="wn-row"><span>Farbe</span><input type="color" data-rst="f" value="${e.f || "#e8f6ff"}"><button class="small-btn" data-rst="farbweg" ${e.f ? "" : "disabled"}>Standard</button></div>
+        <div class="wn-row"><span>Antippen</span><select data-rst="t"><option value="">${e.art === "ha" ? "Schalten" : "Nichts Eigenes"}</option>${Object.entries(SPOT.tun).filter(([k]) => k !== "nichts" && G.kat.tippen.includes(k)).map(([k, n]) => `<option value="${k}" ${e.t === k ? "selected" : ""}>${E(n)}</option>`).join("")}</select></div>
+        <div class="rst-knoepfe"><button class="small-btn" data-rst="mx">Waagerecht mittig</button><button class="small-btn" data-rst="my">Senkrecht mittig</button><button class="small-btn" data-rst="doppelt" ${voll ? "disabled" : ""}>Verdoppeln</button><button class="small-btn rst-weg" data-rst="weg">Entfernen</button></div></div>` : ""}
+      <h4 class="r1-h">Auf der Startseite <small>${G.felder.length} von ${G.kat.hoechstens}</small></h4>
+      <div class="dsd-chips">${G.felder.map((x, i) => `<button class="dsd-chip ${i === G.sel ? "on" : ""}" data-rst="wahl" data-i="${i}">${E(name(x))}</button>`).join("") || '<p class="hint">Noch leer. Füge unten etwas hinzu.</p>'}</div>
+      <details class="spot-grp" data-rstg="dazu" ${G.dazu || !G.felder.length ? "open" : ""}><summary>Element hinzufügen</summary>${voll ? '<p class="hint">Es passen keine weiteren Elemente dazu. Entferne erst eins.</p>'
+        : Object.entries(gr).map(([n, l]) => `<div class="rst-gr"><span>${E(n)}</span><div class="dsd-chips">${l.map(([k, m]) => `<button class="dsd-chip" data-rst="dazu" data-a="${k}">+ ${E(m)}</button>`).join("")}</div></div>`).join("")}</details>
+      <details class="spot-grp" ${G.felder.length ? "" : "open"}><summary>Mit einer Vorlage anfangen</summary><div class="dsd-chips rst-vorl">${Object.entries(G.kat.vorlagen).map(([k, v]) => `<button class="dsd-chip" data-rst="vorlage" data-v="${k}">${E(v.name)}</button>`).join("")}</div>
+        <p class="hint">Ersetzt, was gerade auf der Startseite steht. Mit „Rückgängig“ kommst du zurück.</p></details>
+      <p class="hint">Hintergrund, Schrift und Farben stellst du unter „Zifferblatt“ ein. Oder sagen: „Pack das Wetter oben auf die Startseite vom runden Display“, „Mach dort die Uhr größer“.</p>`;
+  }
+
+  /* ---- Bedienen ---- */
+  function klick(b) {
+    const a = b.dataset.rst, e = G.felder[G.sel];
+    if (a === "zurueck") { const h = G.hist.pop(); if (!h) return; G.felder = JSON.parse(h); G.platz = []; G.sel = -1; b.disabled = !G.hist.length; opts(); return geaendert(); }
+    if (a === "wahl") return waehlen(+b.dataset.i);
+    if (a === "fertig") return waehlen(-1);
+    if (a === "dazu") {
+      if (G.felder.length >= G.kat.hoechstens) return;
+      merken(); const x = G.kat.arten[b.dataset.a];
+      G.felder.push({ art: b.dataset.a, x: 233, y: frei(), g: 100, f: "", w: "", t: x.tippen }); G.sel = G.felder.length - 1; G.q = ""; G.dazu = false; opts(); return geaendert();
+    }
+    if (a === "vorlage") { merken(); G.felder = kopie(G.kat.vorlagen[b.dataset.v].felder); G.platz = []; G.sel = -1; opts(); return geaendert(); }
+    if (!e) return;
+    if (a === "weg") return weg(G.sel);
+    if (a === "mx" || a === "my") { merken(); e[a === "mx" ? "x" : "y"] = 233; return geaendert(); }
+    if (a === "farbweg") { merken(); e.f = ""; opts(); return geaendert(); }
+    if (a === "doppelt") { if (G.felder.length >= G.kat.hoechstens) return; merken(); G.felder.push({ ...e, x: Math.min(440, e.x + 24), y: Math.min(440, e.y + 24) }); G.sel = G.felder.length - 1; opts(); return geaendert(); }
+    if (a === "ha") { merken(); e.w = b.dataset.id; G.q = ""; opts(); return geaendert(); }
+  }
+  /** Regler, Felder, Auswahl. Ein Zug am Regler = ein Schritt für „Rückgängig“. */
+  function feld(b, ende) {
+    const a = b.dataset.rst, e = G.felder[G.sel];
+    if (a === "an") { G.an = b.checked; toast(G.an ? "Das Display zeigt jetzt deine eigene Startseite" : "Das Display zeigt wieder das Zifferblatt", "ok"); return geaendert(false); }
+    if (a === "nacht") { G.nacht = b.checked; return malen(); }
+    if (a === "hasuche") { G.q = b.value; const t = q(".rst-treffer"); if (t) t.innerHTML = treffer(); return; }
+    if (!e || !["g", "f", "w", "t", "zone", "zname", "cdat", "cname"].includes(a)) return;
+    const wert = k => (q(`[data-rst="${k}"]`) || {}).value || "", neu = { ...e };
+    if (a === "g") { neu.g = +b.value; const o = b.parentElement.querySelector("output"); if (o) o.textContent = b.value; }
+    else if (a === "zone" || a === "zname") { const z = wert("zone").trim(), n = wert("zname").replace(/=/g, "").trim(); neu.w = z ? (n ? `${n}=${z}` : z) : ""; }
+    else if (a === "cdat" || a === "cname") { const d = wert("cdat").split("-"); neu.w = d.length === 3 ? `${d[2]}.${d[1]}.${d[0]} ${wert("cname").trim()}`.trim() : ""; }
+    else neu[a] = b.value;
+    if (JSON.stringify(neu) !== JSON.stringify(e)) { if (!G.zug) { merken(); G.zug = true; } Object.assign(e, neu); geaendert(); }
+    if (ende) { G.zug = false; if (a === "f") { const s = q('[data-rst="farbweg"]'); if (s) s.disabled = !e.f; } if (a === "t" || a === "w") { const k = q(".rst-kopf b"), c = q(`.dsd-chip[data-i="${G.sel}"]`); if (k) k.textContent = name(e); if (c) c.textContent = name(e); } }
+  }
+  const drin = e => e.target.closest && G.el && e.target.closest("#ds-dev") && da();
+  document.addEventListener("click", e => { if (!drin(e)) return; const b = e.target.closest("button[data-rst]"); if (b) { e.preventDefault(); klick(b); } });
+  document.addEventListener("input", e => { if (drin(e) && e.target.matches("[data-rst]:not([type=checkbox]):not(select)")) feld(e.target, false); });
+  document.addEventListener("change", e => { if (drin(e) && e.target.matches("[data-rst]") && e.target.dataset.rst !== "hasuche") feld(e.target, true); });
+
+  /* Ziehen mit Finger oder Maus, rastet an der Mitte und an den anderen Elementen ein */
+  document.addEventListener("pointerdown", e => {
+    if (!drin(e) || e.button > 0 || !e.isPrimary) return;
+    const k = e.target.closest(".rst-k"); if (!k) return;
+    e.preventDefault(); k.focus({ preventScroll: true });
+    const i = +k.dataset.i, f = G.felder[i]; if (!f) return;
+    waehlen(i); G.zieh = { i, x: e.clientX, y: e.clientY, fx: f.x, fy: f.y, m: N / q(".rst-rund").clientWidth, los: false, id: e.pointerId };
+    try { k.setPointerCapture(e.pointerId); } catch {}
+  });
+  document.addEventListener("pointermove", e => {
+    const z = G.zieh; if (!z || e.pointerId !== z.id || !da()) return;
+    const dx = (e.clientX - z.x) * z.m, dy = (e.clientY - z.y) * z.m;
+    if (!z.los) { if (Math.hypot(dx, dy) < 6) return; z.los = true; merken(); q(".rst-rund").classList.add("zieht"); }
+    const f = G.felder[z.i], rast = (v, ziele) => ziele.find(t => Math.abs(v - t) < 6) ?? Math.round(v), andere = G.felder.filter((_, i) => i !== z.i);
+    f.x = Math.max(10, Math.min(456, rast(z.fx + dx, [233, ...andere.map(a => a.x)]))); f.y = Math.max(10, Math.min(456, rast(z.fy + dy, [233, ...andere.map(a => a.y)])));
+    const v = q(".rst-v"), h = q(".rst-h"); v.hidden = f.x !== 233 && !andere.some(a => a.x === f.x); h.hidden = f.y !== 233 && !andere.some(a => a.y === f.y);
+    v.style.left = f.x / N * 100 + "%"; h.style.top = f.y / N * 100 + "%";
+    geaendert();
+  });
+  for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, e => { const z = G.zieh; if (!z || e.pointerId !== z.id) return; G.zieh = null; if (da()) { q(".rst-rund").classList.remove("zieht"); q(".rst-v").hidden = q(".rst-h").hidden = true; } });
+  document.addEventListener("keydown", e => {
+    const k = drin(e) && e.target.closest(".rst-k"); if (!k) return;
+    const i = +k.dataset.i, f = G.felder[i], s = e.shiftKey ? 10 : 2, r = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (!f) return;
+    if (r) { e.preventDefault(); waehlen(i); merken(); f.x = Math.max(10, Math.min(456, f.x + r[0])); f.y = Math.max(10, Math.min(456, f.y + r[1])); geaendert(); }
+    else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); weg(i); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); waehlen(i); }
+  });
+  document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-rst-auf]")) { e.preventDefault(); SPOT.voice({ tab: "startseite" }); } });
+  /* Per Sprache oder an einem anderen Gerät geändert */
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); const a = ev && ev.type === "spot-ansicht" && ev.data && ev.data.geraet === "rund" && ev.data.ansicht;
+      if (!a || !da() || G.offen || G.zieh || Date.now() - (G.eigenT || 0) < 2000 || JSON.stringify([!!a.eigen_an, a.eigen || []]) === JSON.stringify([G.an, G.felder])) { if (a && da() && !G.zieh) malen(); return; }   // späte Meldung zu einer eigenen Änderung dreht nichts zurück
+      if (!(a.eigen || []).length && !a.eigen_an && !G.an) return;
+      G.an = !!a.eigen_an; G.felder = kopie(a.eigen || []); G.platz = []; G.sel = -1; opts(); malen(); }; }
+  return { mount, unmount };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "spot", n: "Echo Spot", i: "i-wave", g: "tools", m: "spot" });
 /* ================= Audio: Tonausgabe, Toneingang, Lautstärken, Pegel, Programme (PC) und Lautstärken am Handy/Echo Spot =================
@@ -28875,7 +29095,8 @@ function QC_BTNS(audio = true) {
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "audio", n: "Audio", i: "i-eq", g: "setup", m: "audio" });
 /* ================= Echo Spot: rundes Zifferblatt (Uhr, Datum, Wetter, Termine …) und Tasten-Belegung ================= */
 const SPOTFACE = (() => {
-  const F = { cfg: null, data: {}, on: false, shown: false, idle: 0, tick: 0, fetchT: 0, last: null, keys: {}, page: 0, pageT: 0 };
+  const F = { cfg: null, data: {}, on: false, shown: false, idle: 0, tick: 0, fetchT: 0, last: null, keys: {}, page: 0, zurueck: false };
+  const LESEZEIT = 20000;  // so lange bleibt eine Antwort nach dem Gespräch stehen, bevor die Uhr wiederkommt
   const E = s => escapeHtml(String(s ?? ""));
   const pad = n => String(n).padStart(2, "0");
   const mins = hm => { const [h, m] = String(hm || "0:0").split(":").map(Number); return h * 60 + (m || 0); };
@@ -29005,7 +29226,7 @@ const SPOTFACE = (() => {
     if (gk && a[gk] && a[gk] !== 100) st.push(`font-size:${a[gk] / 100}em`);
     return `<div class="sf-b sf-b-${b}"${st.length ? ` style="${st.join(";")}"` : ""}>${x}</div>`;
   }
-  /** Seiten fürs Karussell: Seite 1 = Uhr-Teil, danach je ein Baustein mit Inhalt. */
+  /** Auf mehrere Seiten verteilt (gewechselt wird nur von Hand): Seite 1 = Uhr-Teil, danach je ein Baustein mit Inhalt. */
   function seiten(a, j, d, eckig) {
     const order = (a.reihenfolge && a.reihenfolge.length ? a.reihenfolge : ["gruss", "uhr", "datum", "countdown", "wetter", "ha", "termine", "aufgaben", "text", "meldung", "kreis"]);
     if (!a.karussell) return [order];
@@ -29089,10 +29310,10 @@ const SPOTFACE = (() => {
   const isSpot = () => document.body.classList.contains("rund") || localStorage.getItem("jarvis.spotface") === "1" || geraet() === "r1";
   const app = n => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= n); } catch { return false; } };
   function tap(t) {  // Aktion fürs Zifferblatt (Tippen, Doppeltippen, lange drücken)
-    if (t === "seite") { F.page++; F.pageT = Date.now(); return draw(); }
+    if (t === "seite") { F.page++; return draw(); }
     if (t === "nacht") { F.nachtT = F.nachtT ? 0 : Date.now(); return draw(); }
     if (t === "nichts") return;
-    show(false); if (t === "sprechen") run("sprechen");
+    if (t === "sprechen") run("sprechen"); else show(false);
   }
   function el() {
     let x = $("#spot-face");
@@ -29106,9 +29327,9 @@ const SPOTFACE = (() => {
       x.addEventListener("pointerup", e => {
         clearTimeout(g.lt); if (g.long) return;
         const dx = e.clientX - g.x, dy = e.clientY - g.y;
-        if (A().wischen !== false && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { F.page += dx < 0 ? 1 : -1; if (F.page < 0) F.page = 0; F.pageT = Date.now(); return draw(); }
+        if (A().wischen !== false && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { F.page += dx < 0 ? 1 : -1; if (F.page < 0) F.page = 0; return draw(); }
         const b = e.target.closest && e.target.closest("[data-sf]");
-        if (b) { show(false); return run(b.dataset.sf); }
+        if (b) return run(b.dataset.sf);
         const dbl = A().doppeltippen || "nichts", now = Date.now();
         if (dbl !== "nichts" && now - g.last < 320) { clearTimeout(g.st); g.last = 0; return tap(dbl); }
         g.last = now;
@@ -29154,8 +29375,10 @@ const SPOTFACE = (() => {
     try { F.data = await (await fetch("/j/spot/face?geraet=" + geraet(), { cache: "no-store" })).json(); F.fetchT = Date.now(); } catch {}
     draw();
   }
-  function show(on) {
+  /** kurz = Jarvis verdeckt die Uhr nur für ein Gespräch: danach kommt sie wieder. Sonst wechselt nichts von selbst (Sven 30.12.). */
+  function show(on, kurz) {
     if (!F.on) on = false;
+    if (on || F.shown || !kurz) F.zurueck = !on && !!kurz;
     F.shown = on; el().hidden = !on;
     if (on) { if (Date.now() - F.fetchT > 5 * 60e3) fetchData(); draw(); }
     arm();
@@ -29166,28 +29389,27 @@ const SPOTFACE = (() => {
   }
   function arm() {
     clearTimeout(F.idle);
-    const a = F.cfg && F.cfg.ansicht;
-    if (!F.on || F.shown || !a || !(+a.zurueck_sek > 0)) return;
-    F.idle = setTimeout(function again() { if (busy()) { F.idle = setTimeout(again, 5000); return; } show(true); }, a.zurueck_sek * 1000);
+    if (!F.on || F.shown || !F.zurueck) return;
+    F.idle = setTimeout(function again() { if (busy()) { F.idle = setTimeout(again, LESEZEIT); return; } show(true); }, LESEZEIT);
   }
   function say(t) { try { send(t); } catch {} }
   function run(act) {
     act = String(act || "nichts");
-    if (act.startsWith("befehl:")) { show(false); return say(act.slice(7).trim()); }
+    if (act.startsWith("befehl:")) { show(false, true); return say(act.slice(7).trim()); }
     switch (act) {
       case "lauter": if (app(18)) JarvisApp.volume(1); return;
       case "leiser": if (app(18)) JarvisApp.volume(-1); return;
       case "stumm": if (app(18)) JarvisApp.volume(0); return;
-      case "sprechen": show(false); try { window.jarvisListen && window.jarvisListen(); } catch {} return;
+      case "sprechen": show(false, true); try { window.jarvisListen && window.jarvisListen(); } catch {} return;
       case "ansicht": return show(!F.shown);
-      case "seite": if (!F.shown) return show(true); F.page++; F.pageT = Date.now(); return draw();
+      case "seite": if (!F.shown) return show(true); F.page++; return draw();
       case "nacht": F.nachtT = F.nachtT ? 0 : Date.now(); return draw();
       case "chat": return show(false);
       case "mikro": return ECHO.setMikro(!ECHO.mikroAus());
       case "nicht_stoeren": return ECHO.setDnd(!ECHO.dnd());
       case "schnell": return ECHO.q(true);
-      case "termine": show(false); return say("Was steht heute und morgen in meinem Kalender?");
-      case "wetter": show(false); return say("Wie wird das Wetter heute?");
+      case "termine": show(false, true); return say("Was steht heute und morgen in meinem Kalender?");
+      case "wetter": show(false, true); return say("Wie wird das Wetter heute?");
     }
   }
   function fire(slot) { arm(); run(F.cfg && F.cfg.tasten && F.cfg.tasten[slot]); }
@@ -29223,7 +29445,7 @@ const SPOTFACE = (() => {
   function assist() {
     if (!F.on || !F.cfg) return false;
     const v = F.cfg.tasten.mute_lang || "sprechen";
-    if (v === "sprechen") { show(false); return false; }  // App hört dann wie immer zu
+    if (v === "sprechen") { show(false, true); return false; }  // App hört dann wie immer zu
     run(v); return true;
   }
   async function init() {
@@ -29237,14 +29459,12 @@ const SPOTFACE = (() => {
     try { F.cfg = await (await fetch("/j/spot/ansicht?geraet=" + geraet(), { cache: "no-store" })).json(); } catch { setTimeout(init, 15000); F.on = false; return; }
     await fetchData();
     F.tick = setInterval(() => {
-      const a = F.cfg.ansicht;
-      if (F.shown && busy()) show(false);
-      if (F.shown && a.karussell && Date.now() - F.pageT >= a.karussell_sek * 1000) { F.page++; F.pageT = Date.now(); }
+      if (F.shown && busy()) show(false, true);
       if (F.shown) draw();
       if (Date.now() - F.fetchT > 5 * 60e3) fetchData(); }, 1000);
     show(F.cfg.ansicht.start === "zifferblatt");
   }
-  ["pointerdown", "keydown"].forEach(t => addEventListener(t, () => { if (F.on && !F.shown) arm(); }, { capture: true, passive: true }));
+  ["pointerdown", "keydown"].forEach(t => addEventListener(t, () => { if (!F.on || F.shown) return; if (!busy()) F.zurueck = false; arm(); }, { capture: true, passive: true }));
   window.jarvisKey = key; window.jarvisAssistKey = assist;
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev);
       if (ev.type === "spot-ansicht" && ev.data && F.cfg && (ev.data.geraet || "spot") === geraet()) { F.cfg = { ...F.cfg, ...ev.data }; if (F.on) { fetchData(); arm(); } }

@@ -231,6 +231,15 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
           if (lang) { const u = await mass(); ok(gut(u), `Handy: Designer ${z}/${t}: Reiter bleiben beim Scrollen oben ${JSON.stringify(u)}`); }
         }
       }
+      /* Startseite des runden Displays (Sven 30.12.): Element ziehen, wird gespeichert, bleibt nach dem Neuladen */
+      const ans = () => s.js(async () => (await (await fetch("/j/spot/ansicht?geraet=rund")).json()).ansicht);
+      await s.js(() => SPOT.voice({ tab: "startseite" }));
+      ok(await wird(() => s.js(() => document.querySelectorAll(".rst-k").length === 5 && document.querySelector(".rst-rund img").naturalWidth === 466), 15000), "Startseite: Bild und Kästen da");
+      await s.js(() => { const k = document.querySelector('.rst-k[aria-label="Uhrzeit"]'), r = k.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+        for (const [t, dx, dy] of [["pointerdown", 0, 0], ["pointermove", 0, 20], ["pointermove", 2, 58], ["pointerup", 2, 58]]) k.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, button: 0, clientX: x + dx, clientY: y + dy })); });
+      ok(await wird(async () => { const a = await ans(), u = a.eigen.find(e => e.art === "uhr"); return a.eigen_an && u.x === 233 && u.y > 240; }), "Startseite: Ziehen speichert und rastet in der Mitte ein");
+      await s.js(() => document.querySelector('[data-rst="weg"]').click()); ok(await wird(async () => (await ans()).eigen.length === 4), "Startseite: Entfernen");
+      await s.js(() => document.querySelector('[data-rst="zurueck"]').click()); ok(await wird(async () => (await ans()).eigen.length === 5), "Startseite: Rückgängig");
       await s.zu();
       const p = await seite(false); await p.js(() => { DS.open(true); }); await warte(500);
       ok(await p.js(() => !document.querySelector(".ds-body #ds-ziel") && document.querySelector("#ds-tabs-hud").nextElementSibling.matches(".ds-body")), "PC: Designer-Kopf bleibt fest über dem Inhalt");
