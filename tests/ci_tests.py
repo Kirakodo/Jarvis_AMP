@@ -134,6 +134,7 @@ TESTS: list[dict] = [
     dict(name="Alle Zugänge (devsven-Kopie, Dateien einlesen, geheim halten, nur lesen, Attrappe)", cmd=[["py", "tests/zugaenge_test.py"]], s=20),
     dict(name="Zugangsdaten: Punkt je Bereich, gleiche Schlüssel, tägliche Prüfung (Attrappe)", cmd=[["py", "tests/zugaenge_bereiche_test.py"]], s=20),
     dict(name="KI-Schlüssel über devsven.de prüfen und ersetzen (Übernahme, Meldung, Botserver, Attrappe)", cmd=[["py", "tests/ki_keys_test.py"]], s=20),
+    dict(name="Bezahlte KI je Stelle an/aus und Jarvis als KI mit eigenen Schlüsseln (Attrappe)", cmd=[["py", "tests/ki_schalter_test.py"]], s=20),
     dict(name="Google Play in Jarvis (neue Version, Prüfstand, Tester: Meldungen, Fragen, Anzeige)", cmd=[["py", "tests/dsv_play_test.py"]], s=10),
     dict(name="Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)", cmd=[["py", "tests/nemotron_test.py"]], s=110),
     dict(name="KI-Reihenfolge (alle KIs inkl. Nemotron, an/aus, Attrappe)", cmd=[["py", "tests/ki_reihenfolge_test.py"]], s=51),

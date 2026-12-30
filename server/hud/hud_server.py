@@ -140272,7 +140272,7 @@ async def j_zg_einlesen(d: dict):
 # Jeder Bereich im Fenster „Zugangsdaten“ hat einen Punkt: grün = geht, gelb = ein Schlüssel steckt noch woanders, rot = geht nicht.
 # „So gewollt“ macht gelb grün, bis sich einer der Werte ändert. Einmal am Tag prüft Jarvis alles, ohne KI-Anfragen zu bezahlen und ohne
 # Nachrichten zu verschicken, und meldet sich nur bei neuen Fehlern. Die Zugänge von devsven.de prüft die Webseite selbst (Aktion „liste“).
-ZGP_BEREICHE = {"zg": "Zugänge", "ki": "Externe KI", "claude": "Claude-Kosten", "wa": "WhatsApp", "sms": "SMS", "telefon": "Telefon", "mail": "E-Mail-Konten",
+ZGP_BEREICHE = {"zg": "Zugänge", "ki": "Externe KI", "kiapi": "Jarvis als KI", "claude": "Claude-Kosten", "wa": "WhatsApp", "sms": "SMS", "telefon": "Telefon", "mail": "E-Mail-Konten",
                 "google": "Google-Anmeldung", "maps": "Google Maps", "ical": "iCal-Kalender", "ha": "Home Assistant", "ruview": "RuView", "weathernow": "WeatherNow",
                 "regalblick": "Regalblick", "github": "GitHub", "systeme": "Überwachte Systeme", "devsven": "devsven.de", "spotify": "Spotify", "filme": "Filme und Serien",
                 "onedrive": "OneDrive", "meshy": "3D-Scan (Meshy)", "avatar": "Avatar-Modus", "hf": "Stimme lernen", "amp": "AMP-Steuerung", "root": "Root-Server", "lecks": "Datenleck-Prüfung"}
@@ -140405,6 +140405,8 @@ def _zgp_tests() -> dict[str, list]:
     for p in AI_PRESETS:
         if s.get(f"ai_{p}_key") and p not in regel_ki_verboten():
             dazu("ki", AI_PRESETS[p]["name"], _zgp_ki, p)
+    if _kiapi_keys():
+        dazu("kiapi", "Jarvis als KI", _kiapi_test)
     if _cl_key(s):
         dazu("claude", "Claude-Kosten", lambda: _zgp_msg("Claude-Kosten", claude_test()))
     c = _sms_conf(s)
@@ -143343,6 +143345,548 @@ async def j_ku_post(request: Request):
     if r.get("fehler") and _is_ha_dev(dev):   # Alexa kann den Grund nicht vorlesen
         await push(f"Komplett-Update nicht gestartet: {r['fehler']}", "Jarvis Update", level="warn", kind="update")
     return JSONResponse(r, status_code=409 if r.get("fehler") else 200)
+
+
+# ================ Bezahlte KI: ein Schalter je Stelle, eigene Schlüssel für andere Programme (Sven 30.12.) ================
+# Jede Stelle, an der eine bezahlte KI helfen kann, hat einen Schalter (Einstellungen → KI und devsven.de, System › KI).
+# Aus = es antwortet nur das Modell auf dem Server. Für die Aufgaben aus KI_AUFGABEN gilt weiter kv ki_netz, alles andere steht in
+# kv ki_schalter {id: {an, t}}. Nach der einmaligen Umstellung (kv ki_schalter_aus) ist eine Stelle ohne Eintrag aus.
+# Neue Stelle mit bezahlter KI: in KIS_STELLEN eintragen und unten in _KIS_TORE oder _KIS_PFADE anschließen.
+KIS_STELLEN = [   # (id, Name, wofür, Gruppe, KIs)
+    ("chat", "Gespräch", "Normale Fragen im Chat und per Sprache", "Gespräch", AI_PRESETS),
+    ("denken", "Rechnen und Planen", "Mathe, Logik, Schritt für Schritt", "Gespräch", AI_PRESETS),
+    ("text", "Texte schreiben", "Mails, Briefe, Geschichten", "Gespräch", AI_PRESETS),
+    ("uebersetzen", "Übersetzen", "Texte in andere Sprachen", "Gespräch", AI_PRESETS),
+    ("bild", "Bilder und Kamera", "Fotos und Kamerabilder ansehen", "Gespräch", AI_PRESETS),
+    ("frei", "Ohne Filter", "Nur wenn du „unzensiert“ sagst", "Gespräch", AI_PRESETS),
+    ("websuche", "Websuche", "Aktuelles aus dem Internet. Aus = keine Websuche", "Gespräch", ("gemini", "openrouter", "anthropic")),
+    ("dateien", "Videos und Scans", "YouTube-Videos und eingescannte Dokumente lesen", "Gespräch", ("gemini",)),
+    ("stimme", "Stimme von ElevenLabs", "Aus = Stimme von Microsoft oder dem Server", "Gespräch", "ElevenLabs"),
+    ("code", "Programmieren", "Code schreiben und Fehler finden", "Programmieren", AI_PRESETS),
+    ("werkstatt", "Werkstatt", "Neue Funktionen für Jarvis bauen", "Programmieren", AI_PRESETS),
+    ("claude_auftraege", "Claude-Aufträge", "Claude arbeitet selbstständig, mit Kostengrenze je Auftrag", "Programmieren", ("anthropic",)),
+    ("strix", "Sicherheitstest", "Prüft Webseiten und Code auf Lücken", "Programmieren", ("anthropic", "gemini", "openrouter", "openai")),
+    ("briefing", "Begrüßung und Briefing", "Tagesüberblick und Nachrichten", "Läuft von selbst", AI_PRESETS),
+    ("mails", "Mails einordnen", "Neue Mails lesen und sortieren", "Läuft von selbst", AI_PRESETS),
+    ("amazon", "Amazon-Pakete", "Liefermails auswerten", "Läuft von selbst", AI_PRESETS),
+    ("gedaechtnis", "Gedächtnis ordnen", "Neues merken und sortieren, auch nachts", "Läuft von selbst", AI_PRESETS),
+    ("suche", "Suche im Gedächtnis", "Einträge nach Bedeutung finden", "Läuft von selbst", ("gemini", "openai")),
+    ("tagebuch", "Tagebuch", "Jeden Tag eine Zusammenfassung", "Läuft von selbst", AI_PRESETS),
+    ("mithoeren", "Mithören und Besprechungen", "Gehörtes auswerten", "Läuft von selbst", AI_PRESETS),
+    ("ziele", "Aufträge im Hintergrund", "Längere Aufgaben, Schwarm, Ideen zur Verbesserung", "Läuft von selbst", AI_PRESETS),
+    ("hintergrund", "Übrige Hintergrund-Arbeit", "Zusammenfassen und Sortieren", "Läuft von selbst", AI_PRESETS),
+    ("schnell", "Kurze Entscheidungen", "Kleine Zwischenschritte", "Läuft von selbst", AI_PRESETS),
+    ("discord", "Discord-Bots", "Fragen, Moderation und Tagesfrage", "Discord", AI_PRESETS),
+    ("avatar", "Avatar", "Bilder, Stimme und Videos von dir", "Avatar", "Gemini, OpenAI, ElevenLabs, D-ID"),
+]
+_KIS_NAME = {x[0]: x[1] for x in KIS_STELLEN}
+_KIS_TEST: contextvars.ContextVar[bool] = contextvars.ContextVar("jarvis_ki_test", default=False)   # Schlüssel testen und Stand anzeigen geht immer
+_KIS: contextvars.ContextVar[frozenset] = contextvars.ContextVar("jarvis_ki_stelle", default=frozenset())   # Stellen, für die gerade gearbeitet wird
+
+
+def _kis_kv() -> dict:
+    v = _kv_get("ki_schalter", {})
+    return v if isinstance(v, dict) else {}
+
+
+def kis_an(sid: str) -> bool:
+    if IS_PC:
+        return True
+    if sid in _KIA_IDS:
+        return (_kv_get("ki_netz", {}) or {}).get(sid, True) is not False
+    e = _kis_kv().get(sid)
+    return bool(e["an"]) if isinstance(e, dict) and "an" in e else not _kv_get("ki_schalter_aus")
+
+
+def kis_setzen(sid: str, an: bool, t: float = 0) -> bool:
+    if sid not in _KIS_NAME:
+        return False
+    if sid in _KIA_IDS:
+        ki_netz_setzen(sid, an)
+    _kv_set("ki_schalter", {**_kis_kv(), sid: {"an": bool(an), "t": int(t or time.time())}})
+    if sid == "suche":
+        _emb_wake.set()
+    return True
+
+
+def _kis_kis(k) -> str:
+    """Welche bezahlten KIs hier antworten könnten: nur eingerichtete, in deiner Reihenfolge."""
+    if isinstance(k, str):
+        return k
+    s = _secrets_load()
+    aus = _ai_off_gespeichert(s) | regel_ki_verboten()
+    da = [AI_PRESETS[p]["name"] for p in _kia_prev_order_full(s) if p in AI_PRESETS and p in k and p not in aus and s.get(f"ai_{p}_key")]
+    return ", ".join(da) or "keine eingerichtet"
+
+
+def kis_liste() -> list[dict]:
+    v, aus, neu = _kis_kv(), [], {}
+    for sid, name, text, gruppe, k in KIS_STELLEN:
+        an, e = kis_an(sid), v.get(sid) if isinstance(v.get(sid), dict) else {}
+        if sid in _KIA_IDS and e.get("an") is not an:   # direkt bei „KI je Aufgabe“ umgestellt
+            e = neu[sid] = {"an": an, "t": int(time.time())}
+        aus.append({"id": sid, "name": name, "text": text, "gruppe": gruppe, "ki": _kis_kis(k)[:80], "kostet": "", "an": an, "t": int(e.get("t") or 0)})
+    if neu:
+        _kv_set("ki_schalter", {**_kis_kv(), **neu})
+    return aus
+
+
+def kis_alles_aus() -> None:
+    """Sven 30.12.: „Alles aus“, danach schaltet er einzeln ein."""
+    t = int(time.time())
+    _kv_set("ki_netz", {k: False for k in _KIA_IDS})
+    w = _kv_get("ki_aufgaben", {}) or {}
+    _kv_set("ki_aufgaben", {k: (v if v == "auto" or _ai_local_model(v) else "auto") for k, v in w.items()})
+    _kv_set("ki_schalter", {k: {"an": False, "t": t} for k in _KIS_NAME})
+    _kv_set("ki_schalter_aus", t)
+    _emb_wake.set()
+
+
+# ---- Weiche: der Schalter der Stelle entscheidet, ohne Stelle der Schalter der Aufgabe ----
+def _ki_netz_ok(aufgabe: str) -> bool:  # noqa: F811
+    st = _KIS.get()
+    return not _KI_KEIN_NETZ.get() and _ki_modus() != "lokal" and (all(kis_an(x) for x in st) if st else kis_an(aufgabe) if aufgabe in _KIA_IDS else True)
+
+
+_kis_prev_gesperrt = _ki_gesperrt
+
+
+def _ki_gesperrt() -> set[str]:  # noqa: F811
+    zu = _kis_prev_gesperrt()
+    if IS_PC or _KIS_TEST.get():
+        return zu
+    st = _KIS.get()
+    if st:   # eine Automatik fragt: hier zählt nur ihr Schalter, auch wenn im Chat eine KI fest gewählt ist
+        return zu if all(kis_an(x) for x in st) else set(AI_PRESETS)
+    if not _KI_TASK.get() and not _kc_wahl()[0] and not any(kis_an(k) for k in _KIA_IDS):
+        return set(AI_PRESETS)
+    return zu
+
+
+def _kis_tor(name: str, *stellen: str, sonst=None) -> None:
+    """Funktion einer Stelle zuordnen. sonst = Antwort ohne bezahlte KI (Ausnahme oder Wert), None = läuft mit dem Modell auf dem Server weiter."""
+    alt = globals()[name]
+
+    def zu():
+        if sonst is None or all(kis_an(x) for x in stellen):
+            return False, None
+        if isinstance(sonst, BaseException):
+            raise type(sonst)(*sonst.args)
+        return True, sonst
+
+    if _inspect.iscoroutinefunction(alt):
+        @_functools.wraps(alt)
+        async def neu(*a, **k):
+            weg, wert = zu()
+            if weg:
+                return wert
+            tok = _KIS.set(_KIS.get() | set(stellen))
+            try:
+                return await alt(*a, **k)
+            finally:
+                _KIS.reset(tok)
+    else:
+        @_functools.wraps(alt)
+        def neu(*a, **k):
+            weg, wert = zu()
+            return wert if weg else alt(*a, **k)
+    globals()[name] = neu
+
+
+def _kis_text(sid: str) -> str:
+    return f"„{_KIS_NAME[sid]}“ mit bezahlter KI ist ausgeschaltet (Einstellungen → KI)."
+
+
+_KIS_TORE = {
+    "briefing": ("_briefing_text", "news_summary"),
+    "gedaechtnis": ("learn_once", "mem_organize", "mem_wpass", "mem_brain_rubriken", "mem_merge", "_sleep_phase", "_file_facts", "_conv_update"),
+    "tagebuch": ("diary_make",),
+    "mails": ("_mail_classify", "_mail_clean_classify"),
+    "amazon": ("_amzl_ki",),
+    "discord": ("dc_frage", "_dca_tagesfrage", "_dcx_ki"),
+    "mithoeren": ("_listen_analyse", "_meet_topics", "_meet_card"),
+    "ziele": ("ziel_gedanke", "geist_schwarm", "geist_aufsaugen", "geist_verbessern_analyse"),
+    "websuche": ("web_search",),
+    "dateien": ("_gemini_file_text", "_youtube_text"),
+    "werkstatt": ("_wk_ai",),
+}
+for _k, _v in _KIS_TORE.items():
+    for _n in _v:
+        _kis_tor(_n, _k)
+_kis_tor("_irisch_el", "stimme", sonst=LookupError("ausgeschaltet"))
+for _n in ("av_voice_clone", "_av_tts", "_av_did_upload", "av_make_image"):
+    _kis_tor(_n, "avatar", sonst=RuntimeError(_kis_text("avatar")))
+_KIS_PFADE = {"/j/greeting": "briefing", "/j/briefing": "briefing", "/j/listen/ask": "mithoeren", "/j/meeting/ask": "mithoeren", "/j/discord/bruecke": "discord"}
+
+_kis_prev_vl_synth, _kis_prev_vl_build, _kis_prev_sx_llm, _kis_prev_ma, _kis_prev_emb, _kis_prev_embq = _vl_synth, vl_build, _sx_llm, _ma, _emb_chain, _embed_query
+
+
+async def _vl_synth(x: dict, text: str, tempo: float = 1.0) -> bytes:  # noqa: F811
+    if (x.get("bau") or {}).get("engine") == "elevenlabs" and not kis_an("stimme"):
+        raise RuntimeError(_kis_text("stimme"))
+    return await _kis_prev_vl_synth(x, text, tempo)
+
+
+async def vl_build(vid: str, engine: str = "") -> dict:  # noqa: F811
+    if not kis_an("stimme"):
+        if engine == "elevenlabs":
+            raise RuntimeError(_kis_text("stimme"))
+        engine = "lokal"
+    return await _kis_prev_vl_build(vid, engine)
+
+
+def _sx_llm(s: dict | None = None) -> dict:  # noqa: F811
+    return _kis_prev_sx_llm(s) if kis_an("strix") else {"provider": "", "model": "", "env": {}, "ok": False}
+
+
+async def _ma(method: str, path: str, body: dict | None = None, params: list | dict | None = None, key: str = "", raw: bool = False):  # noqa: F811
+    if method == "POST" and path == "sessions" and not kis_an("claude_auftraege"):   # laufende Aufträge bleiben bedienbar
+        raise ClaudeJobError(_kis_text("claude_auftraege"))
+    return await _kis_prev_ma(method, path, body, params, key, raw)
+
+
+def _emb_chain(s: dict) -> list[str]:  # noqa: F811 - aus: das Gedächtnis rechnet auf dem Server
+    return _kis_prev_emb(s if kis_an("suche") else {**s, "ai_gemini_key": "", "ai_openai_key": ""})
+
+
+async def _embed_query(q: str, model: str):  # noqa: F811
+    return None if not kis_an("suche") and not model.startswith("ollama:") else await _kis_prev_embq(q, model)
+
+
+_kis_prev_call, _kis_prev_stream = _ai_call, _ai_stream
+
+
+def _kis_zu(conf: dict) -> bool:
+    """Netz unter der Weiche: Zugangsdaten, die vor dem Umschalten geholt wurden, zählen nicht mehr."""
+    return not IS_PC and conf.get("provider") in AI_PRESETS and conf["provider"] in _ki_gesperrt() and not _KIS_TEST.get()
+
+
+_kis_prev_test = ki_key_test
+
+
+async def ki_key_test(prov: str) -> dict:  # noqa: F811 - einen Schlüssel testen geht immer
+    tok = _KIS_TEST.set(True)
+    try:
+        return await _kis_prev_test(prov)
+    finally:
+        _KIS_TEST.reset(tok)
+
+
+async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float) -> str | None:  # noqa: F811
+    if _kis_zu(conf):
+        _ai_last_error[conf["provider"]] = "bezahlte KI ist hier ausgeschaltet"
+        return None
+    return await _kis_prev_call(conf, messages, max_tokens, temperature, timeout)
+
+
+async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float):  # noqa: F811
+    if _kis_zu(conf):
+        raise RuntimeError("Bezahlte KI ist hier ausgeschaltet")
+    async for piece in _kis_prev_stream(conf, messages, max_tokens, temperature, timeout):
+        yield piece
+
+
+class _KisMW:
+    def __init__(self, app_):
+        self.app = app_
+
+    async def __call__(self, scope, receive, send):
+        pfad = str(scope.get("path") or "") if scope.get("type") == "http" else ""
+        sid, stand = _KIS_PFADE.get(pfad), pfad == "/j/status"   # der Stand zeigt, was eingerichtet ist
+        if not sid and not stand:
+            return await self.app(scope, receive, send)
+        var = _KIS_TEST if stand else _KIS
+        tok = var.set(True if stand else frozenset((sid,)))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            var.reset(tok)
+
+
+app.add_middleware(_KisMW)
+
+
+# ---- Abgleich mit devsven.de (System › KI): der spätere Zeitpunkt gewinnt ----
+_kis_sync: dict = {"t": 0.0, "fehler": "", "wake": None}
+
+
+def _kis_pin() -> str:
+    """Fingerabdruck des eigenen Zertifikats, damit devsven.de Jarvis auch ohne offizielles Zertifikat sicher erkennt."""
+    try:
+        from cryptography import x509  # noqa: PLC0415
+        from cryptography.hazmat.primitives import serialization  # noqa: PLC0415
+        f = os.environ.get("JARVIS_HUD_FALLBACK_CERT") or os.environ.get("JARVIS_HUD_CERT") or ""
+        pub = x509.load_pem_x509_certificate(Path(f).read_bytes()).public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        return "sha256//" + base64.b64encode(hashlib.sha256(pub).digest()).decode()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def kis_abgleich() -> bool:
+    x = _dsv_sys()
+    if IS_PC or not x:
+        return False
+    if not _kv_get("ki_schalter_aus"):
+        kis_alles_aus()
+        event("Bezahlte KI ist jetzt überall aus. Einzeln einschalten: Einstellungen → KI oder devsven.de, System › KI.")
+    try:
+        j = await _dsv_call(x, "abgleich", timeout=20.0, pfad="/_scripts/php/interface/ki_schalter.php", wer="jarvis", liste=kis_liste(), pin=_kis_pin())
+        neu = j.get("schalter")
+        for sid, e in (neu if isinstance(neu, dict) else {}).items():
+            if isinstance(e, dict) and isinstance(e.get("an"), bool) and int(e.get("t") or 0) >= int((_kis_kv().get(sid) or {}).get("t") or 0):
+                kis_setzen(sid, e["an"], int(e.get("t") or 0))
+        _kis_sync.update(t=time.time(), fehler="")
+        return True
+    except Exception as exc:  # noqa: BLE001
+        _kis_sync["fehler"] = str(exc)[:160]
+        return False
+
+
+async def _kis_loop() -> None:
+    _kis_sync["wake"] = asyncio.Event()
+    await asyncio.sleep(20)
+    while True:
+        await kis_abgleich()
+        try:
+            await asyncio.wait_for(_kis_sync["wake"].wait(), 120)
+        except asyncio.TimeoutError:
+            pass
+        _kis_sync["wake"].clear()
+
+
+@app.on_event("startup")
+async def _kis_start() -> None:
+    if not IS_PC:
+        if _dsv_sys() and not _kv_get("ki_schalter_aus"):   # gleich beim ersten Start, nicht erst nach dem Abgleich
+            kis_alles_aus()
+        asyncio.get_running_loop().create_task(_kis_loop())
+
+
+def _kis_antwort() -> JSONResponse:
+    return JSONResponse({"stellen": kis_liste(), "modus": _ki_modus(), "devsven": bool(_dsv_sys()), "fehler": _kis_sync["fehler"]}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/ki/schalter")
+async def j_kis():
+    return _kis_antwort()
+
+
+@app.put("/j/ki/schalter")
+async def j_kis_put(request: Request):
+    """{"id": "mails", "an": true} oder {"alle": false}"""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        b = None
+    if isinstance(b, dict) and b.get("alle") is False:
+        kis_alles_aus()
+    elif not isinstance(b, dict) or not isinstance(b.get("an"), bool) or not kis_setzen(str(b.get("id") or ""), b["an"]):
+        return JSONResponse({"detail": "Diesen Schalter gibt es nicht."}, status_code=400)
+    if _kis_sync["wake"]:
+        _kis_sync["wake"].set()
+    return _kis_antwort()
+
+
+# ---------------- Jarvis als KI für andere Programme: eigene Schlüssel ----------------
+# Schnittstelle wie OpenAI unter /api/ki/v1 (models, chat/completions). Es antworten nur die Modelle auf dem Server, das kostet nie etwas.
+# Gespeichert wird nur der Fingerabdruck eines Schlüssels (kv ki_api_keys), gezeigt wird er einmal beim Anlegen.
+KIAPI_MAX_KEYS, KIAPI_MAX_BYTES, KIAPI_WARTEN = 40, 24 * 1024 * 1024, 6
+_kiapi: dict = {"lock": None, "warten": 0, "falsch": {}, "gemerkt": {}}
+
+
+def _kiapi_keys() -> list[dict]:
+    v = _kv_get("ki_api_keys", [])
+    return [e for e in v if isinstance(e, dict)] if isinstance(v, list) else []
+
+
+def kiapi_neu(name: str) -> dict:
+    name, k = " ".join(str(name or "").split())[:60], _kiapi_keys()
+    if not name:
+        return {"ok": False, "msg": "Gib dem Schlüssel einen Namen, zum Beispiel „devsven Galerie“."}
+    if any(e["name"].lower() == name.lower() for e in k):
+        return {"ok": False, "msg": "Diesen Namen gibt es schon. Jede Funktion bekommt ihren eigenen Schlüssel."}
+    if len(k) >= KIAPI_MAX_KEYS:
+        return {"ok": False, "msg": f"Mehr als {KIAPI_MAX_KEYS} Schlüssel gehen nicht."}
+    key = "jarvis-" + _secrets.token_urlsafe(30)   # 40 Zeichen
+    _kv_set("ki_api_keys", [*k, {"id": _secrets.token_hex(5), "name": name, "hash": hashlib.sha256(key.encode()).hexdigest(), "ende": key[-4:],
+                                 "am": int(time.time()), "zuletzt": 0, "zahl": 0}])
+    event(f"KI-Schlüssel angelegt: {name}")
+    return {"ok": True, "key": key, "msg": "Schlüssel angelegt. Kopiere ihn jetzt, er wird nur einmal gezeigt."}
+
+
+def kiapi_weg(kid: str) -> dict:
+    k = _kiapi_keys()
+    e = next((x for x in k if x["id"] == kid), None)
+    if not e:
+        return {"ok": False, "msg": "Diesen Schlüssel gibt es nicht mehr."}
+    _kv_set("ki_api_keys", [x for x in k if x["id"] != kid])
+    event(f"KI-Schlüssel widerrufen: {e['name']}")
+    return {"ok": True, "msg": f"„{e['name']}“ ist widerrufen und gilt ab sofort nicht mehr."}
+
+
+@app.get("/j/ki/keys")
+async def j_kiapi():
+    return JSONResponse({"keys": [{k: e.get(k) for k in ("id", "name", "ende", "am", "zuletzt", "zahl")} for e in _kiapi_keys()],
+                         "pfad": "/api/ki/v1", "modell": _ai_local_title(LOCAL_MODEL)}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/ki/keys")
+async def j_kiapi_post(request: Request):
+    """{"aktion": "neu", "name": "…"} oder {"aktion": "weg", "id": "…"}"""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        b = None
+    b = b if isinstance(b, dict) else {}
+    r = kiapi_neu(b.get("name")) if b.get("aktion") == "neu" else kiapi_weg(str(b.get("id") or "")) if b.get("aktion") == "weg" else {"ok": False, "msg": "Unbekannte Aktion."}
+    return JSONResponse(r, headers={"Cache-Control": "no-store"})
+
+
+async def _kiapi_test() -> tuple:
+    await _ollama_installed_refresh(0)
+    da = LOCAL_MODEL in _ollama_inst["names"] or LOCAL_MODEL + ":latest" in _ollama_inst["names"]
+    return "Jarvis als KI", da, "Bereit." if da else "Das Modell auf dem Server ist gerade nicht erreichbar."
+
+
+def _kiapi_fehler(code: int, text: str, art: str = "invalid_request_error") -> JSONResponse:
+    return JSONResponse({"error": {"message": text, "type": art}}, status_code=code, headers={"Cache-Control": "no-store"})
+
+
+def _kiapi_wer(request: Request) -> dict | JSONResponse:
+    if IS_PC:
+        return _kiapi_fehler(404, "Diese Schnittstelle gibt es nur auf dem Server.")
+    ip, now = _client_ip(request), time.time()
+    f = [t for t in _kiapi["falsch"].get(ip, []) if now - t < 600]
+    if len(f) >= 20:
+        return _kiapi_fehler(429, "Zu viele falsche Schlüssel. Bitte in 10 Minuten nochmal.", "rate_limit_error")
+    a = request.headers.get("authorization", "")
+    h = hashlib.sha256(a[7:].strip().encode()).hexdigest() if a.lower().startswith("bearer ") else ""
+    e = next((x for x in _kiapi_keys() if h and hmac.compare_digest(x["hash"], h)), None)
+    if not e:
+        if len(_kiapi["falsch"]) > 500:
+            _kiapi["falsch"].clear()
+        _kiapi["falsch"][ip] = [*f, now]
+        return _kiapi_fehler(401, "Schlüssel falsch oder widerrufen.", "authentication_error")
+    return e
+
+
+def _kiapi_zaehlen(kid: str) -> None:
+    _kv_set("ki_api_keys", [{**e, "zahl": int(e.get("zahl") or 0) + 1, "zuletzt": int(time.time())} if e["id"] == kid else e for e in _kiapi_keys()])
+
+
+async def kiapi_models(request: Request):
+    e = _kiapi_wer(request)
+    if isinstance(e, JSONResponse):
+        return e
+    return JSONResponse({"object": "list", "data": [{"id": "jarvis", "object": "model", "created": int(e["am"]), "owned_by": "jarvis"}]}, headers={"Cache-Control": "no-store"})
+
+
+def _kiapi_nachrichten(ms) -> tuple[list[dict], bool]:
+    """OpenAI-Format → Ollama. Bilder nur eingebettet (data:), Jarvis lädt für fremde Programme nichts aus dem Netz."""
+    out, bild = [], False
+    if not isinstance(ms, list) or not 0 < len(ms) <= 200:
+        raise ValueError("messages fehlt.")
+    for m in ms:
+        rolle = {"developer": "system"}.get(str((m or {}).get("role")), str((m or {}).get("role"))) if isinstance(m, dict) else ""
+        if rolle not in ("system", "user", "assistant"):
+            raise ValueError("Unbekannte Rolle in messages.")
+        c, text, bilder = m.get("content"), [], []
+        for p in c if isinstance(c, list) else [{"type": "text", "text": c}]:
+            art = p.get("type") if isinstance(p, dict) else ""
+            if art == "text":
+                text.append(str(p.get("text") or ""))
+            elif art == "image_url":
+                u = p.get("image_url")
+                u = str(u.get("url") if isinstance(u, dict) else u or "")
+                g = _re.match(r"data:(image/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$", u)
+                if not g:
+                    raise ValueError("Bilder nur eingebettet als data:image/…;base64.")
+                bilder.append((base64.b64decode(g[2]), g[1]))
+            else:
+                raise ValueError("Nur Text und Bilder gehen, keine PDF und keine anderen Dateien.")
+        x = {"role": rolle, "content": "\n".join(text)}
+        if bilder:
+            x["images"], bild = bilder, True
+        out.append(x)
+    return out, bild
+
+
+async def kiapi_chat(request: Request):
+    e = _kiapi_wer(request)
+    if isinstance(e, JSONResponse):
+        return e
+    try:
+        roh, zu_gross = bytearray(), False
+        async for teil in request.stream():
+            roh += teil
+            if len(roh) > KIAPI_MAX_BYTES:
+                zu_gross = True
+                break
+        if zu_gross:
+            return _kiapi_fehler(413, "Die Anfrage ist zu groß (höchstens 24 MB).")
+        b = _json.loads(bytes(roh))
+        ms, bild = await asyncio.to_thread(_kiapi_nachrichten, b.get("messages") if isinstance(b, dict) else None)
+        n = max(1, min(8192, int(b.get("max_tokens") or b.get("max_completion_tokens") or 1500)))
+        temp = max(0.0, min(2.0, float(b.get("temperature") if b.get("temperature") is not None else 0.2)))
+    except (ValueError, TypeError) as exc:
+        return _kiapi_fehler(400, str(exc) if type(exc) is ValueError else "Ungültige Anfrage.")
+    for m in ms:
+        if m.get("images"):
+            m["images"] = [base64.b64encode((await asyncio.to_thread(_vision_fit, r, mi, VISION_PX_DETAIL))[0]).decode() for r, mi in m["images"]]
+    await _ollama_installed_refresh()
+    if bild:
+        modell = await _vision_model()
+        if not modell:
+            return _kiapi_fehler(503, "Auf dem Server ist gerade kein Modell für Bilder geladen.", "server_error")
+    else:
+        t = ki_aufgabe_erkennen(next((m["content"] for m in reversed(ms) if m["role"] == "user"), ""), intern=True, system=" ".join(m["content"] for m in ms if m["role"] == "system"))
+        modell = _kia_lokal_pick(t or "text", _secrets_load()) or LOCAL_MODEL
+    body = {"model": modell, "messages": ms, "stream": False, "think": False, "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "30m"), "options": {"temperature": temp, "num_predict": n}}
+    rf = b.get("response_format") if isinstance(b.get("response_format"), dict) else {}
+    if rf.get("type") == "json_schema" and isinstance((rf.get("json_schema") or {}).get("schema"), dict):
+        body["format"] = rf["json_schema"]["schema"]
+    elif rf.get("type") in ("json_object", "json_schema"):
+        body["format"] = "json"
+    braucht = sum(len(m["content"]) for m in ms) / 3 + n + 1500 * sum(len(m.get("images") or []) for m in ms)
+    if braucht > KI_CTX:
+        ctx = await _code_ctx(modell)
+        if braucht > ctx:
+            return _kiapi_fehler(400, "Der Text ist zu lang für das Modell auf dem Server.")
+        body["options"]["num_ctx"] = ctx
+    if _kiapi["warten"] >= KIAPI_WARTEN:
+        return _kiapi_fehler(429, "Jarvis hat gerade viel zu tun. Bitte gleich nochmal.", "rate_limit_error")
+    _kiapi["lock"] = _kiapi["lock"] or asyncio.Lock()
+    _kiapi["warten"] += 1
+    try:
+        async with _kiapi["lock"]:   # eine nach der anderen, sonst werden alle langsam
+            async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as c:
+                r = await _ollama_post(c, "/api/chat", body)
+        r.raise_for_status()
+        j = r.json()
+    except Exception as exc:  # noqa: BLE001
+        print(f"KI-Schnittstelle ({e['name']}): {_err_name(exc)}", flush=True)
+        return _kiapi_fehler(503, "Das Modell auf dem Server antwortet gerade nicht.", "server_error")
+    finally:
+        _kiapi["warten"] -= 1
+    _kiapi_zaehlen(e["id"])
+    text = _strip_think((j.get("message") or {}).get("content") or "")
+    ende, rein, raus = "length" if j.get("done_reason") == "length" else "stop", int(j.get("prompt_eval_count") or 0), int(j.get("eval_count") or 0)
+    kopf = {"id": "chatcmpl-" + _secrets.token_hex(12), "created": int(time.time()), "model": "jarvis", "system_fingerprint": modell}
+    use = {"prompt_tokens": rein, "completion_tokens": raus, "total_tokens": rein + raus}
+    if b.get("stream"):   # Programme, die nur Streams können: alles in einem Stück
+        z = [{**kopf, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"role": "assistant", "content": text}, "finish_reason": None}]},
+             {**kopf, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": ende}], "usage": use}]
+        return Response("".join(f"data: {_json.dumps(x, ensure_ascii=False)}\n\n" for x in z) + "data: [DONE]\n\n", media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+    return JSONResponse({**kopf, "object": "chat.completion", "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": ende}], "usage": use},
+                        headers={"Cache-Control": "no-store"})
+
+
+PUBLIC_PATHS |= {"/api/ki/v1/models", "/api/ki/v1/chat/completions"}   # eigener Schlüssel statt HUD-Passwort, _kiapi_wer prüft ihn
+app.add_api_route("/api/ki/v1/models", kiapi_models, methods=["GET"])
+app.add_api_route("/api/ki/v1/chat/completions", kiapi_chat, methods=["POST"])
+for _r in [r for r in app.router.routes if str(getattr(r, "path", "")).startswith("/api/ki/v1/")]:   # vor die Weiterleitung /api/…
+    app.router.routes.remove(_r)
+    app.router.routes.insert(0, _r)
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
