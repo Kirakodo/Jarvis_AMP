@@ -4287,7 +4287,7 @@ body.mobile #holo .ho-tag span{display:none}
   <div class="drawer-head"><h2>Zugangsdaten</h2><button class="icon-btn" data-act="conn-close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-body">
     <div class="conn-sec zp-box" id="zp-box">
-      <div class="conn-actions"><button class="small-btn go" data-act="zp-alle">Alles prüfen</button><span class="st" id="zp-st"></span></div>
+      <div class="conn-actions"><button class="small-btn go" data-act="zp-alle">Alles prüfen</button><span class="st jl-nie" id="zp-st"></span></div>
       <div id="zp-liste"></div>
       <p class="hint">Jarvis prüft auch jeden Morgen und meldet nur neue Fehler. Alle Werte bleiben auf dem Jarvis-Server.</p>
     </div>
@@ -8084,7 +8084,7 @@ function listHtml(src) { return renderMarkdown(String(src || "")).replace(/<p>([
 /* Textfeld mit Verlauf/Aufzählung als Liste zeigen (sonst unverändert als Text) */
 function jlOut(el, txt) {
   if (!el) return; txt = String(txt ?? ""); const h = listHtml(txt);
-  if (/<[ou]l class="jl">/.test(h)) { el.innerHTML = h; el.classList.add("jl-out"); } else { el.textContent = txt; el.classList.remove("jl-out"); }
+  if (/<[ou]l class="jl">/.test(h)) { el.innerHTML = h; el.classList.add("jl-out"); } else { if (el.childElementCount || el.textContent !== txt) el.textContent = txt; el.classList.remove("jl-out"); }   // gleichen Text nicht neu setzen: sonst ruft jlAuto sich endlos selbst auf und die Seite friert ein
 }
 /* Überall: Hinweis-/Status-Felder, in die ein langer Verlauf als Fließtext geschrieben wird, werden automatisch zur Liste */
 (function jlAuto() {
