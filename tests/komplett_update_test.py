@@ -44,7 +44,7 @@ def check(ok, was):
 h.IS_PC = False
 h._KU_TAKT = 0.01
 h._KU_WARTEN = 0.3
-h._KU_HELFER = 0.5
+h._KU_HELFER = 1.5
 folge, pushes = [], []
 geraete = [
     dict(id="pc-1", name="Büro-PC", online=True, art="pc"), dict(id="app-1", name="Handy", online=True, art="app"),
@@ -204,7 +204,8 @@ async def main():
     bst["antwort"] = {"ok": True, "aktuell": True}
 
     async def laden():
-        await asyncio.sleep(0.15)
+        while not h._clu_helfer["hd-0000000001"].get("app_jetzt"):   # erst wenn der Server „jetzt“ gesagt hat
+            await asyncio.sleep(0.01)
         handys[0]["app"] = "2.0.9"
     asyncio.create_task(laden())
     await h.ku_start("Test")
