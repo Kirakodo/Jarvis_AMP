@@ -541,6 +541,7 @@ with TestClient(h.app) as c:
             gemerkt[s] = {**m.APPS.beispiel(m.jetzt(), m.ansicht()), **await echt(s, arg)}
         return {**gemerkt[s]}
     g.seite_daten = einmal
+    g.frei = lambda: False  # eine wartende Meldung käme sonst mitten im Durchlauf von selbst ins Bild (langsame Windows-Runner)
     fest_zeit, m.APPS.time = m.APPS.time, types.SimpleNamespace(**{**vars(time), "time": lambda jetzt_=time.time(): jetzt_})
     c.get(t4, headers=K2)
     for dreh in (0, 90, 180, 270):
@@ -558,7 +559,7 @@ with TestClient(h.app) as c:
                 falsch.append((q, dreh))
     check(not falsch, f"Alle {len(m.SEITEN)} Seiten drehen sich in 90, 180 und 270 Grad mit {falsch}")
     m.jetzt, m.APPS.time = fest_uhr, fest_zeit
-    del g.seite_daten
+    del g.seite_daten, g.frei
     gemischt = []
     g.wecken = lambda alt_=g.wecken: (gemischt.append(g.gemalt_dreh), alt_())
     c.post("/j/rund", auth=AUTH, json={"aktion": "setzen", "drehung": 90})

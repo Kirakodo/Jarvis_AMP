@@ -30,6 +30,12 @@ oder sagen „Aktualisiere alles“). Jarvis prüft selbst und aktualisiert nur,
 ein paar Minuten Pause), danach das Gerät, auf dem du gerade bist (PC-Programm + HUD auf genau den Stand des Servers,
 bzw. die Handy-App). Der Fortschritt steht oben in einer Leiste. PCs mit automatischen Updates ziehen nach einem
 Server-Update innerhalb von etwa 5 Minuten von selbst nach, aber nie vor dem Server.
+
+**Wirklich alles auf einmal (Komplett-Update):** Fenster **Updates** → **Wirklich alles aktualisieren**, sagen „Aktualisiere wirklich alles“
+oder per [Alexa](#jarvis-in-home-assistant) (Punkt 7). Den Ablauf führt der Server und macht nach seinem Neustart von selbst weiter: Server mit Bausteinen
+und KI-Modellen, runde Displays, ESP-/ThinkKira-Geräte im WLAN, alle verbundenen PCs, Knoten und Apps, zuletzt Home Assistant. Am Ende kommt ein Push.
+Unter „Was gehört dazu?“ lassen sich Teile abwählen. Über ein USB-Kabel beschreibt Jarvis dabei nichts von selbst. Nicht dabei:
+Minecraft, andere AMP-Instanzen und Root-Server.
 Ein erneutes **Fetch** in AMP ist nur nötig, wenn sich die AMP-Einstellungen selbst ändern.
 Daten in `jarvis/data/` (Gedächtnis, Modelle, Zertifikat, Geräte-Einstellungen) bleiben bei Updates erhalten.
 
@@ -1298,6 +1304,18 @@ auf Erwachsenen-Seiten und Paywalls. Einschalten: Einstellungen → Geräte & Di
 - Die Adressen gelten nur auf diesem Gerät (`127.0.0.1`) und enthalten einen geheimen Schlüssel.
 - Haken entfernen nimmt die Listen wieder aus AdGuard Home heraus.
 - Per DNS nicht möglich: Werbung vom selben Server wie das Video (z. B. YouTube) und Paywalls, die der Server prüft.
+
+**7. Alles aktualisieren per Alexa (ab Integration 1.8.0)**
+
+Die Integration bringt die Szene **Jarvis Update** mit. Sie startet das Komplett-Update. Alexa muss schon mit Home Assistant verbunden sein.
+1. HACS → **Jarvis** → aktualisieren, dann Home Assistant neu starten.
+2. Einstellungen → **Sprachassistenten** → **Verfügbar machen**: Fehlt „Jarvis Update“ bei Alexa, dort hinzufügen. Ohne Home Assistant Cloud
+   gelten stattdessen die Alexa-Filter in der YAML-Konfiguration (Bereich `scene` erlauben).
+3. Sagen: „Alexa, suche neue Geräte“.
+4. Alexa-App → **Mehr** → **Routinen** → **+**. Als Auslöser den eigenen Satz eintragen, z. B. „aktualisiere Jarvis“.
+5. Als Aktion **Smart Home** → **Szenen** → **Jarvis Update** wählen und speichern.
+
+Alexa bestätigt nur den Start. Das Ergebnis oder einen Grund, warum es nicht losging, schickt Jarvis als Push.
 
 Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD

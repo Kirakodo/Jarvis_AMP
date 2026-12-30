@@ -248,6 +248,7 @@ TESTS: list[dict] = [
     dict(name="RE-Labor: Geräte anschließen, erkennen, zerlegen (nachgebaute Brücken)", cmd=[["py", "tests/re_geraete_test.py"]], s=56),
     dict(name="Zertifikat (lego 4 und 5, Umzug, Rückfall auf die alte Version)", on="linux", cmd=[["py", "tests/acme_test.py"]], s=10),
     dict(name="Android-Livebild (scrcpy 3 und 5, Rückfall, großer Bildschirm)", on="linux", cmd=[["py", "tests/scrcpy_test.py"]], s=30),
+    dict(name="Komplett-Update (Alexa/Home Assistant, Reihenfolge, Neustart, Fehler, Szene)", cmd=[["py", "tests/komplett_update_test.py"]], s=30),
     dict(name="Updates für alle Bausteine (prüfen, einzeln/zusammen aktualisieren, Neustart, Sprache, install.sh)", cmd=[["py", "tests/bausteine_test.py"]], s=45),
     dict(name="RE-Labor: REA, Ghidra, jadx (Quellcode, Programme vom PC, Sprache)", cmd=[["py", "tests/rea_test.py"]], s=60),
     dict(name="ThinkKira per USB: richtiges Gerät prüfen, Werte behalten, GAT am Knoten, Wetter mit Ort", cmd=[["py", "tests/tk_usb_test.py"]], s=60),

@@ -27115,10 +27115,25 @@ async def _t_app_update(a, ctx):
 
 @_tool("alles_aktualisieren", "Alles auf einmal aktualisieren, in der richtigen Reihenfolge: zuerst den Jarvis-Server (AMP), "
        "danach das Gerät, auf dem gerade gesprochen wird (PC-Programm/HUD oder Handy-App). Was schon aktuell ist, wird "
-       "übersprungen. aktion = jetzt | status. Fortschritt zeigt das Gerät oben in einer Leiste, kein Fenster nötig.",
-       {"aktion": ("text", False, "jetzt oder status")}, "normal")
+       "übersprungen. aktion = jetzt | status. Fortschritt zeigt das Gerät oben in einer Leiste, kein Fenster nötig. "
+       "aktion komplett = wirklich ALLES (Komplett-Update, auch über Alexa): Server, Bausteine, KI-Modelle, alle verbundenen PCs/Knoten/Apps, "
+       "Displays, ESP-/ThinkKira-Geräte im WLAN und Home Assistant. komplett_status = wie weit es ist. teil_an | teil_aus = was dazugehört.",
+       {"aktion": ("text", False, "jetzt, status, komplett, komplett_status, teil_an oder teil_aus"),
+        "teil": ("text", False, "bei teil_an/teil_aus: server, display, esp, geraete, ha oder ha_neustart")}, "normal")
 async def _t_alles_aktualisieren(a, ctx):
-    act = _pc_norm(a.get("aktion") or "jetzt")
+    act = _pc_norm(a.get("aktion") or "jetzt").replace(" ", "_")
+    if act.startswith(("komplett", "teil")):
+        if (ctx or {}).get("dev") == "discord":
+            return {"fehler": "Das Komplett-Update geht nicht über Discord."}
+        if act == "komplett_status":
+            return {"text": _ku_text()}
+        if act.startswith("komplett"):
+            return await ku_start("Sprache")
+        teil = _pc_norm(a.get("teil") or "").replace(" ", "_")
+        if teil not in KU_TEILE or act not in ("teil_an", "teil_aus"):
+            return {"fehler": "Welcher Teil? Möglich: " + ", ".join(f"{k} = {n}" for k, (n, _s) in KU_TEILE.items())}
+        ku_teile_setzen({teil: act == "teil_an"})
+        return {"ok": True, "text": f"{KU_TEILE[teil][0]}: beim Komplett-Update {'dabei' if act == 'teil_an' else 'nicht dabei'}."}
     if act in ("status", "stand", "prüfen", "pruefen"):
         cur, latest = _current_version(), await _latest_version(True)
         v = await _app_latest_version()
@@ -112064,6 +112079,8 @@ def _devb_update(a: dict, dann_neustart: bool = False) -> dict:
         sha = asyncio.run(_latest_version(True))
     if not sha:
         return {"fehler": "GitHub nicht erreichbar, kein Update gefunden."}
+    if (was := _flash_laeuft()):
+        return {"fehler": f"Hier läuft gerade „{was}“. Das Update geht erst, wenn das fertig ist."}
     pre = ""
     if dann_neustart:
         r = _devb_power("neustart", 120)
@@ -134756,6 +134773,15 @@ _BST_HTML = _CA_HTML.split("</style>")[0].replace("<title>Programm-Steuerung", "
 <div class="top"><h1>Updates</h1><span class="mut" id="kopf"></span></div>
 <div class="wrap"><section class="card"><div class="su" id="su"></div><div class="row" style="margin-top:10px"><button id="b-pruef">Alles prüfen</button><button class="pri" id="b-alle" hidden></button><button id="b-geraete" hidden>PC und App aktualisieren</button></div>
 <div class="mut" id="msg" style="margin-top:8px" role="status"></div></section>
+<section class="card"><h2>Alles auf einmal</h2><div class="mut">Server, alle verbundenen Geräte und Home Assistant, in der richtigen Reihenfolge.</div>
+<div class="row" style="margin-top:10px"><button class="pri" id="ku-los">Wirklich alles aktualisieren</button></div><div class="mut" id="ku-msg" style="margin-top:8px" role="status"></div><div id="ku-lauf"></div>
+<details style="margin-top:10px"><summary>Was gehört dazu?</summary><div id="ku-teile"></div><div class="mut">Über ein USB-Kabel beschreibt Jarvis dabei nichts von selbst. Minecraft und andere AMP-Instanzen bleiben unberührt.</div></details>
+<details style="margin-top:10px"><summary>Mit Alexa verbinden</summary><ol class="mut" style="padding-left:20px;line-height:1.6">
+<li>Home Assistant: HACS, Jarvis, auf 1.8.0 oder neuer aktualisieren und Home Assistant neu starten.</li>
+<li>Home Assistant: Einstellungen, Sprachassistenten, Reiter „Verfügbar machen“. Fehlt „Jarvis Update“ bei Alexa, dort hinzufügen. Ohne Home Assistant Cloud gelten stattdessen deine Alexa-Filter in der YAML-Konfiguration.</li>
+<li>Sag „Alexa, suche neue Geräte“. „Jarvis Update“ erscheint als Szene.</li>
+<li>Alexa-App: Mehr, Routinen, Plus. Als Auslöser deinen Satz eintragen, zum Beispiel „aktualisiere Jarvis“.</li>
+<li>Als Aktion Smart Home, Szenen, „Jarvis Update“ wählen und speichern.</li></ol></details></section>
 <section class="card" id="lauf" hidden></section><div id="liste" class="wrap" style="padding:0;width:100%"></div>
 <section class="card"><h2>Gut zu wissen</h2><div class="mut">„Neustart“ heißt: Jarvis ist dafür ein paar Minuten weg und kommt von selbst wieder. Klappt ein Update nicht, bleibt die alte Version.<br>
 Neue Versionen werden erst ausprobiert. Läuft eine danach trotzdem nicht gut, bringt „Zurück zu …“ die vorige wieder.<br>„Jarvis anpassen“ heißt: Jarvis baut sich für die neue Version um und testet es. Eingebaut wird es erst, wenn du den Pull Request freigibst.<br>Per Sprache: „Prüf alles auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Ollama“, „Passe Jarvis an Ruflo an“.</div>
@@ -134798,6 +134824,16 @@ $("selbst").onchange=()=>los({aktion:"selbst",an:$("selbst").checked});
 $("liste").onclick=e=>{const k=e.target.closest("button[data-umbau],button[data-neues],button[data-zurueck]");if(k){const d=k.dataset;k.disabled=true;los(d.umbau?{aktion:"anpassen",id:d.umbau}:d.neues?{aktion:"neues",id:d.neues}:{aktion:"zurueck",id:d.zurueck});return;}
  const b=e.target.closest("button[data-id]");if(!b)return;const z=D.zeilen.find(z=>z.id===b.dataset.id);if(z.neustart&&!b.dataset.ja){b.dataset.ja=1;b.textContent="Ja, mit Neustart";clearTimeout(timer);timer=setTimeout(laden,6000);return;}b.disabled=true;los({aktion:"aktualisieren",ids:[z.id]});};
 document.addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.t;if(k)e.target.open?OFFEN.add(k):OFFEN.delete(k);},true);
+/* Komplett-Update: führt der Server, auch über Alexa */
+let KU=null,KUJA=0,kuT;
+async function kuPost(b){const r=await fetch("/j/komplett-update",{method:"POST",headers:{"content-type":"application/json","x-jarvis-device":DEV},body:JSON.stringify(b)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.fehler||"Das ging nicht (HTTP "+r.status+").");return j;}
+async function kuLaden(){clearTimeout(kuT);try{const r=await fetch("/j/komplett-update",{cache:"no-store"});const j=await r.json();if(r.ok&&j.teile){KU=j;kuMalen();}}catch{}kuT=setTimeout(kuLaden,KU&&KU.laeuft?3000:20000);}
+function kuMalen(){const L=KU.lauf||{},S=L.schritte||[];$("ku-los").disabled=KU.laeuft;$("ku-los").textContent=KU.laeuft?"Läuft …":KUJA?"Ja, alles aktualisieren":"Wirklich alles aktualisieren";
+ $("ku-lauf").innerHTML=S.length?`<div class="mut" style="margin-top:8px">${KU.laeuft?"Gestartet":"Zuletzt"}: ${wann(L.t)}${L.von?" · "+esc(L.von):""}</div>`+S.map(x=>`<div class="z"><div><b>${esc(x.name)}</b><div class="mut">${esc(x.text)}</div></div><span class="st ${PS[x.status][1]}">${PS[x.status][0]}</span></div>`).join(""):"";
+ $("ku-teile").innerHTML=KU.teile.map(t=>`<label class="row" style="margin:8px 0;flex-wrap:nowrap"><input type="checkbox" data-teil="${esc(t.id)}" ${t.an?"checked":""}><span>${esc(t.name)}</span></label>`).join("");}
+$("ku-los").onclick=async()=>{if(!KUJA){KUJA=1;$("ku-msg").textContent="Jarvis startet dafür neu und ist ein paar Minuten weg.";kuMalen();setTimeout(()=>{KUJA=0;KU&&kuMalen();},6000);return;}KUJA=0;try{$("ku-msg").textContent=(await kuPost({aktion:"start",von:"Fenster Updates"})).meldung||"";}catch(e){$("ku-msg").textContent=e.message;}kuLaden();};
+$("ku-teile").onchange=async e=>{const t=e.target.dataset.teil;if(!t)return;try{await kuPost({aktion:"teile",teile:{[t]:e.target.checked}});}catch(x){$("ku-msg").textContent=x.message;}kuLaden();};
+kuLaden();
 /* PC-Programm und App aktualisiert das Gerät selbst (Ablauf „Aktualisiere alles“ im HUD) */
 try{const k=parent!==window&&parent.document.getElementById("btn-upd-all2");if(k){$("b-geraete").hidden=false;$("b-geraete").onclick=()=>{$("msg").textContent="Den Fortschritt siehst du oben.";k.onclick();};}}catch{}
 laden();
@@ -142573,6 +142609,339 @@ async def _ollama_stream(model: str, messages: list, max_tokens: int, temperatur
             _lc["zeiten"] = [*_lc["zeiten"][-29:], {"t": int(t0), "erstes_wort": round(erstes, 1), "vorlesen": round(warten, 1),
                                                     "zeichen": sum(len(str(m.get("content") or "")) for m in messages), "nachrichten": len(messages)}]
         yield piece
+
+
+# =====================================================================
+# Komplett-Update (Sven 30.12.: „bei Alexa einen Befehl anlegen und so verknüpfen, dass Jarvis absolut alles aktualisiert“).
+# „Aktualisiere alles“ im HUD steuert das Gerät, das gefragt hat. Alexa hat kein HUD, deshalb führt hier der Server:
+#   1. Server mit Bausteinen und KI-Modellen (startet neu und macht danach hier weiter), 2. runde Displays, 3. ESP-/ThinkKira-Geräte im WLAN,
+#   4. PCs, Knoten, Apps, 5. Home Assistant. PCs und HA kommen zuletzt, weil die Geräte in 2 und 3 über sie erreicht werden.
+# Per USB wird nichts von selbst beschrieben (Geräteschutz). Minecraft, andere AMP-Instanzen und Root-Server gehören nicht dazu.
+# Auslöser: Szene „Jarvis Update“ der HA-Integration (die sieht Alexa), Fenster „Updates“, Sprache, Werkzeug alles_aktualisieren.
+# Stand in kv komplett_update, Auswahl in kv komplett_update_teile.
+# =====================================================================
+_KU_KV, _KU_WAHL = "komplett_update", "komplett_update_teile"
+KU_TEILE = {"server": ("Server, Bausteine, KI-Modelle", True), "display": ("Runde Displays", True), "esp": ("ESP- und ThinkKira-Geräte (WLAN)", True),
+            "geraete": ("PCs, Knoten und Apps", True), "ha": ("Home Assistant (Add-ons, Integrationen, Core)", True),
+            "ha_neustart": ("Home Assistant danach neu starten", False)}
+_KU_ALT = 12 * 3600       # danach gilt ein Lauf als hängengeblieben
+_KU_NEUSTART = 45 * 60    # so lange darf der Server für den Neustart brauchen
+_KU_WARTEN = 180          # so lange nach dem Neustart auf die Geräte warten
+_KU_TAKT = 2.0
+_ku_task: list = [None]
+
+
+def ku_teile() -> dict:
+    w = _kv_get(_KU_WAHL, {}) or {}
+    return {k: bool(w.get(k, std)) for k, (_n, std) in KU_TEILE.items()}
+
+
+def ku_teile_setzen(neu: dict) -> dict:
+    w = {**ku_teile(), **{k: bool(v) for k, v in (neu or {}).items() if k in KU_TEILE}}
+    _kv_set(_KU_WAHL, w)
+    return w
+
+
+def _ku_stand() -> dict:
+    return _kv_get(_KU_KV, None) or {}
+
+
+def _ku_laeuft(z: dict | None = None) -> bool:
+    z = _ku_stand() if z is None else z
+    if not z or z.get("fertig"):
+        return False
+    return time.time() - z["t"] < _KU_ALT and not (z.get("neustart") and time.time() - z["neustart"] > _KU_NEUSTART)
+
+
+def _ku_merken(z: dict) -> None:
+    _kv_set(_KU_KV, z)
+    emit("komplett_update", {"fertig": z["fertig"]})
+
+
+def _ku_text(z: dict | None = None) -> str:
+    """Stand zum Vorlesen."""
+    z = _ku_stand() if z is None else z
+    if not z:
+        return "Es lief noch kein Komplett-Update."
+    if not z["fertig"]:
+        if not _ku_laeuft(z):
+            return "Das letzte Komplett-Update wurde nicht fertig. Du kannst es neu starten."
+        s = next((s for s in z["schritte"] if s["status"] in ("läuft", "neustart")), z["schritte"][0])
+        return f"Das Komplett-Update läuft: {s['name']}. {s['text']}".strip()
+    return " ".join(f"{s['name']}: {s['text']}" for s in z["schritte"])
+
+
+async def ku_start(von: str = "") -> dict:
+    """Komplett-Update anstoßen, kommt sofort zurück."""
+    if IS_PC:
+        return {"fehler": "Das geht nur auf dem Server."}
+    if _ku_laeuft():
+        return {"ok": True, "laeuft": True, "meldung": "Das Komplett-Update läuft schon."}
+    if g := _bst_flash():
+        return {"fehler": g}
+    wahl = ku_teile()
+    schritte = [{"id": k, "name": KU_TEILE[k][0], "status": "wartet", "text": ""} for k in KU_TEILE if k != "ha_neustart" and wahl[k]]
+    if not schritte:
+        return {"fehler": "Beim Komplett-Update ist nichts ausgewählt (Fenster „Updates“)."}
+    da = [d["id"] for d in nf_devices() if d["online"] and _devb_art(d) in ("pc", "knoten", "app")]
+    z = {"t": time.time(), "von": str(von)[:60], "fertig": False, "neustart": 0, "ha_neustart": wahl["ha_neustart"], "online": da, "schritte": schritte}
+    _ku_merken(z)
+    event(f"Komplett-Update gestartet{f' ({von})' if von else ''}")
+    _ku_task[0] = _bg_spawn("Alles aktualisieren", lambda: _ku_lauf(z), fort=lambda: _ku_prozent(z),
+                            info="Jarvis aktualisiert sich selbst, danach alle Geräte und Home Assistant.")
+    return {"ok": True, "laeuft": True, "meldung": "Ich aktualisiere alles: " + ", ".join(s["name"] for s in schritte)
+            + ". Jarvis kann dabei ein paar Minuten weg sein. Am Ende melde ich mich."}
+
+
+def _ku_prozent(z: dict) -> int:
+    return int(100 * sum(s["status"] in ("fertig", "fehler") for s in z["schritte"]) / len(z["schritte"]))
+
+
+class _KuNeustart(Exception):
+    """Der Server startet gleich neu, weiter geht es in _ku_weiter()."""
+
+
+async def _ku_lauf(z: dict) -> dict:
+    arbeit = {"server": _ku_server, "display": _ku_display, "esp": _ku_esp, "geraete": _ku_geraete, "ha": _ku_ha}
+    try:
+        for s in z["schritte"]:
+            if s["status"] in ("fertig", "fehler"):
+                continue
+            s.update(status="läuft", text="")
+            _ku_merken(z)
+            try:
+                s["text"] = await arbeit[s["id"]](z, s)
+                s["status"] = "fertig"
+            except _KuNeustart:
+                s.update(status="neustart", text="Jarvis startet neu und macht danach weiter.")
+                z["neustart"] = time.time()
+                _ku_merken(z)
+                return {"meldung": s["text"]}
+            except Exception as exc:  # noqa: BLE001 - die anderen Schritte laufen trotzdem
+                s.update(status="fehler", text=(str(exc) or type(exc).__name__)[:400])
+            _ku_merken(z)
+    except asyncio.CancelledError:
+        # Beim Herunterfahren kommt dasselbe Signal: Dann bleibt der Lauf offen und geht nach dem Start weiter
+        if getattr(_bg_cur.get(), "user_stop", False):
+            for s in z["schritte"]:
+                if s["status"] in ("wartet", "läuft"):
+                    s.update(status="fehler", text="Abgebrochen.")
+            z["fertig"] = True
+            _ku_merken(z)
+        raise
+    z["fertig"], z["ende"] = True, time.time()
+    _ku_merken(z)
+    schlecht = [s for s in z["schritte"] if s["status"] == "fehler"]
+    kopf = "Komplett-Update durch, aber nicht alles hat geklappt. " if schlecht else "Komplett-Update durch. "
+    t = kopf + _ku_text(z)
+    announce(kopf + " ".join(f"{s['name']}: {s['text']}" for s in schlecht), "warn" if schlecht else "info", source="Updates")
+    try:
+        await push(t[:900], "Jarvis Update", level="warn" if schlecht else "info", kind="update")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Komplett-Update] Push: {exc}", flush=True)
+    return {"meldung": t}
+
+
+def _ku_bst_lauf() -> dict:
+    return _bst_job or _kv_get(_BST_LAUF, None) or {}
+
+
+async def _ku_server(z: dict, s: dict) -> str:
+    if z.get("neustart"):   # schon neu gestartet: nur noch auf das Ergebnis warten, nie ein zweites Mal neu starten
+        t0 = time.time()
+        while z.get("bst_t") and _ku_bst_lauf().get("t") == z["bst_t"] and not _ku_bst_lauf().get("fertig") and time.time() - t0 < 900:
+            await asyncio.sleep(_KU_TAKT)
+        return await _ku_server_fertig(z)
+    if not _ku_bst_lauf() or _ku_bst_lauf().get("fertig"):   # sonst läuft schon eine Aktualisierung: auf die warten
+        await bausteine_pruefen()
+        r = await bausteine_aktualisieren(None)
+        if r.get("fehler"):
+            raise RuntimeError(r["fehler"])
+        if r.get("aktuell"):
+            return await _ku_server_fertig(z)
+    z["bst_t"] = _ku_bst_lauf().get("t")
+    _ku_merken(z)
+    while not _ku_bst_lauf().get("fertig"):
+        if _srv_upd["state"] == "startet":
+            raise _KuNeustart
+        if p := next((p for p in _ku_bst_lauf().get("punkte") or [] if p["status"] == "läuft"), None):
+            if s["text"] != p["name"]:
+                s["text"] = p["name"]
+                _ku_merken(z)
+        await asyncio.sleep(_KU_TAKT)
+    return await _ku_server_fertig(z)
+
+
+async def _ku_server_fertig(z: dict) -> str:
+    """Was ist wirklich neu? Fehler und Reste ehrlich nennen."""
+    lauf = _ku_bst_lauf() if z.get("bst_t") and _ku_bst_lauf().get("t") == z["bst_t"] else {}
+    gut, schlecht = ([p for p in lauf.get("punkte") or [] if p["status"] == x] for x in ("fertig", "fehler"))
+    alt = [x for x in (await asyncio.to_thread(bausteine_stand))["zeilen"] if x["status"] == "update"]
+    hand = [x["name"] for x in alt if not x["knopf"]]
+    offen = [x["name"] for x in alt if x["knopf"] and x["id"] not in {p["id"] for p in gut + schlecht}]
+    t = ("Aktualisiert: " + ", ".join(p["name"] for p in gut) + "." if gut else "" if schlecht or hand or offen else "War schon aktuell.")
+    if offen:
+        schlecht = [*schlecht, {"name": ", ".join(offen), "text": "noch offen, beim nächsten Mal dabei"}]
+    if hand:
+        schlecht = [*schlecht, {"name": ", ".join(hand), "text": "Einmal in AMP auf Update und dann Restart klicken"}]
+    if schlecht:
+        raise RuntimeError((t + " Nicht geklappt: " + "; ".join(f"{p['name']} ({p['text']})" for p in schlecht) + ".").strip())
+    return t
+
+
+async def _ku_display(z: dict, s: dict) -> str:
+    if not _rund_da():
+        return "Keins eingerichtet."
+    if not await _rund_firmware(True):
+        raise RuntimeError("Die neue Firmware ist gerade nicht ladbar.")
+    los = await rund_alle_update()
+    weg = [g.name for g in _rund().GERAETE.values() if not g.online()]
+    return ("Neue Firmware läuft auf: " + ", ".join(los) + "." if los else "Alle verbundenen sind aktuell." if len(weg) < len(_rund().GERAETE) else "") \
+        + (" Nicht verbunden: " + ", ".join(weg) + "." if weg else "")
+
+
+async def _ku_esp(z: dict, s: dict) -> str:
+    alle = _esp_alle("esp")
+    if not alle:
+        return "Keins eingetragen."
+    for y in {(x.get("modell") or x.get("typ")): x for x in alle}.values():
+        try:
+            await esp_latest(y)
+        except Exception as exc:  # noqa: BLE001 - dann gilt die zuletzt bekannte Version
+            print(f"[Komplett-Update] ESP-Version {y.get('typ')}: {exc}", flush=True)
+    alt = [x for x in alle if _esp_public(x).get("update")]
+    usb = [x["name"] for x in alt if x.get("verbindung") == "usb"]   # nie unbeaufsichtigt über ein Kabel flashen
+    funk = [x for x in alt if x.get("verbindung") != "usb"]
+    hinweis = " Am USB-Kabel bitte selbst starten: " + ", ".join(usb) + "." if usb else ""
+    if not funk:
+        return ("" if usb else "Alle aktuell.") + hinweis
+    r = await esp_update_viele("hud", [x["id"] for x in funk])
+    jobs, t0 = [j["job"] for j in r["jobs"]], time.time()
+    s["text"] = "Update läuft auf " + ", ".join(x["name"] for x in funk)
+    _ku_merken(z)
+    while any(not (_esp_watch.get(j) or {"fertig": True}).get("fertig") for j in jobs) and time.time() - t0 < 1600:
+        await asyncio.sleep(_KU_TAKT)
+    gut, schlecht = [], []
+    for e in r["ergebnisse"]:
+        w = _esp_watch.get(e.get("job") or "") or {}
+        ok = e["ok"] and (not e.get("job") or w.get("ok") is True)
+        gut.append(e["name"]) if ok else schlecht.append(f"{e['name']} ({w.get('meldung') or e['meldung'] or 'keine Rückmeldung'})")
+    t = "Angestoßen bzw. fertig: " + ", ".join(gut) + "." if gut else ""
+    if schlecht:
+        raise RuntimeError((t + " Nicht geklappt: " + "; ".join(schlecht) + "." + hinweis).strip())
+    return t + hinweis
+
+
+async def _ku_geraete(z: dict, s: dict) -> str:
+    ds = [d for d in await _devb_devices() if _devb_art(d) in ("pc", "knoten", "app") and not d.get("banned")]
+    an = [d for d in ds if d["online"]]
+    aus = [d["name"] for d in ds if not d["online"] and time.time() - (d.get("seen") or 0) < 14 * 86400]
+    platz = asyncio.Semaphore(4)
+
+    async def eins(d: dict) -> tuple[str, str]:
+        if (_devices.get(d["id"]) or {}).get("leicht"):
+            return d["name"], "dieser kleine Knoten nimmt keine Fern-Updates an"
+        async with platz:
+            try:
+                r = await geraet_befehl(d["id"], "update", "?")
+            except Exception as exc:  # noqa: BLE001 - die anderen laufen weiter
+                return d["name"], str(exc)[:200]
+        return d["name"], str(r.get("fehler") or "")
+    rs = await asyncio.gather(*(eins(d) for d in an))
+    gut, schlecht = [n for n, f in rs if not f], [f"{n} ({f})" for n, f in rs if f]
+    t = ("Update angestoßen auf: " + ", ".join(gut) + "." if gut else "" if schlecht else "Gerade ist keins verbunden.") \
+        + (" Gerade aus: " + ", ".join(aus) + "." if aus else "")
+    if schlecht:
+        raise RuntimeError((t + " Nicht geklappt: " + "; ".join(schlecht) + ".").strip())
+    return t
+
+
+async def _ku_ha(z: dict, s: dict) -> str:
+    if not _ha_ready():
+        return "Nicht eingerichtet."
+    r = await _devb_ha("update_neustart" if z.get("ha_neustart") else "ha_update", "Home Assistant")
+    if r.get("fehler"):
+        raise RuntimeError(r["fehler"])
+    return r["meldung"]
+
+
+async def _ku_weiter() -> None:
+    """Nach dem Neustart des Servers: warten, bis die Geräte wieder da sind, dann den Rest machen."""
+    z = _ku_stand()
+    if not z or z.get("fertig") or time.time() - z["t"] > _KU_ALT:
+        return
+    if z.get("versuche", 0) >= 3:   # Jarvis wurde dabei immer wieder beendet: nicht endlos neu anfangen
+        z["fertig"] = True
+        for s in z["schritte"]:
+            if s["status"] not in ("fertig", "fehler"):
+                s.update(status="fehler", text="Jarvis wurde dabei mehrmals beendet.")
+        return _ku_merken(z)
+    z.update(versuche=z.get("versuche", 0) + 1, neustart=z.get("neustart") or time.time())
+    _ku_merken(z)
+    t0 = time.time()
+    while time.time() - t0 < _KU_WARTEN and not set(z["online"]) <= {d["id"] for d in nf_devices() if d["online"]}:
+        await asyncio.sleep(_KU_TAKT)
+    z["neustart"] = time.time()   # ab hier zählt nur noch _KU_ALT, der Neustart ist geschafft
+    _ku_task[0] = _bg_spawn("Alles aktualisieren", lambda: _ku_lauf(z), fort=lambda: _ku_prozent(z), info="Jarvis ist neu gestartet und macht mit dem Komplett-Update weiter.")
+
+
+@app.on_event("startup")
+async def _ku_start() -> None:
+    if not IS_PC and not os.environ.get("CI"):
+        asyncio.create_task(_ku_weiter())
+
+
+# ---------------- Sprache ----------------
+_R_KU = _re.compile(
+    r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:"
+    r"(?:aktualisier\w*|update)\s+(?:bitte\s+)?(?:wirklich|absolut|komplett)\s+alles"
+    r"|(?:aktualisier\w*|update)\s+(?:bitte\s+)?alles\s+(?:komplett|überall|auf\s+allen\s+geräten)"
+    r"|(?:mach\w*|start\w*)\s+(?:bitte\s+)?(?:(?:ein|das)\s+)?(?:komplett|gesamt|voll)[\s-]?update"
+    r"|(?:komplett|gesamt)[\s-]?update(?:\s+starten)?"
+    r")[\s.!]*$", _re.I)
+_R_KU_STAND = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:wie\s+weit\s+ist|was\s+macht|läuft|status(?:\s+vom)?)\s+(?:das\s+|dein\s+)?(?:komplett|gesamt)[\s-]?update(?:\s+noch)?[\s.!?]*$", _re.I)
+_ku_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Komplett-Update: der Server führt, alle Geräte
+    if not PREFS_UPSTREAM and not IS_PC and dev != "discord" and not _listen_active(dev):
+        t, say = str(text or ""), ""
+        if _R_KU_STAND.match(t):
+            say = _ku_text()
+        elif _R_KU.match(t) or (_is_ha_dev(dev) and _R_UPD_ALL.match(t)):  # über Home Assistant gibt es kein HUD, das den Ablauf führen könnte
+            r = await ku_start("Home Assistant" if _is_ha_dev(dev) else "Sprache")
+            say = r.get("fehler") or r["meldung"]
+        if say:
+            return {"handled": True, "say": say, "display": say}
+    return await _ku_prev_phase2(text, dev)
+
+
+# ---------------- HTTP ----------------
+@app.get("/j/komplett-update")
+async def j_ku():
+    z, w = _ku_stand(), ku_teile()
+    return JSONResponse({"lauf": z, "laeuft": _ku_laeuft(z), "teile": [{"id": k, "name": n, "an": w[k]} for k, (n, _s) in KU_TEILE.items()]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/komplett-update")
+async def j_ku_post(request: Request):
+    """{"aktion": "start", "von": "Home Assistant"} oder {"aktion": "teile", "teile": {"ha": false}}"""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        b = None
+    if not isinstance(b, dict):
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    if b.get("aktion") == "teile" and isinstance(b.get("teile"), dict):
+        return {"ok": True, "teile": ku_teile_setzen(b["teile"])}
+    if b.get("aktion") != "start":
+        return JSONResponse({"fehler": "Unbekannte Aktion"}, status_code=400)
+    dev = _device_id(request)
+    r = await ku_start(str(b.get("von") or ""))
+    if r.get("fehler") and _is_ha_dev(dev):   # Alexa kann den Grund nicht vorlesen
+        await push(f"Komplett-Update nicht gestartet: {r['fehler']}", "Jarvis Update", level="warn", kind="update")
+    return JSONResponse(r, status_code=409 if r.get("fehler") else 200)
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

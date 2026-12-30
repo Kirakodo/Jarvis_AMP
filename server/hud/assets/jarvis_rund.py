@@ -1530,6 +1530,9 @@ class Geraet:
                 self.spur(w["text"], "liste", "Nicht stören ist an" if self.z["dnd"] else "Display war zu lange weg")
                 continue
             await self.seite_fragen()
+            if not self.frei():  # beim Nachfragen hat jemand getippt oder gefragt: die Meldung wartet weiter
+                self.wartet.insert(0, w)
+                return False
             vor, self.kurz = self.gerade(), None  # erst fragen, wo das Display steht: dorthin geht es danach zurück
             # Die Anzeigezeit (bis) läuft erst, wenn das Bild am Gerät ist: bei schwachem WLAN war sie sonst vorbei, bevor etwas zu sehen war
             self.meldung = m = {**w, "id": kennung, "bis": None, "vor": vor, "da": 0.0, "empfangen": 0.0, "nr": 0, "seit": n}
