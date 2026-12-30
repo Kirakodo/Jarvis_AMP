@@ -328,6 +328,10 @@ def ereignisse_abwarten(c):
     return post
 
 
+async def _kein_lernen():
+    """Das echte Lernen startet 45 s nach dem Server von selbst und lief auf langsamen Windows-Runnern mitten in den Test (Licht schalten, Meldungen)."""
+    return {}
+h.learn_once = _kein_lernen
 with TestClient(h.app) as c:
     post_sofort = ereignisse_abwarten(c)
     check(c.get("/j/rund").status_code == 401, "Verwaltung nur mit HUD-Passwort")
@@ -559,7 +563,7 @@ with TestClient(h.app) as c:
                 falsch.append((q, dreh))
     check(not falsch, f"Alle {len(m.SEITEN)} Seiten drehen sich in 90, 180 und 270 Grad mit {falsch}")
     m.jetzt, m.APPS.time = fest_uhr, fest_zeit
-    del g.seite_daten, g.frei
+    del g.seite_daten
     gemischt = []
     g.wecken = lambda alt_=g.wecken: (gemischt.append(g.gemalt_dreh), alt_())
     c.post("/j/rund", auth=AUTH, json={"aktion": "setzen", "drehung": 90})
@@ -579,6 +583,7 @@ with TestClient(h.app) as c:
     ids = [x["id"] for x in c.get(T1, headers=K2).json()["seiten"] if not x["id"].startswith("antwort")]
     check(ids == ["uhr", "wetter", "heute", "licht", "menue"], f"Alte Firmware: nicht mehr Seiten als Platz {ids}")
     check(g.stufe() == 1 and max(len(x["f"]) for x in t["seiten"]) <= 14, "Alte Firmware: höchstens 14 Flächen")
+    del g.frei  # bis hierher: eine von selbst gezeigte Meldung wäre sonst eine Seite zu viel (Windows-Runner)
     c.get(T2, headers=K2)
     stelle({})
     t = takt_bis(c, K2, lambda t: seite(t, "timer") and seite(t, "musik") and seite(t, "uhr")["links"] == "musik", T2)  # die Uhr wird einzeln neu gemalt
@@ -851,8 +856,15 @@ with TestClient(h.app) as c:
     lauf(kommt(lambda: h.push_app("Waschmaschine fertig", "Jarvis")))
     check(not gezeigt() and g.wartet and ringe() == 1, "Wird das Display gerade bedient, wartet die Meldung")
     g.beruehrt = 0.0
+
+    async def frei_werden():  # langsame Windows-Runner malen noch an der Seite davor, so lange gilt das Display als benutzt
+        for _ in range(100):
+            if g.frei():
+                break
+            await asyncio.sleep(0.1)
+    lauf(frei_werden())
     lauf(g.puls())
-    check(gezeigt() == ["meldungen"] and not g.wartet, "… und kommt danach")
+    check(gezeigt() == ["meldungen"] and not g.wartet, f"… und kommt danach {gezeigt()} wartet={len(g.wartet)} frei={g.frei()} arbeitet={g.arbeitet()} meldung={g.meldung}")
     tipp3("uhr")
     check(g.meldung is None, "Antippen: die Seite gehört dem Nutzer, nichts springt weg")
     for name, vor, nach in (("Nicht stören", lambda: g.z.update(dnd=True), lambda: g.z.update(dnd=False)),
@@ -920,8 +932,9 @@ with TestClient(h.app) as c:
     lauf(kommt(lambda: h.push_app("Kam ohne WLAN", "Jarvis")))
     check(not gezeigt() and spur("Kam ohne WLAN").get("stand") == "wartet" and "verbunden" in spur("Kam ohne WLAN")["grund"], "Display weg: die Meldung wartet " + str(spur("Kam ohne WLAN")))
     c.get(T3, headers=K2)
+    lauf(frei_werden())
     lauf(g.puls())
-    check(gezeigt() == ["meldungen"], "… und kommt, sobald es wieder da ist")
+    check(gezeigt() == ["meldungen"], f"… und kommt, sobald es wieder da ist {gezeigt()} wartet={len(g.wartet)} frei={g.frei()} online={g.online()} meldung={g.meldung}")
     ruhig()
     lauf(kommt(lambda: h.push_app("Erste", "Jarvis"), lambda: h.push_app("Zweite", "Jarvis")))
     erste = g.offen["arg"]
