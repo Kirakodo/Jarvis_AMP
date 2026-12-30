@@ -3723,3 +3723,13 @@ steht nie im Chat, in Logs oder im Gedächtnis. Höchstens 5 Anfragen je Gerät 
 - Während du tippst oder sprichst, liest der PC das Gespräch schon vor (ist er aus, macht es der Server). Bei Internet-KIs zuerst passiert das nicht.
 - Je Frage kommen höchstens sechs wirklich passende Werkzeuge dazu. Bei Aufträgen mit mehreren Schritten bekommt auch das lokale Modell den Plan.
 - Nachsehen, wie schnell es war: `/j/cluster` → `chat_zeiten` (Sekunden bis zum ersten Wort, ohne Inhalte).
+
+**Tempo beim Schreiben:**
+
+- **PC mit kleiner Grafikkarte (unter 8 GB):** Qwen 4 lässt 1,4 GB Grafikspeicher frei statt 2 GB. Erst dann passt die schnelle Aufteilung
+  zwischen Grafikkarte und Arbeitsspeicher. Gemessen auf einer GTX 980 Ti: 15,1 statt 10,3 Token pro Sekunde beim Schreiben, 204 statt 146 beim
+  Lesen. Reicht der Platz nicht, versucht Jarvis 1,2 GB und danach wieder die alte Einstellung. War der Grafikspeicher einmal fast voll, bleibt
+  mehr frei.
+- **Server:** Jarvis misst jedes lokale Modell einmal in Ruhe mit verschieden vielen CPU-Kernen und nimmt die schnellste Einstellung, wenn sie
+  mindestens 10 % bringt. Zwei Kerne bleiben immer frei. Fragst du währenddessen etwas, bricht die Messung ab. Die Werte stehen in der
+  Server-Konsole („[KI] … Kerne“) und unter `tuning` in `/j/cluster`. Ausschalten: `JARVIS_KI_TUNING=0`.

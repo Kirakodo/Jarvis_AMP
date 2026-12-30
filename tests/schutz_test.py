@@ -187,9 +187,13 @@ tu = hp.turbo
 tu.dateien = lambda n: [Path("m.gguf")]
 tu.bild_da = lambda: True
 a = tu.argumente(jc.QWEN4)
-check("--ubatch-size" in a and a[a.index("--ubatch-size") + 1] == "1024" and "--ubatch-size" in jc._LL_SCHALTER, "kleine Karte: liest lange Anfragen in größeren Stücken (am PC gemessen 40 % schneller)")
-check("--no-mmproj-offload" in a and a[a.index("-c") + 1] == "24576" and a[a.index("--fit-target") + 1] == "2048" and a[a.index("--cache-ram") + 1] == "2048",
-      "kleine Karte: mehr Speicher bleibt frei, Bilder rechnet die CPU")
+tu.eng = 2
+a = tu.argumente(jc.QWEN4)
+check("--ubatch-size" in a and a[a.index("--ubatch-size") + 1] == "1024" and "--ubatch-size" in jc._LL_SCHALTER, "kein Platz für mehr auf der Karte: liest lange Anfragen in größeren Stücken (am PC gemessen 40 % schneller)")
+tu.eng = 0
+a = tu.argumente(jc.QWEN4)
+check("--no-mmproj-offload" in a and a[a.index("-c") + 1] == "24576" and a[a.index("--fit-target") + 1] == "1400" and a[a.index("--cache-ram") + 1] == "2048",
+      "kleine Karte: Bilder rechnet die CPU, 1,4 GB bleiben frei")
 hp.gpus[0]["vram_gb"] = 12.0
 a = tu.argumente(jc.QWEN4)
 check("--no-mmproj-offload" not in a and a[a.index("-c") + 1] == "65536" and a[a.index("--fit-target") + 1] == "2560", "große Karte: wie bisher")

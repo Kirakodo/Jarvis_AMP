@@ -127022,7 +127022,7 @@ class _CluStrom:
     async def _am_server(self):
         self.fern, self.modell = False, self.body["model"]
         await _schutz_warten(self.job.live)
-        async with self.c.stream("POST", OLLAMA + "/api/chat", json=self.body) as r:
+        async with self.c.stream("POST", OLLAMA + "/api/chat", json=_kt_body(self.body)) as r:
             if r.status_code != 200:
                 raise ValueError(f"HTTP {r.status_code}: {(await r.aread()).decode('utf-8', 'replace')[:200]}")
             async for z in r.aiter_lines():
@@ -127129,7 +127129,7 @@ async def _clu_strom(c, body: dict, live: bool, sammeln: bool):
         await _schutz_warten(live)
         _clu["lokal"] += 1
         try:
-            async with c.stream("POST", OLLAMA + "/api/chat", json=body) as r:
+            async with c.stream("POST", OLLAMA + "/api/chat", json=_kt_body(body)) as r:
                 yield _SchutzStrom(r, live)
         finally:
             _clu["lokal"] -= 1
@@ -127210,7 +127210,7 @@ async def _clu_post(c, pfad: str, body: dict, live: bool, **kw):
     await _schutz_warten(live)
     _clu["lokal"] += 1
     try:
-        return await c.post(OLLAMA + pfad, json=body, **kw)
+        return await c.post(OLLAMA + pfad, json=_kt_body(body) if pfad == "/api/chat" else body, **kw)
     finally:
         _clu["lokal"] -= 1
 
@@ -127527,7 +127527,7 @@ def clu_uebersicht() -> dict:
              "arbeit": len(_clu_jobs), "erledigt": sum(int(g["zahl"].get("n") or 0) for g in ger), "sek": round(sum(float(g["zahl"].get("sek") or 0) for g in ger))}
     summe["ram"] = round(100 * summe["ram_belegt_gb"] / summe["ram_gb"], 1) if summe["ram_gb"] else 0
     summe["disk"] = round(100 * summe["disk_belegt_gb"] / summe["disk_gb"], 1) if summe["disk_gb"] else 0
-    return {"an": cfg["an"], "modell": LOCAL_MODEL, "summe": summe, "geraete": ger, "chat_zeiten": _lc["zeiten"]}
+    return {"an": cfg["an"], "modell": LOCAL_MODEL, "summe": summe, "geraete": ger, "chat_zeiten": _lc["zeiten"], "tuning": _kv_get(_KT_KV, {}) or {}}
 
 
 async def _clu_messen(h: dict, m: str) -> None:
@@ -143348,6 +143348,125 @@ async def j_ku_post(request: Request):
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+
+# =====================================================================
+# Modelle am Server auf das beste Tempo einstellen (Sven 30.12.: „Antworten sollten viel schneller kommen“, „überarbeite alle Modelle dahingehend“).
+# Wie viele CPU-Kerne ein Modell braucht, hängt vom Speicher und von den anderen Programmen auf dem Server ab: zu viele bremsen genauso wie zu
+# wenige. Deshalb misst Jarvis es je Modell einmal in Ruhe und gibt den besten Wert bei jeder Rechnung mit. Aus: JARVIS_KI_TUNING=0.
+# =====================================================================
+_KT_KV, _KT_ALT, _KT_BESSER = "ki_tuning", 60 * 86400, 1.1
+
+
+def _kt_kerne() -> tuple[int, int]:
+    """(echte Kerne, Kerne mit Hyperthreading), soweit Jarvis sie benutzen darf."""
+    try:
+        n = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        n = psutil.cpu_count() or 1
+    return min(psutil.cpu_count(logical=False) or n, n), n
+
+
+def _kt_wahl() -> list[int]:
+    """Was probiert wird. 0 = Vorgabe von Ollama. Zwei Kerne bleiben immer für alles andere auf dem Server frei."""
+    echt, alle = _kt_kerne()
+    grenze = max(1, alle - 2)
+    return [0, *sorted({max(2, min(grenze, x)) for x in (echt // 2, echt * 3 // 4, echt, alle * 3 // 4)} if grenze >= 2 else [])]
+
+
+def _kt_body(body: dict) -> dict:
+    """Der gemessene Wert geht nur bei Rechnungen auf dem Server mit, nicht an andere Geräte."""
+    if os.environ.get("JARVIS_KI_TUNING", "1") == "0":
+        return body
+    try:
+        x = (_kv_get(_KT_KV, {}) or {}).get(_clu_modell(str(body.get("model") or ""))) or {}
+    except sqlite3.Error:   # Datenbank noch nicht bereit oder belegt: dann eben mit der Vorgabe
+        return body
+    if not x.get("kerne") or x.get("cpu") != list(_kt_kerne()):
+        return body
+    return {**body, "options": {"num_thread": x["kerne"], **(body.get("options") or {})}}
+
+
+def _kt_belegt() -> bool:
+    return bool(_ki_live["n"] or _clu["lokal"] or _schutz["grund"] or _code_runs or _mdl_lock.locked())
+
+
+async def _kt_probe(c, modell: str, kerne: int, nr: str) -> dict:
+    """Eine Antwort wie im Chat: etwa 400 Token lesen, 48 schreiben. Der Text ist jedes Mal neu, sonst kommt er aus dem Zwischenspeicher."""
+    text = " ".join(f"Notiz {nr}-{i}: Der Herbst bringt kühle Tage und buntes Laub." for i in range(20))
+    r = await c.post(OLLAMA + "/api/chat", json={
+        "model": modell, "stream": False, "think": False, "messages": [{"role": "user", "content": f"{text}\n\nBeschreibe in fünf Sätzen einen Herbsttag."}],
+        "options": {"temperature": 0, "num_predict": 48, "num_ctx": KI_CTX, **({"num_thread": kerne} if kerne else {})}})
+    j = r.json() if r.status_code == 200 else {}
+    n, ns, ln, lns = (j.get(k) or 0 for k in ("eval_count", "eval_duration", "prompt_eval_count", "prompt_eval_duration"))
+    if n < 8 or not ns or not lns:
+        raise ValueError(str(j.get("error") or f"HTTP {r.status_code}")[:160])
+    tempo, lesen = n / (ns / 1e9), ln / (lns / 1e9)
+    return {"tempo": round(tempo, 1), "lesen": round(lesen, 1), "sek": 500 / lesen + 150 / tempo}   # so lange dauert eine übliche Antwort
+
+
+async def kt_messen(modell: str) -> dict:
+    """Misst ein Modell mit verschieden vielen Kernen. Fragst du dabei etwas, bricht die Messung ab."""
+    werte: dict[int, dict] = {}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=600.0)) as c:
+            async def probe(k: int, nr: int) -> None:
+                w = await _kt_probe(c, modell, k, f"{int(time.time())}-{nr}")
+                if _kt_belegt():
+                    raise ValueError("Der Server hatte währenddessen anderes zu tun")
+                if k not in werte or w["sek"] > werte[k]["sek"]:   # beim zweiten Mal zählt der schlechtere Wert: nur sichere Gewinne
+                    werte[k] = w
+            for nr, k in enumerate(_kt_wahl()):
+                await probe(k, nr)
+            best = min(werte, key=lambda k: werte[k]["sek"])
+            if best:   # Gegenprobe: war es nur gerade ruhiger?
+                await probe(best, 90)
+                erst = dict(werte[0])
+                await probe(0, 91)
+                if erst["sek"] < werte[0]["sek"]:
+                    werte[0] = erst   # bei der Vorgabe zählt der bessere Wert
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"modell": modell, "fehler": str(exc)[:160] or type(exc).__name__}
+    if werte[0]["sek"] < werte[best]["sek"] * _KT_BESSER:
+        best = 0
+    x = {"kerne": best, "tempo": werte[best]["tempo"], "lesen": werte[best]["lesen"], "vorher": werte[0]["tempo"], "vorher_lesen": werte[0]["lesen"],
+         "cpu": list(_kt_kerne()), "t": int(time.time())}
+    _kv_set(_KT_KV, {**(_kv_get(_KT_KV, {}) or {}), _clu_modell(modell): x})
+    print(f"[KI] {modell}: {f'{best} Kerne' if best else 'Vorgabe bleibt'}, schreibt {x['tempo']} (vorher {x['vorher']}) und liest {x['lesen']} "
+          f"(vorher {x['vorher_lesen']}) Token/s", flush=True)
+    return {"modell": modell, **x}
+
+
+def _kt_faellig(modelle: list[str]) -> list[str]:
+    da, cpu = _kv_get(_KT_KV, {}) or {}, list(_kt_kerne())
+    return [m for m in modelle if (x := da.get(_clu_modell(m)) or {}).get("cpu") != cpu or time.time() - x.get("t", 0) > _KT_ALT]
+
+
+async def _kt_loop() -> None:
+    await asyncio.sleep(10 * 60)
+    pech: dict[str, int] = {}
+    while True:
+        try:
+            await _ollama_installed_refresh(0)
+            alle = list(dict.fromkeys(m for m in (LOCAL_MODEL, *(_ai_local_model(p) for p in _ai_local_ids() if _ai_local_ready(p))) if m))
+            for m in _kt_faellig(alle):
+                if pech.get(m, 0) < 5 and not _kt_belegt():
+                    r = await kt_messen(m)
+                    if r.get("fehler"):
+                        pech[m] = pech.get(m, 0) + 1
+                    if m != LOCAL_MODEL:
+                        async with httpx.AsyncClient(timeout=30.0) as c:
+                            await c.post(OLLAMA + "/api/generate", json={"model": m, "keep_alive": 0})   # wieder aus dem RAM
+        except Exception as exc:  # noqa: BLE001
+            print(f"[KI] Einstellen: {type(exc).__name__}: {exc}", flush=True)
+        await asyncio.sleep(15 * 60)
+
+
+@app.on_event("startup")
+async def _kt_start() -> None:
+    if not IS_PC and os.environ.get("JARVIS_KI_TUNING", "1") != "0":
+        asyncio.get_running_loop().create_task(_kt_loop())
 
 
 if __name__ == "__main__":
