@@ -137,6 +137,8 @@ if os.path.exists(merk + ".blind") and "--mmproj" in a:
     print("clip: out of memory"); sys.exit(3)
 with open(merk, "a") as f:
     f.write(json.dumps(a) + "\n")
+if os.path.exists(merk + ".eng") and int(w("--fit-target")) > int(open(merk + ".eng").read()):
+    print("moe-cache-fit: the model does not fit in the device memory without its experts either, nothing is changed", flush=True)
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *x): pass
@@ -430,6 +432,102 @@ bis(lambda: not h._clu_turbo(h._clu_helfer[hid]), 15)
 check(frag()["text"].startswith("S0"), "und der Server antwortet")
 Path(str(MERK) + ".kaputt").unlink()
 tu.pause = 0
+
+# ---- Kleine Karte (6 GB): Reserve so wählen, dass --moe-cache-fit greift (am PC gemessen: schreibt 15 statt 10 Wörter/s) ----
+bis(lambda: not hp.setup["laeuft"] and not tu.aktiv and not tu.laedt, 30)
+gpus, eng = [dict(g) for g in hp.gpus], Path(str(MERK) + ".eng")
+hp.gpus = [{**g, "vram_gb": 6.0} for g in hp.gpus]
+_pflege, tu.pflege = tu.pflege, lambda: None
+
+
+def klein_start(grenze):
+    eng.write_text(str(grenze))
+    tu.stopp()
+    tu.eng, vor = 0, len(starts())
+    tu.sicher(jc.QWEN4)
+    tu.fertig()
+    return [(x[x.index("--fit-target") + 1], "--ubatch-size" in x) for x in starts()[vor:]]
+
+
+check(klein_start(1500) == [("1400", False)], "kleine Karte: mit 1400 MB Reserve, Lesegröße wählt llama.cpp selbst")
+r = klein_start(1300)
+check(r == [("1400", False), ("1200", False)] and tu.laeuft(), f"greift es nicht, sofort mit etwas weniger Reserve: {r}")
+r = klein_start(100)
+check(r == [("1400", False), ("1200", False), ("2048", True)] and tu.laeuft(), f"zu wenig Platz: wie bisher mit viel Reserve: {r}")
+tu.mehr_frei = 512
+check("2560" in tu.argumente(jc.QWEN4), "war der Grafikspeicher einmal voll, bleibt mehr frei")
+tu.mehr_frei, tu.eng, hp.gpus, tu.pflege = 0, 0, gpus, _pflege
+eng.unlink()
+tu.stopp()
+tu.sicher(jc.QWEN4)
+tu.fertig()
+
+# ---- Kleine Karte: einfache Fragen an das kleine Modell, schwierige an Qwen 4 (am PC gemessen: 38 statt 15 Wörter/s) ----
+dateien["/k-1.gguf"] = os.urandom(4000)
+for q in ("Q4", "Q2"):
+    jc._GGUF[(jc.SCHNELL, q)] = [(f"{s_url}/k-1.gguf", 4000, summe("k-1.gguf"))]
+check(len(echt_gguf[(jc.SCHNELL, "Q4")][0][2]) == 64 and jc.SCHNELL == h._MDL_SCHNELL, "kleines Modell: feste Prüfsumme, Server und PC meinen dasselbe")
+check(jc.SCHNELL not in tu.da() and tu.zuerst() == jc.QWEN4 and not tu.schnell_an(), "große Karte: Qwen 4 bleibt allein")
+hp.gpus = [{**g, "vram_gb": 6.0} for g in hp.gpus]
+tu.versuche, tu.versuch_t = 0, 0.0
+tu.pflege()
+check(bis(lambda: jc.SCHNELL in tu.da() and not hp.setup["laeuft"], 30), "kleine Karte: Jarvis lädt das kleine Modell von selbst nach")
+tu.zuletzt -= 400
+tu.pflege()
+check(bis(lambda: tu.geladen == jc.SCHNELL, 15), "in Ruhe liegt das kleine Modell bereit")
+x = starts()[-1]
+check(x[x.index("--gpu-layers") + 1] == "all" and "--moe-cache-fit" not in x and "--mmproj" not in x, "es liegt ganz auf der Grafikkarte")
+H2 = h._clu_helfer[hid]
+bis(lambda: H2["status"]["turbo"].get("geladen") == jc.SCHNELL and jc.SCHNELL in h._clu_turbo(H2), 15)
+
+
+def gelesen():
+    return json.loads((tmp / "llama_starts.fragen").read_text(encoding="utf-8").splitlines()[-1])["model"]
+
+
+def dann(name):
+    return bis(lambda: H2["status"]["turbo"].get("geladen") == name, 15)
+
+
+n = len(starts())
+r = frag("chat")
+check(gelesen() == jc.SCHNELL and r["model"] == jc.SCHNELL and len(starts()) == n, f"einfache Frage: kleines Modell, ohne Wechsel, ehrlich gemeldet: {r['model']}")
+tu.merken(bild_fehler=0)
+check(bis(lambda: H2["status"]["turbo"].get("bild"), 15), "Bilder kann der PC weiter ansehen (dafür lädt er Qwen 4)")
+frag("hintergrund")
+check(len(starts()) == n and gelesen() == jc.SCHNELL, "Hintergrund-Arbeit nimmt, was geladen ist")
+frag("code")
+check(gelesen() == jc.QWEN4 and tu.geladen == jc.QWEN4 and dann(jc.QWEN4), "Programmieren: Qwen 4")
+frag("chat")
+check(gelesen() == jc.QWEN4, "die nächste Frage kurz danach beantwortet Qwen 4 weiter, statt umzuladen")
+H2["schwer_t"] = 0
+frag("chat")
+check(gelesen() == jc.SCHNELL and dann(jc.SCHNELL), "später wieder das kleine Modell")
+
+
+async def schwer():
+    h._KI_TASK.set("chat")
+    h._CLU_SCHWER.set(True)
+    return await h._ai_local_once([{"role": "user", "content": "x"}], 10, 0.5)
+run(schwer())
+check(gelesen() == jc.QWEN4 and dann(jc.QWEN4), "schwierige Chat-Frage: Qwen 4")
+for t, z, sch, soll in (("Wie spät ist es in Tokio?", "", 0, False), ("Stell einen Timer auf 5 Minuten", "", 1, False), ("Vergleiche diese zwei Verträge", "", 0, True), ("x" * 700, "", 0, True),
+                        ("Buch das", "PLAN für diesen Auftrag (Schritt für Schritt", 0, True), ("Das war falsch", "DER NUTZER SAGT, DASS ETWAS NICHT STIMMT", 0, True), ("Mach weiter", "", 3, True)):
+    check(h._clu_schwer_text(t, z, sch) == soll, f"{t[:32]}: {'Qwen 4' if soll else 'klein'}")
+H2["schwer_t"] = 0
+check(h.clu_schnell(False)["ok"] and h.clu_cfg()["schnell"] is False and h._clu_welches(H2, M, None, "chat") == jc.QWEN4, "abschaltbar: Qwen 4 beantwortet alles")
+check(bis(lambda: hp.wunsch.get("schnell") is False, 15) and tu.zuerst() == jc.QWEN4, "der PC weiß es und hält Qwen 4 bereit")
+h.clu_setzen("", an=True)
+check(h.clu_cfg()["schnell"] is False, "Cluster an/aus ändert die Wahl nicht")
+h.clu_schnell(True)
+bis(lambda: hp.wunsch.get("schnell"), 15)
+tu.merken(schnell_fehler=int(time.time()))
+check(jc.SCHNELL not in tu.da() and tu.zuerst() == jc.QWEN4, "startet das kleine Modell nicht, macht Qwen 4 wieder alles")
+tu.merken(schnell_fehler=0)
+hp.gpus = gpus
+tu.sicher(jc.QWEN4)
+tu.fertig()
+bis(lambda: jc.SCHNELL not in h._clu_turbo(H2), 15)
 
 # ---- Neuere llama.cpp-Version (Fenster Updates): erst probieren, dann tauschen, sonst zurück ----
 NEU = "b99999"
