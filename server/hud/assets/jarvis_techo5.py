@@ -413,11 +413,7 @@ class Geraet:
         LOG(f"TECHO5: {self.name} verbunden (Add-on {self.version or '?'})")
 
     async def minute(self):
-        """Jede Minute: Uhrzeit/Daten neu; nach zurueck_sek ohne Tippen zurück zur Uhr."""
-        a = self.ansicht()
-        z = int(a.get("zurueck_sek") or 30)
-        if self.sicht != "uhr" and z and time.time() - self.letzte_taste > z:
-            self.sicht = "uhr"
+        """Jede Minute: Uhrzeit/Daten neu. Die Seite bleibt, bis jemand tippt (Sven 30.12.)."""
         await self.zeichnen()
 
     async def ereignis(self, ev: str, data: dict):

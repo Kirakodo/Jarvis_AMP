@@ -17,7 +17,7 @@ global.localStorage = { getItem: () => null };
 global.addEventListener = () => {};
 global.onServerEvent = () => {};
 global.send = t => said.push(t);
-const STD = { start: "zifferblatt", tippen: "jarvis", zurueck_sek: 30, karussell: false, karussell_sek: 12,
+const STD = { start: "zifferblatt", tippen: "jarvis", karussell: false,
   reihenfolge: ["gruss", "uhr", "zone", "datum", "woche", "countdown", "wetter", "mond", "ha", "termine", "aufgaben", "text", "spruch", "jahr", "meldung", "kreis"], farbe: "", text_farbe: "",
   hintergrund: "verlauf", hintergrund_farbe: "#061018", schrift: "standard", schrift_groesse: 100, helligkeit: 100, animation: true, pixel_schutz: true,
   rand: "aus", rand_dicke: 4, uhr: "digital", uhr_stil: "duenn", uhr_groesse: 100, uhr_12h: false, sekunden: false, blinken: false, analog_stil: "striche",

@@ -69,7 +69,7 @@ D = {"wetter": {"temp": 3.4, "feel": 1, "desc": "bewölkt", "max": 5, "min": -1,
      "termine": [{"title": f"Termin {i}\u202e", "start": "2026-12-24T10:00:00", "allday": i == 0} for i in range(30)],
      "aufgaben": [f"Aufgabe {i}" for i in range(40)],
      "ha": [{"id": "light.wohnzimmer", "name": "Wohnzimmer", "wert": "on"}, {"id": "sensor.temp", "name": "Temperatur", "wert": "21.5 °C"}]}
-A = {"kreis": True, "datum": True, "wetter": True, "termine": True, "zurueck_sek": 30, "farbe": "#22d3ee"}
+A = {"kreis": True, "datum": True, "wetter": True, "termine": True, "farbe": "#22d3ee"}
 import datetime as dt  # noqa: E402
 
 jetzt = dt.datetime(2026, 12, 23, 21, 5)
@@ -164,7 +164,7 @@ async def bruecke():
     ok(g.sicht == "uhr", "Zurück-Geste: Uhr")
     g.sicht, g.letzte_taste = "heute", 0
     await g.minute()
-    ok(g.sicht == "uhr", "Nach zurueck_sek ohne Tippen wieder Uhr")
+    ok(g.sicht == "heute", "Ohne Tippen bleibt die Seite (kein selbständiger Wechsel)")
     ok((await g.takt(g.n + 50))["n"] <= g.n, "Server neu gestartet: Brücke fängt von vorn an")
     # große Antwort in Teile
     for i in range(30):

@@ -410,7 +410,7 @@ with TestClient(h.app) as c:
     check(set(s["schema"]) == set(s["ansicht"]) == set(s["std"]["ansicht"]), "Schema, Werte und Standard passen zusammen")
     sp = c.get("/j/spot/ansicht", auth=AUTH).json()
     check(sp["ansicht"]["farbe"] == "" and "visi_platz" in sp["schema"], "Echo Spot bleibt unberührt")
-    quelle = "".join((hud / "assets" / n).read_text(encoding="utf-8") for n in ("jarvis_rund.py", "jarvis_rund_apps.py")) + (hud / "hud_server.py").read_text(encoding="utf-8").split("async def _rund_daten()")[1].split("# ----- Werkzeuge: alles auch per Sprache")[0]
+    quelle = "".join((hud / "assets" / n).read_text(encoding="utf-8") for n in ("jarvis_rund.py", "jarvis_rund_apps.py", "jarvis_rund_start.py")) + (hud / "hud_server.py").read_text(encoding="utf-8").split("async def _rund_daten()")[1].split("# ----- Werkzeuge: alles auch per Sprache")[0]
     bau = h.SPOT_BAUSTEINE
     tot = [k for k in h.RUND_SCHEMA if f'"{k}"' not in quelle and f"'{k}'" not in quelle and not (k.rsplit("_", 1)[0] in bau and k.endswith(("_farbe", "_groesse")))]
     check(not tot, f"Jede angebotene Einstellung wirkt auch {tot}")
@@ -706,6 +706,7 @@ with TestClient(h.app) as c:
 
     def ruhig():
         g.beruehrt, g.antwort, g.meldung, g.wartet, g.offen, g.auftraege = 0.0, None, None, None, None, []
+        g.kurz, g.vorher, g.info["seite"] = None, ("uhr", ""), "uhr"
         h._push_state["q"], h._rund_meld["alle"] = [], []
     gezeigt = lambda: [x["seite"] for x in g.auftraege if x["was"] == "zeige"]  # noqa: E731
     ringe = lambda: len([x for x in g.auftraege if x["was"] == "meldung"])  # noqa: E731
@@ -783,6 +784,51 @@ with TestClient(h.app) as c:
     lauf(g.puls())
     check("meldungen" not in gezeigt(), "… auch nicht nach dem Klingeln")
     h._in_quiet, h._ha_ready = ruhe_vorher, bereit
+    ruhig()
+
+    # Sven (30.12.): „entferne das selbständige Seitenwechseln überall“. Kurzes darf groß kommen, danach ist die Seite von vorher wieder da
+    check(g.vorgaben()["zurueck"] == 0 and not {"zurueck_sek", "karussell_sek", "seiten_bleiben"} & (set(h.RUND_SCHEMA) | set(h.SPOT_SCHEMA)), "Display geht nie von selbst zur Uhr, Einstellungen dafür sind weg")
+    lauf(g.oeffnen("timer"))
+    g.info["seite"], g.offen["seit"] = "timer", 0
+    lauf(g.puls())
+    check(g.offen and g.offen["id"] == "timer", "Offene Seite bleibt offen")
+    ruhig()
+    g.info["seite"] = "wetter"
+    lauf(kommt(lambda: h.emit("ring", {"id": 78, "kind": "reminder", "text": "Tee", "device": "rund-" + g.id})))
+    lauf(g.klingel_aus())
+    check(gezeigt()[-1] == "wetter", "Nach dem Klingeln: Seite von vorher, auch eine feste " + str(gezeigt()))
+    ruhig()
+
+    # Startseite selbst gestalten (Sven 30.12.)
+    st = c.get("/j/rund/start", auth=AUTH).json()
+    check(len(st["arten"]) >= 20 and all(set(x) == {"name", "gruppe", "wert", "tippen"} for x in st["arten"].values()), "Startseite: Elemente für den Editor")
+    alle = [{"art": k, "x": 60 + i * 37 % 350, "y": 40 + i * 53 % 380, "w": {"ha": "light.flur", "text": "Hallo", "zone": "Oma=Europe/Rome", "countdown": "24.12.2099 Fest"}.get(st["arten"][k]["wert"], "")} for i, k in enumerate(st["arten"])]
+    for teil in (alle[:16], alle[16:], *(v["felder"] for v in st["vorlagen"].values())):
+        for nacht in (False, True):
+            e = c.post("/j/rund/start", auth=AUTH, json={"felder": teil, "nacht": nacht}).json()
+            if not e.get("bild", "").startswith("data:image/png") or (not nacht and [k[0] for k in e["kisten"]] != list(range(len(teil)))):
+                check(False, "Entwurf malen " + str(teil)[:200])
+    s = c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"eigen_an": True, "eigen": [{"art": "boese"}, 5, {"art": "uhr", "x": 9999, "y": "x", "g": 1, "f": "rot", "t": "loeschen"},
+        {"art": "ha", "x": 233, "y": 300, "w": "light.flur"}, {"art": "ha", "x": 100, "y": 300, "w": "../etc"}, {"art": "knopf", "x": 233, "y": 400, "t": "licht"}]}}).json()["ansicht"]["eigen"]
+    check([e["art"] for e in s] == ["uhr", "ha", "ha", "knopf"] and s[0] == {"art": "uhr", "x": 456, "y": 233, "g": 40, "f": "", "w": "", "t": ""} and s[2]["w"] == "", "Startseite: nur Gültiges wird gespeichert " + str(s))
+    lauf(g.zeichnen(True))
+    u = seite(c.get(T3, headers=K2).json(), "uhr")
+    check([f[4] for f in u["f"]].count("ha:light.flur") == 1 and "auf:licht" in str(u["f"]) + str([f[4] for f in u["f"]]).replace("seite:licht", "auf:licht"), "Startseite am Display: Lampe und Knopf antippbar " + str(u["f"]))
+    geschaltet.clear()
+    tipp3("ha:light.flur")
+    check(geschaltet, "Lampe auf der Startseite schaltet")
+    c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "vorlage": next(iter(h.RUND_VORLAGEN))})
+    a = h.spot_ansicht_get("rund")["ansicht"]
+    check(not a["eigen_an"] and len(a["eigen"]) == 4, "Vorlage: normales Zifferblatt, die eigene Startseite bleibt gespeichert")
+    sag = lambda **k: lauf(tool("rund_startseite", **k))  # noqa: E731
+    r = sag(aktion="vorlage", wert="Mein Tag")
+    check("Mein Tag" in r["meldung"] and h.spot_ansicht_get("rund")["ansicht"]["eigen_an"], "Sprache: Vorlage")
+    r = [sag(aktion="dazu", element="Regen", platz="unten rechts"), sag(aktion="aendern", element="uhr", groesse="größer", farbe="#ff0000"), sag(aktion="weg", element="termine"), sag(aktion="dazu", element="knopf", wert="licht aus")]
+    e = {x["art"]: x for x in h.spot_ansicht_get("rund")["ansicht"]["eigen"]}
+    check((e["regen"]["x"], e["regen"]["y"]) == (326, 354) and e["uhr"]["g"] == 100 and e["uhr"]["f"] == "#ff0000" and "termine" not in e and e["knopf"]["t"] == "licht_aus", "Sprache: dazu, ändern, weg " + str(r))
+    check(all("fehler" in x for x in (sag(aktion="dazu", element="quatsch"), sag(aktion="dazu", element="text"), sag(aktion="weg", element="mond"), sag(aktion="dazu", element="ha", wert="gibt es nicht"))), "Sprache: klare Fehler")
+    check(sag(aktion="designer")["_client"]["spot"]["tab"] == "startseite" and "Regen" in sag(aktion="zeigen")["meldung"] and not sag(aktion="aus").get("fehler"), "Sprache: öffnen, aufzählen, aus")
+    check(not h.spot_ansicht_get("rund")["ansicht"]["eigen_an"], "Sprache: aus")
     ruhig()
 
     # eine Liste, die fest neben der Uhr liegt, lässt sich auch blättern

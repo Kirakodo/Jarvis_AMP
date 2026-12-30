@@ -18,7 +18,7 @@ Haken, die hud_server.py setzt:
   BILD()                     -> eigenes Hintergrundbild (Pillow) oder None
   LOG(text), GEAENDERT()     -> Protokoll, Fenster in Jarvis auffrischen
 
-Die Seiten zum Öffnen (Timer, Musik, Licht …) stehen in jarvis_rund_apps.py.
+Die Seiten zum Öffnen (Timer, Musik, Licht …) stehen in jarvis_rund_apps.py, die selbst gestaltete Startseite in jarvis_rund_start.py.
 """
 from __future__ import annotations
 
@@ -62,6 +62,9 @@ TAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "S
 MONATE = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember")
 STD_FARBE = "#22d3ee"
 SCHALTBAR = ("light", "switch", "fan", "input_boolean", "automation", "script", "scene", "cover", "media_player")
+_spec = importlib.util.spec_from_file_location("jarvis_rund_start", HIER / "jarvis_rund_start.py")
+START = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(START)
 _spec = importlib.util.spec_from_file_location("jarvis_rund_apps", HIER / "jarvis_rund_apps.py")
 APPS = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(APPS)
@@ -70,7 +73,7 @@ SEITEN_NAMEN = {"uhr": "Uhr", "wetter": "Wetter", "heute": "Heute", "zuhause": "
 SEITEN = tuple(SEITEN_NAMEN)
 WISCHBAR = ("wetter", "heute", "zuhause", *(s for s in APPS.SEITEN_NAMEN if s != "lampe"))  # kann als feste Seite neben der Uhr liegen
 MELDUNG_SEK = 20  # so lange bleibt eine neue Meldung von selbst im Bild
-BLEIBT = ("timer", "stoppuhr", "fokus", "kamera", "lampe", "klingel")  # springt nicht von selbst zur Uhr zurück
+ANTWORT_SEK = 15  # so lange mindestens eine Antwort, dazu die Zeit fürs Vorlesen
 # Was Tippen, Wischen, Tasten und Schütteln auslösen können: Name -> Befehl fürs Gerät (höchstens 15 Zeichen)
 AKTIONEN = {"nichts": "", "sprechen": "sprechen", "jarvis": "sprechen", "menue": "seite:menue", "uhr": "seite:uhr", "mikro": "mikro", "dnd": "dnd",
             "lauter": "laut:+10", "leiser": "laut:-10", "stumm": "x:geraet:stumm", "heller": "hell:+15", "dunkler": "hell:-15",
@@ -648,7 +651,8 @@ def _kreis(b: Blatt, x: float, y: float, r: float):
     b.tipp(x - max(r, 34), y - max(r, 34), max(r, 34) * 2, max(r, 34) * 2, "sprechen")
 
 
-def _digital(b: Blatt, y: float, g: float, br: float):
+def _digital(b: Blatt, y: float, g: float, br: float, xm: float | None = None) -> tuple[float, float]:
+    """xm = Mitte, wenn die Uhr nicht in der Mitte des Displays steht. Gibt Breite und Ziffernhöhe zurück."""
     a, t = b.a, b.jetzt
     h = t.hour % 12 or 12 if a.get("uhr_12h") else t.hour
     txt = f"{h:02d}:{t.minute:02d}" if a.get("uhr_fuehrende_null", True) and not a.get("uhr_12h") else f"{h}:{t.minute:02d}"
@@ -661,7 +665,8 @@ def _digital(b: Blatt, y: float, g: float, br: float):
     ziffer = max(b.breite(c, g, art) for c in "0123456789")  # gleich breite Ziffern: die Uhr springt nicht
     weit = [ziffer if c.isdigit() else b.breite(c, g, art) for c in txt]
     breit = sum(weit) + ab * (len(txt) - 1)
-    platz = min(br + 24, sehne(y) + 10)
+    platz = min(br + 24, sehne(y) + 10) if xm is None else br
+    xm = N / 2 if xm is None else xm
     if breit > platz:
         k = platz / breit
         g, ab, weit, breit = g * k, ab * k, [w * k for w in weit], platz
@@ -672,12 +677,12 @@ def _digital(b: Blatt, y: float, g: float, br: float):
     if neon and not b.nacht:
         from PIL import Image, ImageDraw, ImageFilter  # noqa: PLC0415
         gl = Image.new("L", b.b.size, 0)
-        gd, x = ImageDraw.Draw(gl), N / 2 - breit / 2
+        gd, x = ImageDraw.Draw(gl), xm - breit / 2
         for c, w in zip(txt, weit):
             gd.text(((x + w / 2) * S, grund * S), c, font=_font(art, g * S), fill=210, anchor="ms")
             x += w + ab
         b.b.paste(b.akzent, (0, 0), gl.filter(ImageFilter.GaussianBlur(11 * S)))
-    x = N / 2 - breit / 2
+    x = xm - breit / 2
     for i, (c, w) in enumerate(zip(txt, weit)):
         fc = _mix(f, b.akzent, i / (len(txt) - 1)) if a.get("uhr_verlauf") and not b.nacht else f
         if a.get("uhr_stil") == "zweifarbig" and not b.nacht and i > txt.index(":"):
@@ -688,6 +693,7 @@ def _digital(b: Blatt, y: float, g: float, br: float):
         else:
             b.schreib(x + w / 2, grund, c, g, fc, art, "ms")
         x += w + ab
+    return breit, g
 
 
 def _analog(b: Blatt, d: dict):
@@ -861,8 +867,15 @@ def uhr_stapel(b: Blatt, d: dict):
 UHREN = {"boegen": uhr_boegen, "orbit": uhr_orbit, "binaer": uhr_binaer, "hud": uhr_hud, "stapel": uhr_stapel}
 
 
-def seite_uhr(a: dict, d: dict, t: dt.datetime) -> Blatt:
+def seite_uhr(a: dict, d: dict, t: dt.datetime, x: dict | None = None, seiten=("uhr",)) -> Blatt:
     nacht = ist_nacht(a, t)
+    if a.get("eigen_an"):  # selbst gestaltet
+        b = Blatt(a, t, nacht)
+        if not (nacht and a.get("nacht_schwarz")):
+            if not nacht:
+                b.wand()
+            START.malen(b, d, x, seiten, bool((x or {}).get("probe")))
+        return b
     if nacht:
         a = {**a, "uhr_groesse": a.get("nacht_uhr_groesse") or a.get("uhr_groesse")}
     b = Blatt(a, t, nacht)
@@ -1080,7 +1093,7 @@ def blatt(seite: str, a: dict, d: dict, t: dt.datetime, z: dict | None = None, e
         return APPS.blatt(seite, a, t, {**APPS.beispiel(t, a), "wisch": seiten, "apps": apps_liste(a), "z": {**STD_ZUSTAND, **z}, **x})
     return (seite_wetter(a, d, t, seiten) if seite == "wetter" else seite_heute(a, d, t, seiten) if seite == "heute" else seite_zuhause(a, d, t, seiten)
             if seite == "zuhause" else seite_menue(a, d, t, z, seiten) if seite == "menue" else seite_antwort(a, t, x.get("frage", ""), x.get("text", ""))
-            if seite.startswith("antwort") else seite_uhr(a, d, t))
+            if seite.startswith("antwort") else seite_uhr(a, d, t, x, seiten))
 
 
 def malen(seite: str, a: dict, d: dict, t: dt.datetime, z: dict | None = None, extra: dict | None = None) -> tuple[object, list]:
@@ -1101,6 +1114,14 @@ def apps_liste(a: dict) -> list[str]:
 
 # ---------------------------------------------------------------- Bilder für das Gerät: RGB565, gepackt
 BILDER: "OrderedDict[str, bytes]" = OrderedDict()
+
+
+def schieben(bild, t: dt.datetime):
+    """Das Bild alle 10 Minuten um ein paar Punkte versetzen."""
+    from PIL import Image  # noqa: PLC0415
+    aus = Image.new(bild.mode, bild.size)
+    aus.paste(bild, ((0, 0), (3, 2), (4, -2), (0, -4), (-4, -2), (-3, 3))[t.minute // 10])
+    return aus
 
 
 def packen(bild, drehung: int = 0) -> str:
@@ -1183,9 +1204,11 @@ class Geraet:
         self.beruehrt = 0.0
         self.klingelt: dict | None = None    # Timer oder Wecker, der gerade klingelt
         self.meldung: dict | None = None     # Meldung, die gerade von selbst im Bild ist: id, bis, vor (Seite davor)
+        self.kurz: dict | None = None        # Antwort oder Fokus-Ende, gerade von selbst im Bild: seite, bis, vor
+        self.vorher = ("uhr", "")            # letzte Seite, die der Nutzer offen hatte (id, arg)
+        self.horcht = 0                      # so viele Takt-Anfragen warten gerade
         self.wartet: dict | None = None      # Meldung, die kommt, sobald niemand mehr am Display ist: finden, t
         self.gemeldet: dict[str, float] = {} # Text -> wann gemeldet (dieselbe Meldung nicht zweimal)
-        self.weiter_ab = 0.0                 # nächster Seitenwechsel von selbst
         APPS.zustand(self)
 
     @property
@@ -1203,7 +1226,41 @@ class Geraet:
         self.n += 1
         self.neu.set()
 
+    # -- Sven (30.12.): „entferne das selbständige Seitenwechseln überall“. Die Seite wechselt nur, wenn er wischt, tippt oder es sagt.
+    # Meldung, Antwort, Klingeln und Fokus-Ende kommen kurz groß, danach steht wieder die Seite von vorher da.
+
+    def gerade(self) -> tuple[str, str]:
+        """Die Seite, zu der es nach etwas Kurzem zurückgeht."""
+        for x in (self.klingelt, self.meldung, self.kurz):
+            if x:
+                return x["vor"]
+        s = self.info.get("seite") or "uhr"
+        if s in SEITEN:
+            self.vorher = (s, self.arg_von(s))
+        return self.vorher
+
+    def kurz_zeigen(self, seite: str, sek: float) -> None:
+        self.kurz = {"seite": seite, "bis": time.time() + sek, "vor": self.gerade()}
+
+    def nachfragen(self, x: dict | None) -> None:
+        """Kurz bevor es zurückgeht: Hat inzwischen jemand weggewischt? Dann bleibt das Display, wo es ist (siehe takt)."""
+        if x and x["bis"] and time.time() >= x["bis"] - 2 and not x.get("gefragt"):
+            x["gefragt"] = True
+            self.wecken()
+
+    async def seite_fragen(self) -> None:
+        """Gewischt wird nur am Gerät, der Server erfährt es erst mit dem nächsten Takt. Vor etwas Kurzem kurz nachfragen, wo es steht."""
+        if self.horcht:
+            self.frisch = asyncio.Event()
+            self.wecken()
+            try:
+                await asyncio.wait_for(self.frisch.wait(), 1.5)
+            except asyncio.TimeoutError:
+                pass
+
     def auftrag(self, was: str, **k):
+        if was == "zeige":
+            self.info["seite"] = k["seite"]
         self.nr += 1
         self.auftraege = [x for x in self.auftraege if time.time() - x["t"] < 60][-10:] + [{"nr": self.nr, "was": was, "t": time.time(), **k}]
         self.wecken()
@@ -1241,14 +1298,14 @@ class Geraet:
             z, dreh = dict(self.z), int(self.z.get("drehung") or 0)
             if dreh != self.gemalt_dreh:  # nie gedrehte und ungedrehte Seiten mischen
                 nur = ""
-            antwort = self.antwort if self.antwort and time.time() - self.antwort["t"] < 180 else None
+            antwort = self.antwort if self.antwort and (time.time() - self.antwort["t"] < 180 or self.info.get("seite") == self.antwort["id"]) else None
             liste = self.wisch(a)
             if self.offen and self.offen["id"] in liste:
                 self.offen = None
             seiten = [*liste, "menue"] + (["klingel"] if self.klingelt else [self.offen["id"]] if self.offen else [])
             alt = {e["id"]: e for e in self.seiten}
             malen_ = [s for s in seiten if not nur or s == nur or s not in alt]
-            extra = {s: await self.seite_daten(s, self.arg_von(s)) for s in malen_ if s in APPS.MALEN}
+            extra = {s: await self.seite_daten(s, self.arg_von(s)) for s in malen_ if s in APPS.MALEN or (s == "uhr" and START.braucht(a, "timer", "akku"))}
 
             def ziel(k: str) -> str:
                 name, std = {"links": ("wisch_links", "seite"), "rechts": ("wisch_rechts", "vorige"), "hoch": ("wisch_hoch", "apps"), "runter": ("wisch_runter", "menue")}[k]
@@ -1259,7 +1316,10 @@ class Geraet:
 
             def eintrag(s):
                 b = blatt(s, a, d, t0, z, extra.get(s), liste)
-                e = {"id": s, "v": packen(b.fertig(), dreh), "f": b.flaechen, "hoch": "uhr", "runter": "menue"}
+                bild = b.fertig()
+                if s != "uhr" and s == self.info.get("seite") and a.get("pixel_schutz", True) and time.time() - self.beruehrt > 600:
+                    bild = schieben(bild, t0)  # bleibt jetzt beliebig lange stehen: gegen Einbrennen etwas wandern lassen
+                e = {"id": s, "v": packen(bild, dreh), "f": b.flaechen, "hoch": "uhr", "runter": "menue"}
                 if b.live:
                     e["l"] = b.live
                 if s in liste:
@@ -1270,7 +1330,7 @@ class Geraet:
                 if s == "uhr":
                     e.update({k: ziel(k) for k in ("links", "rechts", "hoch", "runter")})
                     n = t0 + dt.timedelta(minutes=1)
-                    e["v2"], e["ab2"], e["bis"] = packen(blatt(s, a, d, n, z).fertig(), dreh), int(n.timestamp()), int(n.timestamp()) + 90
+                    e["v2"], e["ab2"], e["bis"] = packen(blatt(s, a, d, n, z, extra.get(s), liste).fertig(), dreh), int(n.timestamp()), int(n.timestamp()) + 90
                 elif s == "menue":
                     e.pop("runter")
                 elif s not in liste and s != "klingel":
@@ -1315,7 +1375,7 @@ class Geraet:
     async def oeffnen(self, seite: str, arg: str = "", zeigen: bool = True, von_selbst: bool = False) -> None:
         """Eine Seite malen und am Gerät zeigen."""
         if not von_selbst:
-            self.meldung = None
+            self.meldung = self.kurz = None
         if seite not in SEITEN and seite != "klingel":
             return
         if seite not in self.wisch(ansicht()) and seite not in ("menue", "klingel"):
@@ -1339,7 +1399,10 @@ class Geraet:
     def frei(self) -> bool:
         """Bedient gerade niemand das Display, und ist die letzte Antwort gelesen?"""
         n = time.time()
-        return not (self.klingelt or n - self.beruehrt < 8 or (self.antwort and n - self.antwort["t"] < 15) or any(not j["fertig"].is_set() for j in self.jobs.values()))
+        return not (self.klingelt or n - self.beruehrt < 8 or (self.antwort and n - self.antwort["t"] < 15) or self.arbeitet())
+
+    def arbeitet(self) -> bool:
+        return any(not j["fertig"].is_set() for j in self.jobs.values())
 
     async def einblenden(self, finden) -> None:
         """Die neue Meldung groß zeigen, danach zurück zur Seite davor. finden() -> Kennung der Meldung ("" = gibt es nicht mehr)."""
@@ -1350,23 +1413,20 @@ class Geraet:
         kennung = finden()
         if not kennung:
             return
-        o = self.offen
-        vor = self.meldung["vor"] if self.meldung else (o["id"], o["arg"]) if o and o["id"] == self.info.get("seite") else None
-        self.meldung = {"id": kennung, "bis": time.time() + MELDUNG_SEK, "vor": vor}
+        await self.seite_fragen()
+        self.meldung, self.kurz = {"id": kennung, "bis": time.time() + MELDUNG_SEK, "vor": self.gerade()}, None
         await self.oeffnen("meldungen", kennung, von_selbst=True)
 
     async def meldung_zu(self) -> None:
         vor, self.meldung = self.meldung["vor"], None
-        if vor:
-            await self.oeffnen(*vor)
-        else:
-            self.auftrag("zeige", seite="uhr")
+        await self.oeffnen(*vor)
 
     # -- Timer und Wecker klingeln
 
     async def klingeln(self, was: dict):
-        self.meldung = None
-        self.klingelt = {**was, "seit": time.time(), "ton": 0.0}
+        await self.seite_fragen()
+        self.klingelt = {**was, "vor": self.gerade(), "seit": time.time(), "ton": 0.0}
+        self.meldung = self.kurz = None
         await self.zeichnen(nur="klingel")
         self.auftrag("zeige", seite="klingel")
         self.klingel_ton()
@@ -1379,13 +1439,13 @@ class Geraet:
 
     async def klingel_aus(self, nr=None):
         if self.klingelt and (nr is None or self.klingelt["id"] == nr):
-            self.klingelt = None
+            vor, self.klingelt = self.klingelt["vor"], None
             self.auftraege = [x for x in self.auftraege if x["was"] != "ton"]
-            self.auftrag("zeige", seite="uhr")
+            await self.oeffnen(*vor)
             await self.zeichnen()
 
     async def puls(self):
-        """Jede Sekunde: klingeln, Fokus-Runden, offene Seite auffrischen, Seiten von selbst wechseln."""
+        """Jede Sekunde: klingeln, Fokus-Runden, offene Seite auffrischen, nach etwas Kurzem zurück zur Seite davor."""
         a, n = ansicht(), time.time()
         if self.klingelt:
             if n - self.klingelt["seit"] > (300 if self.klingelt["kind"] == "alarm" else 120):
@@ -1398,7 +1458,9 @@ class Geraet:
             APPS.fokus_weiter(self, a)
             if not self.z["dnd"]:
                 self.auftrag("ton", id=self.ton_ablegen(APPS.klingelton("sanft")))
-            await self.oeffnen("fokus")
+            await self.seite_fragen()
+            self.kurz_zeigen("fokus", MELDUNG_SEK)
+            await self.oeffnen("fokus", von_selbst=True)
             return
         if self.wartet:
             if n - self.wartet["t"] > 600:  # so lange beschäftigt: steht in der Liste
@@ -1409,14 +1471,21 @@ class Geraet:
         if self.meldung:
             if n >= self.meldung["bis"]:
                 await self.meldung_zu()
+            self.nachfragen(self.meldung)
             return
-        if self.fest and n - max(self.fest["t"], self.beruehrt) > 60:  # fertig geblättert: feste Seite wieder auf Anfang
+        if k := self.kurz:
+            if n >= k["bis"] and not self.arbeitet():
+                self.kurz = None
+                await self.oeffnen(*k["vor"])
+            self.nachfragen(self.kurz)
+            return
+        if self.fest and self.info.get("seite") != self.fest["id"] and n - max(self.fest["t"], self.beruehrt) > 60:  # nicht mehr zu sehen: wieder auf Anfang
             war, self.fest = self.fest["id"], None
             await self.zeichnen(nur=war)
         o = self.offen
         if o:
             zeigt, ruhe = self.info.get("seite"), n - max(o["t"], self.beruehrt)
-            if (zeigt and zeigt != o["id"] and ruhe > 40) or (ruhe > (7200 if o["id"] in BLEIBT else 600)):
+            if zeigt and zeigt != o["id"] and ruhe > 40:  # nicht mehr zu sehen
                 self.offen = None
                 await self.zeichnen(nur="uhr")
                 return
@@ -1425,13 +1494,6 @@ class Geraet:
                 alle_s = 30
             if alle_s and n - o["gemalt"] >= (alle_s if ruhe < 900 else max(30, alle_s)):
                 await self.zeichnen(nur=o["id"])
-            return
-        if a.get("karussell") and not ist_nacht(a, jetzt()) and n - self.beruehrt > max(15, a.get("zurueck_sek") or 0) and n >= self.weiter_ab:
-            l = self.wisch(a)
-            war, self.weiter_ab = self.weiter_ab, n + (a.get("karussell_sek") or 12)
-            if war and len(l) > 1:
-                self.karte_nr = (getattr(self, "karte_nr", 0) + 1) % len(l)
-                self.auftrag("zeige", seite=l[self.karte_nr])
 
     def vorgaben(self) -> dict:
         a, t = ansicht(), jetzt()
@@ -1445,12 +1507,11 @@ class Geraet:
 
         def tut(k, std):
             return self.befehl(a.get(k) or std, liste)
-        bleibt = self.klingelt or (self.offen and self.offen["id"] in BLEIBT and a.get("seiten_bleiben", True))
-        return {"hell": max(2, round(hell)), "laut": self.z["laut"], "zurueck": 0 if bleibt else a.get("zurueck_sek", 30), "drehung": self.gemalt_dreh,
+        return {"hell": max(2, round(hell)), "laut": self.z["laut"], "zurueck": 0, "drehung": self.gemalt_dreh,
                 "mikro_aus": self.z["mikro_aus"], "wachwort": self.z["wachwort"] and not self.z["dnd"], "schutz": bool(a.get("pixel_schutz", True)),
                 "rand": 0 if nacht and not a.get("nacht_rand") else RAND.index(a.get("rand") or "aus"), "rand_dicke": a.get("rand_dicke", 4),
                 "rand_farbe": f("rand_farbe", ak),
-                "sekunden_zeiger": bool(a.get("uhr") == "analog" and a.get("sekunden") and (not nacht or a.get("nacht_sekunden"))),
+                "sekunden_zeiger": bool(a.get("uhr") == "analog" and not a.get("eigen_an") and a.get("sekunden") and (not nacht or a.get("nacht_sekunden"))),
                 "zeiger_farbe": f("sekunden_farbe", "#ff5a4f"), "tippen": tut("tippen", "sprechen"), "doppelt": tut("doppeltippen", "seite"),
                 "lang": tut("lange_druecken", "menue"), "taste": tut("taste_kurz", "sprechen"), "taste_doppelt": tut("taste_doppelt", "apps"),
                 "taste_lang": tut("taste_lang", "mikro"), "ein": tut("ein_kurz", "uhr"), "ein_lang": tut("ein_lang", "nichts"),
@@ -1466,6 +1527,13 @@ class Geraet:
         war = self.online()
         self.gesehen = time.time()
         self.info = {**self.info, **info}
+        if getattr(self, "frisch", None):
+            self.frisch.set()
+        for x, s in ((self.meldung, "meldungen"), (self.kurz, (self.kurz or {}).get("seite"))):
+            if x and self.info.get("seite") == s:
+                x["sah"] = True
+            elif x and x.get("sah"):  # weggewischt: nicht mehr zurückspringen
+                self.meldung = self.kurz = None
         if not war:
             self.g.update(version=info.get("fw") or "", ip=info.get("ip") or "", gesehen=int(self.gesehen))  # fürs Fenster, wenn es später aus ist
             sichern()
@@ -1474,10 +1542,13 @@ class Geraet:
             await self.zeichnen()
         if seit == self.n and not any(x["nr"] > ab_auftrag for x in self.auftraege):
             self.neu.clear()
+            self.horcht += 1
             try:
                 await asyncio.wait_for(self.neu.wait(), TAKT_WARTE)
             except asyncio.TimeoutError:
                 pass
+            finally:
+                self.horcht -= 1
         t = jetzt()
         aus: dict = {"n": self.n, "versatz": int(t.utcoffset().total_seconds()), "auftrag_ab": 0}
         self.gesehen = time.time()
@@ -1586,7 +1657,8 @@ class Geraet:
                 GEAENDERT()
             return
         self.gesehen = self.beruehrt = time.time()
-        self.meldung = None  # wer hinfasst, bestimmt selbst, wie lange die Meldung bleibt
+        if ev in ("tippen", "eingabe"):
+            self.meldung = self.kurz = None  # wer hinfasst, bestimmt selbst, wie lange die Meldung bleibt
         if self.offen:
             self.offen["t"] = self.beruehrt
         if ev in ("laut", "hell"):
@@ -1620,8 +1692,9 @@ class Geraet:
                 await self.sagen(wetter_text(d, a) if was == "sag:wetter" else f"Es ist {t.hour} Uhr {t.minute or ''}".strip() + "." if was == "sag:zeit" else ueberblick_text(d, a, t), zeigen=False)
                 return
             elif was.startswith("ha:") and HA_SCHALTEN:
-                eid = was[3:]
-                if eid in (ansicht().get("ha") or []) and eid.split(".")[0] in SCHALTBAR:
+                erlaubt = [*(ansicht().get("ha") or []), *START.entitaeten(ansicht())]
+                eid = next((e for e in erlaubt if was[3:] in (e, APPS.kurz(e))), "")
+                if eid and eid.split(".")[0] in SCHALTBAR:
                     try:
                         await HA_SCHALTEN(eid)
                     except Exception as exc:  # noqa: BLE001
@@ -1681,9 +1754,10 @@ class Geraet:
             return b""
 
     async def antwort_zeigen(self, frage: str, text: str) -> str:
-        self.meldung = None
         sid = "antwort" + str(int(time.time() * 10) % 100000)  # jede Antwort eine eigene Seite, nie kurz die alte zeigen
         self.antwort = {"id": sid, "frage": frage, "text": text, "t": time.time()}
+        self.kurz_zeigen(sid, ANTWORT_SEK + len(text) / 12)  # so lange zum Vorlesen und Lesen, danach zurück zur Seite davor
+        self.info["seite"], self.meldung = sid, None
         await self.zeichnen()
         return sid
 
@@ -1693,6 +1767,7 @@ class Geraet:
         if not text:
             return
         ton = asyncio.create_task(STIMME(text))
+        await self.seite_fragen()
         sid = await self.antwort_zeigen("", text)
         self.auftrag("zeige", seite=sid)
         if self.z["dnd"] and zeigen:
@@ -1706,6 +1781,7 @@ class Geraet:
         self.jobs[k] = j
         while len(self.jobs) > 5:
             self.jobs.popitem(last=False)
+        self.wecken()  # das Gerät sagt dabei, welche Seite gerade offen ist
         j["task"] = asyncio.create_task(self._runde(j, pcm))
         return k
 
@@ -1882,3 +1958,4 @@ async def minuten():
 
 
 APPS.anschliessen(globals())
+START.anschliessen(globals())
