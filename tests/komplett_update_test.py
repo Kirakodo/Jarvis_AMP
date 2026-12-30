@@ -130,7 +130,7 @@ h.nf_devices, h._devb_devices, h._devb_art = (lambda: geraete), _devs, lambda d:
 h.geraet_befehl, h._devb_ha, h._ha_ready = _befehl, _ha, lambda: True
 
 
-async def fertig(sek=30):
+async def fertig(sek=8):
     t = time.time()
     while not h._ku_stand().get("fertig") and time.time() - t < sek:
         await asyncio.sleep(0.02)
@@ -178,10 +178,10 @@ async def main():
     neu()
     bst["neustart"] = True
     await h.ku_start("Test")
-    t = time.time()   # langsame Testrechner brauchen länger als eine feste Pause
-    while st(h._ku_stand())["server"] != "neustart" and time.time() - t < 20:
+    t = time.time()
+    while st(h._ku_stand())["server"] != "neustart" and time.time() - t < 15:   # langsamer Windows-Runner: warten statt feste Zeit
         await asyncio.sleep(0.02)
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.1)   # der Rest darf danach nicht von selbst weiterlaufen
     z = h._ku_stand()
     check(st(z)["server"] == "neustart" and not z["fertig"] and h._ku_laeuft(z) and "display" not in folge, "Beim Neustart bleibt der Rest offen")
     h._srv_upd["state"] = ""
