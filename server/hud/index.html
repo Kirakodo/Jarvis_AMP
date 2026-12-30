@@ -8128,10 +8128,24 @@ function histContent(m) {
   if (m.role === "user" && m.fuer) return m.fuer;   // „Versuche neu“ steht für die Bitte von vorhin
   return m.role === "assistant" && m.cut ? m.content + `\n\n[Hinweis: Der Nutzer hat diese Antwort beim Vorlesen unterbrochen, nach „…${m.cut}“. Gehe direkt auf seinen Einwand oder seine Zwischenfrage ein; wiederhole nicht alles.]` : m.content;
 }
+/* Der Verlauf, wie ihn der Server für eine Antwort bekommt */
+const chatVerlauf = () => history.filter(m => !m.error && !m.greet && (m.role === "user" || m.role === "assistant")).slice(-40)
+  .map(m => ({ role: m.role, content: histContent(m), ts: m.ts || 0, ...(m.files && m.files.length ? { files: m.files.map(f => f.id) } : {}) }));
+/* Du tippst oder sprichst: Die KI im Cluster liest das Gespräch schon ein, dann kommt das erste Wort schneller */
+const VORLESEN = {
+  t: 0, n: -1, aus: false,
+  los() {
+    if (this.aus || abortCtl || (this.n === history.length && Date.now() - this.t < 60000)) return;
+    this.t = Date.now(); this.n = history.length;
+    fetch("/j/chat/vorlesen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: chatVerlauf().slice(-16) }) })
+      .then(r => { if (r.status === 404 || r.status === 405) this.aus = true; }).catch(() => {});   // älterer Server kennt es nicht
+  },
+};
 function startFollowup() {
   lastVoice = false;
   const secs = +settings.followup || 0;
   if (!wake.on || secs <= 0) return;
+  VORLESEN.los();
   wake.awaitUntil = Date.now() + secs * 1000 + 600;
   setTimeout(() => { if (Date.now() < wake.awaitUntil && !coreState) setCore("listening", "Ich höre noch zu…"); }, 650);
   setTimeout(() => { if (Date.now() >= wake.awaitUntil && coreState === "listening") setCore(""); }, secs * 1000 + 800);
@@ -8867,7 +8881,7 @@ let recorder = null, recChunks = [];
 async function toggleMic() {
   if (recorder && recorder.state === "recording") { recorder.stop(); return; }
   stopSpeaking(); wake.pause();
-  dlog("mic-knopf start");
+  dlog("mic-knopf start"); VORLESEN.los();
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia(MIC.constraints("button"));
@@ -9107,6 +9121,7 @@ const wake = {
     let cmd = m ? (text.slice(0, m.index) + " " + text.slice(m.index + m.length)) : text;
     cmd = cmd.replace(/^[\s,.!?:;-]+|[\s,]+$/g, "").trim();
     if (cmd.replace(/[^\p{L}\p{N}]/gu, "").length < 2) {   // nur „Jarvis“ gesagt
+      VORLESEN.los();
       const warte = STILLE.ms(8000);   // spricht danach niemand, hört Jarvis wieder nur aufs Wachwort
       this.awaitUntil = Date.now() + warte + (settings.voice ? 1500 : 0);
       setCore("listening", "Ich höre, Sir…");
@@ -9304,6 +9319,7 @@ function initPanel(id, node) {
     if (enterNeueZeile()) { ta.setAttribute("enterkeyhint", "enter"); ta.title = "Enter: neue Zeile, senden mit dem Knopf"; }
     ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !enterNeueZeile()) { e.preventDefault(); send(ta.value); } });
     ta.addEventListener("input", autoGrow);
+    ta.addEventListener("input", () => ta.value.trim() && VORLESEN.los());
     node.querySelector("#btn-send").onclick = () => abortCtl && !ta.value.trim() ? CHATBG.stop() : send(ta.value);
   }
 }
@@ -17030,8 +17046,7 @@ const ASSIST = {
   },
   async chat(bot, el, box, ctl) {
     ctl = ctl || abortCtl || new AbortController(); ctl.mode = "stream";
-    const msgs = history.filter(m => !m.error && !m.greet && (m.role === "user" || m.role === "assistant")).slice(-40)
-      .map(m => ({ role: m.role, content: histContent(m), ts: m.ts || 0, ...(m.files && m.files.length ? { files: m.files.map(f => f.id) } : {}) }));
+    const msgs = chatVerlauf();
     let r;
     try {
       r = await fetch("/j/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,

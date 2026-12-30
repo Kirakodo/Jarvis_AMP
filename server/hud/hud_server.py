@@ -127089,7 +127089,7 @@ def clu_uebersicht() -> dict:
              "arbeit": len(_clu_jobs), "erledigt": sum(int(g["zahl"].get("n") or 0) for g in ger), "sek": round(sum(float(g["zahl"].get("sek") or 0) for g in ger))}
     summe["ram"] = round(100 * summe["ram_belegt_gb"] / summe["ram_gb"], 1) if summe["ram_gb"] else 0
     summe["disk"] = round(100 * summe["disk_belegt_gb"] / summe["disk_gb"], 1) if summe["disk_gb"] else 0
-    return {"an": cfg["an"], "modell": LOCAL_MODEL, "summe": summe, "geraete": ger}
+    return {"an": cfg["an"], "modell": LOCAL_MODEL, "summe": summe, "geraete": ger, "chat_zeiten": _lc["zeiten"]}
 
 
 async def _clu_messen(h: dict, m: str) -> None:
@@ -141850,6 +141850,255 @@ def tx_nur_erwaehnt(low: str) -> bool:
     return len(low.split()) > 4 and not _re.search(
         r"\d|\b(?:stell\w*|setz\w*|start\w*|erstell\w*|leg\w*|mach\w*|brauch\w*|neue[rn]?|lösch\w*|loesch\w*|stopp?\w*|abbrechen|brich|beend\w*|aus(?:schalten)?|cancel|zeig\w*|welche\w*|was für|wie ?viele|wie lange|"
         r"liste|noch|gib|minuten?|stunden?|sekunden?|uhr|heute|morgen|übermorgen|abends?|mittags?|früh|halb|viertel|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|" + "|".join(k for k in _NUM if len(k) > 3) + r")\b", low)
+
+
+# =====================================================================
+# Schneller antworten (Sven, 30.12.: „optimiere das Antworten schneller kommen, gerne dafür mehr vom Cluster nutzen“)
+# Bis zum ersten Wort liest das Modell die ganze Anfrage (am PC rund 100 Token/s, also 10 bis 40 s). Was seit der letzten Anfrage am
+# Anfang gleich geblieben ist, hat llama.cpp/Ollama noch im Speicher. Bisher standen Uhrzeit, Gedächtnis-Treffer und Werkzeuge zur Frage
+# ganz vorne, dadurch war nach wenigen Zeilen alles neu. Jetzt:
+#  1. fester Teil (Wesen, Regeln, Kern-Werkzeuge, Wissen über den Nutzer), 2. Verlauf, 3. alles Wechselnde direkt vor der Frage.
+#     Was hier niemand als fest kennt, gilt als wechselnd: Neue Bausteine im System-Text gehen nie verloren, sie kosten nur etwas Zeit.
+#  4. /j/chat/vorlesen: Während du tippst oder sprichst, liest der PC (oder Server) Teil 1 und 2 schon vor.
+# =====================================================================
+_LC_ZEITSATZ = _re.compile(r"Heute ist \w+, der \d\d\.\d\d\.\d{4}, es ist \d\d:\d\d Uhr\.")
+_LC_FEST = (_re.compile(r"Du kannst dich selbst ändern:.*?was du geändert hast\.", _re.S),
+            _re.compile(r"Wer programmiert:.*?gerade gemeldet hat\.", _re.S))
+_LC_WERKZEUGE = _re.compile(r"Du hast Werkzeuge:\n(.*?)\n(Regeln:\n.*?)\nJetzt: ([^\n]*)", _re.S)
+LC_PROFIL = 2500          # Zeichen: so viel Wissen über den Nutzer steht im festen Teil
+LC_LOESEN = ("\n- Löse die Aufgabe ganz: Hol dir fehlende Angaben selbst mit Werkzeugen und liefere das fertige Ergebnis, nicht nur einen Weg dorthin. "
+             "Klappt ein Werkzeug nicht, nimm ein anderes. Frag nur nach, wenn es ohne die Antwort wirklich nicht geht.")
+LC_EXTRA = 6              # so viele Werkzeuge zur Frage zusätzlich zu den Kern-Werkzeugen
+LC_VERLAUF = (12, 14000)  # mehr Nachrichten/Zeichen davor: Ausschnitt neu ansetzen (ein kleiner Rest bleibt)
+LC_VOR_FRISCH = 600.0     # so lange gilt ein Vorlesen als erledigt
+_lc: dict = {"profil": [], "anker": {}, "zeiten": []}
+_LC_VOR: dict[str, dict] = {}   # Gerät -> {"key", "t", "kopf", "task"}
+
+
+def _lc_profil(base: str) -> tuple[str, str, str]:
+    """(Text wie er in base steht, fester Teil, neu Gelerntes). Neues Wissen kommt erst zur Frage, sonst wäre nach jedem Lernen alles neu zu lesen."""
+    try:
+        voll = mem_profile()
+    except Exception:  # noqa: BLE001
+        return "", "", ""
+    if not voll or voll not in base:
+        return "", "", ""
+    kopf, *jetzt = voll.split("\n- ")
+    da, alt = set(mem_profile(90).split("\n- ")[1:]), _lc["profil"]
+    neu = [z for z in jetzt if z not in alt]
+    if not alt or len(neu) > 8 or not all(z in da for z in alt):   # zu viel Neues oder etwas wurde vergessen: neu ansetzen
+        alt, neu = [], []
+        for z in jetzt:
+            if sum(map(len, alt)) + len(z) > LC_PROFIL:
+                break
+            alt.append(z)
+        _lc["profil"] = alt
+        neu = [z for z in jetzt if z not in alt][:8]
+    return voll, "\n- ".join([kopf, *alt]) if alt else "", "\n- ".join(["Außerdem weißt du über ihn:", *neu]) if neu else ""
+
+
+def _lc_darf(t: dict, pc: bool) -> bool:
+    return (t["where"] != "pc" or pc) and _tool_policy(t["name"], t["risk"]) != "aus"
+
+
+def _lc_zeile(t: dict) -> str:
+    return f"- {t['name']}(" + ", ".join(f"{k}{'' if req else '?'}: {typ}" for k, (typ, req, _d) in t["params"].items()) + f"): {t['desc'][:220]}"
+
+
+def _lc_kern(dev: str) -> list[str]:
+    pc = bool(_pc_target(dev))
+    return [_lc_zeile(t) for n in _LOCAL_CORE if (t := TOOLS.get(n)) and _lc_darf(t, pc)]
+
+
+def _lc_extra(text: str, dev: str) -> list[str]:
+    """Werkzeuge außer den Kern-Werkzeugen, die wirklich zur Frage passen, das beste zuerst. Ein Wort zählt umso mehr, je weniger Werkzeuge
+    es nennen: „stell“ steckt in Dutzenden („einstellung“, „bestellen“, „wiederherstellen“), „spotify“ nur in den richtigen."""
+    pc = bool(_pc_target(dev))
+    alle = {t["name"]: (_norm_de(t["name"]).lower(), _norm_de(t["desc"]).lower()) for t in TOOLS.values() if _lc_darf(t, pc)}
+    punkte: dict[str, float] = {}
+    for w in {w[:7] for w in _re.findall(r"[a-z0-9]{3,}", _norm_de(text or "").lower()) if w not in _PICK_STOP}:
+        rx = _re.compile(r"(?<![a-z0-9])" + w if len(w) < 6 else w)   # kurze Wörter nur am Wortanfang
+        treffer = {n: 3.0 if rx.search(name.replace("_", " ")) else 1.0 for n, (name, desc) in alle.items() if rx.search(name.replace("_", " ")) or rx.search(desc)}
+        for n, p in treffer.items():
+            punkte[n] = punkte.get(n, 0.0) + p * _math.log(len(alle) / len(treffer))
+    ab = max(3.0, 0.45 * max(punkte.values(), default=0.0))   # auch an den Kern-Werkzeugen gemessen: Passt „timer“ genau, braucht es nichts dazu
+    return [n for p, n in sorted((-p, n) for n, p in punkte.items()) if -p >= ab and n not in _LOCAL_CORE][:LC_EXTRA]
+
+
+def _lc_teilen(base: str, dev: str, text: str) -> tuple[str, str]:
+    """(fester Teil, Wechselndes zu dieser Frage) aus dem System-Text."""
+    fest: list[str] = []
+    rest = base or "Du bist Jarvis, ein hilfreicher Assistent."
+
+    def nimm(stueck: str, als: str | None = None) -> None:
+        nonlocal rest
+        if stueck and stueck.strip() and stueck in rest:
+            rest = rest.replace(stueck, "", 1)
+            if (als if als is not None else stueck).strip():
+                fest.append((stueck if als is None else als).strip())
+    m = _LC_ZEITSATZ.search(rest)
+    if m:
+        nimm(rest[:m.start()])
+    nimm(rules_prompt())
+    for rx in _LC_FEST:
+        if m := rx.search(rest):
+            nimm(m.group(0))
+    nimm(_person_prompt(dev))
+    nimm(_FB_HINT)
+    voll, profil, dazu = _lc_profil(rest)
+    nimm(voll, "")
+    rest = _agent2_system_local(rest.strip() or " ", dev, text)   # alle Zusätze (Links, Erfahrungen, Geräte …) wie bisher
+    nimm(DATEI_REGEL_KURZ)
+    nimm(INJEKTION_REGEL)
+    m = _LC_WERKZEUGE.search(rest)
+    if m:
+        kern, extra = _lc_kern(dev), [_lc_zeile(TOOLS[n]) for n in _lc_extra(text, dev)]
+        regeln = m.group(2)
+        if _clu_modell(LOCAL_MODEL) in (_MDL_QWEN4, _MDL_UNZENSIERT):   # das große Modell darf Aufträge mit mehreren Schritten zu Ende bringen, das kleine verläuft sich
+            regeln = _re.sub(r"Höchstens \d+ Werkzeuge", f"Höchstens {max(1, min(int(_as_settings()['steps']), 12))} Werkzeuge", regeln)
+        fest.append("Du hast Werkzeuge:\n" + "\n".join(kern) + "\n" + regeln + LC_LOESEN)
+        rest = rest.replace(m.group(0), ("Dazu diese Werkzeuge, sie passen zur Frage:\n" + "\n".join(extra) + "\n" if extra else "") + "Jetzt: " + m.group(3), 1)
+    if profil:
+        fest.append(profil)   # zuletzt: Ändert sich das Wissen, bleibt alles davor gültig
+    return "\n\n".join(fest), _re.sub(r"\n{3,}", "\n\n", "\n\n".join(x for x in (dazu, rest.strip()) if x)).strip()
+
+
+def _lc_verlauf(dev: str, davor: list[dict]) -> list[dict]:
+    """Letzte Nachrichten vor der Frage. Der Anfang bleibt über mehrere Fragen derselbe und springt dann auf einmal weiter."""
+    alle = [{"role": m["role"], "content": m["content"][:2500] if isinstance(m.get("content"), str) else m.get("content")} for m in davor]
+    lang = lambda z: sum(len(str(m["content"])) for m in z)  # noqa: E731
+    anker = _lc["anker"].get(dev)
+    i = next((i for i, m in enumerate(alle) if m["role"] == "user" and m["content"] == anker), None)
+    if i is None or len(alle) - i > LC_VERLAUF[0] or lang(alle[i:]) > LC_VERLAUF[1]:
+        i = max(0, len(alle) - (LC_VERLAUF[0] if i is None and lang(alle[-LC_VERLAUF[0]:]) <= LC_VERLAUF[1] else LC_VERLAUF[0] // 2))
+        while i < len(alle) and (alle[i]["role"] != "user" or lang(alle[i:]) > LC_VERLAUF[1]):
+            i += 1
+        _lc["anker"].pop(dev, None)
+        if i < len(alle):
+            _lc["anker"][dev] = alle[i]["content"]
+            while len(_lc["anker"]) > 200:
+                _lc["anker"].pop(next(iter(_lc["anker"])))
+    return alle[i:]
+
+
+def _lc_frage(neben: str, frage: str) -> str:
+    return f"HINTERGRUND von Jarvis zu dieser Nachricht (nicht vom Nutzer; nutze nur, was passt, erwähne ihn nicht):\n{neben}\nSteht die Antwort schon hier oder oben, antworte gleich. Soll etwas getan oder nachgesehen werden, antworte zuerst nur mit dem Werkzeug-JSON: Ohne Werkzeug ist nichts passiert.\nENDE HINTERGRUND\n\nNachricht des Nutzers:\n{frage}"
+
+
+def _local_convo(convo: list, ctx: dict) -> list:  # noqa: F811 - Gleichbleibendes zuerst, Wechselndes direkt vor die Frage
+    dev = str(ctx.get("dev") or "?")
+    # Plan für mehrteilige Aufträge, „der Nutzer sagt, dass etwas nicht stimmt“, was wirklich ausgeführt wurde: hängt am System-Text der
+    # Internet-KIs. Das lokale Modell bekam davon nichts mit, der Plan wurde also gemacht und dann weggeworfen.
+    voll, anfang = str((convo[0] if convo else {}).get("content") or ""), str(ctx.get("_lc_anfang") or "")
+    zusatz = voll[len(anfang):].strip() if anfang and voll.startswith(anfang) else ""
+    if "_lc" not in ctx:   # erster Aufruf dieser Frage: sie ist die letzte Nachricht des Nutzers, danach kommen nur Werkzeug-Schritte
+        kopf, neben = _lc_teilen(ctx.get("base_system") or "", dev, ctx.get("text") or "")
+        i = next((i for i in range(len(convo) - 1, 0, -1) if convo[i].get("role") == "user"), len(convo))
+        ctx["_lc"] = {"i": i, "kopf": kopf, "neben": neben, "davor": _lc_verlauf(dev, convo[1:i])}
+    x = ctx["_lc"]
+    out = [{"role": "system", "content": x["kopf"]}, *x["davor"]]
+    for n, m in enumerate(convo[x["i"]:]):
+        c = m.get("content")
+        c = c[:2500] if isinstance(c, str) else c
+        out.append({"role": m["role"], "content": _lc_frage("\n\n".join(z for z in (x["neben"], zusatz) if z), c) if n == 0 and isinstance(c, str) else c})
+    schritte = len(x["davor"]) + 2
+    if len(out) - schritte > 10:   # sehr viele Werkzeug-Schritte: die ältesten weglassen, Frage und Verlauf bleiben
+        out = out[:schritte] + out[schritte + (len(out) - schritte - 10 + 1) // 2 * 2:]
+    return out
+
+
+_lc_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811 - merkt sich den System-Text, bevor Plan & Co. dazukommen
+    if convo and convo[0].get("role") == "system":
+        ctx.setdefault("_lc_anfang", str(convo[0].get("content") or ""))
+    async for ev in _lc_prev_agent_events(convo, ctx, stream):
+        yield ev
+
+
+# ---------------- Vorlesen, während du tippst oder sprichst ----------------
+async def _lc_vor_modell() -> str:
+    """Lokales Modell, das im Gespräch zuerst antwortet. "" = eine Internet-KI ist zuerst dran oder nichts bereit."""
+    if PREFS_UPSTREAM or not _as_settings()["agent"] or not _local_agent_conf() or _schutz["grund"]:
+        return ""
+    await _ollama_installed_refresh()
+    s = _secrets_load()
+    off, intern = _ai_off(s), not _flag(s, "chat_external", True)
+    ext = set() if intern else {c["provider"] for c in _ai_confs() if c["model"]}
+    tok = _KI_TASK.set("chat")
+    try:
+        for p in _ai_order_full(s):
+            if p in off:
+                continue
+            m = _ai_local_model(p)
+            if m and _ai_local_ready(p):
+                return m
+            if not m and p in ext:
+                return ""
+    finally:
+        _KI_TASK.reset(tok)
+    return ""
+
+
+async def _lc_vorlesen(modell: str, msgs: list[dict]) -> None:
+    try:
+        async for _ in _ollama_stueck(modell, msgs, 1, 0.0, 120.0):
+            pass
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - nur ein Vorsprung, die Frage selbst geht auch ohne
+        print(f"[Chat] Vorlesen: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
+
+
+@app.post("/j/chat/vorlesen")
+async def j_chat_vorlesen(request: Request):
+    """Das HUD meldet: Gleich kommt eine Nachricht. Das Modell liest den festen Teil und das Gespräch bis hierher schon ein."""
+    try:
+        roh = (await request.json()).get("messages") or []
+        hist = [{"role": m["role"], "content": str(m["content"])[:6000]} for m in roh if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content")][-16:]
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    dev = _device_id(request)
+    modell = await _lc_vor_modell()
+    if not modell or _ki_live["n"] or any(v["task"] and not v["task"].done() for v in _LC_VOR.values()):
+        return {"ok": False}
+    base = [chat_system_prompt(), _person_prompt(dev), mem_profile() if _flag(_secrets_load(), "mem_context", True) else "", _FB_HINT]
+    kopf, _neben = _lc_teilen("\n\n".join(x for x in base if x), dev, "")
+    msgs = [{"role": "system", "content": kopf}, *_lc_verlauf(dev, hist), {"role": "user", "content": "…"}]
+    key = hashlib.sha256(_json.dumps([modell, msgs], ensure_ascii=False).encode()).hexdigest()
+    alt = _LC_VOR.get(dev) or {}
+    if alt.get("key") == key and time.time() - alt["t"] < LC_VOR_FRISCH:
+        return {"ok": False}
+    while len(_LC_VOR) > 100:
+        _LC_VOR.pop(next(iter(_LC_VOR)))
+    _LC_VOR[dev] = {"key": key, "t": time.time(), "kopf": kopf, "task": asyncio.create_task(_lc_vorlesen(modell, msgs))}
+    return {"ok": True}
+
+
+_lc_prev_ollama_stream = _ollama_stream
+
+
+async def _ollama_stream(model: str, messages: list, max_tokens: int, temperature: float, timeout: float, ende: dict | None = None):  # noqa: F811
+    t0, kopf, erstes = time.time(), str(messages[0].get("content") or "") if messages else "", 0.0
+    for v in list(_LC_VOR.values()):
+        if (t := v["task"]) and not t.done():
+            if v["kopf"] == kopf:   # liest genau diesen Anfang schon: kurz warten statt daneben noch einmal zu lesen
+                await asyncio.wait({t}, timeout=90)
+            else:
+                t.cancel()   # deine Frage geht vor
+    warten = time.time() - t0
+    async for piece in _lc_prev_ollama_stream(model, messages, max_tokens, temperature, timeout, ende):
+        if not erstes:
+            erstes = time.time() - t0
+            _lc["zeiten"] = [*_lc["zeiten"][-29:], {"t": int(t0), "erstes_wort": round(erstes, 1), "vorlesen": round(warten, 1),
+                                                    "zeichen": sum(len(str(m.get("content") or "")) for m in messages), "nachrichten": len(messages)}]
+        yield piece
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
 
 
 if __name__ == "__main__":

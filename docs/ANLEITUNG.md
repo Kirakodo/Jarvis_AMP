@@ -3687,3 +3687,11 @@ Auf einem Gerät, auf dem du schon angemeldet bist, z. B. um ein weiteres Gerät
 
 Jede Anzeige steht im Ereignis-Protokoll (AMP-Konsole), die anderen Geräte bekommen eine Meldung. Das Passwort selbst
 steht nie im Chat, in Logs oder im Gedächtnis. Höchstens 5 Anfragen je Gerät und Stunde.
+
+## Schnellere Antworten im Chat
+
+- Die KI merkt sich den gleichbleibenden Anfang (Wesen, Regeln, Werkzeuge, Gespräch) und liest nur noch Neues. Uhrzeit, Gedächtnis-Treffer und
+  passende Werkzeuge stehen direkt bei deiner Frage.
+- Während du tippst oder sprichst, liest der PC das Gespräch schon vor (ist er aus, macht es der Server). Bei Internet-KIs zuerst passiert das nicht.
+- Je Frage kommen höchstens sechs wirklich passende Werkzeuge dazu. Bei Aufträgen mit mehreren Schritten bekommt auch das lokale Modell den Plan.
+- Nachsehen, wie schnell es war: `/j/cluster` → `chat_zeiten` (Sekunden bis zum ersten Wort, ohne Inhalte).
