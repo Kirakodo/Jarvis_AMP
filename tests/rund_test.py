@@ -1055,12 +1055,16 @@ with TestClient(h.app) as c:
     war = z["hintergrund"]
     z = c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"hintergrund": "nebel" if war != "nebel" else "waben"}}).json()["ansicht"]
     check("hintergrund" not in z["eigen_look"], "Hintergrund am Zifferblatt geändert: gilt auch für die Startseite")
+    # Im Nachtmodus (22 bis 7 Uhr) zeigt das Display nur die Uhr ohne Tippflächen: für diese Prüfung aus, danach wie vorher
+    nacht_war = h.spot_ansicht_get("rund")["ansicht"]["nacht"]
+    c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"nacht": False}})
     s = c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"eigen_an": True, "eigen": [{"art": "boese"}, 5, {"art": "uhr", "x": 9999, "y": "x", "g": 1, "f": "rot", "t": "loeschen"},
         {"art": "ha", "x": 233, "y": 300, "w": "light.flur"}, {"art": "ha", "x": 100, "y": 300, "w": "../etc"}, {"art": "knopf", "x": 233, "y": 400, "t": "licht"}]}}).json()["ansicht"]["eigen"]
     check([e["art"] for e in s] == ["uhr", "ha", "ha", "knopf"] and s[0] == {"art": "uhr", "x": 456, "y": 233, "g": 25, "f": "", "w": "", "t": ""} and s[2]["w"] == "", "Startseite: nur Gültiges wird gespeichert " + str(s))
     lauf(g.zeichnen(True))
     u = seite(c.get(T3, headers=K2).json(), "uhr")
     check([f[4] for f in u["f"]].count("ha:light.flur") == 1 and "auf:licht" in str(u["f"]) + str([f[4] for f in u["f"]]).replace("seite:licht", "auf:licht"), "Startseite am Display: Lampe und Knopf antippbar " + str(u["f"]))
+    c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"nacht": nacht_war}})
     geschaltet.clear()
     tipp3("ha:light.flur")
     check(geschaltet, "Lampe auf der Startseite schaltet")
