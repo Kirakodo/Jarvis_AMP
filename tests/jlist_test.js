@@ -25,5 +25,11 @@ const m = listHtml("Status ok.\n\nLetzte Anrufe:\n- **15.12. 13:54** ⟶ Test\n-
 ok(m.includes('<p class="jl-lead">Letzte Anrufe:</p><ul class="jl"><li><b>15.12. 13:54</b>'), "Telefon-Liste mit Zeit fett: " + m);
 ok(/function jlAuto/.test(s) && /\.hint, \.st, \.jl-auto/.test(s), "Auto-Liste für Hinweis-/Status-Felder");
 ok(/jlOut\(o,\(d\.antwort/.test(s), "Telefon-Stand nutzt Liste");
+// Einfrieren (30.12.2026): ein langer Status mit " · ", der keine Liste wird, darf nicht endlos neu gesetzt werden
+{ let n = 0; const el = { childElementCount: 0, _t: "x", get textContent() { return this._t; }, set textContent(v) { n++; this._t = v; }, classList: { add() {}, remove() {} } };
+  const t = "1 Bereich geht nicht, 2 mit gleichem Schlüssel · geprüft vor 3 Min.";
+  jlOut(el, t); jlOut(el, t); jlOut(el, t);
+  ok(n === 1, "gleicher Text wird nur einmal gesetzt: " + n);
+  ok(/class="st jl-nie" id="zp-st"/.test(s), "Status der Zugangsdaten wird nie zur Liste"); }
 if (fehler.length) { console.log("FEHLER:\n" + fehler.join("\n")); process.exit(1); }
 console.log("Listen OK");

@@ -78,6 +78,8 @@ async def main():
     check(rufe[-1]["zeit"] == 100.5 and rufe[-1]["wer"] == "jarvis" and st[0]["anbieter"] == "gemini", "Ergebnis mit Prüfzeit gemeldet")
     check(not st[0]["ok"] and "ungültig" in st[0]["text"], "toter Schlüssel erkannt: " + st[0]["text"])
     check(st[0]["fp"] == hashlib.sha256(ALT.encode()).hexdigest()[:12], "Kurzcode zum Vergleichen dabei")
+    check(st[0]["ende"] == ALT[-3:], "letzte 3 Zeichen für die Anzeige dabei")
+    check(h._mask("abcdefghijkl") == "••••••jkl" and h._mask("kurz") == "••••", "Anzeige überall mit den letzten 3 Zeichen")
     check(ALT not in json.dumps(rufe), "nie ein Schlüssel in der Meldung")
     check(bot and bot[-1][1] == "/api/ki" and bot[-1][2]["ki"][0]["key"] == ALT, "Botserver bekommt die KIs")
 

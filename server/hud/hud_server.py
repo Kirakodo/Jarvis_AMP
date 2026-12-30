@@ -3492,7 +3492,7 @@ def _mask(v: str) -> str:
         return ""
     if "\n" in v.strip():
         return f"{len([x for x in v.splitlines() if x.strip()])} Einträge gespeichert"
-    return "••••••" + v[-4:] if len(v) > 8 else "••••"
+    return "••••••" + v[-3:] if len(v) > 8 else "••••"   # überall die letzten 3 Zeichen (Sven, 30.12.2026)
 
 
 @app.get("/j/secrets")
@@ -97285,7 +97285,7 @@ def _dc_view(b: dict) -> dict:
             "bleiben_kanal": b.get("bleiben_kanal") or "", "status_text": b.get("status_text") or "",
             "verifiziert_rolle": b.get("verifiziert_rolle") or "", "rollen_sync": bool(b.get("rollen_sync")),
             "lautstaerke": int(b.get("lautstaerke") or 60), "app_id": b.get("app_id") or "", "avatar": b.get("avatar") or "",
-            "nachrichten_intent": bool(b.get("nachrichten_intent")), "token_ende": "…" + str(b.get("token", ""))[-4:],
+            "nachrichten_intent": bool(b.get("nachrichten_intent")), "token_ende": "…" + str(b.get("token", ""))[-3:],
             "mitglieder_intent": bool(b.get("mitglieder_intent")) and not r.get("ohne_mitglieder"), "auto": _dca_cfg(b), "auto_hinweise": _dca_hinweise(b),
             "einladen": _dc_invite(b["app_id"]) if b.get("app_id") else "", "status": _dc_status(b["id"]), "fehler": r.get("fehler") or "",
             "server": guilds, "created": b.get("created") or 0,
@@ -140103,7 +140103,7 @@ async def kik_stand() -> list[dict]:
             t = "Schlüssel ungültig oder gelöscht"
         k = str(_secrets_load().get(f"ai_{p}_key") or "")
         return {"anbieter": p, "modell": str(r.get("model") or ""), "ok": bool(r.get("ok")), "text": t[:200],
-                "fp": hashlib.sha256(k.encode()).hexdigest()[:12] if k else ""}   # Kurzcode: teilen sich zwei Apps einen Schlüssel?
+                "fp": hashlib.sha256(k.encode()).hexdigest()[:12] if k else "", "ende": k[-3:] if len(k) > 8 else ""}   # Kurzcode: teilen sich zwei Apps einen Schlüssel?
     return list(await asyncio.gather(*(einer(p) for p in kik_anbieter())))
 
 
