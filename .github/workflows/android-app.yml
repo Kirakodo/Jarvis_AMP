@@ -135,6 +135,18 @@ jobs:
           fi
           echo "JARVIS_KEYSTORE=$RUNNER_TEMP/jarvis.jks" >> "$GITHUB_ENV"
 
+      - name: KI-Programm für alte Handys (llama.cpp) aus dem Zwischenspeicher
+        if: env.BAU_HELFER == '1'
+        id: ki
+        uses: actions/cache@v5
+        with:
+          path: android/helfer/src/main/jniLibs
+          key: helfer-ki-arm64-${{ hashFiles('android/helfer/ki_bauen.sh') }}
+
+      - name: KI-Programm für alte Handys bauen
+        if: env.BAU_HELFER == '1' && steps.ki.outputs.cache-hit != 'true'
+        run: android/helfer/ki_bauen.sh arm64-v8a
+
       - name: APK bauen (nur geänderte Geräte)
         if: env.BAU_ETWAS == '1'
         working-directory: android
@@ -164,9 +176,9 @@ jobs:
           [ "$BAU_UHR" = 1 ] && cp wear/build/outputs/apk/release/wear-release.apk "$RUNNER_TEMP/apk/jarvis-uhr.apk"
           if [ "$BAU_HELFER" = 1 ]; then
             cp helfer/build/outputs/apk/release/helfer-release.apk "$RUNNER_TEMP/apk/jarvis_helfer.apk"
-            # Ohne diese Bibliotheken könnte das Handy keine Aufnahmen abschreiben
+            # Ohne diese Bibliotheken könnte das Handy keine Aufnahmen abschreiben und kein Sprachmodell rechnen
             unzip -l "$RUNNER_TEMP/apk/jarvis_helfer.apk" | tee /tmp/helfer.txt | grep '\.so$'
-            for l in arm64-v8a/libjarvis_helfer.so arm64-v8a/libggml-cpu-android_armv8.0_1.so armeabi-v7a/libjarvis_helfer.so; do
+            for l in arm64-v8a/libjarvis_helfer.so arm64-v8a/libggml-cpu-android_armv8.0_1.so armeabi-v7a/libjarvis_helfer.so arm64-v8a/libjarvis_ki.so arm64-v8a/libjarvis_ki_alt.so; do
               grep -q "lib/$l" /tmp/helfer.txt || { echo "::error::$l fehlt in jarvis_helfer.apk"; exit 1; }
             done
           fi

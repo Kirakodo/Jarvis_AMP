@@ -33,6 +33,8 @@ final class Handy implements Kern.Geraet {
     private boolean heiss;
     private long cpuT, cpuMs;
     private float cpu;
+    /** Das Sprachmodell rechnet in einem eigenen Programm: dessen Rechenzeit gehört zur Anzeige dazu. */
+    volatile Ki ki;
     volatile float akku;
     volatile int voll;
     volatile boolean strom;
@@ -94,6 +96,24 @@ final class Handy implements Kern.Geraet {
         return Math.max(1, Runtime.getRuntime().availableProcessors());
     }
 
+    /** Kerne, die schneller takten als die langsamsten (big.LITTLE). Sind alle gleich oder nichts lesbar: alle. */
+    @Override
+    public int schnelleKerne() {
+        int n = kerne(), schnell = 0;
+        long[] f = new long[n];
+        long min = Long.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/sys/devices/system/cpu/cpu" + i + "/cpufreq/cpuinfo_max_freq"))) {
+                f[i] = Long.parseLong(r.readLine().trim());
+                min = Math.min(min, f[i]);
+            } catch (Exception e) {
+                return n;
+            }
+        }
+        for (long x : f) if (x > min) schnell++;
+        return schnell == 0 ? n : schnell;
+    }
+
     @Override
     public long freiMb() {
         ActivityManager.MemoryInfo m = speicher();
@@ -102,7 +122,8 @@ final class Handy implements Kern.Geraet {
 
     /** Android zeigt Apps die CPU-Last des ganzen Handys nicht mehr, hier läuft aber praktisch nur der Helfer. */
     private synchronized float cpu() {
-        long t = SystemClock.elapsedRealtime(), ms = Process.getElapsedCpuTime();
+        Ki k = ki;
+        long t = SystemClock.elapsedRealtime(), ms = Process.getElapsedCpuTime() + (k == null ? 0 : k.cpuMs());
         if (t - cpuT >= 1000) {
             if (cpuT > 0) cpu = Math.min(100f, 100f * (ms - cpuMs) / (t - cpuT) / kerne());
             cpuT = t;

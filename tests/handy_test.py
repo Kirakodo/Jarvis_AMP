@@ -238,7 +238,7 @@ class Api(BaseHTTPRequestHandler):
 
     def do_GET(self):
         code = self.path.strip("/")
-        b = probe if code == "probe.bin" else json.dumps(lineage(code, [f"lineage-23.0-20261220-nightly-{code}-signed.zip", "recovery.img", "vbmeta.img", "boot.img"])).encode()
+        b = probe if code in ("probe.bin", "ki.bin") else json.dumps(lineage(code, [f"lineage-23.0-20261220-nightly-{code}-signed.zip", "recovery.img", "vbmeta.img", "boot.img"])).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
@@ -988,14 +988,17 @@ else:
                 time.sleep(5 * (n + 1))
     j = ROOT / "android" / "helfer" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "helfer"
     env = {k: v for k, v in os.environ.items() if k not in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS")}
-    c = subprocess.run(["javac", "-encoding", "UTF-8", "-cp", str(jar), "-d", str(tmp / "java"), *[str(j / f"{n}.java") for n in ("Kern", "Netz", "Modelle", "Protokoll")], str(ROOT / "tests" / "handy" / "HelferProbe.java")],
+    c = subprocess.run(["javac", "-encoding", "UTF-8", "-cp", str(jar), "-d", str(tmp / "java"), *[str(j / f"{n}.java") for n in ("Kern", "Netz", "Modelle", "Protokoll", "Ki")], str(ROOT / "tests" / "handy" / "HelferProbe.java")],
                        capture_output=True, text=True, env=env)
     check(c.returncode == 0, "App-Kern übersetzt " + c.stderr[-600:])
     (tmp / "app").mkdir()
+    (tmp / "app" / "frei").write_text("1400")   # so viel Arbeitsspeicher ist frei (MB), wie beim Galaxy S6
+    att = ROOT / "tests" / "handy" / "llama_attrappe.py"
+    env["ATTRAPPE"] = str(tmp / "app")
     h._app_latest["je"] = {"helfer": "2.0.999"}
     h._app_latest["t"], h._app_latest["v"] = time.time(), "2.0.1"
     app = subprocess.Popen(["java", "-cp", f"{tmp / 'java'}{os.pathsep}{jar}", "de.devsven.jarvis.helfer.HelferProbe", str(tmp / "app"), f"http://127.0.0.1:{P}", hid, tok,
-                            f"http://127.0.0.1:{api.server_port}/", str(len(probe)), hashlib.sha256(probe).hexdigest()], stdout=open(tmp / "app.log", "w"), stderr=subprocess.STDOUT, env=env)
+                            f"http://127.0.0.1:{api.server_port}/", str(len(probe)), hashlib.sha256(probe).hexdigest(), sys.executable, str(att)], stdout=open(tmp / "app.log", "w"), stderr=subprocess.STDOUT, env=env)
     stand = lambda: (tmp / "app" / "stand").read_text("utf-8") if (tmp / "app" / "stand").exists() else ""  # noqa: E731
     log = lambda: (tmp / "app.log").read_text("utf-8", "replace")  # noqa: E731
     try:
@@ -1043,6 +1046,78 @@ else:
         async def ton():
             return await h._clu_text(h._clu_helfer[hid], "abschrift", {"modell": name, "sprache": "de"}, b"\0" * 64000, 60.0)
         check(run(ton()) == "[handy 2]", "Handy schreibt ein Stück Aufnahme ab")
+
+        # ---- KI auf dem Handy: kleines Modell für Hintergrund-Arbeit (Sven 30.12.: „Ich sehe die Handys immer nur bei 0 %“) ----
+        H, M, GROSS, vorher = h._clu_helfer[hid], h._MDL_SCHNELL, h._MDL_QWEN4, h.LOCAL_MODEL
+        h.LOCAL_MODEL = GROSS   # wie bei Sven: Hauptmodell ist Qwen 4
+        konsole = lambda: "\n".join(h._handy_liste()[0]["konsole"])  # noqa: E731
+        zeilen = lambda: [json.loads(z) for z in (tmp / "app" / n).read_text("utf-8").splitlines()] if (tmp / "app" / (n := "fragen.jsonl")).exists() else []  # noqa: E731
+        lebt = lambda: (tmp / "app" / "pid").exists() and os.path.exists(f"/proc/{(tmp / 'app' / 'pid').read_text()}") if os.name != "nt" else True  # noqa: E731
+        check(bis(lambda: "zu wenig freien Arbeitsspeicher" in konsole(), 20) and not H["status"].get("ki") and "Arbeitsspeicher" in str(H["status"].get("ki_grund")),
+              f"Handy mit wenig Arbeitsspeicher lädt kein KI-Modell und sagt warum: {H['status'].get('ki_grund')}")
+        check(not (tmp / "app" / "starts.jsonl").exists(), "und startet dafür nichts")
+        (tmp / "app" / "frei").write_text("4900")   # wie beim Galaxy S10
+        check(bis(lambda: H["status"].get("ki") and M in (H["status"].get("modelle") or {}), 40), "Handy mit genug Arbeitsspeicher: KI-Modell geladen, geprüft und gemessen")
+        st = H["status"]
+        check(st.get("ki_tempo") == 4.0 and st.get("ki_lesen") == 20.0 and H["tempo"].get(M) == 4.0, f"Tempo steht am Server: schreibt {st.get('ki_tempo')}, liest {st.get('ki_lesen')} Token/s")
+        start = json.loads((tmp / "app" / "starts.jsonl").read_text("utf-8").splitlines()[0])
+        ar = start["args"]
+        check(start["key"] and ar[ar.index("--host") + 1] == "127.0.0.1" and ar[ar.index("-t") + 1] == "4" and ar[ar.index("--cache-ram") + 1] == "0" and ar[ar.index("-np") + 1] == "1",
+              "KI-Programm: nur auf dem Handy erreichbar, mit Schlüssel, nur die schnellen Kerne, ohne Zwischenspeicher im RAM")
+        check(bis(lambda: not lebt(), 15) and bis(lambda: stand().startswith("bereit"), 10), "nach dem Messen gehört der Arbeitsspeicher wieder dem Handy")
+        g = next(x for x in h.clu_uebersicht()["geraete"] if x["id"] == hid)
+        check(g["ki"] and g["ki_tempo"] == 4.0 and g["modelle"] == [M], "Karte im Cluster zeigt Modell und Tempo")
+
+        frage = {"model": GROSS, "messages": [{"role": "system", "content": "Du bist Jarvis."}, {"role": "user", "content": "Fasse zusammen"}], "stream": False, "think": False,
+                 "options": {"temperature": 0.2, "num_predict": 50}}
+        check(h._clu_welches(H, GROSS, frage, "hintergrund") == M and h._clu_welches(H, M, {**frage, "model": M}, "code") == M, "Hintergrund-Arbeit darf das Handy mit dem kleinen Modell machen")
+        check(not h._clu_welches(H, GROSS, frage, "code") and not h._clu_welches(H, GROSS, {**frage, "messages": [{"role": "user", "content": "x", "images": ["iVBOR"]}]}, "hintergrund")
+              and not h._clu_welches(H, GROSS, frage, "bild"), "Programmieren und Bilder bleiben beim großen Modell")
+        check(not h._clu_welches(H, GROSS, {**frage, "messages": [{"role": "user", "content": "x" * 40000}]}, "hintergrund"), "sehr lange Texte auch: das Handy bräuchte dafür viele Minuten")
+        check(h._clu_waehle(GROSS, True, frage) is None, "auf eine Antwort, auf die du wartest, lässt dich kein Handy warten")
+        tk = h._KI_TASK.set("hintergrund")
+        check(h._clu_waehle(GROSS, False, frage) is None, "ist der Server frei, rechnet er selbst mit dem großen Modell")
+        h._clu["lokal"] += 1
+
+        async def ki(body):
+            async with h.httpx.AsyncClient(timeout=60) as c:
+                return await h._clu_post(c, "/api/chat", body, False)
+        try:
+            check(h._clu_waehle(GROSS, False, frage) is H, "ist der Server beschäftigt, übernimmt das Handy Hintergrund-Arbeit")
+            n0 = H["zahl"].get("ki", 0)
+            a = run(ki(frage)).json()
+            check(a["message"]["content"] == "Händy sagt hallo" and a["model"] == M and a["eval_count"] == 40, f"Antwort vom Handy: {a.get('message')}")
+            f = zeilen()[-1]
+            check(f["schluessel"] and f["model"] == M and f["max_tokens"] == 50 and f["temperature"] == 0.2 and f["messages"][0]["content"] == "Du bist Jarvis."
+                  and f["chat_template_kwargs"] == {"enable_thinking": False}, "Anfrage kommt vollständig beim Modell an")
+            check(bis(lambda: any("KI-Antwort fertig" in z for z in h._handy_liste()[0]["konsole"]), 10), "Konsole zeigt die fertige KI-Antwort")
+            check(H["zahl"].get("ki", 0) == n0 + 1, "und steht im Zähler des Handys")
+            check(bis(lambda: stand().startswith("bereit"), 10) and lebt(), "Modell bleibt für die nächste Frage kurz geladen")
+            fut = asyncio.run_coroutine_threadsafe(ki({**frage, "messages": [{"role": "user", "content": "LANG"}]}), h._clu["loop"])
+            check(bis(lambda: stand().startswith("rechnet") and zeilen()[-1].get("messages", [{}])[-1].get("content") == "LANG", 20), "Handy schreibt an einer langen Antwort")
+            (tmp / "app" / "grund").write_text("Abkühlpause: Akku ist 41 °C warm", "utf-8")
+            t0 = time.time()
+            check(bis(lambda: not lebt(), 12), f"Akku zu warm: KI-Programm ist nach {time.time() - t0:.1f} s beendet")
+            try:
+                fut.result(40)
+                weiter = False
+            except Exception:  # noqa: BLE001 - im Test gibt es am Server kein Ollama
+                weiter = True
+            check(weiter, "und der Server rechnet selbst weiter")
+            (tmp / "app" / "grund").unlink()
+            bis(lambda: stand().startswith("bereit") and h._clu_bereit(), 40)
+            H["pause"] = 0
+            a = run(ki(frage)).json()
+            check(a["message"]["content"] == "Händy sagt hallo" and lebt(), "nach der Pause antwortet das Handy wieder")
+            check(bis(lambda: not lebt(), 20) and bis(lambda: "KI-Modell aus dem Speicher" in konsole(), 10), "ohne Arbeit gibt das Handy den Arbeitsspeicher wieder frei")
+            check(h.clu_schnell(False)["ok"] and not h._clu_welches(H, GROSS, frage, "hintergrund") and not (run(h._clu_wunsch(True)).get("ki")),
+                  "„Immer Qwen 4 nehmen“ gilt auch für die Handys")
+            h.clu_schnell(True)
+        finally:
+            h._clu["lokal"] -= 1
+            h._KI_TASK.reset(tk)
+            h.LOCAL_MODEL = vorher
+
         r = h.clu_schalten("mein Handy", an=False)
         check(r.get("ok") and bis(lambda: stand().startswith("aus"), 15), "„Handy soll nicht mehr mitrechnen“ kommt am Handy an")
         h.clu_schalten("Handy", an=True)

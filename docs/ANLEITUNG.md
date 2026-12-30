@@ -3256,6 +3256,11 @@ liegen auf der Grafikkarte, der Rest im Arbeitsspeicher. So läuft es auch, wenn
 
 Ein altes Handy gibt nur noch seine Rechenleistung an den Cluster und zeigt auf dem Bildschirm eine Konsole. Es liest Text aus Bildern
 und Scans (alte Handys kommen zuerst dran; ist eins zu langsam, liest der Server gleichzeitig selbst) und schreibt Aufnahmen ab 3 Minuten mit ab.
+Handys mit genug freiem Arbeitsspeicher (etwa 3,5 GB, z. B. Galaxy S10) laden zusätzlich das kleine Sprachmodell Qwen 3.5 (4B, 2,7 GB) und messen
+ihr Tempo selbst. Sie schreiben dann Hintergrund-Arbeit (Zusammenfassen, Lernen, Gedächtnis ordnen), wenn der Server beschäftigt ist. Antworten,
+auf die du wartest, Bilder und Programmieren bekommen sie nie. Nach 5 Minuten ohne Auftrag gibt das Handy den Speicher wieder frei. Im Fenster
+„Cluster“ steht je Handy das gemessene Tempo oder der Grund, warum das Modell dort nicht läuft. Die CPU-Anzeige steht meist bei 0 %, weil
+Texterkennung dort unter einer Sekunde dauert.
 Dazwischen wartet es. Chat-Antworten macht es kaum schneller.
 
 1. Handy per USB-Datenkabel an einen PC oder Raspberry Pi mit Jarvis stecken.

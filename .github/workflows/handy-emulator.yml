@@ -23,9 +23,18 @@ jobs:
   app:
     name: Helfer-App für den Emulator bauen
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+      - name: KI-Programm (llama.cpp) aus dem Zwischenspeicher
+        id: ki
+        uses: actions/cache@v5
+        with:
+          path: android/helfer/src/main/jniLibs
+          key: helfer-ki-x86_64-${{ hashFiles('android/helfer/ki_bauen.sh') }}
+      - name: KI-Programm bauen
+        if: steps.ki.outputs.cache-hit != 'true'
+        run: android/helfer/ki_bauen.sh x86_64
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -42,6 +51,28 @@ jobs:
           name: helfer-emulator
           path: android/helfer/build/outputs/apk/debug/helfer-debug.apk
           retention-days: 1
+
+  ki-arm64:
+    name: KI-Programm für echte Handys bauen (arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - id: ki
+        uses: actions/cache@v5
+        with:
+          path: android/helfer/src/main/jniLibs
+          key: helfer-ki-arm64-${{ hashFiles('android/helfer/ki_bauen.sh') }}
+      - name: Bauen
+        if: steps.ki.outputs.cache-hit != 'true'
+        run: android/helfer/ki_bauen.sh arm64-v8a
+      - name: Prüfen
+        run: |
+          for n in jarvis_ki jarvis_ki_alt; do
+            f=android/helfer/src/main/jniLibs/arm64-v8a/lib$n.so
+            file "$f" | tee /tmp/f.txt
+            grep -q "ELF 64-bit LSB pie executable, ARM aarch64" /tmp/f.txt || { echo "::error::$f ist kein startbares Programm für arm64"; exit 1; }
+          done
 
   emulator:
     name: Android ${{ matrix.android }}

@@ -32,7 +32,8 @@
         android:icon="@drawable/symbol"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:allowBackup="false"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/netz">
 
         <activity
             android:name=".Konsole"
