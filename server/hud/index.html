@@ -1338,6 +1338,20 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .dlg details a { color: var(--accent); }
   .set-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); margin-right: 4px; }
   .set-dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .zp-dot { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: transparent; border: 1px solid var(--muted); }
+  .zp-dot.gruen { background: var(--ok); border-color: var(--ok); }
+  .zp-dot.gelb { background: var(--warn); border-color: var(--warn); }
+  .zp-dot.rot { background: var(--bad); border-color: var(--bad); }
+  .zp-dot.neutral { background: var(--accent); border-color: var(--accent); }
+  .zp-box .hint { margin: 8px 0 0; }
+  .zp-zeile { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%; padding: 8px 2px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; text-decoration: none; cursor: pointer; }
+  .zp-zeile small { color: var(--muted); overflow-wrap: anywhere; }
+  #zp-liste:not(:empty) { margin-top: 8px; }
+  .zp-hin { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: 8px; font-size: 12.5px; line-height: 1.45; }
+  .zp-hin span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  .zp-hin .small-btn { white-space: nowrap; }
+  .zp-hin.gelb { border-left-color: var(--warn); }
+  .zp-hin.rot { border-left-color: var(--bad); justify-content: flex-start; }
   @media (max-width: 700px) { .prov-grid, .conn-grid { grid-template-columns: 1fr; } }
   .hist-wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-height: 50vh; }
   .hist-res { overflow-y: auto; max-height: 64vh; display: grid; gap: 6px; align-content: start; }
@@ -4258,11 +4272,15 @@ body.mobile #holo .ho-tag span{display:none}
 <section class="dlg" id="conn-dlg" hidden role="dialog" aria-label="Zugangsdaten">
   <div class="drawer-head"><h2>Zugangsdaten</h2><button class="icon-btn" data-act="conn-close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-body">
-    <p class="hint">Nur Adressen, Schlüssel, Tokens und Passwörter. Was ein Dienst tun soll, stellst du unter Einstellungen → Alle Geräte ein. Alles wird nur auf dem Jarvis-Server gespeichert (<code>jarvis/data/secrets.json</code>) und hier nur gekürzt gezeigt. Ein leeres Feld lässt den gespeicherten Wert unverändert, „löschen“ entfernt ihn.</p>
-    <h3>Alle Zugänge</h3>
-    <p class="hint set-intro">Datenbanken, Server, APIs, Speicher, MQTT und alles andere aus deinen Projekten.</p>
+    <div class="conn-sec zp-box" id="zp-box">
+      <div class="conn-actions"><button class="small-btn go" data-act="zp-alle">Alles prüfen</button><span class="st" id="zp-st"></span></div>
+      <div id="zp-liste"></div>
+      <p class="hint">Jarvis prüft auch jeden Morgen und meldet nur neue Fehler. Alle Werte bleiben auf dem Jarvis-Server.</p>
+    </div>
+    <h3 data-zb="zg">Alle Zugänge</h3>
+    <p class="hint set-intro">Datenbanken, Server und Schlüssel deiner Projekte.</p>
     <div class="conn-sec" id="zg-sec">
-      <div class="conn-actions"><button class="small-btn" data-act="zg-neu">+ Zugang</button><button class="small-btn" data-act="zg-datei">Dateien einlesen…</button><button class="small-btn" data-act="zg-text">Text einfügen…</button><button class="small-btn" data-act="zg-alle">Alle prüfen</button><span class="st" id="zg-st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="zg-neu">+ Zugang</button><button class="small-btn" data-act="zg-datei">Dateien einlesen…</button><button class="small-btn" data-act="zg-text">Text einfügen…</button><button class="small-btn" data-act="zg-alle">Projekte prüfen</button><span class="st" id="zg-st"></span></div>
       <input type="file" id="zg-file" multiple hidden>
       <input type="search" id="zg-q" placeholder="Zugang suchen …" autocomplete="off" aria-label="Zugang suchen" style="margin-top:6px">
       <div id="zg-list" class="dsv-zg"><span class="hint">Lade…</span></div>
@@ -4272,10 +4290,10 @@ body.mobile #holo .ho-tag span{display:none}
         <li>GitHub-Secrets kann niemand auslesen, auch Jarvis nicht. Dafür die Datei von deinem PC nehmen.</li>
         <li>Sagen: „Welche Zugänge hast du?“, „Teste alle Zugänge“, „Wie viele Nutzer stehen in der ChallengeMe-Datenbank?“. Bevor Jarvis damit etwas ändert, fragt es nach.</li></ol></details>
     </div>
-    <h3>Externe KI</h3>
-    <p class="hint">Hier trägst du nur die Schlüssel ein. Wann eine Internet-KI gefragt wird und welche zuerst, stellst du unter Einstellungen → Alle Geräte → KI ein.</p>
+    <h3 data-zb="ki">Externe KI</h3>
+    <p class="hint">Reihenfolge und Einsatz stellst du unter Einstellungen → Alle Geräte → KI ein.</p>
     <div id="prov-list"></div>
-    <h3>Claude (Admin-Key)</h3>
+    <h3 data-zb="claude">Claude (Admin-Key)</h3>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Admin-Key der Claude Console</label><input type="password" data-f="claude_admin_key" autocomplete="new-password" placeholder="sk-ant-admin…"></div>
@@ -4288,7 +4306,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Fragen per Sprache: „Was hat Claude diesen Monat gekostet?“ oder „Setze die Claude-Grenze auf 50 Dollar“.</li>
       <li>Hinweis: Nur API-Kosten der Claude Console. Ein claude.ai-Abo zeigt Anthropic darüber nicht an. Die Zahlen kommen mit 4 bis 24 Stunden Verzögerung.</li></ol></details>
     </div>
-    <h3>WhatsApp</h3>
+    <h3 data-zb="wa">WhatsApp</h3>
     <p class="hint set-intro">Benachrichtigungen über CallMeBot, nur an deine eigene Nummer.</p>
     <div class="conn-grid">
       <div><label>Deine Handynummer mit Ländervorwahl</label><input type="text" id="c-wa-phone" placeholder="+491701234567" autocomplete="off"></div>
@@ -4301,7 +4319,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Schicke diesem Kontakt per WhatsApp genau die Nachricht, die auf der Seite steht.</li>
       <li>Du bekommst eine Antwort mit deinem API-Schlüssel. Trage ihn hier ein, dazu deine Nummer mit +49.</li>
       <li>Auf „Speichern“, dann „Testnachricht senden“ klicken.</li></ol></details>
-    <h3>SMS</h3>
+    <h3 data-zb="sms">SMS</h3>
     <p class="hint set-intro">Jarvis ohne Internet erreichen, auch per Satellit.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4319,7 +4337,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Im Handy die Jarvis-Nummer als Kontakt speichern. Ohne Netz: Satelliten-Modus, dann SMS an Jarvis.</li>
       <li>Per Sprache: „Ist SMS eingerichtet?“, „Schalte SMS an“, „Schick mir eine Test-SMS“, „Meine Nummer für SMS ist 0170 …“, „Simuliere eine SMS: Wetter morgen?“.</li></ol></details>
     </div>
-    <h3>Telefon</h3>
+    <h3 data-zb="telefon">Telefon</h3>
     <p class="hint set-intro">Mit Jarvis telefonieren, und Jarvis ruft dich an.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4337,17 +4355,17 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Wofür Jarvis anruft, stellst du oben ein (Standard: Alarme und Sturz). In der Ruhezeit ruft er nur bei Alarmen an.</li>
       <li>Per Sprache: „Ruf mich an“, „Ruf mich um 7 an und sag mir …“, „Ruf mich in 20 Minuten an“, „Ruf mich bei Kamera-Meldungen an“, „Ruf mich nicht mehr bei Mails an“, „Ruf mich nachts nicht an“, „Ist das Telefon eingerichtet?“, „Simuliere einen Anruf: Wetter morgen?“.</li></ol></details>
     </div>
-    <h3>E-Mail-Konten</h3>
+    <h3 data-zb="mail">E-Mail-Konten</h3>
     <p class="hint set-intro">Adresse, Passwort und Server je Postfach.</p>
     <div id="mk-zd-slot"></div>
-    <h3>Google Kalender, Tasks, Kontakte, YouTube und Drive</h3>
-    <p class="hint set-intro">Eine Anmeldung für alle fünf. Routen und Orte brauchen dazu einen Maps-Schlüssel (nächster Abschnitt).</p>
+    <h3 data-zb="google">Google Kalender, Drive und YouTube</h3>
+    <p class="hint set-intro">Eine Anmeldung für Kalender, Tasks, Kontakte, YouTube und Drive.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Client-ID</label><input type="text" data-f="gcal_client_id" placeholder="….apps.googleusercontent.com" autocomplete="off"></div>
       <div><label>Clientschlüssel</label><input type="password" data-f="gcal_client_secret" autocomplete="new-password"></div>
     </div>
-    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="g-auth">Mit Google verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="gcal_refresh_token">Verbindung trennen</button><span class="st" id="g-st"></span></div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="g-auth">Mit Google verbinden…</button><button class="small-btn" data-act="zp-test" data-b="google">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="gcal_refresh_token">Verbindung trennen</button><span class="st" id="g-st"></span></div>
     <p class="hint" id="g-tasks" hidden></p>
     <div class="hint" id="g-dienste" hidden></div>
     <div class="hint" id="g-redirect" style="margin-top:8px"><b>Google meldet „Fehler 400: redirect_uri_mismatch“?</b> Dann ist dein Client vom Typ „Webanwendung“ und kennt die Adresse von Jarvis nicht:
@@ -4371,7 +4389,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Termine trägt Jarvis nur nach deinem „Ja“ ein.</li>
       <li>Schon verbunden, aber Kontakte, YouTube oder Drive fehlen? Einmal neu „Mit Google verbinden…“ und alle Haken setzen.</li></ol></details>
     </div>
-    <h3>Google Maps (Routen und Orte)</h3>
+    <h3 data-zb="maps">Google Maps</h3>
     <p class="hint set-intro">Fahrzeit mit Verkehr, „Wann muss ich los?“, Öffnungszeiten.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4387,7 +4405,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Schlüssel kopieren, oben einfügen, „Speichern“, dann „Testen“.</li>
       <li>Im Monat sind 5.000 Routen und 1.000 Orts-Suchen frei (Stand 12/2026). Die Kostenbremse in Einstellungen → Alle Geräte → Google-Dienste hört kurz vorher auf.</li></ol></details>
     </div>
-    <h3>iCal-Kalender</h3>
+    <h3 data-zb="ical">iCal-Kalender</h3>
     <p class="hint set-intro">Private iCal-Links, nur lesen.</p>
     <label class="hint">Ein Link pro Zeile</label>
     <textarea id="c-ical" rows="3" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></textarea>
@@ -4398,7 +4416,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Ganz nach unten zu „Kalender integrieren“ scrollen.</li>
       <li>„Privatadresse im iCal-Format“ kopieren und hier einfügen. Für mehrere Kalender je eine Zeile.</li>
       <li>Der Link ist geheim: Wer ihn kennt, kann deine Termine lesen. Hier liegt er nur auf dem Server.</li></ol></details>
-    <h3>Home Assistant</h3>
+    <h3 data-zb="ha">Home Assistant</h3>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Adresse von außen (z. B. https://….ui.nabu.casa)</label><input type="text" data-f="ha_url" placeholder="https://homeassistant.example.org"></div>
@@ -4413,7 +4431,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Push aufs Handy: Home-Assistant-App auf dem Handy installieren und anmelden. In Home Assistant unter Entwicklerwerkzeuge → Aktionen nach „notify.mobile_app“ suchen. Den Teil hinter „notify.“ hier eintragen.</li>
       <li>„Geräte auswählen…“ zeigt alle Geräte. Haken setzen, dann „Speichern“.</li></ol></details>
     </div>
-    <h3>RuView (WLAN-Sensor)</h3>
+    <h3 data-zb="ruview">RuView (WLAN-Sensor)</h3>
     <p class="hint set-intro">Anwesenheit, Bewegung und Sturz über das WLAN erkennen.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4422,7 +4440,7 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="ruview">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="rv_url,rv_token">löschen</button><span class="st"></span></div>
     </div>
-    <h3>WeatherNow</h3>
+    <h3 data-zb="weathernow">WeatherNow</h3>
     <p class="hint set-intro">Wetter vom eigenen Server.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4440,7 +4458,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Ohne Fenster geht es auch: Adresse und Token einfach in den Jarvis-Chat schreiben, z. B. „WeatherNow https://…:8780 Token wn_…“.</li>
       <li>Danach: „Wie ist das Wetter?“, „Regnet es bald?“, „Brauche ich einen Schirm?“, „Wetter in Hamburg“. Die Wetter-Kachel, die Handy-Widgets, die Uhr und das Morgen-Briefing nehmen dann auch WeatherNow.</li></ol></details>
     </div>
-    <h3>Regalblick</h3>
+    <h3 data-zb="regalblick">Regalblick</h3>
     <p class="hint set-intro">Wo gibt es was in der Nähe?</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4454,7 +4472,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Oben bei „API-Token“ einfügen, „Speichern“, dann „Testen“. Oder das Token einfach in den Jarvis-Chat schicken.</li>
       <li>Danach: „Wo gibt es Grillkohle?“, „Setz Batterien auf die Einkaufsliste“, „Was steht auf meiner Einkaufsliste?“, „Streich Batterien von der Einkaufsliste“. Die Liste ist dieselbe wie in der Regalblick-App.</li></ol></details>
     </div>
-    <h3>GitHub</h3>
+    <h3 data-zb="github">GitHub</h3>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Zugriffstoken</label><input type="password" data-f="github_token" autocomplete="new-password"></div>
@@ -4467,9 +4485,9 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Nur lesen reicht auch: Dann gehen Kachel und Ansagen, aber kein Merge.</li>
       <li>„Generate token“, Token kopieren, hier eintragen, „Speichern“, dann „Testen“.</li></ol></details>
     </div>
-    <h3>Apps und Systeme überwachen</h3>
+    <h3 data-zb="systeme">Apps und Systeme überwachen</h3>
     <div class="conn-sec" id="sys-sec">
-      <label>Prüft alle 5 Minuten, ob deine App und alles, was sie braucht, läuft (Website, Prüfseite der App, AMP-Server, HiDrive, Ports). Alarm nach zwei Fehlschlägen hintereinander, Ansage wenn es wieder geht. Gruppe = Name der App, z. B. „ChallengeMe“.</label>
+      <label>Prüft alle 5 Minuten, ob alles läuft, und meldet sich nach zwei Fehlern hintereinander. Gruppe = Name der App.</label>
       <div class="sys-ed" id="sys-ed"><span class="hint">Lade…</span></div>
       <div class="conn-actions"><button class="small-btn" data-act="sy-add">+ System</button><button class="small-btn" data-act="sy-preset">ChallengeMe-Vorlage</button><button class="small-btn" data-act="sy-save">Speichern</button><span class="st"></span></div>
       <details><summary>Was bedeuten die Arten?</summary><ol>
@@ -4480,31 +4498,31 @@ body.mobile #holo .ho-tag span{display:none}
         <li><b>Port</b>: <code>host:port</code>, z. B. für eine Datenbank oder einen Spieleserver.</li>
         <li>„Zertifikat nicht prüfen“ nur bei selbstsignierten Zertifikaten (z. B. AMP ohne eigene Domain) anhaken.</li></ol></details>
     </div>
-    <h3>Apps von devsven.de</h3>
+    <h3 data-zb="devsven">Apps von devsven.de</h3>
     <div class="conn-sec" id="dsv-sec">
-      <label>Jarvis überwacht alle Apps aus der App-Überwachung von devsven.de im Detail (Webseite, API, Datenbank, SSL, Werbung, ads.txt, Google-Login, GitHub-Build, Play Store) und prüft auch nachts alle 5 Minuten. Neue Apps fügst du im Fenster App-Systeme mit „+ App“ hinzu oder per Sprache: „Überwache die neue App Kochbuch unter kochbuch.devsven.de“.</label>
+      <label>Zeigt alle Apps aus der App-Überwachung. Neue Apps fügst du im Fenster App-Systeme mit „+ App“ hinzu.</label>
       <div class="conn-grid">
         <div><label>Adresse</label><input type="text" id="dsv-url" placeholder="https://devsven.de" autocomplete="off"></div>
         <div><label>Jarvis-Schlüssel</label><input type="password" id="dsv-key" placeholder="noch nicht eingetragen" autocomplete="new-password"></div>
       </div>
-      <div class="conn-actions"><button class="small-btn" data-act="dsv-connect">Verbinden</button><button class="small-btn" data-act="dsv-remove">Trennen</button><span class="st" id="dsv-st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="dsv-connect">Verbinden</button><button class="small-btn" data-act="zp-test" data-b="devsven">Testen</button><button class="small-btn" data-act="dsv-remove">Trennen</button><span class="st" id="dsv-st"></span></div>
       <details><summary>So bekommst du den Schlüssel</summary><ol>
         <li>Auf devsven.de anmelden → <b>Interface</b> → <b>Apps</b>.</li>
         <li>Ganz unten <b>Jarvis-Verbindung</b> aufklappen → <b>Schlüssel erzeugen</b> → <b>Kopieren</b>.</li>
         <li>Hier einfügen, Adresse <code>https://devsven.de</code> lassen → <b>Verbinden</b>.</li></ol></details>
-      <h4 class="dsv-h">Zugänge (Kopie aus devsven System › Zugänge)</h4>
-      <p class="hint" id="dsv-zg-info">Nach dem Verbinden stehen hier alle Zugänge deiner Apps. Ändern und Hinzufügen geht direkt hier, devsven.de legt vorher eine Sicherung an.</p>
+      <h4 class="dsv-h">Zugänge von devsven.de</h4>
+      <p class="hint" id="dsv-zg-info">Ändern geht direkt hier, devsven.de sichert vorher den alten Stand.</p>
       <div class="conn-actions"><input type="search" id="dsv-zg-q" placeholder="Zugang suchen …" autocomplete="off" style="flex:1;min-width:140px"><button class="small-btn" data-act="dsv-zg-add">+ Zugang</button><button class="small-btn" data-act="dsv-zg-reload">Neu laden</button></div>
       <div id="dsv-zg" class="dsv-zg"></div>
       <div id="dsv-appset" class="dsv-zg"></div>
     </div>
-    <h3>Spotify</h3>
+    <h3 data-zb="spotify">Spotify</h3>
     <p class="hint set-intro">Jarvis spielt Musik über Spotify ab.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Client-ID deiner Spotify-App</label><input type="text" data-f="spotify_client_id" placeholder="32 Zeichen aus dem Spotify-Dashboard" autocomplete="off"></div>
     </div>
-    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="sp-auth">Mit Spotify verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="spotify_refresh_token">Verbindung trennen</button><span class="st" id="sp-st"></span></div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="sp-auth">Mit Spotify verbinden…</button><button class="small-btn" data-act="zp-test" data-b="spotify">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="spotify_refresh_token">Verbindung trennen</button><span class="st" id="sp-st"></span></div>
     <div id="sp-code-box" hidden style="margin-top:8px">
       <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/callback?…) und füge sie hier ein. Am Handy einfacher: in Chrome oben rechts ⋮ → Teilen → Jarvis, oder die Adresse einfach in den Jarvis-Chat einfügen.</label>
       <input type="text" id="sp-code" placeholder="http://127.0.0.1:53682/callback?code=…&amp;state=…">
@@ -4519,7 +4537,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Sagen: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“, „Spiel meine Lieblingssongs“, „Spiel Musik von Queen auf dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Stellst du unter Werkzeuge → Einstellungen „Musik am PC über“ auf Spotify, reicht „Spiel …“.</li>
       <li>Ist kein Spotify-Gerät an, öffnet Jarvis Spotify am PC. Handy und Lautsprecher gehen, wenn dort Spotify offen ist.</li></ol></details>
     </div>
-    <h3>Filme &amp; Serien</h3>
+    <h3 data-zb="filme">Filme &amp; Serien</h3>
     <p class="hint set-intro">Netflix, Disney+, Prime Video und Crunchyroll.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4527,7 +4545,7 @@ body.mobile #holo .ho-tag span{display:none}
       <div><label>Trakt Client ID</label><input type="text" data-f="trakt_client_id" autocomplete="off" placeholder="aus trakt.tv/oauth/applications"></div>
       <div><label>Trakt Client Secret</label><input type="password" data-f="trakt_client_secret" autocomplete="new-password"></div>
     </div>
-    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="st-test">TMDB testen</button><button class="small-btn" data-act="st-trakt">Mit Trakt verbinden…</button><button class="small-btn" data-act="st-disconnect">Trakt trennen</button><span class="st" id="st-st"></span></div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="zp-test" data-b="filme">Testen</button><button class="small-btn" data-act="st-trakt">Mit Trakt verbinden…</button><button class="small-btn" data-act="st-disconnect">Trakt trennen</button><span class="st" id="st-st"></span></div>
     <div id="st-code" class="hint" hidden></div>
     <details><summary>So richtest du es ein (einmalig, etwa 10 Minuten)</summary><ol>
       <li><b>TMDB</b> (sagt Jarvis, wo ein Titel in Deutschland läuft): Konto auf <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a> anlegen, dann <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Einstellungen → API</a> → „API-Schlüssel anfordern“ → „Developer“, Nutzung „Persönlich“, Formular ausfüllen. Den „API-Schlüssel“ kopieren, oben einfügen, „Speichern“, „TMDB testen“.</li>
@@ -4538,14 +4556,14 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Sagen: „Was soll ich heute schauen?“, „Ich will was Lustiges schauen, was soll ich gucken?“, „Starte den Film Dune“, „Starte One Piece auf Crunchyroll“, „Wo läuft Arcane?“, „Merk dir die Serie Shogun“, „Ich habe den Film Oppenheimer gesehen, war super“.</li>
       <li>Die Dienste erlauben keinen Start von außen. Jarvis öffnet den Titel in der Suche des Dienstes, ein Tipp auf den Treffer startet ihn. Am Handy öffnet der Link die App.</li></ol></details>
     </div>
-    <h3>OneDrive</h3>
+    <h3 data-zb="onedrive">OneDrive</h3>
     <p class="hint set-intro">Jarvis lernt aus deinen Dateien.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Anwendungs-ID (Client-ID) deiner Microsoft-App</label><input type="text" data-f="od_client_id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off"></div>
       <div><label>Kontoart</label><select data-f="od_tenant"><option value="consumers">Privates Microsoft-Konto</option><option value="common">Privat oder Arbeit/Schule</option><option value="organizations">Nur Arbeit/Schule</option></select></div>
     </div>
-    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="od-connect">Mit Microsoft verbinden…</button><button class="small-btn" data-act="od-disconnect">Verbindung trennen</button><span class="st" id="od-st"></span></div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="od-connect">Mit Microsoft verbinden…</button><button class="small-btn" data-act="zp-test" data-b="onedrive">Testen</button><button class="small-btn" data-act="od-disconnect">Verbindung trennen</button><span class="st" id="od-st"></span></div>
     <div id="od-code" class="hint" hidden></div>
     <details><summary>So richtest du den Zugang ein (einmalig, etwa 10 Minuten)</summary><ol>
       <li>Microsoft verlangt für eigene Apps ein kostenloses Azure-Konto. Hast du keins: <a href="https://azure.microsoft.com/free" target="_blank" rel="noopener">azure.microsoft.com/free</a> mit deinem Microsoft-Konto anlegen. Die Karte dient nur zur Prüfung, App-Registrierungen kosten nichts.</li>
@@ -4558,7 +4576,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Fertig. Jarvis liest nur (keine Änderungen an deinen Dateien). Er holt je Durchgang bis zu 20 Dateien, die neuesten zuerst. Alles steht danach unter „Dateien“ mit „OneDrive“ und im Gedächtnis. Gelöschte Dateien vergisst er wieder.</li>
       <li>Fragen: „Jarvis, such in meinem OneDrive nach Steuer“ oder „Was steht in meinem Mietvertrag?“.</li></ol></details>
     </div>
-    <h3>3D-Scan (Meshy)</h3>
+    <h3 data-zb="meshy">3D-Scan (Meshy)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>API-Schlüssel</label><input type="password" data-f="meshy_key" autocomplete="new-password" placeholder="msy_…"></div>
@@ -4570,7 +4588,7 @@ body.mobile #holo .ho-tag span{display:none}
         <li>„Create API Key“ klicken, Schlüssel (beginnt mit msy_) kopieren, hier eintragen, „Speichern“, dann „Testen“.</li>
         <li>Deine Fotos gehen zum Bauen des Modells an Meshy. Die fertigen Dateien liegen auf deinem Server.</li></ol></details>
     </div>
-    <h3>Avatar-Modus</h3>
+    <h3 data-zb="avatar">Avatar-Modus</h3>
     <p class="hint set-intro">ElevenLabs und D-ID.</p>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -4587,19 +4605,19 @@ body.mobile #holo .ho-tag span{display:none}
         <li>Stimme „Irisch, warm“ (Stimme einstellen): Mit ElevenLabs-Schlüssel sucht Jarvis selbst eine fertige irische Frauenstimme aus der ElevenLabs-Bibliothek. Eine andere aus der Bibliothek: deren Voice-ID oben eintragen.</li>
         <li>Es gehen nur Personen, die selbst vor der Kamera zugestimmt haben. Alles wird sichtbar und in den Metadaten als KI-erzeugt markiert.</li></ol></details>
     </div>
-    <h3>Stimme lernen (lokal)</h3>
+    <h3 data-zb="hf">Stimme lernen</h3>
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>Hugging-Face-Token (Stimmklon lokal mit Pocket TTS)</label><input type="password" data-f="hf_token" autocomplete="new-password" placeholder="hf_…"></div>
       </div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-clear" data-fields="hf_token">löschen</button><span class="st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="zp-test" data-b="hf">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="hf_token">löschen</button><span class="st"></span></div>
       <details><summary>Wofür und wie</summary><ol>
         <li>Nur für „Stimme lernen“ mit dem Dienst „Lokal (Pocket TTS)“. OmniVoice braucht keinen Token, ElevenLabs nimmt den Schlüssel oben.</li>
         <li>Auf <a href="https://huggingface.co/kyutai/pocket-tts" target="_blank" rel="noopener">huggingface.co/kyutai/pocket-tts</a> anmelden und die Bedingungen annehmen („Agree and access“).</li>
         <li><a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co → Settings → Access Tokens</a>, „Create new token“, Typ „Read“, kopieren, hier eintragen, „Speichern“.</li>
         <li>Der Token wird nur einmal beim Bauen einer Stimme gebraucht. Danach spricht die Stimme ohne Internet.</li></ol></details>
     </div>
-    <h3>AMP-Steuerung</h3>
+    <h3 data-zb="amp">AMP-Steuerung</h3>
     <p class="hint set-intro">Das ganze AMP-Panel über Jarvis bedienen.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4633,11 +4651,11 @@ body.mobile #holo .ho-tag span{display:none}
         <li>„Auf meinen Discord schicken“ → Server wählen → <b>Autorisieren</b>. In Discord: <b>/hilfe</b>.</li>
         <li>Per Sprache: „Spiel Daft Punk im Discord“, „Übernimm Spotify im Discord“, „Schalte Jarvis im Discord-Bot aus“.</li></ol></details>
     </div>
-    <h3>Root-Server</h3>
+    <h3 data-zb="root">Root-Server</h3>
     <p class="hint set-intro">Eigene Server per SSH.</p>
     <div class="conn-sec">
       <div class="hint" id="rs-conn-sum" style="font-size:12.5px">Deine Server trägst du im Fenster Root-Server ein (Name, Adresse, Benutzer). Jarvis verbindet sich per SSH mit einem eigenen Schlüssel.</div>
-      <div class="conn-actions"><button class="small-btn go" data-act="rootsrv-open-win">Root-Server-Fenster öffnen</button><span class="st"></span></div>
+      <div class="conn-actions"><button class="small-btn go" data-act="rootsrv-open-win">Root-Server-Fenster öffnen</button><button class="small-btn" data-act="zp-test" data-b="root">Testen</button><span class="st"></span></div>
       <details><summary>So trägst du einen Server ein (einmalig, 2 Minuten)</summary><ol>
         <li>Auf „Root-Server-Fenster öffnen“ tippen → <b>＋ Server hinzufügen</b>.</li>
         <li>Name (z. B. <b>Webserver</b>), Adresse (IP oder Name des Servers), SSH-Benutzer (meist <b style="user-select:all">root</b>), Port (meist 22).</li>
@@ -12190,7 +12208,7 @@ const CONN = {
     dlg.hidden = $("#conn-bg").hidden = !on;
     if (!on) { if (mk && $("#mk-set-slot") && mk.parentElement !== $("#mk-set-slot")) $("#mk-set-slot").append(mk); return; }
     if (mk) $("#mk-zd-slot").append(mk);
-    await this.load();
+    await this.load(); ZP.load();
     if (!head) return;
     const h = [...dlg.querySelectorAll(".dlg-body h3")].find(x => x.textContent.trim().toLowerCase().startsWith(String(head).toLowerCase()));
     if (!h) return;
@@ -12221,7 +12239,7 @@ const CONN = {
     try {
       const r = await jpost("/j/secrets", body, "PUT"); if (!r.ok) throw 0;
       if (st) { st.className = "st ok"; st.textContent = "Gespeichert."; }
-      SFX.play("confirm"); await this.load(); return true;
+      SFX.play("confirm"); await this.load(); ZP.load(); return true;
     } catch { if (st) { st.className = "st bad"; st.textContent = "Speichern fehlgeschlagen."; } SFX.play("error"); return false; }
   },
   async test(what, prov, st) {
@@ -12233,6 +12251,7 @@ const CONN = {
       if (j.model && prov && j.ok) { const inp = document.querySelector(`[data-f="ai_${prov}_model"]`); if (inp) inp.value = j.model; }
       st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; SFX.play(j.ok ? "confirm" : "error");
       if (what === "ical" && j.ok) loadCalendar();
+      ZP.nach({ ai: "ki", gmail: "mail" }[what] || what);
     } catch { st.className = "st bad"; st.textContent = "Test fehlgeschlagen (Server nicht erreichbar)."; SFX.play("error"); }
   },
   async click(b) {
@@ -13195,6 +13214,55 @@ const DSV = {
 };
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-act^="dsv-"]'); if (b) { e.preventDefault(); DSV.click(b); } });
 document.addEventListener("input", e => { if (e.target.id === "dsv-zg-q") DSV.renderZg(); });
+/* ---------- Zugangsdaten: Punkt je Bereich, gleiche Schlüssel, alles prüfen ----------
+   Grün = geht, Gelb = Schlüssel steckt noch woanders, Rot = geht nicht, Blau = eingetragen, noch nicht geprüft. */
+const ZP = {
+  d: null, timer: 0,
+  async load() {
+    if (!$("#zp-box")) return;
+    try { const r = await fetch("/j/zg/bereiche", { cache: "no-store" }); if (!r.ok) throw 0; this.d = await r.json(); } catch { $("#zp-st").className = "st bad"; $("#zp-st").textContent = "Server nicht erreichbar."; return; }
+    this.render();
+    clearTimeout(this.timer);
+    if (this.d.laeuft && !$("#conn-dlg").hidden) this.timer = setTimeout(() => this.load(), 1500);
+  },
+  hinweis(b) {
+    const E = escapeHtml, rot = b.zeilen.filter(z => z.ok === false);
+    return rot.map(z => `<div class="zp-hin rot"><b>${E(z.name)}</b><span>${E(z.text)}</span></div>`).join("") + b.gleich.map(g => `<div class="zp-hin ${g.ok ? "" : "gelb"}">
+      <span>${g.namen.map(n => `<b>${E(n)}</b>`).join(", ")} ${g.namen.length > 1 ? "nutzen" : "nutzt mehrfach"} denselben Schlüssel.${g.ok ? " So gewollt." : " Besser ist überall ein eigener."}</span>
+      <button class="small-btn" data-act="zp-gleich" data-fp="${E(g.fp)}" data-an="${g.ok ? "" : "1"}">${g.ok ? "Rückgängig" : "So gewollt"}</button></div>`).join("");
+  },
+  render() {
+    const d = this.d, st = $("#zp-st"), E = escapeHtml, dlg = $("#conn-dlg"), offen = [];
+    dlg.querySelectorAll("h3[data-zb]").forEach(h => {
+      const b = d.bereiche[h.dataset.zb]; if (!b) return;
+      let p = h.querySelector(".zp-dot"); if (!p) { p = document.createElement("span"); h.prepend(p); }
+      p.className = "zp-dot " + b.farbe; p.title = { gruen: "In Ordnung", gelb: "Schlüssel mehrfach benutzt", rot: "Funktioniert nicht", neutral: "Noch nicht geprüft", leer: "Nicht eingerichtet" }[b.farbe];
+      let x = h.nextElementSibling; if (!x || !x.classList.contains("zp-hins")) { x = document.createElement("div"); x.className = "zp-hins"; h.after(x); }
+      x.innerHTML = b.farbe === "leer" ? "" : this.hinweis(b);
+      if (b.farbe === "rot" || b.farbe === "gelb") offen.push([h.dataset.zb, b, h.textContent.trim()]);
+    });
+    $('#conn-dlg [data-act="zp-alle"]').disabled = d.laeuft;
+    st.className = "st " + (d.laeuft ? "" : d.rot ? "bad" : d.t ? "ok" : "");
+    st.textContent = d.laeuft ? `Prüfe… ${d.fertig} von ${d.von}` : [d.rot && `${d.rot} ${d.rot > 1 ? "Bereiche gehen" : "Bereich geht"} nicht`, d.gelb && `${d.gelb} mit gleichem Schlüssel`].filter(Boolean).join(", ") || (d.t ? "Alles in Ordnung" : "Noch nicht geprüft");
+    if (!d.laeuft && d.t) st.textContent += Date.now() / 1000 - d.t < 90 ? " · gerade geprüft" : ` · geprüft vor ${ago(d.t)}`;
+    offen.sort((a, b) => (a[1].farbe === "rot" ? 0 : 1) - (b[1].farbe === "rot" ? 0 : 1));
+    $("#zp-liste").innerHTML = offen.map(([k, b, n]) => `<button class="zp-zeile" data-act="zp-hin" data-b="${E(k)}"><span class="zp-dot ${b.farbe}"></span><b>${E(n)}</b><small>${b.farbe === "rot" ? E(b.zeilen.filter(z => z.ok === false).map(z => z.text)[0] || "") : "Schlüssel mehrfach benutzt"}</small></button>`).join("")
+      + (d.devsven || []).map(f => `<a class="zp-zeile" href="https://devsven.de/Interface/System" target="_blank" rel="noopener"><span class="zp-dot rot"></span><b>devsven.de: ${E(f.titel)}</b><small>${E(f.text)}</small></a>`).join("");
+  },
+  /* Nach einem Test im Abschnitt den Punkt nachziehen (verschickt nichts) */
+  async nach(bereich) { if (!this.d || !this.d.bereiche[bereich]) return; try { await jpost("/j/zg/pruefen", { bereich }); } catch {} this.load(); },
+  async click(b) {
+    const act = b.dataset.act;
+    if (act === "zp-hin") { const h = $(`#conn-dlg h3[data-zb="${b.dataset.b}"]`); SETX.reveal(h); setTimeout(() => h.scrollIntoView({ block: "start", behavior: "smooth" }), 60); return; }
+    const st = act === "zp-test" ? b.parentElement.querySelector(".st") : $("#zp-st"); b.disabled = true;
+    if (act === "zp-test" && b.closest(".conn-sec").querySelector("[data-f]")) await CONN.save(CONN2.body(b.closest(".conn-sec")));   // Eingaben zuerst speichern
+    st.className = "st"; st.textContent = "Teste…";
+    let j; try { j = await (await jpost(act === "zp-gleich" ? "/j/zg/gleich" : "/j/zg/pruefen", act === "zp-gleich" ? { fp: b.dataset.fp, an: !!b.dataset.an } : { bereich: b.dataset.b || "" })).json(); } catch { j = { ok: false, msg: "Server nicht erreichbar." }; }
+    b.disabled = false; st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; if (!j.laeuft) SFX.play(j.ok ? "confirm" : "error");
+    this.load();
+  },
+};
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-act^="zp-"]'); if (b) { e.preventDefault(); ZP.click(b); } });
 /* ---------- Alle Zugänge (egal welche Art) ---------- */
 const ZG = {
   arten: {}, list: [],
@@ -32055,8 +32123,8 @@ const SETX = (() => {
     ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon", "discord"]],
     ["Mail und Kalender", ["e-mail-konten", "google", "ical-kalender"]],
     ["Smart Home", ["home assistant", "licht-regeln", "ruview"]],
-    ["Internet und Dienste", ["weathernow", "regalblick", "github", "apps und systeme", "apps von devsven"]],
-    ["Medien und Kreatives", ["spotify", "filme", "onedrive", "3d-scan", "avatar"]],
+    ["Apps und Dienste", ["weathernow", "regalblick", "github", "apps und systeme", "apps von devsven"]],
+    ["Medien und Stimme", ["spotify", "filme", "onedrive", "3d-scan", "avatar", "stimme lernen"]],
     ["Server", ["amp-steuerung", "root-server"]],
   ];
   const groupOf = h => { const t = norm(h); for (let i = 0; i < CONN_GROUPS.length; i++) if (CONN_GROUPS[i][1].some(k => t.startsWith(k))) return i; return CONN_GROUPS.length - 1; };
