@@ -85761,7 +85761,7 @@ def _meld_liste() -> list[dict]:
                     "aktionen": [{"i": i, "l": a["l"], "url": a.get("url") or "", "ask": a.get("ask") or "", "fertig": str(i) in done} for i, a in enumerate(m["roh"].get("actions") or [])]})
     for x in spuren:  # nie zugestellt: gibt es nur hier
         if id(x) not in benutzt and "alle" in x["wege"]:
-            aus.append({"id": "", "t": x["t"], "titel": x["titel"], "text": x["text"], "art": x["art"], "weg": False, "url": "", "wege": wege(x, x["art"]), "aktionen": []})
+            aus.append({"id": "", "t": x["t"], "titel": _re.sub(r"^Jarvis[ :–-]+(?=\S)", "", x["titel"]), "text": x["text"], "art": x["art"], "weg": False, "url": "", "wege": wege(x, x["art"]), "aktionen": []})
     return sorted(aus, key=lambda m: -m["t"])[:80]
 
 

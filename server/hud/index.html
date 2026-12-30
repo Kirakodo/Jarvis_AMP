@@ -3286,6 +3286,7 @@ body.mobile #holo .ho-tag span{display:none}
     <h4 class="set-grp" data-scope="all">Benachrichtigungen und Erreichbarkeit</h4>
     <section class="set-sec" data-scope="all" data-sec="push">
     <h3>Benachrichtigungen</h3>
+    <div class="row"><label>Alles an einer Stelle<small>Verlauf, was auf welchem Gerät erscheint, Test je Gerät</small></label><button type="button" class="small-btn" data-mact="meld">Benachrichtigungen öffnen</button></div>
     <div class="row"><label for="opt-push-ch">Schicken über</label><select id="opt-push-ch" data-push="push_channel"><option value="auto">Automatisch (Jarvis-App, sonst Home-Assistant-App, sonst WhatsApp)</option><option value="app">Nur Jarvis-App</option><option value="ha">Nur Home-Assistant-App</option><option value="whatsapp">Nur WhatsApp</option><option value="alle">Alle eingerichteten</option><option value="beide">Home-Assistant-App und WhatsApp</option></select></div>
     <div class="row"><label for="opt-push-watch">Auch auf der Uhr anzeigen<small>Wear OS, mit Antworten per Sprache</small></label><input type="checkbox" class="switch" id="opt-push-watch" data-push="push_watch"></div>
     <div class="row"><label for="opt-push-quiet">In der Ruhezeit des Servers</label><select id="opt-push-quiet" data-push="push_quiet"><option value="leise">Lautlos zustellen (Alarme mit Ton)</option><option value="nur_alarme">Nur Alarme melden</option><option value="normal">Normal mit Ton</option></select></div>
@@ -5241,7 +5242,7 @@ const MELDUNG = (() => {
   return { klar, art, wieder, tun };
 })();
 /* immer = Ansage vom Server: nie unterdrücken */
-function toast(msg, art, immer) {
+function toast(msg, art, immer, ms) {
   msg = MELDUNG.klar(String(msg == null ? "" : msg).trim()); if (!msg) return;
   const box = $("#toast"); if (!box) return;
   if (!art) art = TOAST_ERR.test(msg) ? "err" : /…$|\.\.\.$/.test(msg) ? "info" : TOAST_OK.test(msg) ? "ok" : "info";
@@ -5264,7 +5265,7 @@ function toast(msg, art, immer) {
   [...box.children].filter(x => x.classList.contains("info") && /…$/.test(x._msg)).forEach(x => toast.close(x));
   box.appendChild(el);
   while (box.children.length > 4) box.firstChild.remove();
-  el._ms = art === "err" ? 9000 : art === "warn" ? 6000 : art === "ok" ? 3500 : Math.min(7000, 3000 + msg.length * 40);
+  el._ms = ms || (art === "err" ? 9000 : art === "warn" ? 6000 : art === "ok" ? 3500 : Math.min(7000, 3000 + msg.length * 40));
   el._t = setTimeout(() => toast.close(el), el._ms);
 }
 toast.log = [];
@@ -12484,6 +12485,7 @@ function showAnswer(j) {
   if (j.althandy && typeof HANDY !== "undefined") HANDY.voice(j.althandy);
   if (j.spot && typeof SPOT !== "undefined") SPOT.voice(j.spot);
   if (j.rund && typeof RUND !== "undefined") RUND.voice(j.rund);
+  if (j.meld && typeof MELD !== "undefined") MELD.open(true);
   if (j.audio && typeof AUD !== "undefined") AUD.voice(j.audio);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
@@ -17000,6 +17002,7 @@ const ASSIST = {
     if (c.althandy && typeof HANDY !== "undefined") HANDY.voice(c.althandy);
     if (c.spot && typeof SPOT !== "undefined") SPOT.voice(c.spot);
     if (c.rund && typeof RUND !== "undefined") RUND.voice(c.rund);
+    if (c.meld && typeof MELD !== "undefined") MELD.open(true);
     if (c.wege && typeof WEGE !== "undefined") WEGE.voice(c.wege);
     if (c.audio && typeof AUD !== "undefined") AUD.voice(c.audio);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
@@ -27707,6 +27710,148 @@ const RUND = (() => {
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "rund", n: "Rundes Display", i: "i-clock", g: "tools", m: "rund" });
 try { renderSheet(); } catch {}
 </script>
+<script>
+/* ================= Benachrichtigungen: alles an einer Stelle (Sven 30.12.: „eigene Benachrichtigungs Seite wo ich alles bearbeiten kann“) =================
+   Verlauf mit Aktionen und dem, was auf jedem Gerät daraus wurde, je Gerät einstellen und testen, welche Art wohin, Ruhezeit. Server: /j/meldungen. */
+const MELD = (() => {
+  const S = { d: null, tab: "verlauf", weg: false, art: "", busy: 0 };
+  const E = s => escapeHtml(String(s ?? ""));
+  const TABS = [["verlauf", "Verlauf"], ["geraete", "Geräte"], ["arten", "Was kommt wohin"], ["ruhe", "Ruhezeit und Handy"]];
+  const TON = [["aus", "Kein Ton"], ["sanft", "Sanft"], ["glocke", "Glocke"], ["digital", "Digital"], ["tief", "Tief"]];
+  const STAND = { gezeigt: ["✓", "gut", "angekommen"], wartet: ["…", "akt", "wartet"], liste: ["○", "aus", "nur hier in der Liste"] };
+  const offen = () => { const d = $("#meld-dlg"); return !!d && !d.hidden; };
+  const post = async b => { try { return await jantwort(await jpost("/j/meldungen", b)); } catch (e) { return { fehler: e.message }; } };
+  const artName = id => ((S.d && S.d.arten) || []).find(a => a.id === id)?.name || (id === "test" ? "Test" : id);
+  const wann = t => { const d = new Date(t * 1000), h = new Date(), z = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }); return d.toDateString() === h.toDateString() ? z : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) + " " + z; };
+
+  function ensure() {
+    if ($("#meld-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "meld-bg"; bg.hidden = true; bg.dataset.act = "meld-close";
+    const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "meld-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Benachrichtigungen");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-bell"/></svg>Benachrichtigungen</h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="meld-reload" aria-label="Aktualisieren" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="meld-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body" id="meld-body"></div>`;
+    document.body.append(bg, d);
+  }
+  async function load(auto) {
+    try { S.d = await jantwort(await fetch("/j/meldungen", { cache: "no-store" })); S.fehler = ""; } catch { S.fehler = "Server nicht erreichbar."; }
+    render(auto);
+  }
+
+  /* ---------- Verlauf ---------- */
+  function karte(m, i) {
+    const k = { n: i };
+    const wege = m.wege.map((w, j) => { const [z, f, t] = STAND[w.stand] || STAND.liste;
+      return `<div class="meld-weg"><span class="gk-z ${f}">${z}</span><span><b>${E(w.name)}</b> ${t}${w.grund ? `<span class="gk-mut"> · ${E(w.grund)}</span>` : ""}</span>${w.beheben ? GK.btn(E(w.beheben.l), "meld-fix", { ...k, w: j }) : ""}</div>`; }).join("");
+    const akt = m.aktionen.map((a, j) => GK.btn(E(a.l) + (a.fertig ? " ✓" : ""), "meld-knopf", { ...k, i: a.i }, j ? "" : "go", a.fertig ? "disabled" : "")).join("");
+    return GK.card({ n: E(m.titel), weg: m.weg, z: [wann(m.t), m.art === "alarm" ? "warn" : "aus"],
+      body: `<p class="meld-text">${E(m.text)}</p>${GK.mut(E(artName(m.art)))}${wege}`,
+      btns: akt + (m.id ? GK.btn("In 10 Min. nochmal", "meld-spaeter", k) + GK.btn("Als Aufgabe", "meld-aufgabe", k) + (m.weg ? "" : GK.btn("Ausblenden", "meld-weg", k)) : "") });
+  }
+  function verlauf(d) {
+    const l = d.liste.map((m, i) => [m, i]).filter(([m]) => (S.weg || !m.weg) && (!S.art || m.art === S.art)), weg = d.liste.filter(m => m.weg).length;
+    const arten = [...new Set(d.liste.map(m => m.art))];
+    return GK.sec("VERLAUF", `<div class="gk-row meld-filter"><select data-act="meld-filter" aria-label="Art"><option value="">Alle Arten</option>${arten.map(a => `<option value="${E(a)}" ${S.art === a ? "selected" : ""}>${E(artName(a))}</option>`).join("")}</select>
+        ${weg ? GK.sw(S.weg, `Ausgeblendete zeigen (${weg})`, 'data-act="meld-zeigweg"') : ""}${l.some(([m]) => m.id && !m.weg) ? GK.btn("Alle ausblenden", "meld-alleweg") : ""}${weg ? GK.btn("Zurückholen", "meld-holen") : ""}</div>`
+      + GK.grid(l.map(([m, i]) => karte(m, i)), "In den letzten 24 Stunden kam nichts."));
+  }
+  /* ---------- je Gerät ---------- */
+  function geraet(z) {
+    const i = { z: z.id }, sw = (f, t) => GK.sw(z[f], t, `data-act="meld-set" data-f="${f}" data-z="${z.id}"`), handy = z.id === "handy";
+    return GK.card({ n: E(z.name), z: z.da ? ["verbunden", "gut"] : ["nicht verbunden", "aus"],
+      body: `<div class="meld-schalter">${sw("zeigen", "Meldungen anzeigen")}${handy ? "" : sw("dnd", "Nicht stören") + sw("ring", "Ring leuchtet auf")}</div>`
+        + (handy ? "" : `<div class="wn-row"><span>Ton</span><select data-act="meld-set" data-f="ton" data-z="${z.id}" aria-label="Ton">${TON.map(([k, n]) => `<option value="${k}" ${z.ton === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+          <label class="meld-rg"><span>Bleibt stehen</span><input type="range" min="5" max="120" step="5" value="${+z.dauer}" data-act="meld-set" data-f="dauer" data-z="${z.id}" id="meld-dauer-${z.id}" aria-label="Wie lange bleibt eine Meldung stehen"><output>${+z.dauer} s</output></label>`)
+        + (z.aus.length ? GK.mut(`Ausgeschaltet: ${z.aus.map(a => E(artName(a))).join(", ")}`) : ""),
+      btns: GK.btn("Test schicken", "meld-test", i, "go") + (handy && PUSHSET.app(8) ? GK.btn("Töne und Vibration…", "push-android") : "") });
+  }
+  /* ---------- Art × Gerät ---------- */
+  function arten(d) {
+    const an = (a, z) => a.an && z.zeigen && !z.aus.includes(a.id);
+    return GK.sec("WAS KOMMT WOHIN", GK.mut("Häkchen weg: Die Meldung kommt dort nicht mehr von selbst. Im Verlauf steht sie trotzdem.") + d.arten.map(a => `<div class="meld-art"><b>${E(a.name)}</b><div class="gk-row">${d.ziele.map(z =>
+      GK.sw(an(a, z), E(z.name), `data-act="meld-art" data-art="${E(a.id)}" data-z="${z.id}" ${z.zeigen ? "" : 'disabled title="Meldungen sind auf diesem Gerät aus (Reiter Geräte)"'}`)).join("")}</div></div>`).join(""));
+  }
+  function ruhe(d) {
+    const g = d.allgemein, sel = (f, n, l) => `<div class="wn-row"><span>${n}</span><select data-act="meld-allg" data-f="${f}" aria-label="${n}">${l.map(([k, t]) => `<option value="${k}" ${g[f] === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>`;
+    return GK.sec("RUHEZEIT", `<div class="wn-row"><span>Von</span><input type="time" data-act="meld-allg" data-f="quiet_from" value="${E(g.quiet_from.padStart(g.quiet_from ? 5 : 0, "0"))}" aria-label="Ruhezeit von"><span>bis</span><input type="time" data-act="meld-allg" data-f="quiet_to" value="${E(g.quiet_to.padStart(g.quiet_to ? 5 : 0, "0"))}" aria-label="Ruhezeit bis">
+        ${g.quiet_from || g.quiet_to ? GK.btn("Keine Ruhezeit", "meld-ruheaus") : ""}</div>`
+        + sel("push_quiet", "In der Ruhezeit", [["leise", "Lautlos zustellen (Alarme mit Ton)"], ["nur_alarme", "Nur Alarme melden"], ["normal", "Normal mit Ton"]])
+        + GK.mut(d.ruhe ? "Gerade ist Ruhezeit: Am Display und am Echo gibt es keinen Ton und kein Aufleuchten." : "In der Ruhezeit gibt es am Display und am Echo keinen Ton und kein Aufleuchten."))
+      + GK.sec("HANDY UND UHR", sel("push_channel", "Schicken über", [["auto", "Automatisch"], ["app", "Nur Jarvis-App"], ["ha", "Nur Home-Assistant-App"], ["whatsapp", "Nur WhatsApp"], ["alle", "Alle eingerichteten"], ["beide", "Home Assistant und WhatsApp"]])
+        + GK.sw(g.push_watch, "Auch auf der Uhr anzeigen", 'data-act="meld-allg" data-f="push_watch"'));
+  }
+  function render(auto) {
+    const B = $("#meld-body"), d = S.d; if (!B) return;
+    if (!d) return void GK.setz(B, `<div class="gk-fe">${E(S.fehler || "Lade…")}</div>`, auto);
+    let h = GK.nav("", TABS.map(([k, n]) => GK.btn(n, "meld-tab", { t: k }, S.tab === k ? "on" : "")).join("")) + (S.fehler ? `<div class="gk-fe gk-msg">${E(S.fehler)}</div>` : "");
+    h += S.tab === "geraete" ? GK.sec("GERÄTE", GK.grid(d.ziele.map(geraet))) : S.tab === "arten" ? arten(d) : S.tab === "ruhe" ? ruhe(d) : verlauf(d);
+    h += GK.info(["Steht bei einer Meldung <b>wartet</b>, war das Gerät kurz weg oder wurde gerade benutzt. Sie kommt danach von selbst, bis zu einer Stunde später."],
+      "Per Sprache: „Warum kam die Meldung nicht am Display an?“, „Mails nicht mehr auf dem runden Display“, „Zeig Meldungen am Display 40 Sekunden“, „Schick einen Test ans Display“.");
+    GK.setz(B, h, auto);
+  }
+
+  async function tun(b, still) {
+    S.busy++;
+    const r = await post(b); S.busy--;
+    if (r.fehler) toast(r.fehler, "err"); else if (!still && r.meldung) toast(r.meldung, r.warum ? "warn" : "ok");
+    await load(); return r;
+  }
+  async function act(a, b) {
+    const x = b.dataset, m = S.d && S.d.liste[+x.n];
+    if (a === "meld-close") return open(false);
+    if (a === "meld-reload") return load();
+    if (a === "meld-tab") { S.tab = x.t; return render(); }
+    if (a === "meld-filter") { S.art = b.value; return render(); }
+    if (a === "meld-zeigweg") { S.weg = b.checked; return render(); }
+    if (a === "meld-set") return tun({ aktion: "setzen", ziel: x.z, feld: x.f, wert: b.type === "checkbox" ? b.checked : b.type === "range" ? +b.value : b.value }, true);
+    if (a === "meld-allg") return tun({ aktion: "allgemein", feld: x.f, wert: b.type === "checkbox" ? b.checked : b.value }, true);
+    if (a === "meld-ruheaus") { await post({ aktion: "allgemein", feld: "quiet_from", wert: "" }); return tun({ aktion: "allgemein", feld: "quiet_to", wert: "" }); }
+    if (a === "meld-art") return tun({ aktion: "art", art: x.art, ziel: x.z, an: b.checked }, true);
+    if (a === "meld-test") { await tun({ aktion: "test", ziel: x.z }); setTimeout(() => offen() && load(true), 4000); return; }
+    if (a === "meld-alleweg") return tun({ aktion: "alle_weg" });
+    if (a === "meld-holen") { S.weg = false; return tun({ aktion: "holen" }); }
+    if (!m) return;
+    if (a === "meld-fix") return tun(m.wege[+x.w].beheben.tun);
+    if (a === "meld-spaeter") return tun({ aktion: "spaeter", id: m.id });
+    if (a === "meld-aufgabe") return tun({ aktion: "aufgabe", id: m.id });
+    if (a === "meld-weg") return tun({ aktion: "weg", id: m.id });
+    if (a === "meld-knopf") {
+      const k = m.aktionen.find(k => k.i === +x.i); if (!k) return;
+      if (k.url) { try { JarvisApp.openExternal(k.url); } catch { window.open(k.url, "_blank", "noopener"); } return; }
+      if (k.ask) { open(false); try { setMobileTab("chat"); } catch {} return void send(k.ask); }
+      return tun({ aktion: "knopf", id: m.id, i: k.i });
+    }
+  }
+  async function open(on) {
+    ensure(); $("#meld-dlg").hidden = $("#meld-bg").hidden = !on;
+    if (!on) return;
+    openDrawer(false); render(); await load();
+  }
+  const spaet = b => b.tagName === "SELECT" || (b.tagName === "INPUT" && b.type !== "checkbox");
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='meld-']");
+    if (b && b.closest("#meld-dlg, #meld-bg")) { if (spaet(b)) return; if (b.tagName !== "INPUT") e.preventDefault(); GK.mit(b, () => act(b.dataset.act, b)); return; }
+    if (e.target.closest('[data-mact="meld"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("change", e => { const b = e.target.closest && e.target.closest("#meld-dlg [data-act^='meld-']"); if (b && spaet(b)) act(b.dataset.act, b); });
+  document.addEventListener("input", e => { const b = e.target; if (b && b.type === "range" && b.closest && b.closest("#meld-dlg")) { const o = b.parentElement.querySelector("output"); if (o) o.textContent = b.value + " s"; } });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && offen()) open(false); });
+  setInterval(() => { if (offen() && !document.hidden && !S.busy) load(true); }, 5000);
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (offen() && /^(push-neu|announce|alarm)$/.test(ev.type)) setTimeout(() => load(true), 1500); }; }
+  return { open };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "meld", n: "Benachrichtigungen", i: "i-bell", g: "tools", m: "meld" });
+try { renderSheet(); } catch {}
+</script>
+<style>
+  #meld-dlg .meld-text { margin: 6px 0; overflow-wrap: anywhere; }
+  #meld-dlg .meld-weg { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 13px; } #meld-dlg .meld-weg > span:nth-child(2) { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  #meld-dlg .meld-schalter { display: grid; gap: 8px; margin: 8px 0; }
+  #meld-dlg .meld-rg { display: grid; grid-template-columns: auto 1fr 46px; gap: 8px; align-items: center; margin: 8px 0 4px; font-size: 13px; } #meld-dlg .meld-rg input { width: 100%; min-width: 0; } #meld-dlg .meld-rg output { text-align: right; font-variant-numeric: tabular-nums; }
+  #meld-dlg .meld-art { padding: 10px 0; border-top: 1px solid var(--line); } #meld-dlg .meld-art .gk-row { gap: 8px 18px; }
+  #meld-dlg .wn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; } #meld-dlg .wn-row > span { flex: 0 0 auto; } #meld-dlg .meld-filter { margin: 0 0 10px; }
+</style>
 <style>
   #rund-dlg .rund-kopf { display: flex; gap: 12px; align-items: center; margin: 8px 0; } #rund-dlg .rund-kopf > div { flex: 1 1 0; min-width: 0; }
   #rund-dlg .rund-bild { width: 96px; height: 96px; border-radius: 50%; background: #000; flex: none; box-shadow: 0 0 0 3px #111, 0 0 0 4px rgba(255,255,255,.15); }
@@ -27983,7 +28128,7 @@ const SPOT = (() => {
     ring_tempo: "Ring-Tempo (%)", ring_glanz: "Ring leuchtet (Glühen)", ring_animation: "Ring bewegt sich", ring_meldungen: "Neue Meldung = gelber Ring",
     ring_farbe_hoert: "Farbe: hört zu", ring_farbe_denkt: "Farbe: denkt", ring_farbe_spricht: "Farbe: spricht", ring_farbe_mikro: "Farbe: Mikrofon aus",
     ring_farbe_meldung: "Farbe: neue Meldung", ring_farbe_ruhe: "Farbe: wartet", ring_farbe_lautstaerke: "Farbe: Lautstärke",
-    popups: "Meldungen von oben einblenden", echo_dnd: "Nicht stören", echo_mikro_aus: "Mikrofon aus", echo_helligkeit: "Bildschirm-Helligkeit (%)", echo_lautstaerke: "Lautstärke (%)",
+    popups: "Meldungen von oben einblenden", meldung_dauer: "Meldung bleibt stehen (Sek.)", meldung_ton: "Ton bei neuen Meldungen", echo_dnd: "Nicht stören", echo_mikro_aus: "Mikrofon aus", echo_helligkeit: "Bildschirm-Helligkeit (%)", echo_lautstaerke: "Lautstärke (%)",
     echo_statuszeile: "Statuszeile oben (Timer, Nicht stören)", echo_schnellmenue: "Von oben wischen = Schnellmenü", echo_zurueck_wischen: "Vom linken Rand wischen = zurück", woche_farbe: "Farbe Wochentage", mond_farbe: "Farbe Mondphase",
     jahr_farbe: "Farbe Jahresfortschritt", spruch_farbe: "Farbe Spruch", zone_farbe: "Farbe Zeitzone", rand_farbe: "Ringfarbe",
     hintergrund_bild: "Hintergrundbild (https-Link)", hintergrund_abdunkeln: "Bild abdunkeln (%)", hintergrund_tempo: "Hintergrund-Bewegung (Sek.)",
@@ -28037,7 +28182,7 @@ const SPOT = (() => {
       sonne: "Sonnenuntergang", sakura: "Sakura", terminal: "Retro-Terminal", stealth: "Stealth", geist: "Geist" },
     zeiger_stil: { schmal: "Schmal", normal: "Normal", breit: "Breit" }, schrift_dicke: { duenn: "Dünn", normal: "Normal", fett: "Fett" },
     ring_stil: { jarvis: "Jarvis (HUD-Segmente, drehend)", alexa: "Alexa (glatter Ring)", segmente: "Nur Segmente", welle: "Welle", punkte: "Lichtpunkte" },
-    ring_ruhe: { aus: "Aus (nur wenn Jarvis etwas tut)", dezent: "Dezent sichtbar", an: "Immer an" },
+    meldung_ton: { aus: "Kein Ton", sanft: "Sanft", glocke: "Glocke", digital: "Digital", tief: "Tief" }, ring_ruhe: { aus: "Aus (nur wenn Jarvis etwas tut)", dezent: "Dezent sichtbar", an: "Immer an" },
     kreis_stil: { ring: "Ring" }, doppeltippen: { jarvis: "Jarvis zeigen" }, lange_druecken: { jarvis: "Jarvis zeigen" }, wetter_details: { kurz: "Nur Temperatur", normal: "Mit Beschreibung", voll: "Alles (gefühlt, Wind, Regen)" }, tippen: { jarvis: "Jarvis zeigen" } };
   const GRUPPEN = [
     ["Bedienung", ["start", "tippen", "doppeltippen", "lange_druecken", "wischen", "zurueck_sek", "karussell", "karussell_sek", "karussell_effekt"]],
@@ -28058,7 +28203,7 @@ const SPOT = (() => {
     ["Wetter", ["wetter", "wetter_details", "wetter_einheit", "wetter_ort", "wetter_feuchte", "wetter_farbe", "wetter_groesse", "wetter_symbol_groesse"]],
     ["Termine", ["termine", "termine_anzahl", "termine_tage", "termine_ort", "termine_countdown", "termine_ganztags", "termine_heute_fett", "termine_trenner",
       "termine_zeichen", "termine_farbe", "termine_groesse"]],
-    ["Aufgaben & Meldungen", ["aufgaben", "aufgaben_anzahl", "aufgaben_farbe", "aufgaben_groesse", "popups", "meldungen", "meldung_min", "meldung_zeilen", "meldung_farbe"]],
+    ["Aufgaben & Meldungen", ["aufgaben", "aufgaben_anzahl", "aufgaben_farbe", "aufgaben_groesse", "popups", "meldung_dauer", "meldung_ton", "meldungen", "meldung_min", "meldung_zeilen", "meldung_farbe"]],
     ["Jarvis-Kreis", ["kreis", "kreis_stil", "kreis_groesse", "kreis_farbe", "kreis_puls", "kreis_leuchten"]],
     ["Visi (Jarvis als Gesicht)", ["visi_platz", "visi_aussehen", "visi_ausschnitt", "visi_deckkraft", "visi_gefuehle", "visi_nacht", "visi_blick"]],
     ["Home Assistant", ["ha", "ha_namen", "ha_spalten", "ha_farbe", "ha_groesse"]],
@@ -29088,7 +29233,7 @@ const SPOTFACE = (() => {
   window.jarvisKey = key; window.jarvisAssistKey = assist;
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev);
       if (ev.type === "spot-ansicht" && ev.data && F.cfg && (ev.data.geraet || "spot") === geraet()) { F.cfg = { ...F.cfg, ...ev.data }; if (F.on) { fetchData(); arm(); } }
-      if ((ev.type === "announce" || ev.type === "push-neu") && ev.data && ev.data.text) { F.last = { text: String(ev.data.text).slice(0, 160), t: Date.now() }; draw(); } }; }
+      if ((ev.type === "announce" || ev.type === "push-neu") && ev.data && ev.data.text && !(ev.data.nicht || []).includes(geraet() === "r1" ? "r1" : "spot")) { F.last = { text: String(ev.data.text).slice(0, 160), t: Date.now() }; draw(); } }; }
   addEventListener("resize", () => setTimeout(init, 50));
   setTimeout(init, 800);
   return { html, show, init, key, run, patch, cfg: () => (F.cfg && F.cfg.ansicht) || null };
@@ -29112,6 +29257,8 @@ const ECHO = (() => {
   /** Hinweis-Fenster, die von oben kommen (Sven 28.12.), ausgeblendet? Ton, Ansage und gelber Ring bleiben. */
   const popupsAus = () => !!(K.on && wert("popups", true) === false);
   toast.aus = popupsAus;
+  /** Dem Server sagen, dass es dieses Gerät gibt und welche Meldung hier gerade zu sehen ist (Seite Benachrichtigungen) */
+  const daSein = text => { jpost("/j/meldungen", { aktion: "hier", geraet: r1() ? "r1" : "spot", text: text || "" }).catch(() => {}); };
   const mikroAus = () => !!(K.on && wert("echo_mikro_aus", !!settings.echoMikroAus));
   /** Änderung am Gerät geht an den Server: dann zeigt das Fenster am PC denselben Stand (und umgekehrt). */
   async function merk(patch) {
@@ -29440,12 +29587,15 @@ const ECHO = (() => {
     if (mikroAus()) setTimeout(() => { try { if (wake.on) wake.stop(); syncWakeUI(); } catch {} }, 1500);
     hell(wert("echo_helligkeit", settings.echoHell || 80), false);
     setTimeout(uebernehmen, 1500);
+    setTimeout(daSein, 4000);
   }
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev);
       if (K.on && ev.type === "announce" && ev.data && ev.data.text && !dnd()) { K.meld = true; tick(); }
       // Was sonst nur ans Handy geht (Mail, Einkauf, fertige Arbeit …), hier auch zeigen (Sven 29.12.). Klingelt die Erinnerung schon, reicht das.
-      if (K.on && ev.type === "push-neu" && ev.data && ev.data.text && !ev.data.quiet && !dnd() && !(ev.data.kind === "erinnerung" && typeof RING !== "undefined" && RING.item)) {
-        toast(String(ev.data.text), /^(warn|rot|orange)$/.test(ev.data.level) ? "warn" : /^(err|error|alarm|fehler)$/.test(ev.data.level) ? "err" : "info", true); K.meld = true; tick(); }
+      if (K.on && ev.type === "push-neu" && ev.data && ev.data.text && !ev.data.quiet && !dnd() && !(ev.data.nicht || []).includes(r1() ? "r1" : "spot") && !(ev.data.kind === "erinnerung" && typeof RING !== "undefined" && RING.item)) {
+        toast(String(ev.data.text), /^(warn|rot|orange)$/.test(ev.data.level) ? "warn" : /^(err|error|alarm|fehler)$/.test(ev.data.level) ? "err" : "info", true, wert("meldung_dauer", 20) * 1000); K.meld = true; tick();
+        const ton = wert("meldung_ton", "aus"); if (ton !== "aus" && !popupsAus() && !J.quiet) sfx({ sanft: "reply", glocke: "confirm", digital: "wake", tief: "error" }[ton] || "confirm");
+        if (!popupsAus()) daSein(ev.data.text); }
       if (K.on && ev.type === "spot-ansicht") setTimeout(uebernehmen, 50); }; }
   setInterval(tick, 200);
   addEventListener("resize", () => setTimeout(init, 80));
@@ -30850,7 +31000,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["notizfenster", "#nt-dlg"], ["amp", "#amp-dlg"], ["mcn", "#mcn-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["postfach", "#pf-dlg"], ["maildesign", "#mdes-dlg"],
+  for (const [id, sel] of [["notizfenster", "#nt-dlg"], ["amp", "#amp-dlg"], ["mcn", "#mcn-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["postfach", "#pf-dlg"], ["meld", "#meld-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.sms = FRAMES.telefon = [".drawer", () => cls("drawer-open")];
@@ -38292,6 +38442,7 @@ const VIEWS = (() => {
     F("avatar", "Avatar-Modus", "i-avatar", "#av-dlg"),
     F("deepfake", "Deepfake-Prüfer", "i-dfcheck", "#df-dlg"),
     F("uebersetzer", "Live-Übersetzer", "i-lang", "#ue-dlg"),
+    F("meld", "Benachrichtigungen", "i-bell", "#meld-dlg"),
     F("postfach", "Postfach", "i-mail", "#pf-dlg"),
     F("notizfenster", "Notizen & Aufgaben", "i-note", "#nt-dlg"),
     F("maildesign", "Mail-Designer", "i-mail", "#mdes-dlg"),
@@ -38869,7 +39020,7 @@ const HUB = (() => {
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
-    { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["postfach", "maildesign"], keep: true, say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
+    { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["meld", "postfach", "maildesign"], keep: true, say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
     /* Sven (21.12.): alles fürs Programmieren in einer eigenen Gruppe "Develop" (Programmieren, Claude-Aufträge, Sicherheitstests, RE-Labor). */
     { id: "g-dev", n: "Develop", i: "i-git", g: "tools", hub: ["code", "claude", "sx", "re"], say: ["develop", "die develop-gruppe", "develop-gruppe", "entwicklung", "entwickeln", "programmier-gruppe", "programmier-werkzeuge", "programmierwerkzeuge"] },
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
@@ -39148,7 +39299,7 @@ const HUB = (() => {
   /* ---- Auswahlmenü für Gruppen ohne eigene Fenster (Anzeige) ---- */
   /* Sven (21.12.): kein kleines Auswahlmenü mehr. Gruppen, deren Funktionen keine eigenen Fenster haben (Mitschreiben,
      Anzeige), öffnen wie Kreativ groß über den ganzen Bildschirm: Kopf mit Gruppenname, darunter je Funktion eine große Karte. */
-  const INFO = { regeln: "Alles, was Jarvis befolgt: ansehen, ändern, ausschalten", rund: "Kleines rundes Display: flashen, WLAN, Aussehen", handys: "Am USB-Kabel erkennen, rechnen im Cluster mit", listen: "Nur mitschreiben, am Ende Notizen und Aufgaben", meeting: "Mitschreiben mit Info-Karten zu den Themen", uebersetzer: "Jede Quelle live übersetzen",
+  const INFO = { meld: "Verlauf, was auf welchem Gerät erscheint, Ruhezeit, Test", regeln: "Alles, was Jarvis befolgt: ansehen, ändern, ausschalten", rund: "Kleines rundes Display: flashen, WLAN, Aussehen", handys: "Am USB-Kabel erkennen, rechnen im Cluster mit", listen: "Nur mitschreiben, am Ende Notizen und Aufgaben", meeting: "Mitschreiben mit Info-Karten zu den Themen", uebersetzer: "Jede Quelle live übersetzen",
     show: "Bilder, Dateien, Seiten in Fenstern zeigen", wall: "Alle Fenster als Monitorwand", screen: "Bildschirm teilen und zeigen", wb: "Weltblick: Karte, Nachrichten, Lage" };
   let pop = null;
   function menu(h) {
