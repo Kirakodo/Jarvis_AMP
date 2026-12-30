@@ -84889,7 +84889,7 @@ def _rund_merk_meldung(text: str, titel: str, art: str, actions: list | None = N
 async def _rund_melden(text: str, art: str = "sonstiges", nicht: list | None = None, leise: bool = False, titel: str = "") -> None:
     """Neue Meldung am Display: Ring leuchtet, dann steht sie groß im Bild. Geht das nicht, steht der Grund auf der Seite Benachrichtigungen."""
     text = " ".join(str(text or "").split())
-    if not text:
+    if not text or (art == "test" and "rund" in (nicht or [])):  # Test für ein anderes Gerät
         return
     a, ruhe, ziele = spot_ansicht_get("rund")["ansicht"], _in_quiet(), []
     for g in list(_rund().GERAETE.values()):
