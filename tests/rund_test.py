@@ -581,7 +581,7 @@ with TestClient(h.app) as c:
     check(g.stufe() == 1 and max(len(x["f"]) for x in t["seiten"]) <= 14, "Alte Firmware: höchstens 14 Flächen")
     c.get(T2, headers=K2)
     stelle({})
-    t = takt_bis(c, K2, lambda t: seite(t, "timer") and seite(t, "musik"), T2)
+    t = takt_bis(c, K2, lambda t: seite(t, "timer") and seite(t, "musik") and seite(t, "uhr")["links"] == "musik", T2)  # die Uhr wird einzeln neu gemalt
     check(g.stufe() == 2 and seite(t, "timer") and seite(t, "musik"), "Neue Firmware: alle gewählten Seiten " + str([x["id"] for x in t["seiten"]]))
     check(seite(t, "uhr")["links"] == "musik" and seite(t, "uhr")["hoch"] == "timer", "Wischen in jede Richtung wie eingestellt")
     check(g.bericht()["akku"] == 77 and g.bericht()["laedt"] is True and "Akku 77 %" in h.rund_status_text(), "Akku steht im Fenster und per Sprache")
@@ -794,10 +794,27 @@ with TestClient(h.app) as c:
     check("nicht mehr da" in sagt(), "Unbekannte Meldung wird abgelehnt")
 
     # Neue Meldungen kommen von selbst ins Bild, auch die, die sonst nur ans Handy gehen (Sven 29.12.: „amoled bekommt keine Benachrichtigung“)
+    unterwegs, einblenden = [], g.einblenden
+
+    async def gezaehlt(*x, **k):
+        unterwegs.append(1)
+        try:
+            await einblenden(*x, **k)
+        finally:
+            unterwegs.pop()
+    g.einblenden = gezaehlt
+
+    async def angekommen(warten=1.0):
+        await asyncio.sleep(warten)
+        for _ in range(100):  # langsame Windows-Runner malen die Meldung manchmal länger als eine Sekunde
+            if not unterwegs:
+                break
+            await asyncio.sleep(0.1)
+
     async def kommt(*was, warten=1.0):
         for f in was:
             f()
-        await asyncio.sleep(warten)
+        await angekommen(warten)
 
     def ruhig():
         g.beruehrt, g.antwort, g.meldung, g.wartet, g.offen, g.auftraege = 0.0, None, None, [], None, []
@@ -865,7 +882,7 @@ with TestClient(h.app) as c:
             await h.push("Nur über Home Assistant", "Jarvis")
         finally:
             h.push_ha = ha
-        await asyncio.sleep(1)
+        await angekommen()
     lauf(nur_ha())
     h._secrets_load = sek
     check(gezeigt() == ["meldungen"] and h._rund_meldungen()[0]["text"] == "Nur über Home Assistant", "Push über Home Assistant: auch am Display")
