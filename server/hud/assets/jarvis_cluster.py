@@ -136,6 +136,9 @@ _TURBO_RAM = {"Q4": 24.0, "Q2": 17.0}                 # GB, die wirklich in Arbe
 BUSY_AN, BUSY_AUS, BUSY_RUHE = 50.0, 30.0, 10.0   # fremde CPU-Last in %: ab hier Platz machen / wieder frei nach x Sekunden Ruhe
 TEMP_AUS, TEMP_AN = {"cpu": 85.0, "gpu": 80.0, "pi": 80.0}, 10.0   # ab hier Pause / weiter, wenn es um so viel Grad kühler ist
 DAUER_MAX, DAUER_PAUSE = 600.0, 120.0      # ohne lesbare Temperatur der Grafikkarte: höchstens so lange am Stück rechnen, dann so lange Pause
+# MB, die auf einer kleinen Karte frei bleiben. GTX 980 Ti (30.12., 250 Token Antwort): mit 1400 greift --moe-cache-fit und Qwen 4 schreibt 15,1
+# statt 10,3 Token/s und liest 204 statt 146. 1200 ist fast so schnell. Mit 2048 „does not fit … nothing is changed“, das ist nur der Notnagel.
+_KLEIN_FREI = (1400, 1200, 2048)
 KARTE_KLEIN = 8.0                          # GB: darunter teilen sich Windows, Browser und Jarvis eine schon volle Karte
 UNTAETIG_S = 180.0                         # so lange keine Maus/Tastatur: Jarvis darf auch auf kleinen Karten Hintergrund-Arbeit rechnen
 SPIEL_WEG_S = 60.0                         # so lange muss ein Spiel im Hintergrund liegen, bevor Jarvis wieder mitrechnet (kurz umschalten zählt nicht)
@@ -811,6 +814,7 @@ class Turbo:
         self.zuletzt = self.gestoppt = self.pause = 0.0
         self.versuche, self.versuch_t = 0, 0.0
         self.neuer: dict = {}   # neuere llama.cpp-Version vom Server (Fenster Updates), geprüft mit llama_gueltig
+        self.eng, self.eng_t = 0, 0.0   # Stelle in _KLEIN_FREI: so viel Reserve war auf der kleinen Karte zuletzt nötig, und seit wann
         self.mehr_frei = 0   # MB, die zusätzlich frei bleiben, nachdem der Grafikspeicher einmal voll war
 
     # ---- passt es auf dieses Gerät? ----
@@ -1021,13 +1025,22 @@ class Turbo:
         # Die Bild-Datei liegt mit auf der Grafikkarte: entsprechend mehr Platz frei lassen. Auf kleinen Karten rechnet die CPU die Bilder.
         klein = self.klein()
         auge = ["--mmproj", str(self.auge), *(["--no-mmproj-offload"] if klein else [])] if self.bild_da() else []
-        frei = (2048 if klein else 2560 if auge else 1536) + self.mehr_frei
-        # GTX 980 Ti (30.12.), 3000 Token einlesen: 512 (Vorgabe) 150/s, 1024 212/s, 2048 246/s. Schreiben 11,1 / 10,5 / 10,2 pro Sekunde:
-        # 1024 ist der Mittelweg, denn mit dem festen Anfang sind die meisten Fragen kurz. Größere Karten: nicht gemessen, bleibt bei der Vorgabe.
-        lesen = ["--ubatch-size", "1024"] if klein else []
+        stelle = 2 if self.mehr_frei else self.eng   # war der Grafikspeicher einmal voll, geht Reserve vor Tempo
+        frei = (_KLEIN_FREI[stelle] if klein else 2560 if auge else 1536) + self.mehr_frei
+        # Greift --moe-cache-fit, wählt es die Lesegröße selbst. Sonst liest 1024 schneller als die Vorgabe 512 (212 statt 150 Token/s).
+        # Größere Karten sind nicht gemessen und bleiben bei der Vorgabe.
+        lesen = ["--ubatch-size", "1024"] if klein and stelle == 2 else []
         return [*auge, *lesen, "-m", str(self.dateien(name)[0]), "--alias", name, "--host", "127.0.0.1", "--port", str(TURBO_PORT), "-c", str(self.ctx), "-np", "2",
                 "--kv-unified", "--moe-cache-fit", "--fit-target", str(frei), "-t", str(max(2, self.h.threads)), "--no-ui", "--sleep-idle-seconds", "1800",
                 "--cache-ram", "2048", "--ctx-checkpoints", "8"]   # Merkspeicher für alte Gespräche: höchstens 2 GB (Vorgabe wären 8)
+
+    @staticmethod
+    def _passt_nicht(log: Path) -> bool:
+        """Hat --moe-cache-fit aufgegeben? Dann rechnet Qwen 4 ein Drittel langsamer."""
+        try:
+            return "nothing is changed" in log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
 
     def sicher(self, name: str, abbruch=lambda: "") -> None:
         """Sorgt dafür, dass dieses Modell läuft (startet oder wechselt, dauert dann bis zu ein paar Minuten)."""
@@ -1046,7 +1059,14 @@ class Turbo:
             time.sleep(0.3)
         try:
             self.stopp()
+            if self.eng and time.time() - self.eng_t > 6 * 3600:   # vielleicht ist inzwischen mehr Platz auf der Karte
+                self.eng = 0
             log, arg = self.ordner / "llama.log", self.argumente(name)
+            probe = self.klein() and not self.mehr_frei and self.eng < len(_KLEIN_FREI) - 1
+            try:
+                log.write_bytes(b"")   # sonst liest _passt_nicht noch die Meldung vom letzten Start
+            except OSError:
+                probe = False
             self.sieht = "--mmproj" in arg
             self.p = _start([sys.executable, "-I", os.path.abspath(__file__), "--kind", str(self.exe), *arg], sanft=True,
                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -1074,8 +1094,11 @@ class Turbo:
                         self.pids = {x.pid for x in self.h.ps.Process(p.pid).children(recursive=True)}
                     except self.h.ps.Error:
                         pass
+                    if probe and self._passt_nicht(log):   # gleich mit der nächsten Reserve starten, nicht erst fertig laden
+                        self.eng, self.eng_t, self.laedt = self.eng + 1, time.time(), ""
+                        return self.sicher(name, abbruch)
                     try:
-                        if c.get(self.url + "/health").status_code == 200:
+                        if c.get(self.url + "/health").status_code == 200 and not (probe and self._passt_nicht(log)):
                             break
                     except httpx.HTTPError:
                         pass

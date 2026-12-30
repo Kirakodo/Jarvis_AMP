@@ -137,6 +137,8 @@ if os.path.exists(merk + ".blind") and "--mmproj" in a:
     print("clip: out of memory"); sys.exit(3)
 with open(merk, "a") as f:
     f.write(json.dumps(a) + "\n")
+if os.path.exists(merk + ".eng") and int(w("--fit-target")) > int(open(merk + ".eng").read()):
+    print("moe-cache-fit: the model does not fit in the device memory without its experts either, nothing is changed", flush=True)
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *x): pass
@@ -430,6 +432,35 @@ bis(lambda: not h._clu_turbo(h._clu_helfer[hid]), 15)
 check(frag()["text"].startswith("S0"), "und der Server antwortet")
 Path(str(MERK) + ".kaputt").unlink()
 tu.pause = 0
+
+# ---- Kleine Karte (6 GB): Reserve so wählen, dass --moe-cache-fit greift (am PC gemessen: schreibt 15 statt 10 Wörter/s) ----
+bis(lambda: not hp.setup["laeuft"] and not tu.aktiv and not tu.laedt, 30)
+gpus, eng = [dict(g) for g in hp.gpus], Path(str(MERK) + ".eng")
+hp.gpus = [{**g, "vram_gb": 6.0} for g in hp.gpus]
+_pflege, tu.pflege = tu.pflege, lambda: None
+
+
+def klein_start(grenze):
+    eng.write_text(str(grenze))
+    tu.stopp()
+    tu.eng, vor = 0, len(starts())
+    tu.sicher(jc.QWEN4)
+    tu.fertig()
+    return [(x[x.index("--fit-target") + 1], "--ubatch-size" in x) for x in starts()[vor:]]
+
+
+check(klein_start(1500) == [("1400", False)], "kleine Karte: mit 1400 MB Reserve, Lesegröße wählt llama.cpp selbst")
+r = klein_start(1300)
+check(r == [("1400", False), ("1200", False)] and tu.laeuft(), f"greift es nicht, sofort mit etwas weniger Reserve: {r}")
+r = klein_start(100)
+check(r == [("1400", False), ("1200", False), ("2048", True)] and tu.laeuft(), f"zu wenig Platz: wie bisher mit viel Reserve: {r}")
+tu.mehr_frei = 512
+check("2560" in tu.argumente(jc.QWEN4), "war der Grafikspeicher einmal voll, bleibt mehr frei")
+tu.mehr_frei, tu.eng, hp.gpus, tu.pflege = 0, 0, gpus, _pflege
+eng.unlink()
+tu.stopp()
+tu.sicher(jc.QWEN4)
+tu.fertig()
 
 # ---- Neuere llama.cpp-Version (Fenster Updates): erst probieren, dann tauschen, sonst zurück ----
 NEU = "b99999"
