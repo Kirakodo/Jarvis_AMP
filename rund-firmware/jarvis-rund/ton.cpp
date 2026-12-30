@@ -109,6 +109,7 @@ void aufnahmeStart() {
 }
 size_t aufnahmeEnde() { recAn = false; return recN; }
 const int16_t *aufnahmePuffer() { return rec; }
+bool aufnahmeAn() { return recAn; }
 bool aufnahmeGesprochen() { return gesprochen; }
 bool aufnahmeFertig(uint32_t stilleMs) {
   uint32_t t = millis();
@@ -190,6 +191,7 @@ static void wachwortStart() {
     c->wakenet_model_name = strdup(name);  // afe_config_free gibt den Namen frei
     c->wakenet_init = true;
     c->aec_init = false;
+    c->vad_min_noise_ms = 300;  // Standard ist eine ganze Sekunde „spricht noch“ nach dem letzten Wort, die käme zur Pause dazu
     c->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
     c->afe_perferred_core = 0;
     c->afe_perferred_priority = 5;

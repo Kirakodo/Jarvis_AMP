@@ -18,6 +18,7 @@ extern const uint8_t bundleEnde[] asm("_binary_x509_crt_bundle_end");
 class Leitung {
  public:
   int laenge = 0;  // Bytes, die von der Antwort noch kommen
+  bool (*abbruch)() = nullptr;  // sagt sie ja, endet jedes Warten sofort
 
   bool oeffnen() {
     if (c && c->connected() && laenge == 0) return true;
@@ -69,7 +70,7 @@ class Leitung {
       int status = ok ? kopf(warteMs) : 0;
       if (status) return status;
       zu();
-      if (!alt) return 0;  // nur bei einer alten, inzwischen geschlossenen Verbindung noch einmal
+      if (!alt || aus()) return 0;  // nur bei einer alten, inzwischen geschlossenen Verbindung noch einmal
     }
     return 0;
   }
@@ -81,7 +82,7 @@ class Leitung {
     while (da < n) {
       int m = c->available() ? c->read(b + da, n - da) : 0;
       if (m > 0) { da += m; t = millis(); continue; }
-      if (!c->available() && (!c->connected() || WiFi.status() != WL_CONNECTED)) break;
+      if (aus() || (!c->available() && (!c->connected() || WiFi.status() != WL_CONNECTED))) break;
       if (millis() - t > warteMs) break;
       vTaskDelay(1);
     }
@@ -105,6 +106,7 @@ class Leitung {
   void zu() { if (c) c->stop(); c = nullptr; laenge = 0; }
 
  private:
+  bool aus() { return abbruch && abbruch(); }
   NetworkClientSecure sicher;
   NetworkClient offen;
   NetworkClient *c = nullptr;
@@ -126,7 +128,7 @@ class Leitung {
     int n = 0;
     while ((int32_t)(ende - millis()) > 0) {
       if (!c->available()) {
-        if (!c->connected() || WiFi.status() != WL_CONNECTED) return false;  // WLAN weg: nicht den Rest der 45 s warten
+        if (aus() || !c->connected() || WiFi.status() != WL_CONNECTED) return false;  // WLAN weg: nicht den Rest der 45 s warten
         vTaskDelay(2);
         continue;
       }
@@ -156,7 +158,7 @@ class Leitung {
   }
 };
 
-static Leitung takt, arbeit;
+static Leitung takt, arbeit, melde;
 
 // ---------------------------------------------------------------- Bilder
 struct Platz { char v[20]; uint16_t *px; uint32_t zuletzt; };
@@ -188,6 +190,11 @@ const uint16_t *bildDa(const char *v) {  // nur unter Sperre aufrufen
     if (p.px && !strcmp(p.v, v)) { p.zuletzt = millis(); return p.px; }
   return nullptr;
 }
+static bool bildLiegt(const char *v) {  // wie bildDa, zählt aber nicht als „gerade gezeigt“
+  for (auto &p : plaetze) if (p.px && *v && !strcmp(p.v, v)) return true;
+  return false;
+}
+static bool bildFehlt = false;  // Verbindung weg beim Laden: Seiten noch einmal schicken lassen
 static Seite *neueSeiten = nullptr;  // Liste, die gerade geladen wird
 static bool inListe(const Seite *l, const char *v) {
   for (int i = 0; l && i < MAX_SEITEN; i++) if (!strcmp(l[i].v, v) || !strcmp(l[i].v2, v)) return true;
@@ -198,17 +205,20 @@ static bool bildHolen(const char *v) {
     Sperre s;
     for (auto &p : plaetze) if (p.px && !strcmp(p.v, v)) return true;
   }
+  uint32_t beginn = millis();
   int st = takt.anfrage("GET", String("/j/rund/bild?v=") + v);
-  if (st != 200) { takt.leeren(); return false; }
+  if (st != 200) { bildFehlt |= !st; takt.leeren(); return false; }
   int n = takt.laenge;
   uint8_t *roh = (uint8_t *)takt.alles(BREIT * HOCH * 2 + 1024);
-  if (!roh) return false;
+  if (!roh) { bildFehlt = true; return false; }
   Platz *ziel = nullptr;
   {
     Sperre s;  // zuerst freie Plätze, dann Bilder, die keine Seite mehr braucht, dann solche nur aus der alten Liste, sonst das am längsten nicht gezeigte
     int bester = -1;
+    const Seite *da = nullptr;
+    for (int i = 0; i < z.nSeiten; i++) if (!strcmp(z.seiten[i].id, z.zeigt)) da = &z.seiten[i];
     for (auto &p : plaetze) {
-      if (!p.px || (p.v[0] && millis() - p.zuletzt < 1500)) continue;
+      if (!p.px || (p.v[0] && (millis() - p.zuletzt < 1500 || (da && (!strcmp(p.v, da->v) || !strcmp(p.v, da->v2)))))) continue;  // gerade zu sehen
       int rang = !p.v[0] ? 3 : inListe(neueSeiten, p.v) ? 0 : inListe(z.seiten, p.v) ? 1 : 2;
       if (rang > bester || (rang == bester && p.zuletzt < ziel->zuletzt)) { bester = rang; ziel = &p; }
     }
@@ -228,6 +238,7 @@ static bool bildHolen(const char *v) {
     if (ok) { Sperre s; strlcpy(ziel->v, v, sizeof ziel->v); ziel->zuletzt = millis(); }
   }
   free(roh);
+  z.msNetz = millis() - beginn;
   return ok;
 }
 
@@ -290,8 +301,44 @@ static void vorgaben(cJSON *c) {
   if (ton) tonLautstaerke(v.laut);
 }
 
-static void seitenLesen(cJSON *liste, int drehung) {
-  static Seite *neu = (Seite *)ps_calloc(MAX_SEITEN, sizeof(Seite));
+// Erst die Seite holen, die man sieht oder gleich sehen soll, und sofort umschalten. Der Rest folgt nebenbei (restHolen); bis sein Bild da ist,
+// bleibt eine Seite, wie sie war. So ist nie eine Seite ohne Bild dran und niemand wartet auf Seiten, die er gar nicht sieht.
+static Seite *neu = nullptr;
+static int nNeu = 0;
+static uint32_t offen = 0;  // je Seite zwei Bits: v und v2 noch zu holen
+static bool neuerServer = false;  // kann kurze Takte und Sprache in Teilen
+
+static void uebernehmen(int i) {  // unter Sperre
+  if (i < z.nSeiten) z.seiten[i] = neu[i];
+}
+static bool restHolen() {  // ein Bild; false = nichts mehr offen
+  if (!offen) return false;
+  int nimm = -1, rang = -1;
+  char v[20];
+  {
+    Sperre s;
+    for (int k = 0; k < nNeu * 2; k++) {
+      if (!(offen >> k & 1)) continue;
+      const char *id = neu[k / 2].id;
+      int r = !strcmp(id, z.zeige) ? 3 : !strcmp(id, z.zeigt) ? 2 : k & 1 ? 0 : 1;
+      if (r > rang) { rang = r; nimm = k; }
+    }
+    if (nimm < 0) { offen = 0; return false; }
+    kopie(v, nimm & 1 ? neu[nimm / 2].v2 : neu[nimm / 2].v);
+  }
+  offen &= ~(1u << nimm);
+  if (bildHolen(v) && !(nimm & 1)) {
+    Sperre s;
+    uebernehmen(nimm / 2);
+    if (!strcmp(neu[nimm / 2].id, z.zeigt)) z.neuMalen = 1;
+  }
+  return true;
+}
+
+static void seitenLesen(cJSON *liste, int drehung, const char *gleich) {  // gleich = Seite, die der Server gerade zeigen will
+  static Seite *misch = (Seite *)ps_calloc(MAX_SEITEN, sizeof(Seite));
+  if (!neu) neu = (Seite *)ps_calloc(MAX_SEITEN, sizeof(Seite));
+  if (!neu || !misch) return;
   int n = 0;
   memset(neu, 0, sizeof(Seite) * MAX_SEITEN);
   cJSON *e;
@@ -329,15 +376,29 @@ static void seitenLesen(cJSON *liste, int drehung) {
     }
   }
   neueSeiten = neu;
-  // Erst die Bilder holen, dann umschalten: so ist nie eine Seite ohne Bild dran.
-  for (int i = 0; i < n; i++) {
-    if (neu[i].v[0]) bildHolen(neu[i].v);
-    if (neu[i].v2[0]) bildHolen(neu[i].v2);
-  }
+  nNeu = n;
+  offen = 0;
+  for (int i = 0; i < n; i++) offen |= (neu[i].v[0] ? 1u : 0) << i * 2 | (neu[i].v2[0] ? 2u : 0) << i * 2;
   bool anders = drehung != z.vor.drehung;
+  char da[16], will[16];
+  { Sperre s; kopie(da, z.zeigt); kopie(will, *gleich ? gleich : z.zeige); }
+  for (int lauf = 0; lauf < 2; lauf++)
+    for (int i = 0; i < n; i++) {
+      if (!anders && strcmp(neu[i].id, lauf ? da : will)) continue;  // andere Drehung: alles auf einmal, sonst stünde manches quer
+      for (int k = 0; k < 2; k++) {
+        if (!(offen >> (i * 2 + k) & 1) || (k && !anders)) continue;
+        bildHolen(k ? neu[i].v2 : neu[i].v);
+        offen &= ~(1u << (i * 2 + k));
+      }
+    }
   {
     Sperre s;
-    memcpy(z.seiten, neu, sizeof(Seite) * MAX_SEITEN);
+    for (int i = 0; i < n; i++) {
+      misch[i] = neu[i];
+      if (anders || !neu[i].v[0] || bildLiegt(neu[i].v)) continue;
+      for (int k = 0; k < z.nSeiten; k++) if (!strcmp(z.seiten[k].id, neu[i].id) && bildLiegt(z.seiten[k].v)) { misch[i] = z.seiten[k]; break; }
+    }
+    memcpy(z.seiten, misch, sizeof(Seite) * MAX_SEITEN);
     z.nSeiten = n;
     z.vor.drehung = drehung;  // zusammen mit den neuen Bildern, sonst passen Tippen und Ringe kurz nicht zum alten Bild
   }
@@ -404,13 +465,16 @@ static void auftraege(cJSON *liste) {
 }
 
 static bool taktEinmal() {
-  char pfad[360], akku[32] = "", da[16];
+  // Fehlende Bilder holen, dazwischen alle 300 ms kurz nach Neuem fragen, damit ein Tippen nicht dahinter warten muss
+  for (uint32_t t = millis(); restHolen() && !(neuerServer && millis() - t > 300);) {}
+  if (bildFehlt) { bildFehlt = false; stand = 0; }
+  char pfad[400], akku[32] = "", da[16];
   { Sperre s; kopie(da, z.zeigt); }
   if (z.akku >= 0) snprintf(akku, sizeof akku, "&akku=%d&laedt=%d", z.akku, z.laedt);
-  snprintf(pfad, sizeof pfad, "/j/rund/takt?n=%lu&a=%lu&fw=%s&rssi=%d&ip=%s&heap=%lu&psram=%lu&sr=%d&mikro=%d&codec=%d&an=%lu&k=%d&pl=%d&seite=%s%s",
+  snprintf(pfad, sizeof pfad, "/j/rund/takt?n=%lu&a=%lu&fw=%s&rssi=%d&ip=%s&heap=%lu&psram=%lu&sr=%d&mikro=%d&codec=%d&an=%lu&k=%d&pl=%d&seite=%s%s&ms=%u,%u,%u%s",
            (unsigned long)stand, (unsigned long)auftragNr, RUND_VERSION, WiFi.RSSI(), WiFi.localIP().toString().c_str(),
            (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getFreePsram(), tonStatus.sr, tonStatus.mikro, tonStatus.codec,
-           (unsigned long)(millis() / 1000), STUFE, bilderPlaetze(), da, akku);
+           (unsigned long)(millis() / 1000), STUFE, bilderPlaetze(), da, akku, z.msBild, z.msTeil, z.msNetz, offen ? "&w=0" : "");
   int st = takt.anfrage("GET", pfad, nullptr, 0, "", 45000);
   if (st == 401 || st == 403) {
     takt.leeren();
@@ -427,21 +491,29 @@ static bool taktEinmal() {
   double t = zahl(j, "zeit", 0);
   if (t > 1.7e9) {
     timeval tv = {(time_t)t, (suseconds_t)((t - (time_t)t) * 1e6)};
-    settimeofday(&tv, nullptr);
+    timeval ist;
+    gettimeofday(&ist, nullptr);
+    if (!z.zeitDa || fabs(ist.tv_sec + ist.tv_usec / 1e6 - t) > 0.3) settimeofday(&tv, nullptr);  // sonst springt der Sekundenzeiger bei jedem Takt
     z.zeitDa = true;
   }
   { Sperre s; z.vor.versatz = zahl(j, "versatz", z.vor.versatz); }
   if (!auftragNr) auftragNr = zahl(j, "auftrag_ab", 0);  // nach einem Neustart nichts Altes wiederholen
   cJSON *c = cJSON_GetObjectItemCaseSensitive(j, "vor");
+  neuerServer = zahl(j, "w", 0);
   if (c) vorgaben(c);
-  if (cJSON *s = cJSON_GetObjectItemCaseSensitive(j, "seiten")) seitenLesen(s, c ? (int)zahl(c, "drehung", z.vor.drehung) : z.vor.drehung);
+  const char *gleich = "";
+  cJSON *au = cJSON_GetObjectItemCaseSensitive(j, "auftraege"), *x;
+  cJSON_ArrayForEach(x, au) if (zahl(x, "nr", 0) > auftragNr && !strcmp(txt(x, "was"), "zeige")) gleich = txt(x, "seite");
+  cJSON *s = cJSON_GetObjectItemCaseSensitive(j, "seiten");
+  if (s) seitenLesen(s, c ? (int)zahl(c, "drehung", z.vor.drehung) : z.vor.drehung, gleich);
   stand = zahl(j, "n", stand);
   if (!z.online) {
     z.online = true;
+    z.neuMalen = 1;
     esp_ota_mark_app_valid_cancel_rollback();  // neue Firmware hat WLAN und Server gefunden: behalten
   }
-  z.neuMalen = 1;
-  auftraege(cJSON_GetObjectItemCaseSensitive(j, "auftraege"));
+  if (s || c) z.neuMalen = 1;
+  auftraege(au);
   cJSON_Delete(j);
   return true;
 }
@@ -593,52 +665,71 @@ static void netzTask(void *) {
 
 // ---------------------------------------------------------------- Arbeit: Ereignisse, Sprechen, Töne (eigene Verbindung)
 enum ArbeitArt : uint8_t { A_EREIGNIS, A_SPRECHEN, A_TON };  // text: am Gerät getippt, gehört dem Auftrag (free)
-struct Auftrag { ArbeitArt art; char ev[12]; char id[48]; int wert; char *text; };
-static QueueHandle_t arbeitQ;
-static volatile bool stopp, laeuft;
+struct Auftrag { ArbeitArt art; char ev[12]; char id[48]; int wert; char *text; uint32_t nr; };
+static QueueHandle_t arbeitQ, meldeQ = nullptr;  // Ereignisse gehen über eine eigene Verbindung, sonst müsste jedes Tippen warten, bis Jarvis ausgeredet hat
+static volatile bool laeuft = false, sprechWartet = false;
+static volatile uint32_t stoppNr = 0, dranNr = 0;  // jedes Stopp zählt hoch: gilt für alles, was davor beauftragt war
+static bool stopp() { return dranNr != stoppNr; }
+static bool ereignis(const Auftrag &a) { return xQueueSend(meldeQ ? meldeQ : arbeitQ, &a, 0) == pdTRUE; }
 
 bool arbeitMelden(const char *ev, const char *id, int wert) {
-  Auftrag a = {A_EREIGNIS, "", "", wert, nullptr};
+  Auftrag a = {A_EREIGNIS, "", "", wert, nullptr, 0};
   kopie(a.ev, ev);
   kopie(a.id, id);
-  return xQueueSend(arbeitQ, &a, 0) == pdTRUE;
+  return ereignis(a);
 }
 bool arbeitEingabe(const char *wohin, const char *text) {
-  Auftrag a = {A_EREIGNIS, "eingabe", "", 0, strdup(text)};
+  Auftrag a = {A_EREIGNIS, "eingabe", "", 0, strdup(text), 0};
   kopie(a.id, wohin);
-  if (a.text && xQueueSend(arbeitQ, &a, 0) == pdTRUE) return true;
+  if (a.text && ereignis(a)) return true;
   free(a.text);
   return false;
 }
 bool arbeitSprechen() {
-  if (laeuft) return false;
-  Auftrag a = {A_SPRECHEN, "", "", 0, nullptr};
-  return xQueueSend(arbeitQ, &a, 0) == pdTRUE;
+  if (arbeitLaeuft()) return false;
+  Auftrag a = {A_SPRECHEN, "", "", 0, nullptr, stoppNr};
+  sprechWartet = true;
+  if (!z.vor.mikroAus && tonStatus.mikro && z.online) { aufnahmeStart(); phaseSetzen(HOERT); }  // sofort, nicht erst, wenn der Task drankommt
+  if (xQueueSend(arbeitQ, &a, 0) == pdTRUE) return true;
+  aufnahmeEnde();
+  sprechWartet = false;
+  phaseSetzen(RUHE);
+  return false;
 }
 bool arbeitTon(const char *id) {
-  Auftrag a = {A_TON, "", "", 0, nullptr};
+  Auftrag a = {A_TON, "", "", 0, nullptr, stoppNr};
   kopie(a.id, id);
   return xQueueSend(arbeitQ, &a, 0) == pdTRUE;
 }
-void arbeitStopp() { stopp = true; }
-bool arbeitLaeuft() { return laeuft; }
+void arbeitStopp() {
+  stoppNr = stoppNr + 1;
+  if (sprechWartet && !laeuft) { aufnahmeEnde(); phaseSetzen(RUHE); }
+}
+bool arbeitLaeuft() { return laeuft || sprechWartet; }
 
 static void spielen(const char *id) {
-  if (arbeit.anfrage("GET", String("/j/rund/ton?id=") + id, nullptr, 0, "", 30000) != 200) { arbeit.leeren(); return; }
-  phaseSetzen(SPRICHT);
-  digitalWrite(P_VERSTAERKER, HIGH);
   constexpr int N = 1024;
   static int16_t b[N];
-  while (arbeit.laenge > 1 && !stopp) {
-    int m = arbeit.lesen((uint8_t *)b, sizeof b) / 2;
-    if (m <= 0) break;
-    float s = 0;
-    for (int i = 0; i < m; i += 4) s += (float)b[i] * b[i];
-    float l = sqrtf(s / (m / 4 + 1)) / 6000;
-    z.laut = z.laut * 0.5f + (l > 1 ? 1 : l) * 0.5f;
-    tonSpielen(b, m);
+  bool an = false;
+  for (int teil = 0; !stopp(); teil++) {  // Satz für Satz: Der erste ist da, lange bevor die ganze Antwort gesprochen ist
+    String pfad = String("/j/rund/ton?id=") + id;
+    if (neuerServer) pfad += String("&teil=") + teil;
+    int st = arbeit.anfrage("GET", pfad, nullptr, 0, "", 30000);
+    if (st != 200) { arbeit.leeren(); break; }
+    if (arbeit.laenge > 1 && !an) { an = true; phaseSetzen(SPRICHT); digitalWrite(P_VERSTAERKER, HIGH); }
+    while (arbeit.laenge > 1 && !stopp()) {
+      int m = arbeit.lesen((uint8_t *)b, sizeof b) / 2;
+      if (m <= 0) break;
+      float s = 0;
+      for (int i = 0; i < m; i += 4) s += (float)b[i] * b[i];
+      float l = sqrtf(s / (m / 4 + 1)) / 6000;
+      z.laut = z.laut * 0.5f + (l > 1 ? 1 : l) * 0.5f;
+      tonSpielen(b, m);
+    }
+    if (arbeit.laenge > 0) arbeit.zu();  // abgebrochen
+    if (!neuerServer) break;
   }
-  if (arbeit.laenge > 0) arbeit.zu();  // abgebrochen
+  if (!an) return;
   static const int16_t still[1600] = {0};
   tonSpielen(still, 1600);
   delay(60);
@@ -648,12 +739,11 @@ static void spielen(const char *id) {
 static bool runde() {  // eine Frage und ihre Antwort; true = Jarvis wartet auf eine Antwort, gleich weiter zuhören
   if (z.vor.mikroAus) { hinweis("Mikrofon ist aus"); return false; }
   if (!tonStatus.mikro) { hinweis("Mikrofon nicht gefunden"); return false; }
-  phaseSetzen(HOERT);
-  aufnahmeStart();
+  if (!aufnahmeAn()) { phaseSetzen(HOERT); aufnahmeStart(); }  // die erste Aufnahme läuft schon seit dem Antippen
   arbeit.oeffnen();  // schon beim Zuhören verbinden, dann geht das Senden sofort
-  while (!stopp && !aufnahmeFertig(z.vor.stille)) vTaskDelay(20);
+  while (!stopp() && !aufnahmeFertig(z.vor.stille)) vTaskDelay(20);
   size_t n = aufnahmeEnde();
-  if (stopp || !aufnahmeGesprochen()) return false;
+  if (stopp() || !aufnahmeGesprochen()) return false;
   phaseSetzen(DENKT);
   String id;
   bool weiter = false, klappt = false;
@@ -667,7 +757,7 @@ static bool runde() {  // eine Frage und ihre Antwort; true = Jarvis wartet auf 
     arbeit.leeren();
   }
   uint32_t t0 = millis();
-  while (id.length() && !stopp && millis() - t0 < 180000) {
+  while (id.length() && !stopp() && millis() - t0 < 180000) {
     if (arbeit.anfrage("GET", "/j/rund/antwort?id=" + id, nullptr, 0, "", 40000) != 200) { arbeit.leeren(); break; }
     char *b = arbeit.alles();
     cJSON *j = b ? cJSON_Parse(b) : nullptr;
@@ -681,66 +771,100 @@ static bool runde() {  // eine Frage und ihre Antwort; true = Jarvis wartet auf 
       if (*seite) { Sperre s; kopie(z.zeige, seite); z.neuMalen = 1; }
       String ton = txt(j, "ton");
       cJSON_Delete(j);
-      if (ton.length() && !stopp) spielen(ton.c_str());
+      if (ton.length() && !stopp()) spielen(ton.c_str());
       break;
     }
     cJSON_Delete(j);
   }
-  if (stopp && id.length()) {
+  if (stopp()) {
     arbeit.zu();
-    arbeitMelden("stopp", id.c_str());
+    if (id.length()) arbeitMelden("stopp", id.c_str());
   } else if (!klappt) {
     phaseSetzen(FEHLER);
     hinweis("Jarvis antwortet nicht");
     delay(1500);
   }
-  return weiter && !stopp;
+  return weiter && !stopp();
 }
 
 static void finden() {
   phaseSetzen(MELDUNG);
   hinweis("Hier bin ich!", 9000);
   tonLautstaerke(90);
-  for (int i = 0; i < 6 && !stopp; i++) { tonPieps(880, 180); tonPieps(1320, 220); delay(700); }
+  for (int i = 0; i < 6 && !stopp(); i++) { tonPieps(880, 180); tonPieps(1320, 220); delay(700); }
   digitalWrite(P_VERSTAERKER, LOW);
   tonLautstaerke(z.vor.laut);
+}
+
+static void senden(Leitung &l, Auftrag &a) {
+  cJSON *j = cJSON_CreateObject();
+  cJSON_AddStringToObject(j, "ev", a.ev);
+  cJSON_AddStringToObject(j, "id", a.id);
+  cJSON_AddNumberToObject(j, "wert", a.wert);
+  if (a.text) { cJSON_AddStringToObject(j, "text", a.text); free(a.text); }
+  if (!strcmp(a.ev, "netze")) {
+    static WlanNetz k[MAX_NETZE];
+    int n = netzeHolen(k);
+    cJSON *liste = cJSON_AddArrayToObject(j, "netze");
+    for (int i = 0; i < n; i++) cJSON_AddItemToArray(liste, cJSON_CreateString(k[i].ssid));
+    char an[33];
+    { Sperre s; kopie(an, z.wlanName); }
+    cJSON_AddStringToObject(j, "an", an);
+  }
+  char *t = cJSON_PrintUnformatted(j);
+  if (z.wlan) { l.anfrage("POST", "/j/rund/ereignis", (const uint8_t *)t, strlen(t)); l.leeren(); }
+  cJSON_free(t);
+  cJSON_Delete(j);
 }
 
 static void arbeitTask(void *) {
   Auftrag a;
   for (;;) {
     if (xQueueReceive(arbeitQ, &a, portMAX_DELAY) != pdTRUE) continue;
-    if (a.art == A_EREIGNIS) {
-      cJSON *j = cJSON_CreateObject();
-      cJSON_AddStringToObject(j, "ev", a.ev);
-      cJSON_AddStringToObject(j, "id", a.id);
-      cJSON_AddNumberToObject(j, "wert", a.wert);
-      if (a.text) { cJSON_AddStringToObject(j, "text", a.text); free(a.text); }
-      if (!strcmp(a.ev, "netze")) {
-        static WlanNetz k[MAX_NETZE];
-        int n = netzeHolen(k);
-        cJSON *l = cJSON_AddArrayToObject(j, "netze");
-        for (int i = 0; i < n; i++) cJSON_AddItemToArray(l, cJSON_CreateString(k[i].ssid));
-        char an[33];
-        { Sperre s; kopie(an, z.wlanName); }
-        cJSON_AddStringToObject(j, "an", an);
-      }
-      char *t = cJSON_PrintUnformatted(j);
-      if (z.wlan) { arbeit.anfrage("POST", "/j/rund/ereignis", (const uint8_t *)t, strlen(t)); arbeit.leeren(); }
-      cJSON_free(t);
-      cJSON_Delete(j);
-      continue;
-    }
-    stopp = false;
+    if (a.art == A_EREIGNIS) { senden(arbeit, a); continue; }
+    dranNr = a.nr;
     laeuft = true;
-    if (a.art == A_TON) { if (!strcmp(a.id, "finden")) finden(); else spielen(a.id); }
+    if (a.art == A_SPRECHEN) sprechWartet = false;
+    arbeit.abbruch = stopp;
+    if (stopp()) {}  // inzwischen abgebrochen
+    else if (a.art == A_TON) { if (!strcmp(a.id, "finden")) finden(); else spielen(a.id); }
     else if (!z.online) hinweis("Keine Verbindung zu Jarvis");
     else for (int i = 0; i < 8 && runde(); i++) {}
+    arbeit.abbruch = nullptr;
     aufnahmeEnde();
     wachGehoert = false;
     laeuft = false;
-    phaseSetzen(RUHE);
+    if (!sprechWartet) phaseSetzen(RUHE);  // sonst hört es gleich zu: runde() beginnt eine neue Aufnahme
   }
+}
+
+// Ereignisse (Tippen, Lautstärke …). Die Verbindung bleibt offen: Neu aufbauen kostet mit Verschlüsselung bis zu einer Sekunde.
+static void meldeTask(void *) {
+  Auftrag a;
+  uint32_t zuletzt = 0;
+  for (;;) {
+    bool da = xQueueReceive(meldeQ, &a, pdMS_TO_TICKS(10000)) == pdTRUE;
+    if (da && strcmp(a.ev, "wach")) senden(melde, a);
+    else if (!z.online) continue;
+    else if (da) { melde.oeffnen(); continue; }
+    else if (millis() - zuletzt < 40000) continue;  // der Server schließt nach 75 s ohne Anfrage
+    else { melde.anfrage("GET", "/j/rund/antwort?id=0"); melde.leeren(); }
+    zuletzt = millis();
+  }
+}
+void netzWach() {
+  if (!meldeQ || uxQueueMessagesWaiting(meldeQ)) return;
+  Auftrag a = {A_EREIGNIS, "wach", "", 0, nullptr, 0};
+  xQueueSend(meldeQ, &a, 0);
+}
+void netzMehr() {
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 30000) return;  // dann wie früher alles über eine Verbindung
+  QueueHandle_t q = xQueueCreate(12, sizeof(Auftrag));
+  if (!q) return;
+  meldeQ = q;
+  if (xTaskCreatePinnedToCore(meldeTask, "melde", 12288, nullptr, 3, nullptr, 0) == pdPASS) return;
+  meldeQ = nullptr;
+  vQueueDelete(q);
 }
 
 static void *psCalloc(size_t n, size_t g) {  // TLS-Puffer in den großen Speicher, sonst reicht der kleine nicht für zwei Verbindungen
