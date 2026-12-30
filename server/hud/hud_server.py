@@ -4098,6 +4098,56 @@ def _model_candidates(models: list[str], limit: int = 6) -> list[str]:
     return out[:limit] or models[:1]
 
 
+async def ki_key_test(prov: str) -> dict:
+    """Schlüssel eines KI-Anbieters mit einer kurzen Frage prüfen. Merkt sich ein funktionierendes Modell."""
+    s = _secrets_load()
+    conf = None if prov in regel_ki_verboten() else _kia_prev_ai_one(s, prov)  # Testen geht auch bei „Nur lokal“
+    if not conf:
+        return {"ok": False, "msg": "Kein Schlüssel eingetragen."}
+    models: list[str] = []
+    try:
+        models = await _ai_models(conf)
+    except Exception as exc:  # noqa: BLE001
+        if not conf["model"]:
+            return {"ok": False, "msg": f"Anbieter antwortet nicht: {exc}"}
+    ask = [{"role": "user", "content": "Antworte nur mit: Verbindung steht."}]
+    order = _model_candidates(models) if models else []
+    if conf["model"]:
+        # Eigene Wahl zuerst, ausser es ist ein Vorschau-/Spezialmodell (dann zuletzt)
+        order = [m for m in order if m != conf["model"]]
+        order = order + [conf["model"]] if _re.search(_MODEL_AVOID, conf["model"]) else [conf["model"]] + order
+    tried: list[str] = []
+    errs: dict[str, str] = {}
+    txt, deadline = None, time.monotonic() + 50
+    for cand in order[:5]:
+        if time.monotonic() > deadline:
+            break
+        tried.append(cand)
+        txt = await _ai_call(dict(conf, model=cand), ask, 30, 0, 20)
+        if txt is not None:
+            s = _secrets_load()   # frisch: während des Tests kann ein neuer Schlüssel gespeichert worden sein
+            if cand != s.get(f"ai_{prov}_model"):
+                s[f"ai_{prov}_model"] = cand
+                _secrets_save(s)
+            conf["model"] = cand
+            break
+        errs[cand] = _ai_last_error.get(prov, "") or "keine Antwort"
+        if errs[cand].startswith("HTTP 429") and sum(e.startswith("HTTP 429") for e in errs.values()) >= 2:
+            break  # Kontingent/Limit: weiteres Probieren macht es nur schlimmer
+    if txt is not None:
+        return {"ok": True, "model": conf["model"], "models": models[:400],
+                "msg": f"Verbunden mit {conf['model']}: {txt[:60]}"}
+    if not order:
+        return {"ok": False, "models": models[:400], "msg": "Keine Modell-Liste vom Anbieter. Schlüssel prüfen."}
+    if any(e.startswith("HTTP 429") for e in errs.values()):
+        msg = ("Google meldet: Kontingent erschöpft (HTTP 429). Kurz warten und erneut testen. "
+               "Bleibt es, im Google AI Studio unter „Usage“ bzw. „Billing“ prüfen. Probiert: " + ", ".join(tried))
+    else:
+        first = next(iter(errs.items()))
+        msg = f"Keine Antwort ({', '.join(tried)}). Fehler bei {first[0]}: {first[1][:200]}"
+    return {"ok": False, "model": conf["model"], "models": models[:400], "msg": msg}
+
+
 @app.post("/j/secrets/test")
 async def secrets_test(request: Request):
     try:
@@ -4109,50 +4159,7 @@ async def secrets_test(request: Request):
     if what == "ai":
         if prov not in AI_PRESETS:
             return JSONResponse({"ok": False, "msg": "Unbekannter Anbieter."}, status_code=400)
-        conf = None if prov in regel_ki_verboten() else _kia_prev_ai_one(s, prov)  # Testen geht auch bei „Nur lokal“
-        if not conf:
-            return JSONResponse({"ok": False, "msg": "Kein Schlüssel eingetragen."})
-        models: list[str] = []
-        try:
-            models = await _ai_models(conf)
-        except Exception as exc:  # noqa: BLE001
-            if not conf["model"]:
-                return JSONResponse({"ok": False, "msg": f"Anbieter antwortet nicht: {exc}"})
-        ask = [{"role": "user", "content": "Antworte nur mit: Verbindung steht."}]
-        order = _model_candidates(models) if models else []
-        if conf["model"]:
-            # Eigene Wahl zuerst, ausser es ist ein Vorschau-/Spezialmodell (dann zuletzt)
-            order = [m for m in order if m != conf["model"]]
-            order = order + [conf["model"]] if _re.search(_MODEL_AVOID, conf["model"]) else [conf["model"]] + order
-        tried: list[str] = []
-        errs: dict[str, str] = {}
-        txt, deadline = None, time.monotonic() + 50
-        for cand in order[:5]:
-            if time.monotonic() > deadline:
-                break
-            tried.append(cand)
-            txt = await _ai_call(dict(conf, model=cand), ask, 30, 0, 20)
-            if txt is not None:
-                if cand != s.get(f"ai_{prov}_model"):
-                    s[f"ai_{prov}_model"] = cand
-                    _secrets_save(s)
-                conf["model"] = cand
-                break
-            errs[cand] = _ai_last_error.get(prov, "") or "keine Antwort"
-            if errs[cand].startswith("HTTP 429") and sum(e.startswith("HTTP 429") for e in errs.values()) >= 2:
-                break  # Kontingent/Limit: weiteres Probieren macht es nur schlimmer
-        if txt is not None:
-            return JSONResponse({"ok": True, "model": conf["model"], "models": models[:400],
-                                 "msg": f"Verbunden mit {conf['model']}: {txt[:60]}"})
-        if not order:
-            return JSONResponse({"ok": False, "models": models[:400], "msg": "Keine Modell-Liste vom Anbieter. Schlüssel prüfen."})
-        if any(e.startswith("HTTP 429") for e in errs.values()):
-            msg = ("Google meldet: Kontingent erschöpft (HTTP 429). Kurz warten und erneut testen. "
-                   "Bleibt es, im Google AI Studio unter „Usage“ bzw. „Billing“ prüfen. Probiert: " + ", ".join(tried))
-        else:
-            first = next(iter(errs.items()))
-            msg = f"Keine Antwort ({', '.join(tried)}). Fehler bei {first[0]}: {first[1][:200]}"
-        return JSONResponse({"ok": False, "model": conf["model"], "models": models[:400], "msg": msg})
+        return JSONResponse(await ki_key_test(prov))
     if what == "weathernow":
         return JSONResponse(await wn_test())
     if what == "regalblick":
@@ -14924,6 +14931,7 @@ async def _chk_devsven(x: dict) -> dict:
     try:
         j = await _dsv_call(x, "liste")   # App-Liste + letzter Stand je App
         _dsv_store(x["id"], j)
+        kik_anstoss(j.get("ki_pruefen"))
     except Exception as exc:  # noqa: BLE001
         dsv_err = str(exc) if isinstance(exc, DsvError) else _err_name(exc)
         c = _dsv_cache.get(x["id"])
@@ -107006,6 +107014,8 @@ async def dcs_bruecke(request: Request):
             return JSONResponse({"ok": True, **(await heim_ton_job(str(d.get("quelle") or "")[:500]))})
         except Exception as exc:  # noqa: BLE001
             return JSONResponse({"fehler": str(exc)[:200] or type(exc).__name__})
+    if art == "ki_pruefen":   # „Alles prüfen“ auf devsven.de
+        return JSONResponse({"ok": True, "neu": kik_anstoss(d.get("zeit"))})
     if art == "ki":
         msgs = [m for m in (d.get("messages") or []) if isinstance(m, dict)][-30:]
         a = await ai_chat(msgs, int(d.get("max_tokens") or 600), float(d.get("temperature") or 0.6))
@@ -114023,7 +114033,7 @@ async def _code_syntax(n: str, rel: str) -> str:
 
 
 _CODE_SECRET_RE = _re.compile(r"(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|xox[abpr]-[A-Za-z0-9-]{20,}|sk-[A-Za-z0-9_-]{24,}"
-                              r"|AIza[0-9A-Za-z_-]{35}|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"
+                              r"|AIza[0-9A-Za-z_-]{35}|\bAQ\.[0-9A-Za-z_-]{30,}|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"
                               r"|(?i:(?:password|passwort|passwd|secret|api[_-]?key|token)\s*[:=]\s*['\"][^'\"\s]{8,}['\"]))")
 
 
@@ -138637,7 +138647,7 @@ _ZG_MUSTER = [(_re.compile(m), n, f) for m, n, f in (
     (r"sk-ant-[\w-]{20,}", "Anthropic Claude", {"url": "https://api.anthropic.com/v1", "anmeldung": "kopf", "kopf": "x-api-key", "pruefpfad": "models"}),
     (r"sk-or-[\w-]{20,}", "OpenRouter", {"url": "https://openrouter.ai/api/v1", "anmeldung": "bearer", "pruefpfad": "key"}),
     (r"sk-(?:proj-)?[\w-]{30,}", "OpenAI", {"url": "https://api.openai.com/v1", "anmeldung": "bearer", "pruefpfad": "models"}),
-    (r"AIza[\w-]{35}", "Google API-Schlüssel", {"url": "https://generativelanguage.googleapis.com/v1beta", "anmeldung": "kopf", "kopf": "x-goog-api-key", "pruefpfad": "models"}),
+    (r"AIza[\w-]{35}|\bAQ\.[\w-]{30,}", "Google API-Schlüssel", {"url": "https://generativelanguage.googleapis.com/v1beta", "anmeldung": "kopf", "kopf": "x-goog-api-key", "pruefpfad": "models"}),
     (r"(?:gh[pousr]_|github_pat_)\w{20,}", "GitHub", {"url": "https://api.github.com", "anmeldung": "bearer", "pruefpfad": "rate_limit"}),
     (r"[sr]k_(?:live|test)_\w{16,}", "Stripe", {"url": "https://api.stripe.com/v1", "anmeldung": "bearer", "pruefpfad": "balance"}),
     (r"[MNO][\w-]{23,27}\.[\w-]{6}\.[\w-]{27,}", "Discord-Bot", {"url": "https://discord.com/api/v10", "anmeldung": "bot", "pruefpfad": "users/@me"}),
@@ -139369,10 +139379,120 @@ async def zg_alle_testen() -> dict:
             except asyncio.TimeoutError:
                 return e, {"ok": False, "msg": "Zeitüberschreitung"}
     res = await asyncio.gather(*(einer(e) for e in zg_eintraege()))
+    res += [({"projekt": "Jarvis", "name": _PROV_NAMES.get(r["anbieter"], r["anbieter"])}, {"ok": r["ok"], "msg": _zg_sauber(r["text"])}) for r in await kik_stand()]
     gut, schlecht = sum(1 for _e, r in res if r["ok"]), [(e, r) for e, r in res if r["ok"] is False]
     return {"ok": True, "gut": gut, "ohne_test": sum(1 for _e, r in res if r["ok"] is None),
             "gestoert": [f"{e['projekt']}, {e['name']}: {r['msg']}" for e, r in schlecht],
             "msg": f"{gut} Zugänge funktionieren" + (f", {len(schlecht)} nicht" if schlecht else "") + "."}
+
+
+# ---------------- KI-Schlüssel über devsven.de prüfen und ersetzen (Sven 30.12.) ----------------
+# „Alles prüfen“ unter System › Zugänge erreicht Jarvis nicht direkt. Darum fragt Jarvis dort nach (Aktion „ki“), sobald eine neue
+# Prüfung ansteht: neue Schlüssel übernehmen, alle eigenen KIs testen, Ergebnis melden (nie die Schlüssel, nur einen Kurzcode zum Vergleichen). Den Anstoß bringt der
+# Botserver sofort, sonst die Abfrage alle 5 Minuten. Der Botserver bekommt danach die KIs von Jarvis, ohne dass seine Bots neu starten; seinen eigenen Schlüssel behält er.
+_kik: dict = {"laeuft": False, "zeit": 0.0, "bot": ""}
+
+
+def kik_anbieter() -> list[str]:
+    s, nie = _secrets_load(), regel_ki_verboten()
+    return [p for p in AI_PRESETS if p not in nie and _kia_prev_ai_one(s, p)]
+
+
+async def kik_stand() -> list[dict]:
+    """Alle eigenen KI-Schlüssel testen."""
+    async def einer(p: str) -> dict:
+        try:
+            r = await asyncio.wait_for(ki_key_test(p), 55)
+        except asyncio.TimeoutError:
+            r = {"ok": False, "msg": "keine Antwort (Zeitüberschreitung)"}
+        except Exception as exc:  # noqa: BLE001
+            r = {"ok": False, "msg": _err_name(exc)}
+        t = str(r.get("msg") or "")
+        if r.get("ok"):
+            t = "ok"
+        elif _re.search(r"HTTP 401|401 Unauthorized|400 Bad Request|API[ _]?key", t, _re.I):
+            t = "Schlüssel ungültig oder gelöscht"
+        k = str(_secrets_load().get(f"ai_{p}_key") or "")
+        return {"anbieter": p, "modell": str(r.get("model") or ""), "ok": bool(r.get("ok")), "text": t[:200],
+                "fp": hashlib.sha256(k.encode()).hexdigest()[:12] if k else ""}   # Kurzcode: teilen sich zwei Apps einen Schlüssel?
+    return list(await asyncio.gather(*(einer(p) for p in kik_anbieter())))
+
+
+def _kik_uebernehmen(keys: dict) -> list[str]:
+    """Neue Schlüssel von devsven.de speichern, jeder nur einmal (ein später in Jarvis geänderter bleibt). Nur vorhandene werden ersetzt."""
+    habe, neu = dict(_kv_get("kik_habe", {}) or {}), []
+    s = _secrets_load()
+    for p, x in keys.items():
+        if p not in AI_PRESETS or not isinstance(x, dict) or float(x.get("t") or 0) <= float(habe.get(p) or 0):
+            continue
+        k = str(x.get("key") or "").strip()
+        if s.get(f"ai_{p}_key") and _re.fullmatch(r"[\w.\-]{20,400}", k):
+            s[f"ai_{p}_key"] = k
+            neu.append(p)
+        habe[p] = float(x["t"])
+    if neu:
+        _secrets_save(s)
+        for hook in _SECRETS_HOOKS:
+            hook()
+    _kv_set("kik_habe", habe)
+    return neu
+
+
+async def kik_abgleich(zeit: float = 0.0) -> None:
+    x = _dsv_sys()
+    if not x:
+        return
+    j = await _dsv_call(x, "ki", timeout=30, wer="jarvis", habe=_kv_get("kik_habe", {}) or {})
+    neu = _kik_uebernehmen(j["keys"]) if isinstance(j.get("keys"), dict) else []
+    if neu:
+        event("Neuer KI-Schlüssel von devsven.de übernommen: " + ", ".join(_PROV_NAMES.get(p, p) for p in neu))
+    stand = await kik_stand()
+    await kik_botserver()
+    await _dsv_call(x, "ki", timeout=30, wer="jarvis", zeit=zeit, habe=_kv_get("kik_habe", {}) or {}, stand=stand)
+
+
+def kik_anstoss(zeit) -> bool:
+    """Prüfung auf devsven.de angefordert (zeit)? Dann einmal abgleichen, im Hintergrund."""
+    try:
+        z = float(zeit or 0)
+    except (TypeError, ValueError):
+        return False
+    if IS_PC or z <= max(_kik["zeit"], float(_kv_get("kik_zeit", 0) or 0)):
+        return False
+    _kik["zeit"] = z
+    if _kik["laeuft"]:   # läuft gerade für eine ältere Anfrage: danach gleich noch einmal
+        return True
+    _kik["laeuft"] = True
+
+    async def lauf() -> None:
+        fertig = 0.0
+        try:
+            while fertig < _kik["zeit"]:
+                fertig = _kik["zeit"]
+                await kik_abgleich(fertig)
+                _kv_set("kik_zeit", fertig)
+        except Exception as exc:  # noqa: BLE001
+            _kik["zeit"] = 0.0   # beim nächsten Anstoß noch einmal
+            print(f"KI-Schlüssel mit devsven.de abgleichen: {exc}", flush=True)
+        finally:
+            _kik["laeuft"] = False
+    _dcs_task(lauf())
+    return True
+
+
+async def kik_botserver() -> None:
+    """Der Botserver nutzt Kopien der KI-Zugänge von Jarvis: bei jeder Änderung nachziehen (vorher nur beim Umzug)."""
+    if not _dc_extern():
+        return
+    s = _secrets_load()
+    aus = _ai_off_gespeichert(s) | regel_ki_verboten()
+    ki = [c for c in (_kia_prev_ai_one(s, p) for p in _ai_order_full(s) if p in AI_PRESETS and p not in aus) if c and c.get("model")]
+    h = hashlib.sha256(_json.dumps(ki, sort_keys=True).encode()).hexdigest()
+    if ki and h != _kik["bot"] and (await _dcs_json("POST", "/api/ki", {"ki": ki}, timeout=20.0)).get("ok"):
+        _kik["bot"] = h
+
+
+_SECRETS_HOOKS.append(lambda: _dcs_task(kik_botserver()))
 
 
 def _zg_speichern(neue: list[dict], ersetzen: str = "") -> int:
@@ -139624,7 +139744,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - „Welche Zugänge
             return {"handled": True, "say": f"Ich habe {sum(map(len, je.values()))} Zugänge für {len(je)} Projekte, {USER_TITLE}: {', '.join(je)}.",
                     "display": "\n".join(f"**{p}:** {', '.join(n)}" for p, n in je.items())}
         if _R_ZG_TEST.match(t):
-            if not zg_eintraege():
+            if not zg_eintraege() and not kik_anbieter():
                 return {"handled": True, "say": f"Ich habe noch keine Zugänge gespeichert, {USER_TITLE}."}
             r = await zg_alle_testen()
             return {"handled": True, "say": r["msg"], "display": r["msg"] + "".join(f"\n- {x}" for x in r["gestoert"])}
