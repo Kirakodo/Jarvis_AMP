@@ -615,6 +615,15 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .mdl-upd .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
   /* KI je Aufgabe + Steckbrief je Modell */
   .kia-mods .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
+  .kis-list .kis-kopf { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 8px 0 4px; font-size: 13px; }
+  .kis-list .small-btn, .kiapi-neu .small-btn, .kiapi-z .small-btn { padding: 6px 12px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
+  .kis-list h5 { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 14px 0 2px; }
+  .kis-list .kis-z { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .kis-list .kis-z > span, .kiapi-z > span { flex: 1; min-width: 0; } .kis-list .kis-z b, .kiapi-z b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+  .kis-list .kis-z small, .kiapi-z small { display: block; font-size: 12px; color: var(--muted); line-height: 1.4; } .kis-list .kis-z .switch { flex: none; }
+  .kiapi-z { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+  .kiapi-neu { border: 1px solid var(--ok, #34d399); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 13px; } .kiapi-neu[hidden] { display: none; } #kiapi-cm { overflow-wrap: anywhere; user-select: all; }
+  .kiapi-neu code { display: block; margin: 6px 0 8px; overflow-wrap: anywhere; user-select: all; }
   .kia-list .kia-a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; }
   .kia-list .kia-a > div { flex: 1 1 220px; min-width: 0; }
   .kia-list .kia-a b { font-weight: 500; display: block; }
@@ -3206,6 +3215,9 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="ki-modi" id="ki-modi" role="radiogroup" aria-label="Wie viel darf ins Internet?"><div class="mdl-load">Lädt …</div></div>
     <div class="ki-stat" id="ki-stat"></div>
     <div id="ki-warn"></div>
+    <h4 class="set-sub">Wo bezahlte KI helfen darf</h4>
+    <p class="hint">Aus = es antwortet nur dein Server, das kostet nichts. Dieselben Schalter findest du auf devsven.de unter System › KI.</p>
+    <div class="kis-list" id="kis-list"></div>
     <h4 class="set-sub">KI je Aufgabe</h4>
     <p class="hint">Nicht jede KI kann alles gleich gut. „Automatisch“ nimmt für jede Aufgabe die passende. Du kannst auch selbst eine KI fest auswählen, zum Beispiel ein Programmier-Modell fürs Programmieren.</p>
     <div class="kia-list" id="kia-list"></div>
@@ -4307,6 +4319,26 @@ body.mobile #holo .ho-tag span{display:none}
     <h3 data-zb="ki">Externe KI</h3>
     <p class="hint">Reihenfolge und Einsatz stellst du unter Einstellungen → Alle Geräte → KI ein.</p>
     <div id="prov-list"></div>
+    <h3 data-zb="kiapi">Jarvis als KI</h3>
+    <p class="hint set-intro">Schlüssel für andere Programme, zum Beispiel deine Webseite. Es antworten nur die Modelle auf deinem Server, das kostet nichts.</p>
+    <div class="conn-sec">
+    <div id="kiapi-list"></div>
+    <div class="conn-grid">
+      <div><label for="kiapi-name">Wofür ist der neue Schlüssel?</label><input type="text" id="kiapi-name" maxlength="60" placeholder="devsven Galerie" autocomplete="off"></div>
+    </div>
+    <div class="kiapi-neu" id="kiapi-neu" hidden><b>Jetzt kopieren, er wird nur einmal gezeigt:</b><code></code><button class="small-btn" data-act="kiapi-copy">Kopieren</button></div>
+    <div class="conn-actions"><button class="small-btn" data-act="kiapi-neu">Schlüssel anlegen</button><span class="st" id="kiapi-st"></span></div>
+    <details><summary>So nutzt du Jarvis auf devsven.de</summary><ol>
+      <li>Oben einen Namen eintragen, „Schlüssel anlegen“, dann „Kopieren“.</li>
+      <li>Auf devsven.de System › Zugänge öffnen, Bereich „KI der Website“, Karte „Jarvis statt Claude“. Adresse <code id="kiapi-url"></code> und den Schlüssel eintragen, speichern.</li>
+      <li>Unter System › KI bei der Funktion „Jarvis“ auswählen und einschalten.</li>
+      <li>Andere Programme mit OpenAI-Schnittstelle: Adresse mit <code>/api/ki/v1</code> am Ende, Modell <code>jarvis</code>.</li></ol></details>
+    <details><summary>So nutzt du Jarvis in ChallengeMe</summary><ol>
+      <li>Einen eigenen Schlüssel „ChallengeMe“ anlegen und kopieren.</li>
+      <li>In ChallengeMe Admin → KI-Prüfung öffnen, bei „Welche KI prüft?“ Jarvis wählen und den Schlüssel einfügen.</li>
+      <li>Als Adresse genau das hier eintragen: <code id="kiapi-cm"></code> <button class="small-btn" data-act="kiapi-copy-cm">Kopieren</button></li>
+      <li>Speichern. Die Prüfung nutzt dann dein Modell mit Bild-Verständnis.</li></ol></details>
+    </div>
     <h3 data-zb="claude">Claude (Admin-Key)</h3>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -5853,7 +5885,7 @@ $("#btn-reset-layout").onclick = () => { jConfirm("Alle Kacheln zurück an ihren
   const keep = { custom: layout.custom || [], look: layout.look, tcfg: layout.tcfg }; layout = Object.assign(structuredClone(DEFAULT_LAYOUT), keep); saveLayout(); renderLayout(); syncSettingsUI(); try { applyMobileTiles(); DS.refresh(); } catch {} toast("Kacheln zurückgesetzt"); }); };
 
 /* ================= Einstellungen ================= */
-const openDrawer = on => { const was = document.body.classList.contains("drawer-open"); document.body.classList.toggle("drawer-open", on); if (on && typeof MDL !== "undefined") { MDL.load(); AIORD.load(); KIA.load(); } if (on && !was && typeof CONN !== "undefined") CONN.load(true); };
+const openDrawer = on => { const was = document.body.classList.contains("drawer-open"); document.body.classList.toggle("drawer-open", on); if (on && typeof MDL !== "undefined") { MDL.load(); AIORD.load(); KIA.load(); KIS.load(); } if (on && !was && typeof CONN !== "undefined") CONN.load(true); };
 $("#btn-settings").onclick = () => openDrawer(true);
 $("#btn-close-settings").onclick = $("#drawer-bg").onclick = () => openDrawer(false);
 document.addEventListener("keydown", e => { if (e.key === "Escape") { openDrawer(false); setEditing(false); if (document.body.classList.contains("lab-open")) openLab(false); } });
@@ -10778,7 +10810,7 @@ const KIA = (() => {
   }
   async function send(url, body, method, msg) {
     try { const r = await jpost(url, body, method); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status);
-      d = j; render(); toast(msg ? msg(j) : j.meldung || "Gespeichert"); if (typeof AIORD !== "undefined") AIORD.load(); }
+      d = j; render(); toast(msg ? msg(j) : j.meldung || "Gespeichert"); if (typeof AIORD !== "undefined") AIORD.load(); if (typeof KIS !== "undefined") KIS.load(); }
     catch (e) { toast("Ging nicht: " + (e.message || e)); load(); }
   }
   document.addEventListener("change", async e => {
@@ -10801,6 +10833,58 @@ const KIA = (() => {
   setTimeout(load, 2700);
   return { load };
 })();
+/* „Wo bezahlte KI helfen darf“: ein Schalter je Stelle, gleicher Stand wie devsven.de › System › KI */
+const KIS = {
+  render(d) {
+    const E = escapeHtml, box = $("#kis-list"); if (!box) return;
+    const an = d.stellen.filter(x => x.an).length;
+    box.innerHTML = `<div class="kis-kopf"><span>${an ? `<b>${an}</b> von ${d.stellen.length} eingeschaltet` : "Alles aus, nichts kostet Geld"}</span>${an ? `<button class="small-btn" data-kis-aus>Alles aus</button>` : ""}</div>` +
+      (d.modus === "lokal" ? `<p class="hint">Gerade gilt „Nur lokal“. Die Schalter wirken erst wieder bei einer anderen Einstellung oben.</p>` : "") +
+      [...new Set(d.stellen.map(x => x.gruppe))].map(g => `<h5>${E(g)}</h5>` + d.stellen.filter(x => x.gruppe === g).map(x =>
+        `<label class="kis-z"><span><b>${E(x.name)}</b><small>${E(x.text)}</small><small>${E(x.ki)}</small></span><input type="checkbox" class="switch" data-kis="${E(x.id)}" ${x.an ? "checked" : ""}></label>`).join("")).join("");
+  },
+  async load() {
+    if (!$("#kis-list")) return;
+    try { const r = await fetch("/j/ki/schalter", { cache: "no-store" }); if (!r.ok) throw 0; this.render(await r.json()); }
+    catch { $("#kis-list").innerHTML = `<div class="mdl-load">Nur mit Verbindung zum Server.</div>`; }
+  },
+  async setzen(b, text) {
+    try { const r = await jpost("/j/ki/schalter", b, "PUT"), j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); this.render(j); toast(text); KIA.load(); }
+    catch (e) { toast("Ging nicht: " + (e.message || e)); this.load(); }
+  },
+};
+document.addEventListener("change", e => {
+  const k = e.target.closest && e.target.closest("[data-kis]"); if (!k) return;
+  const n = k.closest(".kis-z").querySelector("b").textContent; KIS.setzen({ id: k.dataset.kis, an: k.checked }, `${n}: bezahlte KI ${k.checked ? "darf helfen" : "ist aus"}`);
+});
+document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-kis-aus]")) KIS.setzen({ alle: false }, "Alles aus, es antwortet nur dein Server"); });
+setTimeout(() => KIS.load(), 2900);
+/* Zugangsdaten › „Jarvis als KI“: Schlüssel für andere Programme */
+const KIAPI = {
+  async load() {
+    const box = $("#kiapi-list"); if (!box) return;
+    $("#kiapi-url").textContent = /^(localhost|127\.)/.test(location.hostname) ? "deines Jarvis-Servers (https://…)" : location.origin;
+    try {
+      const r = await fetch("/j/ki/keys", { cache: "no-store" }); if (!r.ok) throw 0; const E = escapeHtml, d = await r.json();
+      $("#kiapi-cm").textContent = location.origin.replace(/^http:/, "https:") + "/api/ki/v1" + (d.pin ? "#" + d.pin : "");
+      box.innerHTML = d.keys.map(k => `<div class="kiapi-z"><span><b>${E(k.name)}</b><small>endet auf ${E(k.ende)} · ${k.zuletzt ? `${k.zahl}-mal benutzt, zuletzt ${ago(k.zuletzt).replace(/^(?!gerade)/, "vor ")}` : "noch nicht benutzt"}</small></span>
+        <button class="small-btn" data-act="kiapi-weg" data-id="${E(k.id)}">Widerrufen</button></div>`).join("") || `<p class="hint">Noch kein Schlüssel angelegt.</p>`;
+    } catch { box.innerHTML = `<p class="hint">Nur mit Verbindung zum Server.</p>`; }
+  },
+  async click(b) {
+    const a = b.dataset.act, neu = $("#kiapi-neu"), st = $("#kiapi-st");
+    if (a === "kiapi-copy" || a === "kiapi-copy-cm") { try { await navigator.clipboard.writeText((a === "kiapi-copy" ? neu.querySelector("code") : $("#kiapi-cm")).textContent); toast("Kopiert."); } catch { toast("Bitte den Text antippen und selbst kopieren."); } return; }
+    if (a === "kiapi-weg" && !b.dataset.sicher) { b.dataset.sicher = 1; b.textContent = "Wirklich widerrufen?"; setTimeout(() => { delete b.dataset.sicher; b.textContent = "Widerrufen"; }, 5000); return; }
+    b.disabled = true;
+    try {
+      const j = await (await jpost("/j/ki/keys", a === "kiapi-neu" ? { aktion: "neu", name: $("#kiapi-name").value } : { aktion: "weg", id: b.dataset.id })).json();
+      st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg;
+      if (j.key) { neu.querySelector("code").textContent = j.key; neu.hidden = false; $("#kiapi-name").value = ""; } else if (j.ok) neu.hidden = true;
+    } catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
+    b.disabled = false; this.load();
+  },
+};
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-act^="kiapi-"]'); if (b) { e.preventDefault(); KIAPI.click(b); } });
 /* „Meine KIs“: jede KI an/aus, laden, einrichten. Reihenfolge nur unter den Internet-KIs (wer von ihnen zuerst einspringt) */
 const AIORD = (() => {
   let d = null;
@@ -12222,7 +12306,7 @@ const CONN = {
     dlg.hidden = $("#conn-bg").hidden = !on;
     if (!on) { if (mk && $("#mk-set-slot") && mk.parentElement !== $("#mk-set-slot")) $("#mk-set-slot").append(mk); return; }
     if (mk) $("#mk-zd-slot").append(mk);
-    await this.load(); ZP.load();
+    await this.load(); ZP.load(); KIAPI.load();
     if (!head) return;
     const h = [...dlg.querySelectorAll(".dlg-body h3")].find(x => x.textContent.trim().toLowerCase().startsWith(String(head).toLowerCase()));
     if (!h) return;
@@ -32215,7 +32299,7 @@ const SETX = (() => {
   /* Verbindungen: Abschnitte nach Themen sortieren */
   const CONN_GROUPS = [
     ["Meine Projekte", ["alle zugaenge"]],
-    ["KI", ["externe ki", "claude"]],
+    ["KI", ["externe ki", "claude", "jarvis als ki"]],
     ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon", "discord"]],
     ["Mail und Kalender", ["e-mail-konten", "google", "ical-kalender"]],
     ["Smart Home", ["home assistant", "licht-regeln", "ruview"]],

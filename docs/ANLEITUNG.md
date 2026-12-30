@@ -3340,6 +3340,10 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 
 Unter **KI je Aufgabe** steht für jede Aufgabe (Gespräch, Programmieren, Bilder …), wer gerade antwortet und wer einspringt. Dort kannst du eine KI fest wählen oder **Internet erlaubt** ausschalten. Die Zahl oben zeigt, wie viel dein Server in den letzten 7 Tagen selbst beantwortet hat. Per Sprache: „Nur lokal“, „Lokal zuerst“, „Nimm Claude fürs Programmieren“, „Bilder nie ins Internet“, „Wie viel macht die lokale KI?“. Nur für eine Frage: „Frag Claude, …“ oder „Antworte lokal: …“. Ab 48 GB RAM bleibt das Modell 24 Stunden geladen, damit auch die erste Frage schnell geht (alter Wert: `JARVIS_KEEPALIVE_KEEP=1` in `jarvis/data/settings.env`).
 
+**Bezahlte KI ein- und ausschalten:** Unter **Einstellungen → Alle Geräte → KI → Wo bezahlte KI helfen darf** steht jede Stelle, an der Jarvis eine bezahlte KI fragen kann, mit einem eigenen Schalter. Am Anfang ist alles aus. Ist eine Stelle aus, arbeitet dort nur dein eigener Server, es entstehen keine Kosten. Dieselben Schalter stehen auch auf devsven.de unter **System → KI**.
+
+**Jarvis als KI für andere Programme:** Unter **Einstellungen → Zugangsdaten → Jarvis als KI** legst du eigene Schlüssel an, genau wie bei Claude oder Gemini. Am besten bekommt jede Funktion einen eigenen. Der Schlüssel wird nur einmal angezeigt und lässt sich jederzeit widerrufen. Es antworten nur die Modelle auf deinem Server, das kostet nichts.
+
 **Modell je Chat wählen:** Unter dem Eingabefeld im Chat steht **Automatisch**. Tippe darauf und wähle ein Modell.
 
 - Jarvis merkt sich die Wahl für genau diesen Chat und nimmt dort nur noch dieses Modell, auch wenn du den Chat später unter **Unterhaltungen** wieder öffnest. Ein neuer Chat beginnt mit **Automatisch**.
