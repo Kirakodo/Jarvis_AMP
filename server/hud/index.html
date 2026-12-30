@@ -8054,6 +8054,7 @@ function renderMarkdown(src) {
     const ul = line.match(/^\s*[-*•]\s+(.*)/), ol = line.match(/^\s*\d+[.)]\s+(.*)/);
     if (ul || ol) { const t = ul ? "ul" : "ol"; if (!list || list.t !== t) { if (list) out.push(`</${list.t}>`); list = { t }; out.push(`<${t} class="jl">`); } out.push(`<li>${jlKey((ul || ol)[1])}</li>`); continue; }
     if (list) { out.push(`</${list.t}>`); list = null; }
+    if (/^\s*-{3,}\s*$/.test(line)) { out.push("<hr>"); continue; }
     if (line.trim()) out.push(`<p>${line}</p>`);
   }
   if (list) out.push(`</${list.t}>`);
@@ -8142,15 +8143,16 @@ async function send(text, opts = {}) {
     if (typeof mirrorMsg !== "undefined") mirrorMsg(userMsg);
   }
   // „Versuche neu“, „nochmal“, „mach weiter“ nach einem Fehlschlag: die Bitte von vorhin noch einmal, mit ihren Dateien
-  let nurKi0 = false;
-  if (!wieder && !att) {
+  let nurKi0 = await ZIEL.text(text, att);
+  const schreibt = nurKi0;
+  if (!wieder && !att && !schreibt) {
     const f = await ZIEL.folge(text);
     if (f && f.ki) nurKi0 = true;   // „Zeig mir die Listen“ meint das Ergebnis von eben, keine Bildersuche
     else if (f) { userMsg.fuer = text = f.text; if (f.files) { att = f.files; userMsg.files = att; } saveHistory(); }
   }
   ZIEL.jetzt = wieder; if (!wieder) ZIEL.erledigt(text);
   // Gedanken: Dateien angehängt oder große Aufgabe -> in Teilschritte zerlegen und parallel abarbeiten
-  if (typeof THOUGHTS !== "undefined" && (att || (THOUGHTS.likely(text) && !LINKS.find(text).length))) {
+  if (!schreibt && typeof THOUGHTS !== "undefined" && (att || (THOUGHTS.likely(text) && !LINKS.find(text).length))) {
     if (await THOUGHTS.run(text, att || [])) return;
   }
   // Link(s) in der Nachricht: Seite einlesen und damit arbeiten (Zusammenfassung oder Antwort auf die Frage)
@@ -8342,6 +8344,16 @@ const ZIEL = {
       if (!j.neu) return j.ki ? { ki: true } : null;
       const m = vor[j.i]; return { text: j.neu, files: m && m.files && m.files.length ? m.files : null };
     } catch { return null; }
+  },
+  /* Schreibt oder ändert Jarvis hier einen Text für jemanden? Dann antwortet die KI im Gespräch, auch mit Bildern (sonst greifen feste Befehle) */
+  async text(text, files) {
+    const vor = history.slice(0, -1).filter(m => !m.greet && m.content).slice(-40);
+    if (!/schreib|formul|vormul|verfass|entw[ei]rf|antwort|nachricht|\btext/i.test(text) && !vor.slice(-6).some(m => m.role === "assistant" && nurEntwurf(m.content) !== m.content)) return false;
+    try {
+      const j = await (await fetch("/j/folge", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
+        body: JSON.stringify({ text, files: (files || []).map(f => f.id), messages: vor.map(m => ({ role: m.role, content: String(m.fuer || m.content).slice(0, 6000), error: !!m.error, ts: m.ts || 0, files: (m.files || []).map(f => f.id) })) }) })).json();
+      return !!j.text;
+    } catch { return false; }
   },
   erledigt(text) { const o = this.get(); if (o && o.text === text) { this.set(null); this.weg(o.id); } },   // du fragst selbst noch einmal
   spaeter(text, files, warum, alt) {
@@ -9908,7 +9920,7 @@ document.addEventListener("click", e => {
   else if (act === "export") exportChat();
   else if (act === "datei") DATEI.holen(b.dataset.id, b.dataset.name);
   else if (act === "als-datei") DATEI.text(b.closest(".msg")._msg);
-  else if (act === "copy") kopiereText(b.closest(".msg")._msg.content).then(ok => ok ? toast("Kopiert") : toast("Kopieren ging nicht, bitte markieren", "err"));
+  else if (act === "copy") kopiereText(nurEntwurf(b.closest(".msg")._msg.content)).then(ok => ok ? toast("Kopiert") : toast("Kopieren ging nicht, bitte markieren", "err"));
   else if (act === "say") speak(b.closest(".msg")._msg.content);
   else if (act === "mic") toggleMic();
   else if (act === "chatonly-off") document.body.classList.remove("chatonly");
@@ -10216,6 +10228,8 @@ function jDialog({ text = "", html = "", title = "", tag = "J.A.R.V.I.S · RÜCK
   });
 }
 /* Dateien speichern: App -> Download/Jarvis und „Öffnen mit“ (api 27), Browser und PC -> Downloads */
+/* Hat Jarvis einen Text zum Verschicken geschrieben (zwischen zwei Linien), geht nur dieser Text ins Kopieren und in die Datei */
+const nurEntwurf = c => { const t = String(c || ""), m = t.replace(/\r/g, "").split(/^-{3,}[ \t]*$/m); return m.length === 3 && /^(?:[^\n]{0,250}:)?$/.test(m[0].trim()) && m[1].trim().length >= 40 ? m[1].trim() : t; };
 const DATEI = {
   async blob(bl, name) {
     if (window.JarvisApp) {
@@ -10232,32 +10246,148 @@ const DATEI = {
   },
   async text(m) {
     const d = new Date(), z = n => String(n).padStart(2, "0"), name = `jarvis-antwort-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}.txt`;
-    try { await this.blob(new Blob([m.content.replace(/\*\*/g, "") + "\n"], { type: "text/plain" }), name); } catch (e) { toast("Speichern ging nicht: " + e.message, "err"); }
+    try { await this.blob(new Blob([nurEntwurf(m.content).replace(/\*\*/g, "") + "\n"], { type: "text/plain" }), name); } catch (e) { toast("Speichern ging nicht: " + e.message, "err"); }
   },
 };
-/* Unterhaltung exportieren: App -> Downloads/Jarvis + Teilen-Menü (api 14), Handy-Browser -> Teilen, PC -> Download. */
+/* ---- PDF mit Text und Bildern, ohne fremde Bibliothek (Sven, 30.12.: Bilder sollen im Export mit drin sein) ----
+   Text bleibt markierbar (Helvetica). Zeichen, die die Schrift nicht kennt (Emojis …), kommen als kleine Bilder hinein.
+   teile: [{ t: Text, fett, grau }] oder [{ bild: { d: Uint8Array (JPEG), w, h } }] */
+const CHATPDF = {
+  // Breiten von Helvetica (Zeichen 32 bis 126), Tausendstel der Schriftgröße
+  B: [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584],
+  WIN: { "€": 128, "‚": 130, "ƒ": 131, "„": 132, "…": 133, "†": 134, "‰": 137, "‹": 139, "‘": 145, "’": 146, "“": 147, "”": 148, "•": 149, "–": 150, "—": 151, "™": 153, "›": 155 },
+  WB: { 128: 556, 130: 222, 131: 556, 132: 333, 133: 1000, 134: 556, 137: 1000, 139: 333, 145: 222, 146: 222, 147: 333, 148: 333, 149: 350, 150: 556, 151: 1000, 153: 1000, 155: 333, 223: 611, 176: 400, 183: 278, 171: 556, 187: 556, 198: 1000, 230: 889 },
+  code(c) { const n = c.codePointAt(0); return n >= 32 && n < 127 || n >= 160 && n < 256 ? n : this.WIN[c] || 0; },
+  breite(c, fett) {
+    const n = this.code(c); if (!n) return 1150;
+    const b = n < 127 ? this.B[n - 32] : this.WB[n] || (n >= 192 ? this.B[(c.normalize("NFD").charCodeAt(0) || 97) - 32] || 556 : 556);
+    return fett ? b * 1.07 : b;
+  },
+  zeichen: t => typeof Intl !== "undefined" && Intl.Segmenter ? [...new Intl.Segmenter("de", { granularity: "grapheme" }).segment(t)].map(x => x.segment) : [...t],
+  umbruch(t, max, fett) {   // Zeilen, die in die Breite passen; zu lange Wörter (Links) werden geteilt
+    const out = [];
+    for (const absatz of String(t).replace(/\r/g, "").replace(/\t/g, "    ").split("\n")) {
+      let z = [], b = 0;
+      for (const wort of absatz.split(/(?<= )/)) {
+        const w = this.zeichen(wort).filter(c => !/^[\u0000-\u001f\u200b-\u200f\ufe0f]+$/.test(c)), wb = w.reduce((s, c) => s + this.breite(c, fett), 0);
+        if (b + wb - (w[w.length - 1] === " " ? 278 : 0) > max && z.length) { out.push(z); z = []; b = 0; }
+        for (const c of w) { const cb = this.breite(c, fett); if (b + cb > max && z.length && c !== " ") { out.push(z); z = []; b = 0; } z.push(c); b += cb; }
+      }
+      out.push(z);
+    }
+    return out;
+  },
+  bauen(teile, glyphe) {
+    const W = 595, H = 842, R = 48, GR = 10.5, ZH = 15, bilder = [], glyphen = new Map(), seiten = [];
+    let s = null, y = 0;
+    const neu = () => { s = { ops: "", x: new Set() }; seiten.push(s); y = H - R; };
+    const hin = b => { let i = bilder.indexOf(b); if (i < 0) i = bilder.push(b) - 1; s.x.add(i); return i; };
+    neu();
+    for (const p of teile) {
+      if (p.bild) {
+        const f = Math.min(1, 300 / p.bild.w, 430 / p.bild.h), w = p.bild.w * f, h = p.bild.h * f;
+        if (y - h < R) neu();
+        s.ops += `q ${w.toFixed(1)} 0 0 ${h.toFixed(1)} ${R} ${(y - h).toFixed(1)} cm /B${hin(p.bild)} Do Q\n`; y -= h + 10; continue;
+      }
+      for (const z of this.umbruch(p.t, (W - 2 * R) / GR * 1000, p.fett)) {
+        if (y - ZH < R) neu();
+        y -= ZH; let x = R, lauf = "", x0 = R;
+        const raus = () => { if (lauf) s.ops += `BT /${p.fett ? "F2" : "F1"} ${GR} Tf ${p.grau ? "0.45 g" : "0 g"} ${x0.toFixed(1)} ${y.toFixed(1)} Td <${lauf}> Tj ET\n`; lauf = ""; };
+        for (const c of z) {
+          const n = this.code(c), b = this.breite(c, p.fett) * GR / 1000;
+          if (n) { if (!lauf) x0 = x; lauf += n.toString(16).padStart(2, "0"); }
+          else { raus(); if (!glyphen.has(c)) glyphen.set(c, glyphe ? glyphe(c) : null); const g = glyphen.get(c);
+            if (g) s.ops += `q ${GR + 1} 0 0 ${GR + 1} ${x.toFixed(1)} ${(y - 2).toFixed(1)} cm /B${hin(g)} Do Q\n`; }
+          x += b;
+        }
+        raus();
+      }
+      y -= p.nach ?? 4;
+    }
+    // Objekte: 1 Katalog, 2 Seitenbaum, 3/4 Schriften, dann Bilder, dann je Seite Inhalt + Seite
+    const enc = t => Uint8Array.from(t, c => c.charCodeAt(0)), stuecke = [], ort = []; let len = 0;
+    const rein = b => { const u = typeof b === "string" ? enc(b) : b; stuecke.push(u); len += u.length; };
+    const obj = (n, ...b) => { ort[n] = len; rein(`${n} 0 obj\n`); b.forEach(rein); rein("\nendobj\n"); };
+    const b0 = 5, s0 = b0 + bilder.length, gesamt = s0 + seiten.length * 2;
+    rein("%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n");
+    obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    obj(2, `<< /Type /Pages /Count ${seiten.length} /Kids [${seiten.map((_, i) => `${s0 + i * 2 + 1} 0 R`).join(" ")}] >>`);
+    ["Helvetica", "Helvetica-Bold"].forEach((f, i) => obj(3 + i, `<< /Type /Font /Subtype /Type1 /BaseFont /${f} /Encoding /WinAnsiEncoding >>`));
+    bilder.forEach((b, i) => obj(b0 + i, `<< /Type /XObject /Subtype /Image /Width ${b.w} /Height ${b.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${b.d.length} >>\nstream\n`, b.d, "\nendstream"));
+    seiten.forEach((p, i) => {
+      obj(s0 + i * 2, `<< /Length ${p.ops.length} >>\nstream\n${p.ops}\nendstream`);
+      obj(s0 + i * 2 + 1, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Contents ${s0 + i * 2} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << ${[...p.x].map(n => `/B${n} ${b0 + n} 0 R`).join(" ")} >> >> >>`);
+    });
+    const xref = len;
+    rein(`xref\n0 ${gesamt}\n0000000000 65535 f \n` + ort.slice(1).map(o => String(o).padStart(10, "0") + " 00000 n \n").join("") + `trailer\n<< /Size ${gesamt} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    return new Blob(stuecke, { type: "application/pdf" });
+  },
+  jpeg(quelle, w, h, malen) {
+    const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h);
+    malen ? malen(x) : x.drawImage(quelle, 0, 0, w, h);
+    return { w, h, d: Uint8Array.from(atob(c.toDataURL("image/jpeg", .82).split(",")[1]), z => z.charCodeAt(0)) };
+  },
+  glyphe(z) { return CHATPDF.jpeg(null, 48, 48, x => { x.fillStyle = "#000"; x.font = "38px sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(z, 24, 26, 46); }); },
+  IST: /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i,
+  async bild(f) {   // null = nicht mehr da oder hier nicht darstellbar
+    let u = "";
+    try {
+      const r = await fetch(`/j/files/${f.id}/raw`, { cache: "no-store" }); if (!r.ok) return null;
+      const i = new Image(); i.src = u = URL.createObjectURL(await r.blob()); await i.decode();
+      const k = Math.min(1, 1600 / Math.max(i.naturalWidth, i.naturalHeight));
+      return this.jpeg(i, Math.max(1, Math.round(i.naturalWidth * k)), Math.max(1, Math.round(i.naturalHeight * k)));
+    } catch { return null; } finally { if (u) URL.revokeObjectURL(u); }
+  },
+};
+/* Unterhaltung exportieren: mit Bildern als PDF, sonst als Textdatei. Geteilt wird nur die Datei, nie zusätzlich der ganze Text.
+   App -> Downloads/Jarvis + Teilen-Menü (api 28), Handy-Browser -> Teilen, PC -> Download. */
 async function exportChat() {
   const msgs = (history || []).filter(m => m && m.content);
   if (!msgs.length) { toast("Die Unterhaltung ist leer, nichts zu exportieren."); return; }
   const txtOf = c => typeof c === "string" ? c : (Array.isArray(c) ? c.map(x => x && (x.text || x.content) || "").join(" ") : JSON.stringify(c));
   const d = new Date(), pad = n => String(n).padStart(2, "0");
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
-  const name = `jarvis-unterhaltung-${stamp}.txt`;
-  const txt = `Jarvis-Unterhaltung vom ${d.toLocaleString("de-DE")}\n\n` +
-    msgs.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${txtOf(m.content)}${m.files && m.files.length ? `\n(📎 ${m.files.map(f => f.name).join(", ")})` : ""}`).join("\n\n") + "\n" +
-    (abortCtl ? "\n(Jarvis arbeitet gerade noch an der Antwort.)\n" : "");
+  const titel = `Jarvis-Unterhaltung vom ${d.toLocaleString("de-DE")}`, offen = abortCtl ? "(Jarvis arbeitet gerade noch an der Antwort.)" : "";
+  const istBild = f => CHATPDF.IST.test(f.name || ""), wer = m => `[${m.time || ""}] ${m.role === "user" ? "Du" : `Jarvis${m.via ? ` (${m.via})` : ""}`}:`;
+  let name = `jarvis-unterhaltung-${stamp}.txt`, fehlt = 0;
+  const txt = titel + "\n\n" + msgs.map(m => `${wer(m)} ${txtOf(m.content)}${m.files && m.files.length ? `\n(📎 ${m.files.map(f => f.name).join(", ")})` : ""}`).join("\n\n") + "\n" + (offen ? `\n${offen}\n` : "");
+  let file = new File([txt], name, { type: "text/plain" });
+  if (msgs.some(m => (m.files || []).some(istBild))) {
+    toast("Baue das PDF mit den Bildern…");
+    try {
+      const teile = [{ t: titel, fett: true, nach: 10 }];
+      for (const m of msgs) {
+        teile.push({ t: wer(m), fett: true, nach: 0 }, { t: txtOf(m.content).replace(/\*\*([^*\n]+)\*\*/g, "$1"), nach: 6 });
+        for (const f of m.files || []) {
+          const b = istBild(f) ? await CHATPDF.bild(f) : null; if (istBild(f) && !b) fehlt++;
+          teile.push({ t: `Anhang: ${f.name}${istBild(f) && !b ? " (Bild nicht verfügbar)" : ""}`, grau: true, nach: 4 }); if (b) teile.push({ bild: b });
+        }
+        teile.push({ t: "", nach: -6 });
+      }
+      if (offen) teile.push({ t: offen, grau: true });
+      name = name.replace(/txt$/, "pdf"); file = new File([CHATPDF.bauen(teile, CHATPDF.glyphe)], name, { type: "application/pdf" });
+    } catch (e) { console.warn("[export]", e); name = file.name; toast("PDF mit Bildern ging nicht, ich nehme die Textdatei.", "warn"); }
+  }
+  const pdf = file.type === "application/pdf", dazu = fehlt ? ` ${fehlt === 1 ? "Ein Bild ist" : fehlt + " Bilder sind"} nicht mehr da.` : "";
+  const api = window.JarvisApp && JarvisApp.api ? JarvisApp.api() : 0;
   try {
-    if (window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 14 && JarvisApp.exportText) {
-      const r = JarvisApp.exportText(name, txt) || "";
+    if (api >= 28 && JarvisApp.shareFile) {
+      const b64 = await new Promise((r, j) => { const l = new FileReader(); l.onload = () => r(String(l.result).split(",")[1] || ""); l.onerror = () => j(new Error("Datei ließ sich nicht lesen")); l.readAsDataURL(file); });
+      const r = JarvisApp.shareFile(name, file.type, b64) || "";
+      if (r.startsWith("Fehler")) toast(r, "err"); else toast((r ? `Gespeichert in ${r}. Teilen-Menü ist offen.` : "Teilen-Menü ist offen.") + dazu);
+      return;
+    }
+    if (pdf && api >= 27) { await DATEI.blob(file, name); return; }   // App noch ohne Teilen von Dateien: speichern und öffnen
+    if (api >= 14 && JarvisApp.exportText) {
+      const r = JarvisApp.exportText(name.replace(/pdf$/, "txt"), txt) || "";
       if (r.startsWith("Fehler")) toast(r, "err");
       else toast(r ? `Gespeichert in ${r}. Teilen-Menü ist offen.` : "Teilen-Menü ist offen.");
       return;
     }
-  } catch (e) { /* weiter mit Browser-Weg */ }
-  const file = new File([txt], name, { type: "text/plain" });
+  } catch (e) { console.warn("[export]", e); /* weiter mit Browser-Weg */ }
   const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
   if (mobile && navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: "Jarvis-Unterhaltung" }); return; }
+    try { await navigator.share({ files: [file] }); return; }
     catch (e) { if (e && e.name === "AbortError") return; }
   }
   if (window.JarvisApp) {   // alte App ohne Teilen: Text kopieren, Download geht im App-Fenster nicht
@@ -10267,7 +10397,7 @@ async function exportChat() {
   const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name;
   document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
-  toast(`Gespeichert: ${name} (Downloads)`);
+  toast(`Gespeichert: ${name} (Downloads)${dazu}`);
 }
 const jConfirm = (text, o = {}) => jDialog({ text, ok: "Ja", cancel: "Abbrechen", ...o });
 const jAlert = (text, o = {}) => jDialog({ text, tag: "J.A.R.V.I.S · HINWEIS", cancel: "", ...o });

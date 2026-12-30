@@ -1061,6 +1061,21 @@ Husten, Niesen, Lachen oder Klopfen wecken Jarvis nicht und unterbrechen ihn nic
 - Bittest du um etwas Fertiges, prüft Jarvis seine Antwort: Kam nur „Soll ich …?“ oder ein toter Link, bessert er einmal nach. Tote Links gibt er nicht weiter.
 - Filterlisten (AdGuard, Pi-hole) nennt er als direkten Link aus dem öffentlichen AdGuard-Verzeichnis. Eine selbst geschriebene Liste bekommt einen eigenen festen Link, wenn Jarvis unter einer Adresse mit gültigem Zertifikat erreichbar ist, sonst kommt sie als Datei.
 
+## Nachrichten mit Jarvis schreiben
+
+„Schreib eine Antwort an …“, „Formuliere einen Text für …“, gern mit Screenshots vom Chat. Geht im Chat, per Sprache, Home Assistant, SMS und Telefon.
+
+- Der fertige Text steht zwischen zwei Linien. „Kopieren“ und „Datei“ nehmen nur diesen Text.
+- Was du sagst, gilt über alle Fassungen. Vorwürfe in Screenshots sind für Jarvis nur Behauptungen, er gibt nichts für dich zu.
+- Ist etwas Wichtiges unklar, stehen darunter bis zu drei nummerierte Fragen. Antworte einfach „1. Ja 2. Nein“.
+- „Nimm … raus“ gilt dauerhaft, „der 2. Absatz passt nicht“ ändert nur diese Stelle, „komplett neu“ schreibt wirklich neu.
+- Bei mehreren Bildern liest Jarvis alle, sortiert sie und antwortet auf das neueste.
+- Vor dem Zeigen liest er den Text gegen und bessert höchstens zweimal nach. Bleibt ein Zweifel, sagt er es dazu.
+
+**Kein Englisch mittendrin:** Rutscht der KI in einer deutschen Antwort ein fremdes Wort in den Satz, schreibt Jarvis nur diesen Satz neu. Namen, Titel, Zitate, Code, Übersetzungen und übliche Fremdwörter bleiben.
+
+**Unterhaltung exportieren:** Mit Bildern im Chat entsteht ein PDF, in dem sie enthalten sind, sonst eine Textdatei. Geteilt wird nur die Datei (in der Handy-App ab api 28).
+
 ## Jarvis baut sich selbst neue Funktionen
 
 Einfach im Gespräch sagen, was er bauen soll, z. B. „Jarvis, bau dir etwas, das mir sagt, wann die ISS vorbeifliegt“

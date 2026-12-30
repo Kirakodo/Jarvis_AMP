@@ -1056,7 +1056,7 @@ public class MainActivity extends Activity {
         nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), n);
     }
 
-    /** Speichert Text in Downloads/Jarvis (Android 10+) und öffnet das Teilen-Menü mit Datei + Text. */
+    /** Speichert Text in Downloads/Jarvis (Android 10+) und öffnet das Teilen-Menü mit der Datei. */
     String exportText(String name, String text) {
         if (name == null || name.isEmpty()) name = "jarvis.txt";
         if (text == null) text = "";
@@ -1075,9 +1075,39 @@ public class MainActivity extends Activity {
         }
         try {
             Uri share = Aufnahme.writeText(this, name, text);
-            String extra = text.length() > 90_000 ? text.substring(0, 90_000) + "\n…" : text;   // Binder-Grenze
             Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, name).putExtra(Intent.EXTRA_TEXT, extra)
+                    .putExtra(Intent.EXTRA_STREAM, share).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(android.content.ClipData.newRawUri(name, share));
+            Intent ch = Intent.createChooser(send, "Unterhaltung teilen").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            ui.post(() -> { try { startActivity(ch); } catch (Exception ignored) { } });
+        } catch (Exception e) {
+            return saved.isEmpty() ? "Fehler: " + e.getMessage() : saved;
+        }
+        return saved;
+    }
+
+    /** Speichert eine Datei in Downloads/Jarvis (Android 10+) und öffnet das Teilen-Menü nur mit dieser Datei, ohne Text dazu. */
+    String shareFile(String name, String mime, String b64) {
+        name = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        if (name.isEmpty() || name.startsWith(".")) name = "jarvis" + name;
+        if (mime == null || !mime.matches("[\\w.+-]+/[\\w.+-]+")) mime = "application/octet-stream";
+        String saved = "";
+        try {
+            byte[] d = android.util.Base64.decode(b64 == null ? "" : b64, android.util.Base64.DEFAULT);
+            if (Build.VERSION.SDK_INT >= 29) {
+                try {
+                    android.content.ContentValues v = new android.content.ContentValues();
+                    v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                    v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Jarvis");
+                    Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                    if (u != null) try (java.io.OutputStream o = getContentResolver().openOutputStream(u)) {
+                        if (o != null) { o.write(d); saved = "Download/Jarvis/" + name; }
+                    }
+                } catch (Exception ignored) { }
+            }
+            Uri share = Aufnahme.writeBytes(this, name, d);
+            Intent send = new Intent(Intent.ACTION_SEND).setType(mime)
                     .putExtra(Intent.EXTRA_STREAM, share).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             send.setClipData(android.content.ClipData.newRawUri(name, share));
             Intent ch = Intent.createChooser(send, "Unterhaltung teilen").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -1139,8 +1169,9 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 27; }
+        @JavascriptInterface public int api() { return 28; }
         /** api 27: Datei (z. B. Mail-Anhang, Base64) in Downloads/Jarvis speichern und öffnen. Antwort: Ablageort oder "Fehler: …". */
+        @JavascriptInterface public String shareFile(String name, String mime, String b64) { return MainActivity.this.shareFile(name, mime, b64); }
         @JavascriptInterface public String saveFile(String name, String mime, String b64) { return MainActivity.this.saveFile(name, mime, b64); }
         /** api 24: Abstürze der letzten 7 Tage (App, WebView, Android-Gründe) als JSON für das Geräte-Fenster am Echo. */
         @JavascriptInterface public String abstuerze() { return Absturz.bericht(MainActivity.this).toString(); }

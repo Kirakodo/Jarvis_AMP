@@ -30,11 +30,15 @@ public class Aufnahme extends ContentProvider {
 
     /** Text-Datei (z. B. exportierte Unterhaltung) zum Teilen ablegen, gibt die content://-Adresse zurück. */
     static Uri writeText(Context c, String name, String text) throws java.io.IOException {
+        return writeBytes(c, name, text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    static Uri writeBytes(Context c, String name, byte[] daten) throws java.io.IOException {
         File dir = new File(c.getCacheDir(), "aufnahmen");
         if (!dir.exists()) dir.mkdirs();
         String n = name.replaceAll("[^\\w\\-. ]", "_");
         try (java.io.FileOutputStream o = new java.io.FileOutputStream(new File(dir, n))) {
-            o.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            o.write(daten);
         }
         return Uri.parse("content://" + AUTH + "/" + Uri.encode(n));
     }
@@ -69,6 +73,7 @@ public class Aufnahme extends ContentProvider {
         String n = uri.getLastPathSegment();
         if (n != null && (n.endsWith(".txt") || n.endsWith(".md"))) return "text/plain";
         if (n != null && n.endsWith(".json")) return "application/json";
+        if (n != null && n.endsWith(".pdf")) return "application/pdf";
         return "image/jpeg";
     }
     @Override public Uri insert(Uri uri, ContentValues v) { return null; }
