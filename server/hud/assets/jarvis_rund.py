@@ -278,9 +278,15 @@ def kuerzen(b: Blatt, t: str, px: float, breite: float, art: str) -> str:
     t = " ".join(str(t or "").split())
     if b.breite(t, px, art) <= breite:
         return t
-    while t and b.breite(t + "…", px, art) > breite:
-        t = t[:-1]
-    return t.rstrip() + "…"
+    # Halbieren statt Zeichen für Zeichen abschneiden: Eine lange Meldung brauchte sonst Hunderte Messungen, das Malen dauerte Sekunden
+    da, zu = 0, len(t)
+    while zu - da > 1:
+        m = (da + zu) // 2
+        if b.breite(t[:m] + "…", px, art) <= breite:
+            da = m
+        else:
+            zu = m
+    return t[:da].rstrip() + "…"
 
 
 def umbruch(b: Blatt, t: str, px: float, breite, art: str, zeilen: int) -> list[str]:
