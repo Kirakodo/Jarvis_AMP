@@ -178,7 +178,10 @@ async def main():
     neu()
     bst["neustart"] = True
     await h.ku_start("Test")
-    await asyncio.sleep(0.4)
+    t = time.time()
+    while st(h._ku_stand())["server"] != "neustart" and time.time() - t < 15:   # langsamer Windows-Runner: warten statt feste Zeit
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.1)   # der Rest darf danach nicht von selbst weiterlaufen
     z = h._ku_stand()
     check(st(z)["server"] == "neustart" and not z["fertig"] and h._ku_laeuft(z) and "display" not in folge, "Beim Neustart bleibt der Rest offen")
     h._srv_upd["state"] = ""
