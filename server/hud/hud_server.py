@@ -5910,10 +5910,97 @@ def _push_default_actions(text: str, kind: str, url: str) -> list[dict]:
     return []
 
 
+# Wohin eine Meldung geht und was aus ihr wurde (Seite „Benachrichtigungen“, Sven 30.12.).
+MELD_ZIELE = {"handy": "Handy und Uhr", "rund": "Rundes Display", "spot": "Echo Spot", "r1": "Rabbit R1"}
+MELD_GRUND = {"art": "Diese Art ist für dieses Gerät ausgeschaltet", "ueberall": "Diese Art ist überall ausgeschaltet", "anzeigen": "Meldungen sind auf diesem Gerät ausgeschaltet",
+              "dnd": "Nicht stören ist an", "ruhezeit": "Ruhezeit, da kommen nur Alarme", "leise": "wurde absichtlich leise geschickt", "weg": "Gerät ist gerade nicht verbunden"}
+_meld_spuren: list = []      # neueste hinten: {t, text, titel, art, wege: {ziel: {ziel, name, stand, grund, t}}}
+_meld_geladen = [False]
+_meld_sperre = threading.RLock()
+_meld_nur: list = [""]       # gerade läuft ein Test nur für dieses Gerät
+
+
+def _meld_aus() -> dict:
+    d = _kv_get("meldungen_aus", {}) or {}
+    return {z: [str(k) for k in d.get(z) or []] for z in MELD_ZIELE}
+
+
+def meld_art(art: str, ziel: str, an: bool) -> None:
+    """Eine Art (oder "*" = alles) für ein Gerät ein- oder ausschalten. War die Art überall aus, geht sie nur für dieses Gerät wieder an."""
+    aus = _meld_aus()
+    s = _secrets_load()
+    if an and art != "*" and not _push_kind_on(s, art):
+        _secrets_save({**s, f"push_k_{art}": True})
+        for z in aus:
+            aus[z] = [*dict.fromkeys([*aus[z], art])]
+    aus[ziel] = [k for k in aus[ziel] if k != art] + ([] if an else [art])
+    _kv_set("meldungen_aus", aus)
+
+
+def _meld_nicht(art: str) -> list[str]:
+    """Geräte, auf denen diese Art nicht erscheinen soll."""
+    if _meld_nur[0]:
+        return [z for z in MELD_ZIELE if z != _meld_nur[0]]
+    return [z for z, k in _meld_aus().items() if "*" in k or art in k]
+
+
+def _meld_laden() -> None:
+    if not _meld_geladen[0]:
+        _meld_geladen[0] = True
+        _meld_spuren[:] = [x for x in _kv_get("meld_spuren", []) or [] if isinstance(x, dict) and isinstance(x.get("wege"), dict)]
+
+
+def _meld_spur(text: str, ziel: str, stand: str, grund: str = "", name: str = "", titel: str = "", art: str = "") -> None:
+    """Merkt sich, was aus einer Meldung auf einem Gerät wurde. stand: gezeigt, wartet oder liste (nur in der Liste)."""
+    text = " ".join(str(text or "").split())
+    if not text:
+        return
+    with _meld_sperre:
+        _meld_laden()
+        n = time.time()
+        e = next((x for x in reversed(_meld_spuren) if x["text"][:120] == text[:120] and n - x["t"] < 7200), None)
+        if not e:
+            e = {"t": n, "text": text[:300], "titel": titel or "Jarvis", "art": art or "sonstiges", "wege": {}}
+            _meld_spuren.append(e)
+            del _meld_spuren[:-100]
+        k = f"{ziel}:{name}" if name else ziel
+        if not (stand != "gezeigt" and (e["wege"].get(k) or {}).get("stand") == "gezeigt"):  # einmal gezeigt bleibt gezeigt
+            e["wege"][k] = {"ziel": ziel, "name": name or MELD_ZIELE.get(ziel, "Alle Geräte"), "stand": stand, "grund": grund, "t": n}
+        _kv_set("meld_spuren", _meld_spuren)
+
+
+def _meld_echo() -> dict:
+    """Echo Spot und Rabbit R1, die sich gemeldet haben: {ziel: {dev, t}}."""
+    return {z: v for z, v in (_kv_get("meld_geraete", {}) or {}).items() if z in ("spot", "r1") and isinstance(v, dict) and time.time() - v.get("t", 0) < 60 * 86400}
+
+
+def _meld_hindernis(ziel: str, art: str = "", leise: bool = False) -> str:
+    """Warum eine Meldung auf dem Gerät nicht von selbst erscheint (Schlüssel aus MELD_GRUND), "" = sie erscheint."""
+    if ziel in _meld_nicht(art):
+        return "anzeigen" if "*" in _meld_aus()[ziel] else "art"
+    if ziel == "handy":
+        return ""
+    a = spot_ansicht_get(ziel)["ansicht"]
+    if not a.get("popups", True):
+        return "anzeigen"
+    if a.get("echo_dnd") if ziel != "rund" else all(g.z["dnd"] for g in _rund().GERAETE.values()):
+        return "dnd"
+    if leise:
+        return "leise"
+    if ziel != "rund" and time.time() - (_devices.get((_meld_echo().get(ziel) or {}).get("dev")) or {}).get("seen", 0) > 60:
+        return "weg"
+    return ""
+
+
 def _push_neu(item: dict) -> None:
     """Auch die Jarvis-Geräte ohne eigene Push-Anzeige (rundes Display, Echo Spot, R1) erfahren von jeder Meldung."""
     try:
-        emit("push-neu", {k: item.get(k) for k in ("id", "text", "title", "kind", "level", "quiet", "url")})
+        nicht = _meld_nicht(item.get("kind") or "")
+        for z in _meld_echo():
+            if _meld_nur[0] in ("", z):
+                h = _meld_hindernis(z, item.get("kind") or "", bool(item.get("quiet")))
+                _meld_spur(item.get("text"), z, "wartet" if h in ("", "weg") else "liste", MELD_GRUND.get(h, "ist unterwegs"), titel=item.get("title") or "", art=item.get("kind") or "")
+        emit("push-neu", {**{k: item.get(k) for k in ("id", "text", "title", "kind", "level", "quiet", "url")}, "nicht": nicht})
     except Exception as exc:  # noqa: BLE001 - das Handy bekommt die Meldung trotzdem
         print(f"[Push] Geräte nicht benachrichtigt: {type(exc).__name__} {exc}", flush=True)
 
@@ -5932,7 +6019,7 @@ def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "
     _push_state["seq"] += 1
     item = {"id": _push_state["seq"], "t": time.time(), "title": t[:80], "text": str(text or "")[:900], "short": _push_short(text),
             "kind": kind if kind in PUSH_KINDS or kind == "test" else "sonstiges", "level": level, "url": url or "",
-            "quiet": bool(quiet), "watch": s.get("push_watch") is None or s.get("push_watch") == "" or bool(s.get("push_watch"))}
+            "quiet": bool(quiet), "nicht": _meld_nicht(kind if kind in PUSH_KINDS else "sonstiges"), "watch": s.get("push_watch") is None or s.get("push_watch") == "" or bool(s.get("push_watch"))}
     acts = actions if actions is not None else _push_default_actions(text, item["kind"], url or "")
     item["actions"] = [{k: v for k, v in a.items() if k in ("l", "ask", "tool", "args", "url")} for a in acts if isinstance(a, dict) and a.get("l")][:3]
     _push_state["q"].append(item)
@@ -5943,6 +6030,11 @@ def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "
     _push_ev = asyncio.Event()
     _push_neu(item)
     apps = _push_apps()
+    if "handy" in item["nicht"]:
+        if not _meld_nur[0]:
+            _meld_spur(item["text"], "handy", "liste", MELD_GRUND[_meld_hindernis("handy", item["kind"]) or "art"], titel=item["title"], art=item["kind"])
+        return True, "Für Handy und Uhr ausgeschaltet, steht unter Benachrichtigungen."
+    _meld_spur(item["text"], "handy", "wartet", "ist unterwegs" if apps else "Jarvis-App ist gerade nicht verbunden, sie kommt danach", titel=item["title"], art=item["kind"])
     if apps:
         return True, f"An die Jarvis-App gesendet ({len(apps)} Gerät{'e' if len(apps) != 1 else ''})."
     return False, "Keine Jarvis-App verbunden. Die Meldung kommt an, sobald die App wieder online ist (bis 6 Stunden)."
@@ -6124,6 +6216,12 @@ async def push_wait(request: Request, since: int = -1, wait: int = 50, spar: int
     extra = {"buendel": 1} if spar else {}
     if since < 0 or since > seq:  # erster Start der App oder Server neu: nichts Altes nachschieben
         return JSONResponse({"last": seq, "items": [], **extra}, headers={"Cache-Control": "no-store"})
+    if dev not in [v.get("dev") for v in _meld_echo().values()]:  # fragt nach Neuerem: bis hierhin hat das Handy alles
+        for x in _push_state["q"][-20:]:
+            if x["id"] <= since and not x.get("da") and "handy" not in (x.get("nicht") or []):
+                x["da"] = time.time()
+                if x["da"] - x.get("t", 0) < 7200:
+                    _meld_spur(x["text"], "handy", "gezeigt", titel=x.get("title") or "", art=x.get("kind") or "")
     end = time.time() + max(0, min(int(wait), PUSH_WAIT_SPAR if spar else PUSH_WAIT_ALT))
     if spar and dev != "?":
         a = _app_offen.setdefault(dev, {"n": 0, "t": 0.0, "hud": False})
@@ -6136,7 +6234,7 @@ async def push_wait(request: Request, since: int = -1, wait: int = 50, spar: int
             if _push_ev is None:
                 _push_ev = asyncio.Event()
             ev = _push_ev
-            items = [x for x in _push_state["q"] if x["id"] > since and time.time() - x.get("t", 0) < 6 * 3600]
+            items = [x for x in _push_state["q"] if x["id"] > since and "handy" not in (x.get("nicht") or []) and time.time() - x.get("t", 0) < 6 * 3600]
             was: dict = {}
             if spar and dev != "?":
                 _app_offen[dev]["t"] = _push_seen[dev] = time.time()
@@ -6324,10 +6422,12 @@ async def push(text: str, title: str = "Jarvis", level: str = "info", force: boo
     if level == "rot":
         kind = "alarm" if kind == "sonstiges" else kind
     if not force and not _push_kind_on(s, kind):
+        _meld_spur(_klartext(text), "alle", "liste", MELD_GRUND["ueberall"], titel=title, art=kind)
         return False, f"Benachrichtigungen für „{PUSH_KINDS.get(kind, kind)}“ sind ausgeschaltet."
     quiet = not force and kind != "alarm" and level != "rot" and _in_quiet()
     qmode = s.get("push_quiet") or "leise"
     if quiet and qmode == "nur_alarme":
+        _meld_spur(_klartext(text), "alle", "liste", MELD_GRUND["ruhezeit"], titel=title, art=kind)
         return False, "Ruhezeit: nur Alarme werden gemeldet."
     if quiet and qmode == "normal":
         quiet = False
@@ -6338,6 +6438,8 @@ async def push(text: str, title: str = "Jarvis", level: str = "info", force: boo
     use_app = ch in ("auto", "app", "alle")
     use_ha = ch in ("ha", "beide") or (ch == "alle" and ha_ok) or (ch == "auto" and not app_ok and ha_ok)
     use_wa = ch in ("whatsapp", "beide") or (ch == "alle" and wa_ok) or (ch == "auto" and not app_ok and not ha_ok)
+    if not force and "handy" in _meld_nicht(kind if kind in PUSH_KINDS else "sonstiges"):  # für das Handy aus: nur an die Geräte zu Hause
+        return push_app(text, title, level, url, kind, quiet, actions)
     res = []
     if use_app:
         r = push_app(text, title, level, url, kind, quiet, actions)
@@ -6347,8 +6449,12 @@ async def push(text: str, title: str = "Jarvis", level: str = "info", force: boo
         _push_neu({"id": 0, "text": str(text or "")[:900], "title": title, "kind": kind, "level": level, "quiet": quiet, "url": url})
     if use_ha:
         res.append(await push_ha(text, title, level, url))
+        if res[-1][0]:
+            _meld_spur(_klartext(text), "handy", "gezeigt", "über die Home-Assistant-App", titel=title, art=kind)
     if use_wa:
         res.append(await push_whatsapp(f"{title}: {text}" + (f"\n{url}" if url else ""), force))
+        if res[-1][0]:
+            _meld_spur(_klartext(text), "handy", "gezeigt", "über WhatsApp", titel=title, art=kind)
     if not res:
         return False, "Kein Push-Kanal eingerichtet."
     return any(r[0] for r in res), " | ".join(r[1] for r in res)
@@ -83016,7 +83122,7 @@ SPOT_SCHEMA: dict[str, tuple] = {
     "ring_farbe_hoert": ("farbe", ""), "ring_farbe_denkt": ("farbe", ""), "ring_farbe_spricht": ("farbe", ""), "ring_farbe_mikro": ("farbe", ""),
     "ring_farbe_meldung": ("farbe", ""), "ring_farbe_ruhe": ("farbe", ""), "ring_farbe_lautstaerke": ("farbe", ""),
     # Meldungen, die von oben ins Bild kommen (Sven 28.12.): Echo/R1 = Hinweis-Fenster, rundes Display = Text und Aufleuchten
-    "popups": ("bool", True),
+    "popups": ("bool", True), "meldung_dauer": ("zahl", 20, (5, 120)), "meldung_ton": ("wahl", "aus", ("aus", "sanft", "glocke", "digital", "tief")),
     # Gerät (am PC einstellbar, das Gerät übernimmt es sofort; am Gerät geändert, steht es auch hier)
     "echo_dnd": ("bool", False), "echo_mikro_aus": ("bool", False), "echo_helligkeit": ("zahl", 80, (5, 100)), "echo_lautstaerke": ("zahl", 50, (0, 100)),
     "echo_statuszeile": ("bool", True), "echo_schnellmenue": ("bool", True), "echo_zurueck_wischen": ("bool", True),
@@ -83276,7 +83382,7 @@ def spot_ansicht_vorlage(name: str, geraet: str = "spot") -> dict:
     """Vorlage = Standard + ihre Werte (HA-Werte, Farbe, Gruß und eigene Texte bleiben)."""
     g = _ag(geraet)
     cur = spot_ansicht_get(g)["ansicht"]
-    keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis", "popups",
+    keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis", "popups", "meldung_dauer", "meldung_ton", "ring_meldungen",
                                 *(("hintergrund_bild", *_RUND_BEDIENUNG) if g == "rund" else ()))}  # beim runden Display bleiben Belegung und Seiten
     c = _kv_get(ANSICHT_GERAETE[g][0], {}) or {}
     _kv_set(ANSICHT_GERAETE[g][0], {**c, "ansicht": {}})
@@ -83616,7 +83722,7 @@ _SPOT_FELD = {"visi": "visi_platz", "visi platz": "visi_platz", "visi aussehen":
               "hintergrundfarbe": "hintergrund_farbe", "ring": "rand", "rahmen": "rand", "seiten": "karussell", "wechseln": "karussell",
               "eigener text": "text", "notiz": "text", "countdown": "countdown_datum", "pixelschutz": "pixel_schutz", "einbrennschutz": "pixel_schutz",
               "meldung": "meldungen", "benachrichtigungen": "popups", "benachrichtigung": "popups", "popup": "popups", "meldungen von oben": "popups",
-              "hinweise": "popups", "einblendungen": "popups", "animationen": "animation", "mondphase": "mond", "wochentage": "woche", "jahresfortschritt": "jahr",
+              "hinweise": "popups", "einblendungen": "popups", "anzeigedauer": "meldung_dauer", "meldungston": "meldung_ton", "animationen": "animation", "mondphase": "mond", "wochentage": "woche", "jahresfortschritt": "jahr",
               "spruch des tages": "spruch", "zeitzone": "zone", "zweite zeitzone": "zone", "hintergrundbild": "hintergrund_bild", "bild": "hintergrund_bild",
               "uhrfarbe": "uhr_farbe", "kreisfarbe": "kreis_farbe", "kreisstil": "kreis_stil", "einheit": "wetter_einheit", "luftfeuchte": "wetter_feuchte",
               "kontrast": "kontrast", "schriftstärke": "schrift_dicke", "ringfarbe": "rand_farbe", "doppeltippen": "doppeltippen", "lange drücken": "lange_druecken",
@@ -83655,7 +83761,7 @@ def _spot_feld(name: str) -> str:
        "hintergrund_bild (https), hintergrund_abdunkeln, uhr_farbe, uhr_verlauf, uhr_schatten, zeiger_stil, analog_rahmen, analog_datum, kreis_stil (punkt|ring|welle|kern|visi = Jarvis als Gesicht), "
        "kreis_farbe, wetter_einheit (c|f), wetter_feuchte, termine_heute_fett, termine_zeichen, nacht_wochenende_bis, nacht_uhr_groesse, tageszeit_farbe, "
        "kontrast, textschatten, breite, abstand, trennlinien, wischen, doppeltippen, lange_druecken; je Baustein <baustein>_farbe und <baustein>_groesse. "
-       "popups (an/aus) = Benachrichtigungen/Meldungen, die von oben ins Bild kommen, ein- oder ausblenden (Jarvis sagt sie weiter an). "
+       "popups (an/aus) = Benachrichtigungen/Meldungen, die von oben ins Bild kommen, ein- oder ausblenden (Jarvis sagt sie weiter an), meldung_dauer (5–120 s), meldung_ton (aus|sanft|glocke|digital|tief). "
        "vorlage = eine ganze Vorlage (standard|nachttisch|kueche|minimal|analog|info|smarthome|wecker|sternenhimmel|polarlicht|wortuhr|buero|retro|familie|ozean). "
        "NUR rundes Display (geraet=rund): uhr auch stapel|boegen|orbit|hud|binaer; hintergrund auch nebel|kreuz|punkte|waben|wellen|strahlen|matrix|bild; analog_stil auch viertel|taucher|bunt; "
        "karten (glas|voll|umriss|schlicht), karten_ecken, seiten_hintergrund (verlauf|wie_uhr|schwarz); Belegung: tippen, doppeltippen, lange_druecken, wisch_links, wisch_rechts, wisch_hoch, "
@@ -84344,6 +84450,7 @@ def _rund():
         m.LADEN = lambda: _kv_get("rund_geraete", {}) or {}
         m.SPEICHERN = lambda d: _kv_set("rund_geraete", d)
         m.LOG = lambda t: print(t, flush=True)
+        m.SPUR = lambda g, text, stand, grund: _meld_spur(text, "rund", stand, grund, g.name)
         m.GEAENDERT = lambda: emit("rund", {})
         m.zeitzone(_tz())
         _rund_mod[0] = m
@@ -84787,29 +84894,38 @@ def _rund_merk_meldung(text: str, titel: str, art: str, actions: list | None = N
                                                 "actions": [x for x in (actions if actions is not None else _push_default_actions(text, art, "")) if isinstance(x, dict) and x.get("l")][:3]}][-30:]
 
 
-async def _rund_melden(text: str) -> None:
-    """Neue Meldung am Display: Ring leuchtet, dann steht sie groß im Bild. „Meldungen von oben“ aus oder Nicht stören: nur in der Liste."""
+async def _rund_melden(text: str, art: str = "sonstiges", nicht: list | None = None, leise: bool = False, titel: str = "") -> None:
+    """Neue Meldung am Display: Ring leuchtet, dann steht sie groß im Bild. Geht das nicht, steht der Grund auf der Seite Benachrichtigungen."""
     text = " ".join(str(text or "").split())
-    if not text:
+    if not text or (art == "test" and "rund" in (nicht or [])):  # Test für ein anderes Gerät
         return
-    _rund_meld.update(t=time.time(), text=text[:200])
-    a = spot_ansicht_get("rund")["ansicht"]
-    ziele = [g for g in list(_rund().GERAETE.values()) if g.online() and a["popups"] and not g.z["dnd"] and g.neu_gemeldet(text)]
-    if a["ring_meldungen"] and not _in_quiet():
-        for g in ziele:
+    a, ruhe, ziele = spot_ansicht_get("rund")["ansicht"], _in_quiet(), []
+    for g in list(_rund().GERAETE.values()):
+        warum = "anzeigen" if not a["popups"] or "*" in _meld_aus()["rund"] else "art" if "rund" in (_meld_nicht(art) if nicht is None else nicht) else "dnd" if g.z["dnd"] else "leise" if leise else ""
+        if warum:
+            _meld_spur(text, "rund", "liste", MELD_GRUND[warum], g.name, titel, art)
+        elif g.neu_gemeldet(text):
+            ziele.append(g)
+    ring = bool(a["ring_meldungen"] and not ruhe)
+    if not leise:
+        _rund_meld.update(t=time.time(), text=text[:200])
+    for g in ziele:
+        if ring and g.online():
             g.auftrag("meldung")
-    _rund_neu_malen()
-    if not ziele:
-        return
-    await asyncio.sleep(0.4)  # Ansage und Push derselben Meldung kommen kurz nacheinander: die mit den Knöpfen zeigen
+    if ziele:
+        await asyncio.sleep(0.4)  # Ansage und Push derselben Meldung kommen kurz nacheinander: die mit den Knöpfen zeigen
 
     def finden() -> str:
         return next((m["id"] for m in _rund_meldungen() if m["text"][:200] == text[:200]), "")
     for g in ziele:
         try:
-            await g.einblenden(finden)
+            await g.einblenden(finden, text, ring=ring and not g.online(), ton=not ruhe)
         except Exception as exc:  # noqa: BLE001
+            _meld_spur(text, "rund", "liste", f"Fehler beim Anzeigen ({type(exc).__name__})", g.name, titel, art)
             print(f"Rundes Display {g.name}: Meldung nicht gezeigt ({type(exc).__name__} {exc})", flush=True)
+    if a["meldungen"] and not leise:  # auch auf die Uhr, ohne dafür Wetter, Kalender und Home Assistant neu zu holen
+        _rund().meldung_merken(text[:200], finden())
+        _rund_neu_malen(False)
 
 
 async def _rund_klingeln(it: dict) -> None:
@@ -84843,8 +84959,9 @@ def emit(etype: str, data: dict) -> None:  # noqa: F811 - Timer, Wecker, Alarme 
         if etype == "alarm" or not data.get("id"):
             _rund_merk_meldung(data.get("text"), data.get("title") or data.get("source") or "Jarvis", "alarm" if etype == "alarm" else data.get("kind") or "sonstiges",
                                None if not data.get("url") else [{"l": "Öffnen", "url": data["url"]}])
-        if not data.get("quiet") or _in_quiet():  # ausdrücklich leise: nur in der Liste. In der Ruhezeit kommt sie ohne Aufleuchten
-            _rund_starten(_rund_melden(data.get("text") or ""))
+        # ausdrücklich leise: nur in der Liste. In der Ruhezeit kommt sie ohne Aufleuchten
+        _rund_starten(_rund_melden(data.get("text") or "", "alarm" if etype == "alarm" else data.get("kind") or "sonstiges", data.get("nicht"),
+                                   bool(data.get("quiet")) and not _in_quiet(), data.get("title") or data.get("source") or ""))
     if etype in ("ring", "item-new", "item-done") and _rund_da():
         _rund_starten(_rund_klingeln(dict(data)) if etype == "ring" else _rund_timer_neu(data.get("id") if etype == "item-done" else -1))
 
@@ -84858,7 +84975,7 @@ def announce(text: str, level: str = "info", push_too: bool = False, source: str
     if _rund_da() and source != RUND_NAME:
         art = {"Website": "system", "System": "system", "GitHub": "github", "Mail": "mail", "Google Play": "play"}.get(source, "alarm" if level in ("alarm", "error") else "sonstiges")
         _rund_merk_meldung(text, source, art, actions)
-        _rund_starten(_rund_melden(text))
+        _rund_starten(_rund_melden(text, art, titel=source))
 
 
 @app.on_event("startup")
@@ -84912,9 +85029,10 @@ async def rund_takt(request: Request):
 
 @app.get("/j/rund/bild")
 async def rund_bild(request: Request, v: str = ""):
-    if not _rund_wer(request):
+    if not (g := _rund_wer(request)):
         return _rund_nein()
-    b = _rund().BILDER.get(v)
+    if b := _rund().BILDER.get(v):
+        g.bild_geholt(v)
     return Response(b, media_type="application/octet-stream") if b else Response("weg", status_code=404)
 
 
@@ -85599,7 +85717,237 @@ async def _t_rund_fenster(a, ctx):
     return {"meldung": "Ich öffne das Fenster Rundes Display.", "_client": {"rund": {"open": True}}}
 
 
-_CLIENT_KEYS = (*_CLIENT_KEYS, "spot")
+# ----- Seite „Benachrichtigungen“ (Sven 30.12.: „eigene Benachrichtigungs Seite wo ich alles bearbeiten kann“) -----
+_MELD_FELDER = {"zeigen": "popups", "ring": "ring_meldungen", "dauer": "meldung_dauer", "ton": "meldung_ton"}
+
+
+def _meld_ziele() -> list[dict]:
+    aus, echo, z = _meld_aus(), _meld_echo(), [{"id": "handy", "name": MELD_ZIELE["handy"], "da": bool(_push_apps()), "zeigen": True}]
+    if _rund_da():
+        gs, a = list(_rund().GERAETE.values()), spot_ansicht_get("rund")["ansicht"]
+        z.append({"id": "rund", "name": MELD_ZIELE["rund"], "da": any(g.online() for g in gs), "dnd": bool(gs) and all(g.z["dnd"] for g in gs), **{k: a[f] for k, f in _MELD_FELDER.items()}})
+    for g, v in echo.items():
+        a = spot_ansicht_get(g)["ansicht"]
+        z.append({"id": g, "name": MELD_ZIELE[g], "da": time.time() - (_devices.get(v.get("dev")) or {}).get("seen", 0) < 60, "dnd": a["echo_dnd"], **{k: a[f] for k, f in _MELD_FELDER.items()}})
+    for x in z:
+        x["aus"] = [k for k in aus[x["id"]] if k != "*"]
+        x["zeigen"] = bool(x["zeigen"]) and "*" not in aus[x["id"]]
+    return z
+
+
+def _meld_beheben(w: dict, art: str) -> dict | None:
+    """Knopf, der den Grund abstellt."""
+    warum, z = next((k for k, g in MELD_GRUND.items() if g == w.get("grund")), ""), w["ziel"]
+    if warum == "art":
+        return {"l": "Einschalten", "tun": {"aktion": "art", "art": art, "ziel": z, "an": True}}
+    if warum == "ueberall":
+        return {"l": "Einschalten", "tun": {"aktion": "art_ueberall", "art": art, "an": True}}
+    if warum == "anzeigen":
+        return {"l": "Einschalten", "tun": {"aktion": "setzen", "ziel": z, "feld": "zeigen", "wert": True}}
+    if warum == "dnd":
+        return {"l": "Nicht stören aus", "tun": {"aktion": "setzen", "ziel": z, "feld": "dnd", "wert": False}}
+    if warum == "ruhezeit":
+        return {"l": "Lautlos statt gar nicht", "tun": {"aktion": "allgemein", "feld": "push_quiet", "wert": "leise"}}
+    return None
+
+
+def _meld_liste() -> list[dict]:
+    """Verlauf: jede Meldung mit ihren Aktionen und was auf jedem Gerät aus ihr wurde. Auch die, die gar nicht erst gemeldet wurden."""
+    with _meld_sperre:
+        _meld_laden()
+        spuren = [{**x, "wege": dict(x["wege"])} for x in _meld_spuren]
+    weg, aus, benutzt = set(_kv_get("rund_meld_weg") or []), [], set()
+
+    def wege(x, art):
+        return [{**w, "beheben": _meld_beheben(w, art) if w["stand"] == "liste" else None} for w in x["wege"].values()]
+    for m in _rund_meldungen(3, True):
+        sp = next((x for x in reversed(spuren) if x["text"][:120] == m["text"][:120] and abs(x["t"] - m["t"]) < 7200), None)
+        if sp:
+            benutzt.add(id(sp))
+        done = m["roh"].get("done") or {}
+        aus.append({"id": m["id"], "t": m["t"], "titel": m["titel"], "text": m["text"], "art": m["art"], "weg": m["id"] in weg, "url": m["roh"].get("url") or "", "wege": wege(sp, m["art"]) if sp else [],
+                    "aktionen": [{"i": i, "l": a["l"], "url": a.get("url") or "", "ask": a.get("ask") or "", "fertig": str(i) in done} for i, a in enumerate(m["roh"].get("actions") or [])]})
+    for x in spuren:  # nie zugestellt: gibt es nur hier
+        if id(x) not in benutzt and "alle" in x["wege"]:
+            aus.append({"id": "", "t": x["t"], "titel": _re.sub(r"^Jarvis[ :–-]+(?=\S)", "", x["titel"]), "text": x["text"], "art": x["art"], "weg": False, "url": "", "wege": wege(x, x["art"]), "aktionen": []})
+    return sorted(aus, key=lambda m: -m["t"])[:80]
+
+
+def _meld_stand() -> dict:
+    s = _secrets_load()
+    return {"liste": _meld_liste(), "ziele": _meld_ziele(), "arten": [{"id": k, "name": v, "an": _push_kind_on(s, k)} for k, v in PUSH_KINDS.items()],
+            "allgemein": {"push_channel": s.get("push_channel") or "auto", "push_watch": s.get("push_watch") in (None, "") or bool(s.get("push_watch")), "push_quiet": s.get("push_quiet") or "leise",
+                          "quiet_from": s.get("quiet_from") or "", "quiet_to": s.get("quiet_to") or ""}, "ruhe": _in_quiet()}
+
+
+def _meld_test(ziel: str) -> dict:
+    h = _meld_hindernis(ziel, "sonstiges")
+    text = f"Test um {_dt.datetime.now(_tz()):%H:%M:%S} Uhr. So sehen Benachrichtigungen hier aus."
+    _meld_nur[0] = ziel
+    try:
+        push_app(text, "Jarvis Test", kind="test", actions=[])
+    finally:
+        _meld_nur[0] = ""
+    name = MELD_ZIELE[ziel]
+    if ziel == "handy" and not _push_apps():
+        return {"meldung": "Die Jarvis-App ist gerade nicht verbunden. Der Test kommt an, sobald sie wieder da ist."}
+    if ziel == "rund" and not h and not any(g.online() for g in _rund().GERAETE.values()):
+        h = "weg"
+    if h and h != "art":
+        return {"meldung": f"{name}: {MELD_GRUND[h]}." + (" Der Test kommt, sobald es wieder da ist." if h == "weg" else ""), "warum": h}
+    return {"ok": True, "meldung": f"Test an {name} geschickt."}
+
+
+async def _meld_tun(b: dict, dev: str = "?") -> dict:
+    akt, z = str(b.get("aktion") or ""), str(b.get("ziel") or "")
+    if akt in ("art", "test", "setzen") and z not in MELD_ZIELE:
+        return {"fehler": "Dieses Gerät kenne ich nicht."}
+    if akt == "hier":  # Echo Spot und R1 melden sich: es gibt sie, und diese Meldung (text) steht im Bild
+        g = b.get("geraet")
+        if g not in ("spot", "r1"):
+            return {"fehler": "Dieses Gerät kenne ich nicht."}
+        _kv_set("meld_geraete", {**(_kv_get("meld_geraete", {}) or {}), g: {"dev": dev, "t": time.time()}})
+        if b.get("text"):
+            _meld_spur(str(b["text"])[:900], g, "gezeigt")
+        return {"ok": True}
+    if akt in ("art", "art_ueberall"):
+        art, an = str(b.get("art") or ""), bool(b.get("an"))
+        if art not in PUSH_KINDS:
+            return {"fehler": "Diese Art kenne ich nicht."}
+        if akt == "art":
+            meld_art(art, z, an)
+        else:
+            for x in MELD_ZIELE:
+                meld_art(art, x, an)
+        return {"ok": True, "meldung": f"{PUSH_KINDS[art]}: {MELD_ZIELE[z] if akt == 'art' else 'überall'} {'an' if an else 'aus'}."}
+    if akt == "setzen":
+        f, w = str(b.get("feld") or ""), b.get("wert")
+        if f == "zeigen":
+            meld_art("*", z, bool(w))
+        if z == "handy":
+            return {"ok": True, "meldung": "Gespeichert."} if f == "zeigen" else {"fehler": "Das gibt es für das Handy nicht."}
+        if f == "dnd":
+            if z == "rund":
+                for g in list(_rund().GERAETE.values()):
+                    await g.einstellen({"dnd": bool(w)})
+            else:
+                spot_ansicht_set({"echo_dnd": bool(w)}, geraet=z)
+        elif f in _MELD_FELDER:
+            if not _spot_wert(_MELD_FELDER[f], w, _ansicht_schema(z))[0]:
+                return {"fehler": "Dieser Wert geht nicht."}
+            spot_ansicht_set({_MELD_FELDER[f]: w}, geraet=z)
+        else:
+            return {"fehler": "Diese Einstellung kenne ich nicht."}
+        return {"ok": True, "meldung": "Gespeichert."}
+    if akt == "allgemein":
+        f, w = str(b.get("feld") or ""), b.get("wert")
+        gut = {"push_channel": ("auto", "app", "ha", "whatsapp", "alle", "beide"), "push_quiet": ("leise", "nur_alarme", "normal"), "push_watch": (True, False)}
+        if f in ("quiet_from", "quiet_to"):
+            if w and _hm(str(w)) is None:
+                return {"fehler": "Bitte eine Uhrzeit wie 23:00 eintragen."}
+            w = str(w or "")
+        elif f not in gut or w not in gut[f]:
+            return {"fehler": "Dieser Wert geht nicht."}
+        if not (s := _secrets_load()) and SECRETS_FILE.exists():
+            return {"fehler": "Die Einstellungen sind gerade nicht lesbar, nichts geändert."}
+        _secrets_save({**s, f: w})
+        for hook in _SECRETS_HOOKS:
+            hook()
+        return {"ok": True, "meldung": "Gespeichert."}
+    if akt == "test":
+        return _meld_test(z)
+    if akt == "alle_weg":
+        _kv_set("rund_meld_weg", [*(_kv_get("rund_meld_weg") or []), *(m["id"] for m in _rund_meldungen())][-300:])
+    elif akt == "holen":
+        _kv_set("rund_meld_weg", [])
+    elif akt in ("weg", "knopf", "spaeter", "aufgabe"):
+        m = next((m for m in _rund_meldungen(3, True) if m["id"] == str(b.get("id") or "")), None)
+        if not m:
+            return {"fehler": "Diese Meldung ist nicht mehr da."}
+        if akt == "knopf":
+            r = await _push_knopf(m["roh"], int(b.get("i") or 0), dev)
+            return {**r, ("meldung" if r["ok"] else "fehler"): r.get("text") or ""}
+        if akt == "spaeter":
+            _item_new("reminder", time.time() + 600, m["text"][:200], dev)
+            return {"ok": True, "meldung": "Ich erinnere dich in zehn Minuten."}
+        if akt == "aufgabe":
+            note_add("task", m["text"][:300])
+            return {"ok": True, "meldung": "Steht bei deinen Aufgaben."}
+        _kv_set("rund_meld_weg", [*(_kv_get("rund_meld_weg") or []), m["id"]][-300:])
+    else:
+        return {"fehler": "Diese Aktion kenne ich nicht."}
+    if _rund_da():
+        _rund().vergessen()
+    return {"ok": True}
+
+
+@app.get("/j/meldungen")
+async def meldungen_get():
+    return JSONResponse(_meld_stand(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/meldungen")
+async def meldungen_post(request: Request):
+    try:
+        b = await request.json()
+        assert isinstance(b, dict)
+        r = await _meld_tun(b, _device_id(request))
+    except (ValueError, TypeError, AssertionError):
+        return JSONResponse({"fehler": "Anfrage unlesbar"}, status_code=400)
+    return JSONResponse(r, headers={"Cache-Control": "no-store"})
+
+
+@_tool("benachrichtigungen_einstellen", "Benachrichtigungen je Gerät einstellen, testen oder die Seite öffnen. was = art (Art art an/aus auf geraet), anzeigen (alle Meldungen dort an/aus), nicht_stoeren, "
+       "ring, dauer (Sekunden), ton (aus|sanft|glocke|digital|tief), ruhezeit (wert „23:00-07:00“ oder aus), test, warum (warum kam eine Meldung nicht an?), oeffnen (Seite Benachrichtigungen). "
+       "„Mails nicht mehr auf dem runden Display“, „Zeig Meldungen am Display 40 Sekunden“, „Schick einen Test ans Display“, „Warum kam die Meldung nicht am Display an?“, „Öffne die Benachrichtigungen“.",
+       {"was": ("text", True, "art|anzeigen|nicht_stoeren|ring|dauer|ton|ruhezeit|test|warum|oeffnen"), "geraet": ("text", False, "handy|rund|spot|r1, leer = alle"),
+        "art": ("text", False, "z. B. mail, kamera, github"), "wert": ("text", False, "an, aus, Zahl oder Auswahl")}, "normal")
+async def _t_benachrichtigungen_einstellen(a, ctx):
+    was = str(a.get("was") or "").strip().lower().replace("ö", "oe").replace(" ", "_")
+    gt, w = str(a.get("geraet") or "").strip().lower(), str(a.get("wert") or "").strip().lower()
+    an = w in _SPOT_JA or not w
+    da = [z["id"] for z in _meld_ziele()]
+    ziele = da if gt in ("", "alle", "ueberall", "überall") else ["handy"] if gt.startswith(("handy", "uhr", "telefon", "app")) else [_ag(gt)]
+    if was in ("oeffnen", "seite", "fenster"):
+        return {"meldung": "Ich öffne die Benachrichtigungen.", "_client": {"meld": {"open": True}}}
+    if was == "warum":
+        return {"letzte": [{"text": m["text"][:160], "art": m["art"], "zeit": f"{_dt.datetime.fromtimestamp(m['t'], _tz()):%d.%m. %H:%M}",
+                            "geraete": [f"{x['name']}: {({'gezeigt': 'angekommen', 'wartet': 'wartet', 'liste': 'nur in der Liste'})[x['stand']]}" + (f" ({x['grund']})" if x["grund"] else "") for x in m["wege"]]}
+                           for m in _meld_liste()[:8]]}
+    if was == "ruhezeit":
+        t = _re.findall(r"\d{1,2}(?::\d{2})?", w)
+        if len(t) != 2 and w not in ("aus", "keine", "nein"):
+            return {"fehler": "Bitte von und bis nennen, z. B. 23:00 bis 07:00."}
+        for f, x in zip(("quiet_from", "quiet_to"), t if len(t) == 2 else ("", "")):
+            r = await _meld_tun({"aktion": "allgemein", "feld": f, "wert": x})
+            if r.get("fehler"):
+                return r
+        return {"meldung": f"Ruhezeit von {t[0]} bis {t[1]}." if len(t) == 2 else "Ruhezeit ist aus."}
+    if was == "art":
+        n = _norm_de(str(a.get("art") or ""))
+        art = next((k for k in PUSH_KINDS if n and (n.startswith(k) or k.startswith(n))), "") or next((k for k, v in PUSH_KINDS.items() if n and n in _norm_de(v)), "")
+        if not art:
+            return {"fehler": "Welche Art? Möglich: " + ", ".join(PUSH_KINDS)}
+        for z in ziele:
+            r = await _meld_tun({"aktion": "art", "art": art, "ziel": z, "an": an})
+        return {"meldung": f"{PUSH_KINDS[art]}: {', '.join(MELD_ZIELE[z] for z in ziele)} {'an' if an else 'aus'}."}
+    if was == "test":
+        return {"meldung": " ".join(_meld_test(z)["meldung"] for z in ziele)}
+    feld = {"anzeigen": "zeigen", "zeigen": "zeigen", "nicht_stoeren": "dnd", "dnd": "dnd", "ring": "ring", "dauer": "dauer", "ton": "ton"}.get(was)
+    if not feld:
+        return {"fehler": "Möglich: art, anzeigen, nicht_stoeren, ring, dauer, ton, ruhezeit, test, warum, oeffnen."}
+    if feld != "zeigen":
+        ziele = [z for z in ziele if z != "handy"]
+    if not ziele:
+        return {"fehler": "Das gibt es nur für das runde Display, den Echo Spot und den Rabbit R1."}
+    for z in ziele:
+        r = await _meld_tun({"aktion": "setzen", "ziel": z, "feld": feld, "wert": ("sanft" if w in _SPOT_JA else w or "sanft") if feld == "ton" else w if feld == "dauer" else an})
+        if r.get("fehler"):
+            return r
+    return {"meldung": f"{', '.join(MELD_ZIELE[z] for z in ziele)}: gespeichert."}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "spot", "meld")
 
 
 # =====================================================================

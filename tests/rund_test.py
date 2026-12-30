@@ -705,7 +705,7 @@ with TestClient(h.app) as c:
         await asyncio.sleep(warten)
 
     def ruhig():
-        g.beruehrt, g.antwort, g.meldung, g.wartet, g.offen, g.auftraege = 0.0, None, None, None, None, []
+        g.beruehrt, g.antwort, g.meldung, g.wartet, g.offen, g.auftraege = 0.0, None, None, [], None, []
         h._push_state["q"], h._rund_meld["alle"] = [], []
     gezeigt = lambda: [x["seite"] for x in g.auftraege if x["was"] == "zeige"]  # noqa: E731
     ringe = lambda: len([x for x in g.auftraege if x["was"] == "meldung"])  # noqa: E731
@@ -782,6 +782,122 @@ with TestClient(h.app) as c:
     lauf(g.klingel_aus())
     lauf(g.puls())
     check("meldungen" not in gezeigt(), "… auch nicht nach dem Klingeln")
+    # Meldungen kommen sicher an (Sven 30.12.: „Benachrichtigungen kommen dort nicht wirklich an“)
+    def takt_mit(nr, seite_="uhr"):
+        return c.get(T3.replace("a=0", f"a={nr}") + f"&seite={seite_}", headers=K2).json()
+
+    def holt_bild():  # das Gerät lädt das Bild der Meldung
+        v = next(e["v"] for e in g.seiten if e["id"] == "meldungen")
+        return c.get("/j/rund/bild?v=" + v, headers=K2).status_code
+    spur = lambda t: next((w for m in h._meld_liste() if m["text"] == t for w in m["wege"] if w["ziel"] == "rund"), {})  # noqa: E731
+    ruhig()
+    lauf(kommt(lambda: h.push_app("Langsames WLAN", "Jarvis")))
+    g.meldung["seit"] -= 30  # das Gerät hat 30 Sekunden lang noch nichts abgeholt
+    lauf(g.puls())
+    check(g.meldung and gezeigt()[-1] == "meldungen" and spur("Langsames WLAN").get("stand") == "wartet", "Noch nicht angekommen: die Meldung bleibt und wird nicht weggeräumt")
+    check(len(gezeigt()) == 2, "… und wird noch einmal geschickt " + str(gezeigt()))
+    n = len(gezeigt())
+    lauf(g.puls())
+    check(len(gezeigt()) == n, "… aber nicht jede Sekunde")
+    check(holt_bild() == 200 and g.meldung["da"] and g.meldung["bis"] - time.time() > 18, "Die Anzeigezeit läuft erst, wenn das Bild am Gerät ist")
+    check(spur("Langsames WLAN").get("stand") == "gezeigt", "Zustellung: gezeigt " + str(spur("Langsames WLAN")))
+    check(g.vorgaben()["zurueck"] == 0, "Solange die Meldung steht, springt das Gerät nicht von selbst zur Uhr")
+    ruhig()
+    g.gesehen = time.time() - 300
+    lauf(kommt(lambda: h.push_app("Kam ohne WLAN", "Jarvis")))
+    check(not gezeigt() and spur("Kam ohne WLAN").get("stand") == "wartet" and "verbunden" in spur("Kam ohne WLAN")["grund"], "Display weg: die Meldung wartet " + str(spur("Kam ohne WLAN")))
+    c.get(T3, headers=K2)
+    lauf(g.puls())
+    check(gezeigt() == ["meldungen"], "… und kommt, sobald es wieder da ist")
+    ruhig()
+    lauf(kommt(lambda: h.push_app("Erste", "Jarvis"), lambda: h.push_app("Zweite", "Jarvis")))
+    erste = g.offen["arg"]
+    holt_bild()
+    g.meldung["da"] -= 9
+    lauf(g.puls())
+    check(g.offen["arg"] != erste and gezeigt() == ["meldungen", "meldungen"], "Zwei kurz nacheinander: beide kommen, eine nach der anderen")
+    ruhig()
+    malt = []
+    alle_z = h._rund().alle_zeichnen
+
+    async def merkt(frisch=False):
+        malt.append(frisch)
+    h._rund().alle_zeichnen = merkt
+    lauf(kommt(lambda: h.push_app("Ohne Umweg", "Jarvis")))
+    h._rund().alle_zeichnen = alle_z
+    check(True not in malt, "Eine Meldung wartet nicht auf Wetter, Kalender und Home Assistant")
+    ruhig()
+    h.meld_art("mail", "rund", False)
+    lauf(kommt(lambda: h.push_app("Neue Mail", "Jarvis", kind="mail")))
+    check(not gezeigt() and not ringe() and "Art" in spur("Neue Mail").get("grund", ""), "Art nur für das Display aus: steht in der Liste, mit Grund")
+    h.meld_art("mail", "rund", True)
+    ruhig()
+    stelle({"meldung_dauer": 60, "meldung_ton": "sanft"})
+    lauf(kommt(lambda: h.push_app("Mit Ton", "Jarvis")))
+    holt_bild()
+    check(55 < g.meldung["bis"] - time.time() < 62 and any(x["was"] == "ton" for x in g.auftraege), "Anzeigedauer und Ton einstellbar")
+    stelle({"meldung_dauer": 20, "meldung_ton": "aus"})
+    ruhig()
+    g.z["dnd"] = True
+    lauf(kommt(lambda: h.push_app("Psst", "Jarvis")))
+    check("Nicht stören" in spur("Psst")["grund"], "Grund: Nicht stören")
+    r = c.post("/j/meldungen", auth=AUTH, json={"aktion": "test", "ziel": "rund"}).json()
+    lauf(asyncio.sleep(0.8))
+    check("Nicht stören" in r.get("meldung", "") + r.get("fehler", ""), "Test sagt, warum nichts kommt " + str(r))
+    g.z["dnd"] = False
+    # Seite Benachrichtigungen
+    meld = lambda **b: c.post("/j/meldungen", auth=AUTH, json=b).json()  # noqa: E731
+    stand = lambda: c.get("/j/meldungen", auth=AUTH).json()  # noqa: E731
+    ziel = lambda z: next(x for x in stand()["ziele"] if x["id"] == z)  # noqa: E731
+    check(c.get("/j/meldungen").status_code in (401, 403), "Benachrichtigungen nur mit Anmeldung")
+    ruhig()
+    meld(aktion="setzen", ziel="rund", feld="dnd", wert=True)
+    lauf(kommt(lambda: h.push_app("Fenster offen", "Jarvis")))
+    m = next(m for m in stand()["liste"] if m["text"] == "Fenster offen")
+    w = next(w for w in m["wege"] if w["ziel"] == "rund")
+    check(w["stand"] == "liste" and w["beheben"]["l"] == "Nicht stören aus" and ziel("rund")["dnd"], "Verlauf nennt den Grund und bietet die Behebung an")
+    meld(**w["beheben"]["tun"])
+    check(not g.z["dnd"], "Behebung wirkt")
+    meld(aktion="setzen", ziel="rund", feld="dauer", wert=45)
+    check(h.spot_ansicht_get("rund")["ansicht"]["meldung_dauer"] == 45 and "fehler" in meld(aktion="setzen", ziel="rund", feld="ton", wert="quatsch"), "Einstellungen je Gerät, Unsinn abgelehnt")
+    meld(aktion="setzen", ziel="rund", feld="dauer", wert=20)
+    meld(aktion="art", art="mail", ziel="handy", an=False)
+    n = h._push_state["seq"]
+    h.push_app("Mail nur daheim", "Jarvis", kind="mail")
+    h.push_app("Für alle", "Jarvis")
+    j = c.get(f"/j/push/wait?since={n}&wait=0", auth=AUTH, headers={"X-Jarvis-Device": "handy1"}).json()
+    check([x["text"] for x in j["items"]] == ["Für alle"], "Art für das Handy aus: das Handy bekommt sie nicht " + str(j["items"]))
+    c.get(f"/j/push/wait?since={j['last']}&wait=0", auth=AUTH, headers={"X-Jarvis-Device": "handy1"})
+    st = {m["text"]: {w["ziel"]: w["stand"] for w in m["wege"]} for m in stand()["liste"]}
+    check(st["Für alle"]["handy"] == "gezeigt" and st["Mail nur daheim"]["handy"] == "liste", "Handy: angekommen oder nur in der Liste " + str(st))
+    meld(aktion="art", art="mail", ziel="handy", an=True)
+    meld(aktion="art_ueberall", art="mail", an=False)
+    check(all("mail" in z["aus"] for z in stand()["ziele"]), "Art überall aus")
+    meld(aktion="art_ueberall", art="mail", an=True)
+    h._secrets_save({**h._secrets_load(), "push_k_kamera": False})
+    lauf(h.push("Bewegung im Garten", "Jarvis Kamera", kind="kamera"))
+    m = next(m for m in stand()["liste"] if m["text"] == "Bewegung im Garten")
+    check(m["wege"][0]["beheben"]["tun"]["aktion"] == "art_ueberall", "Auch gar nicht erst Gemeldetes steht im Verlauf")
+    meld(aktion="art", art="kamera", ziel="rund", an=True)
+    check("kamera" not in ziel("rund")["aus"] and "kamera" in ziel("handy")["aus"] and next(a for a in stand()["arten"] if a["id"] == "kamera")["an"], "War sie überall aus, geht sie nur dort wieder an")
+    meld(aktion="art_ueberall", art="kamera", an=True)
+    check(meld(aktion="hier", geraet="spot").get("ok") and ziel("spot")["zeigen"], "Echo Spot meldet sich und steht auf der Seite")
+    lauf(kommt(lambda: h.push_app("Auch am Echo", "Jarvis")))
+    meld(aktion="hier", geraet="spot", text="Auch am Echo")
+    check(next(w for m in stand()["liste"] if m["text"] == "Auch am Echo" for w in m["wege"] if w["ziel"] == "spot")["stand"] == "gezeigt", "Echo bestätigt die Anzeige")
+    m = next(m for m in stand()["liste"] if m["text"] == "Auch am Echo")
+    meld(aktion="weg", id=m["id"])
+    check(next(x for x in stand()["liste"] if x["id"] == m["id"])["weg"] and m["id"] not in [x["id"] for x in h._rund_meldungen()], "Ausblenden gilt auch am Display")
+    meld(aktion="holen")
+    T = h.TOOLS["benachrichtigungen_einstellen"]["fn"]
+    r = lauf(T({"was": "art", "art": "Mails", "geraet": "rund", "wert": "aus"}, {}))
+    check("mail" in ziel("rund")["aus"], "Sprache: Mails nicht mehr am Display " + str(r))
+    lauf(T({"was": "art", "art": "mail", "geraet": "rund", "wert": "an"}, {}))
+    r = lauf(T({"was": "ruhezeit", "wert": "22:30 bis 6"}, {}))
+    check(stand()["allgemein"]["quiet_from"] == "22:30" and stand()["allgemein"]["quiet_to"] == "6", "Sprache: Ruhezeit " + str(r))
+    lauf(T({"was": "ruhezeit", "wert": "aus"}, {}))
+    check(lauf(T({"was": "oeffnen"}, {}))["_client"]["meld"]["open"] and lauf(T({"was": "warum"}, {}))["letzte"], "Sprache: öffnen und warum")
+    h._kv_set("meld_geraete", {})
     h._in_quiet, h._ha_ready = ruhe_vorher, bereit
     ruhig()
 
