@@ -83187,7 +83187,7 @@ _RUND_OHNE = {"start", "karussell", "karussell_effekt", "blinken", "kreis_puls",
               "termine_trenner", "ha_spalten", "hintergrund_tempo", "textschatten", "trennlinien", "wischen", "animation"}
 # Sven (29.12.): „mehr Seiten, mehr Design-Optionen, Tastenbelegung, was bei Tippen, Doppeltippen und Wischen in jede Richtung passiert“
 _RUND_APPS = ("timer", "wecker", "stoppuhr", "fokus", "musik", "licht", "szenen", "vorhersage", "sonne", "kalender", "einkauf", "aufgaben", "notizen", "meldungen",
-              "kamera", "welt", "zaehler", "wuerfel", "lampe", "system", "design", "geraet")
+              "kamera", "welt", "zaehler", "wuerfel", "lampe", "system", "cluster", "design", "geraet")
 _RUND_SEITEN = ("wetter", "heute", "zuhause", *_RUND_APPS)
 _RUND_TIPP = ("sprechen", "seite", "vorige", "uhr", "menue", "apps", *_RUND_SEITEN, "mikro", "dnd", "stumm", "lauter", "leiser", "heller", "dunkler", "wetter_sagen",
               "ueberblick_sagen", "zeit_sagen", "musik_pause", "musik_weiter", "licht_aus", "naechste_vorlage", "schreiben", "wlan", "befehl_1", "befehl_2", "befehl_3", "nichts")
@@ -83220,7 +83220,7 @@ _RUND_ANDERS = {**_RUND_BEDIENUNG,
                 "reihenfolge": ("liste", [x for x in SPOT_BAUSTEINE if x != "spruch"], tuple(x for x in SPOT_BAUSTEINE if x != "spruch"))}
 RUND_SCHEMA = {**{k: v for k, v in SPOT_SCHEMA.items() if k not in _RUND_OHNE and not k.startswith(("visi_", "echo_"))}, **_RUND_ANDERS}
 # Sven (30.12.): „lass mich die Startseite beim AMOLED selbst designen“. eigen = frei platzierte Elemente (assets/jarvis_rund_start.py)
-RUND_SCHEMA = {**RUND_SCHEMA, "eigen_an": ("bool", False), "eigen": ("felder", [])}
+RUND_SCHEMA = {**RUND_SCHEMA, "eigen_an": ("bool", False), "eigen": ("felder", []), "eigen_look": ("look", {})}
 RUND_VORLAGEN = {**SPOT_VORLAGEN,
                  "reaktor": ("Jarvis-Reaktor", {"uhr": "hud", "hintergrund": "schwarz", "karten": "umriss", "seiten_hintergrund": "schwarz"}),
                  "ringe3": ("Drei Ringe", {"uhr": "boegen", "hintergrund": "schwarz"}),
@@ -83319,6 +83319,11 @@ def _spot_wert(k: str, v, schema: dict | None = None):
         return bool(wahl or not v or v == "keine"), wahl
     if art == "felder":
         return (True, _rund_start().sauber(v, _RUND_TIPP) if v else []) if isinstance(v, list) else (False, None)
+    if art == "look":  # Aussehen der eigenen Startseite: dieselben Einstellungen wie beim Zifferblatt, nur was gesetzt ist
+        if not isinstance(v, dict):
+            return False, None
+        gut = {x: _spot_wert(x, v[x], RUND_SCHEMA) for x in _rund_start().LOOK if x in v}
+        return True, {x: w for x, (ok, w) in gut.items() if ok}
     if art == "liste":
         items = v if isinstance(v, list) else _re.split(r"[,\s]+", str(v or ""))
         seen: list = []
@@ -83383,6 +83388,8 @@ def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None, ge
     g = _ag(geraet)
     cur = spot_ansicht_get(g)
     neu = {"ansicht": _spot_ansicht_clean(ansicht, cur["ansicht"], g), "tasten": _spot_tasten_clean(tasten, cur["tasten"])}
+    if (look := neu["ansicht"].get("eigen_look")) and "eigen_look" not in (ansicht or {}):  # Hintergrund, Farbe … ausdrücklich geändert: gilt auch auf der eigenen Startseite
+        neu["ansicht"]["eigen_look"] = {k: v for k, v in look.items() if neu["ansicht"][k] == cur["ansicht"][k] and not (k in (ansicht or {}) and len(ansicht) < 4)}
     _kv_set(ANSICHT_GERAETE[g][0], neu)
     emit("spot-ansicht", {**neu, "geraet": g})  # das Gerät (und jedes offene Fenster) übernimmt sofort
     if g == "rund":
@@ -83393,7 +83400,7 @@ def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None, ge
         teile = ([f"Start: {'Uhr-Ansicht' if a['start'] == 'zifferblatt' else 'Jarvis'}"] if "start" in a else []) + [f"Uhr {a['uhr']} ({a['uhr_stil']}, {a['uhr_groesse']} %)",
                  f"Hintergrund {a['hintergrund']}", f"Schrift {a['schrift']}", f"Reihenfolge {', '.join(a['reihenfolge'])}"]
         if a.get("eigen_an"):
-            teile = [f"selbst gestaltete Startseite mit {', '.join(dict.fromkeys(_rund_start().ARTEN[e['art']][0] for e in a['eigen'])) or 'nichts'}", f"Hintergrund {a['hintergrund']}", f"Schrift {a['schrift']}"]
+            teile = [f"selbst gestaltete Startseite mit {', '.join(dict.fromkeys(_rund_start().ARTEN[e['art']][0] for e in a['eigen'])) or 'nichts'}", f"Hintergrund {a['eigen_look'].get('hintergrund', a['hintergrund'])}", f"Schrift {a['eigen_look'].get('schrift', a['schrift'])}"]
         if a.get("karussell"):
             teile.append("auf mehrere Seiten verteilt")
         teile += [n for k, n in (("datum", "Datum"), ("wetter", "Wetter"), ("termine", "Termine"), ("aufgaben", "Aufgaben"),
@@ -83417,7 +83424,7 @@ def spot_ansicht_vorlage(name: str, geraet: str = "spot") -> dict:
     g = _ag(geraet)
     cur = spot_ansicht_get(g)["ansicht"]
     keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis", "popups", "meldung_dauer", "meldung_ton", "ring_meldungen",
-                                *(("hintergrund_bild", "eigen", *_RUND_BEDIENUNG) if g == "rund" else ()))}  # beim runden Display bleiben Belegung und Seiten
+                                *(("hintergrund_bild", "eigen", "eigen_look", *_RUND_BEDIENUNG) if g == "rund" else ()))}  # beim runden Display bleiben Belegung und Seiten
     c = _kv_get(ANSICHT_GERAETE[g][0], {}) or {}
     _kv_set(ANSICHT_GERAETE[g][0], {**c, "ansicht": {}})
     return spot_ansicht_set({**_ansicht_vorlagen(g)[name][1], **keep}, geraet=g)
@@ -83827,7 +83834,7 @@ async def _t_spot_ansicht(a, ctx):
     schema = _ansicht_schema(g)
     if k not in schema:
         return {"fehler": f"„{k}“ gibt es auf dem {gn} nicht.", "einstellungen": list(schema)}
-    if k == "eigen":
+    if k in ("eigen", "eigen_look"):
         return {"fehler": "Die eigene Startseite geht mit dem Werkzeug rund_startseite."}
     ok, _w = _spot_wert(k, a.get("wert", ""), schema)
     if not ok:
@@ -84560,7 +84567,7 @@ async def _rund_wand() -> None:
     """Eigenes Hintergrundbild bereitlegen, bevor gemalt wird."""
     a = spot_ansicht_get("rund")["ansicht"]
     t, url, bild = _rund_puffer.get("wand", (0.0, "", None))
-    if a["hintergrund"] != "bild" or (url == a["hintergrund_bild"] and time.time() - t < (3600 if bild else 120)):
+    if "bild" not in (a["hintergrund"], a["eigen_look"].get("hintergrund")) or (url == a["hintergrund_bild"] and time.time() - t < (3600 if bild else 120)):
         return
     neu = None
     if a["hintergrund_bild"]:
@@ -84796,6 +84803,8 @@ async def _rund_seite_daten(seite: str, g, arg: str = "") -> dict:
             temp = None
         return {"system": {"cpu": _cpu_prozent(), "ram": psutil.virtual_memory().percent, "disk": psutil.disk_usage("/").percent, "seit": _rund_dauer(time.time() - psutil.boot_time()),
                            "temp": f"{round(temp)} °C" if temp else "", "geraete": len(_devices_list()) + sum(x.online() for x in _rund().GERAETE.values()), "version": _vname(_current_version())}}
+    if seite == "cluster":
+        return {"cluster": clu_uebersicht()}
     if seite == "design":
         return {"design": {"uhr": _RUND_NAMEN.get(a["uhr"], a["uhr"]), "hintergrund": _RUND_NAMEN.get(a["hintergrund"], a["hintergrund"]),
                            "vorlage": RUND_VORLAGEN.get(_kv_get("rund_vorlage", ""), ("Auswählen",))[0]}}
@@ -84921,6 +84930,16 @@ async def _rund_tippen(g, seite: str, tat: str, wert: str) -> str:
             neu = o[(o.index(war) + 1) % len(o)] if war in o else o[0]
             _kv_set("rund_vorlage", neu)
             spot_ansicht_vorlage(neu, "rund")
+    elif seite == "cluster":
+        cfg = clu_cfg()
+        if tat == "alle":
+            clu_setzen("", an=not cfg["an"])
+        elif hid := next((i for i in cfg["geraete"] if kurz(i) == wert), ""):
+            e = cfg["geraete"][hid]
+            if tat == "um":
+                clu_setzen(hid, an=not e.get("an", True))
+            elif tat in ("mehr", "weniger"):
+                clu_setzen(hid, anteil=e.get("anteil", 50) + (10 if tat == "mehr" else -10))
     elif seite == "geraet":
         if tat == "update":
             return (await rund_update(g))["meldung"]
@@ -85422,9 +85441,11 @@ async def rund_vorschau(seite: str = "uhr", nacht: int = 0, id: str = ""):  # no
 @app.get("/j/rund/start")
 async def rund_start_get():
     """Alles für den Editor der eigenen Startseite: Elemente, Vorlagen, was Antippen kann."""
-    st = _rund_start()
+    st, ha = _rund_start(), spot_ansicht_get("rund")["ansicht"]["ha"]
     return JSONResponse({"arten": {k: {"name": n, "gruppe": g, "wert": w, "tippen": t} for k, (n, g, w, t) in st.ARTEN.items()},
-                         "vorlagen": {k: {"name": n, "felder": f} for k, (n, f) in st.VORLAGEN.items()}, "tippen": list(_RUND_TIPP), "hoechstens": st.HOECHSTENS}, headers=_RUND_KEIN)
+                         "vorlagen": {k: {"name": n, "gruppe": g, "felder": st.fuellen(f, ha), "look": l} for k, (n, f, l, g) in st.VORLAGEN.items()},
+                         "formen": list(st.FORMEN), "wahl": st.WAHL, "look": {k: list(RUND_SCHEMA[k][2]) if RUND_SCHEMA[k][0] == "wahl" else RUND_SCHEMA[k][0] for k in st.LOOK},
+                         "tippen": list(_RUND_TIPP), "hoechstens": st.HOECHSTENS}, headers=_RUND_KEIN)
 
 
 @app.post("/j/rund/start")
@@ -85433,16 +85454,17 @@ async def rund_start_malen(request: Request):
     try:
         d = await request.json()
         felder = _rund_start().sauber(d.get("felder"), _RUND_TIPP)
+        look = _spot_wert("eigen_look", d["look"], RUND_SCHEMA)[1] if isinstance(d.get("look"), dict) else None
     except Exception:  # noqa: BLE001
         return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
-    bild, kisten = await _rund_entwurf(felder, bool(d.get("nacht")))
+    bild, kisten = await _rund_entwurf(felder, bool(d.get("nacht")), look)
     return JSONResponse({"felder": felder, "kisten": kisten, "bild": "data:image/png;base64," + base64.b64encode(bild).decode()}, headers=_RUND_KEIN)
 
 
-async def _rund_entwurf(felder: list[dict], nacht: bool = False) -> tuple[bytes, list]:
+async def _rund_entwurf(felder: list[dict], nacht: bool = False, look: dict | None = None) -> tuple[bytes, list]:
     m = _rund()
     await _rund_wand()
-    a = {**m.ansicht(), "eigen_an": True, "eigen": felder}
+    a = {**m.ansicht(), "eigen_an": True, "eigen": felder, **({} if look is None else {"eigen_look": look})}
     d, t = {**(await m.daten()), "ha_eigen": await _rund_ha_werte(_rund_start().entitaeten(a))}, _dt.datetime.now(_tz())
     if nacht:
         a["nacht"] = True
@@ -85459,6 +85481,34 @@ async def _rund_entwurf(felder: list[dict], nacht: bool = False) -> tuple[bytes,
         b.fertig().save(aus, "PNG", compress_level=1)
         return aus.getvalue(), getattr(b, "kisten", [])
     return await asyncio.to_thread(png)
+
+
+_rund_vorlage_bilder: dict[tuple, bytes] = {}
+
+
+@app.get("/j/rund/start/vorlage.png")
+async def rund_start_vorlage(v: str = ""):
+    """Kleines Vorschaubild einer Vorlage, immer um 10:09 Uhr. Wo echte Daten fehlen, stehen Beispiele."""
+    m, st = _rund(), _rund_start()
+    if v not in st.VORLAGEN:
+        return JSONResponse({"fehler": "Diese Vorlage gibt es nicht"}, status_code=404)
+    await _rund_wand()
+    a, d = m.ansicht(), await m.daten(warten=False)
+    t = _dt.datetime.now(_tz()).replace(hour=10, minute=9, second=0, microsecond=0)
+    k = (v, hashlib.sha1(_json.dumps([str(t), {x: w for x, w in a.items() if not x.startswith("eigen")}, d], sort_keys=True, default=str).encode()).hexdigest())
+    if k not in _rund_vorlage_bilder:
+        def png():
+            felder, d2 = st.beispiel(st.VORLAGEN[v][1], d, t)
+            b = m.blatt("uhr", {**a, "eigen_an": True, "eigen": felder, "eigen_look": st.VORLAGEN[v][2], "nacht": False}, d2, t, dict(m.STD_ZUSTAND),
+                        {"akku": 80, "timer": [{"due": t.timestamp() + 420}], "probe": True})
+            aus = io.BytesIO()
+            b.fertig().resize((220, 220)).save(aus, "PNG")
+            return aus.getvalue()
+        bild = await asyncio.to_thread(png)
+        if len(_rund_vorlage_bilder) > 150:
+            _rund_vorlage_bilder.clear()
+        _rund_vorlage_bilder[k] = bild
+    return Response(_rund_vorlage_bilder[k], media_type="image/png", headers={"Cache-Control": "private, max-age=120"})
 
 
 @app.post("/j/rund")
@@ -85806,7 +85856,7 @@ async def _t_rund_machen(a, ctx):
     if akt == "wlan" or (akt == "zeigen" and s in ("wlan", "wlans", "wlan-einstellungen")):
         akt = "wlan_zeigen"
     s = {"schnellmenue": "menue", "funktionen": "apps", "alle funktionen": "apps", "termine": "heute", "smarthome": "zuhause", "smart home": "zuhause", "lampen": "licht",
-         "lichter": "licht", "musikspieler": "musik", "spotify": "musik", "einkaufsliste": "einkauf", "weltuhr": "welt", "kameras": "kamera", "server": "system", "countdown": "timer", "pomodoro": "fokus",
+         "lichter": "licht", "musikspieler": "musik", "spotify": "musik", "einkaufsliste": "einkauf", "weltuhr": "welt", "kameras": "kamera", "server": "system", "rechenverbund": "cluster", "mitrechnen": "cluster", "countdown": "timer", "pomodoro": "fokus",
          "fokus-timer": "fokus", "taschenlampe": "lampe", "aussehen": "design", "zaehler": "zaehler", "zähler": "zaehler", "würfel": "wuerfel", "wettervorhersage": "vorhersage", "mond": "sonne",
          "gerät": "geraet", "todos": "aufgaben", "alarm": "wecker", "benachrichtigungen": "meldungen", "nachrichten": "meldungen"}.get(s, s)
     try:
@@ -85820,7 +85870,8 @@ _RUND_ORT = {"oben": (233, 74), "mitte": (233, 233), "unten": (233, 396), "links
 _RUND_ELEMENT = {"uhrzeit": "uhr", "digitaluhr": "uhr", "zeigeruhr": "analog", "analoguhr": "analog", "tag": "datum", "temperatur": "wetter", "höchstwert": "minmax", "tiefstwert": "minmax",
                  "termin": "termin", "nächster termin": "termin", "kalender": "termine", "terminliste": "termine", "todos": "aufgaben", "to-dos": "aufgaben", "batterie": "akku", "ladestand": "akku",
                  "jarvis": "kreis", "mikrofon": "kreis", "gruß": "gruss", "begrüßung": "gruss", "zeitzone": "zone", "nachricht": "meldung", "benachrichtigung": "meldung", "taste": "knopf", "button": "knopf",
-                 "notiz": "text", "gerät": "ha", "sensor": "ha", "lampe": "ha", "licht": "ha", "regenwahrscheinlichkeit": "regen"}
+                 "notiz": "text", "gerät": "ha", "sensor": "ha", "lampe": "ha", "licht": "ha", "regenwahrscheinlichkeit": "regen",
+                 "monatskalender": "monat", "ring": "kranz", "linie": "strich", "fläche": "flaeche", "karte": "flaeche", "ringe": "zeitringe", "luftfeuchtigkeit": "feuchte", "gefühlt": "gefuehlt"}
 
 
 def _rund_element(name: str) -> str:
@@ -85830,9 +85881,10 @@ def _rund_element(name: str) -> str:
 
 
 @_tool("rund_startseite", "Die selbst gestaltete Startseite (Uhr-Seite) des runden AMOLED-Displays per Sprache ändern: was darauf steht und wo. aktion = zeigen (was ist drauf), an, aus, dazu, weg, aendern, "
-       "vorlage, designer (Editor öffnen). element = uhr|analog|datum|woche|zone|countdown|mond|jahr|wetter|wettertext|minmax|regen|wind|termin|termine|aufgaben|timer|meldung|ha|knopf|kreis|gruss|text|akku. "
+       "vorlage, designer (Editor öffnen). element = uhr|analog|datum|woche|zone|countdown|mond|jahr|wetter|wettertext|minmax|regen|wind|termin|termine|aufgaben|timer|meldung|ha|knopf|kreis|gruss|text|akku|"
+       "stunde|minute|wortuhr|binaer|wochentag|monatstag|monatsname|kw|monat (Kalender)|zeitringe|minutenring|stundenring|tagesring|temperatur|wettersymbol|gefuehlt|feuchte|flaeche|strich|kranz (Ring). "
        "wert = eigener Text, Name oder Entität des HA-Geräts, Zeitzone (Oma=Europe/Rome), Countdown (24.12.2027 Weihnachten), beim Knopf was er tut (licht, musik, timer, kamera, licht_aus …), bei vorlage: "
-       "klassisch|tag|wetter|knoepfe|zeiger|ruhig|leer. platz = oben|mitte|unten|links|rechts|oben links … oder x,y (0 bis 466). groesse = Prozent (40 bis 300) oder groesser|kleiner. farbe = #rrggbb. "
+       "ihr Name (Plakat, Monatskalender, Mondnacht, Drei Ringe, Jarvis-Kern …; ohne wert kommt die ganze Liste). platz = oben|mitte|unten|links|rechts|oben links … oder x,y (0 bis 466). groesse = Prozent (25 bis 400) oder groesser|kleiner. farbe = #rrggbb. "
        "„Pack das Wetter oben auf die Startseite vom AMOLED“, „Mach dort die Uhr größer“, „Nimm die Termine weg“, „Zeig die Wohnzimmertemperatur auf der Startseite vom runden Display“.",
        {"aktion": ("text", True, "zeigen|an|aus|dazu|weg|aendern|vorlage|designer"), "element": ("text", False, ""), "wert": ("text", False, ""), "platz": ("text", False, ""),
         "groesse": ("text", False, ""), "farbe": ("text", False, "")}, "normal", group=_RUNDG)
@@ -85840,7 +85892,7 @@ async def _t_rund_startseite(a, ctx):
     st, cur = _rund_start(), spot_ansicht_get("rund")["ansicht"]
     akt = str(a.get("aktion") or "zeigen").strip().lower().replace("ä", "ae").replace("ö", "oe")
     akt = {"hinzufuegen": "dazu", "entfernen": "weg", "loeschen": "weg", "verschieben": "aendern", "liste": "zeigen", "ein": "an", "oeffnen": "designer"}.get(akt, akt)
-    wert, felder = str(a.get("wert") or "").strip(), [dict(e) for e in cur["eigen"]]
+    wert, felder, look = str(a.get("wert") or "").strip(), [dict(e) for e in cur["eigen"]], cur["eigen_look"]
     name = lambda e: st.ARTEN[e["art"]][0] + (f" „{e['w']}“" if e["w"] else f" ({e['t']})" if e["art"] == "knopf" else "")  # noqa: E731
     if akt == "designer":
         return {"meldung": "Ich öffne den Designer für die Startseite.", "_client": {"spot": {"open": True, "tab": "startseite", "geraet": "rund"}}}
@@ -85851,11 +85903,10 @@ async def _t_rund_startseite(a, ctx):
         spot_ansicht_set({"eigen_an": False}, geraet="rund")
         return {"meldung": "Das runde Display zeigt wieder das normale Zifferblatt. Deine Startseite bleibt gespeichert."}
     if akt == "vorlage" or (akt == "an" and not felder):
-        v = _norm_de(wert) if akt == "vorlage" else "klassisch"
-        k = next((k for k, (n, _f) in st.VORLAGEN.items() if v in (k, _norm_de(n))), None)
+        k = st.finden(wert, _norm_de) if akt == "vorlage" else "klassisch"
         if not k:
-            return {"fehler": "Diese Vorlage gibt es nicht. Möglich: " + ", ".join(n for n, _f in st.VORLAGEN.values()) + "."}
-        felder = st.VORLAGEN[k][1]
+            return {"fehler": "Diese Vorlage gibt es nicht. Möglich: " + ", ".join(x[0] for x in st.VORLAGEN.values()) + "."}
+        felder, look = st.fuellen(st.VORLAGEN[k][1], cur["ha"]), st.VORLAGEN[k][2]
         satz = f"Die Startseite vom runden Display zeigt jetzt „{st.VORLAGEN[k][0]}“."
     elif akt == "an":
         satz = "Deine eigene Startseite ist an."
@@ -85889,8 +85940,8 @@ async def _t_rund_startseite(a, ctx):
                 if st.ARTEN[art][2] in ("ha", "text") and not wert:
                     return {"fehler": "Welches Gerät aus Home Assistant?" if art == "ha" else "Welcher Text soll dort stehen?"}
                 x, y = st.freier_platz((await _rund_entwurf(felder))[1])
-                treffer = [{"art": art, "x": x, "y": y, "g": 100, "f": "", "w": "", "t": st.ARTEN[art][3]}]
-                felder += treffer
+                treffer = [{"art": art, "x": x, "y": 233 if art in st.FORMEN and "ring" in art else y, "g": 100, "f": "", "w": "", "t": st.ARTEN[art][3]}]
+                felder = [*treffer, *felder] if art in st.FORMEN else [*felder, *treffer]  # Formen und Ringe liegen hinter allem
             e = treffer[0]
             if wert:
                 e["t" if art == "knopf" else "w"] = tun or wert
@@ -85910,7 +85961,7 @@ async def _t_rund_startseite(a, ctx):
             satz = f"{st.ARTEN[art][0]} {'steht jetzt auf der' if akt == 'dazu' else 'ist geändert auf der'} Startseite vom runden Display."
     else:
         return {"fehler": "Möglich: zeigen, an, aus, dazu, weg, aendern, vorlage, designer."}
-    neu = spot_ansicht_set({"eigen_an": True, "eigen": felder}, geraet="rund")["ansicht"]
+    neu = spot_ansicht_set({"eigen_an": True, "eigen": felder, "eigen_look": look}, geraet="rund")["ansicht"]
     return {"meldung": satz, "elemente": [name(e) for e in neu["eigen"]]}
 
 

@@ -90,6 +90,7 @@ ICONS = ("mic", "mute", "speaker", "sun", "bell", "cal", "home", "chat", "cloud"
          "cam", "play", "pause", "next", "prev", "stop", "timer", "apps", "globe", "brush", "note", "refresh", "plus", "news", "mail", "mond",
          "w_sonne", "w_heiter", "w_wolke", "w_nebel", "w_regen", "w_schnee", "w_gewitter", "w_wind", "stoppuhr", "wecker", "musik", "szene", "korb", "haken", "aufgabe",
          "wuerfel", "server", "minus", "zurueck", "vor", "sonnenlauf", "lampe", "fokus", "chip", "zaehler", "muell", "offen", "akku")  # Reihenfolge aus rund-firmware/tools/icons.js
+NETZ = ((64, 24), (24, 96), (104, 91))  # Symbol „netz“ (Cluster), wie i-net im HUD
 RING_STILE = ("jarvis", "alexa", "segmente", "welle", "punkte")
 RAND = ("aus", "sekunden", "minuten", "stunden", "leuchten")
 
@@ -137,7 +138,15 @@ def _font(art: str, px: int):
 
 @lru_cache(maxsize=64)
 def _icon_alpha(name: str, px: int):
-    from PIL import Image  # noqa: PLC0415
+    from PIL import Image, ImageDraw  # noqa: PLC0415
+    if name == "netz":  # selbst gemalt: neue Symbole in icons.js würden eine neue Firmware auslösen
+        m = Image.new("L", (512, 512))
+        d = ImageDraw.Draw(m)
+        for x, y in NETZ:
+            d.line((x * 4, y * 4, 256, 256), 255, 34)
+            d.ellipse((x * 4 - 66, y * 4 - 66, x * 4 + 66, y * 4 + 66), 0, 255, 34)
+        d.ellipse((212, 212, 300, 300), 255)
+        return m.resize((px, px), Image.LANCZOS)
     streifen = Image.open(HIER / "rund" / "icons.png").convert("RGBA").getchannel("A")
     i = ICONS.index(name)
     return streifen.crop((i * 128, 0, i * 128 + 128, 128)).resize((px, px), Image.LANCZOS)
@@ -881,7 +890,8 @@ UHREN = {"boegen": uhr_boegen, "orbit": uhr_orbit, "binaer": uhr_binaer, "hud": 
 
 def seite_uhr(a: dict, d: dict, t: dt.datetime, x: dict | None = None, seiten=("uhr",)) -> Blatt:
     nacht = ist_nacht(a, t)
-    if a.get("eigen_an"):  # selbst gestaltet
+    if a.get("eigen_an"):  # selbst gestaltet, mit eigenem Aussehen
+        a = {**a, **(a.get("eigen_look") or {})}
         b = Blatt(a, t, nacht)
         if not (nacht and a.get("nacht_schwarz")):
             if not nacht:
