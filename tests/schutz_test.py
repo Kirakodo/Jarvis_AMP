@@ -187,6 +187,7 @@ tu = hp.turbo
 tu.dateien = lambda n: [Path("m.gguf")]
 tu.bild_da = lambda: True
 a = tu.argumente(jc.QWEN4)
+check("--ubatch-size" in a and a[a.index("--ubatch-size") + 1] == "1024" and "--ubatch-size" in jc._LL_SCHALTER, "kleine Karte: liest lange Anfragen in größeren Stücken (am PC gemessen 40 % schneller)")
 check("--no-mmproj-offload" in a and a[a.index("-c") + 1] == "24576" and a[a.index("--fit-target") + 1] == "2048" and a[a.index("--cache-ram") + 1] == "2048",
       "kleine Karte: mehr Speicher bleibt frei, Bilder rechnet die CPU")
 hp.gpus[0]["vram_gb"] = 12.0
