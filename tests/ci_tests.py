@@ -81,6 +81,7 @@ TESTS: list[dict] = [
     dict(name="Wahrheit und Regeln (Anweisungen erzwungen, richtige KI, „läuft/erledigt“ nur mit Beleg, alle Eingabewege)", cmd=[["py", "tests/wahrheit_test.py"]], s=96),
     dict(name="Regeln im Gehirn (alle Quellen, schalten, Gehirn-Knoten, Sprache, Gedanken in der Gruppe)", cmd=[["py", "tests/regeln_test.py"]], s=60),
     dict(name="Schneller antworten (fester Anfang der Anfrage, Wechselndes bei der Frage, Vorlesen beim Tippen und Sprechen)", cmd=[["py", "tests/chat_tempo_test.py"], ["node", "tests/chat_tempo_hud_test.js"]], s=25),
+    dict(name="Modelle am Server stellen sich selbst auf das beste Tempo ein (CPU-Kerne je Modell messen)", cmd=[["py", "tests/ki_tuning_test.py"]], s=15),
     dict(name="Gespräche zum Ziel führen (KI-Ausfall, „Versuche neu“, Neustart, Bitte von selbst nachholen, Ergebnis als Datei oder Link)", cmd=[["py", "tests/zum_ziel_test.py"], ["node", "tests/zum_ziel_hud_test.js"]], s=70),
     dict(name="Kein Englisch mitten in deutschen Antworten (alle Wege, Titel und Code bleiben)", cmd=[["py", "tests/sprache_test.py"]], s=40),
     dict(name="Nachrichten schreiben (Rückmeldungen, Aussagen gelten, Fragen, Gestrichenes bleibt draußen, alle Bilder)", cmd=[["py", "tests/texte_test.py"]], s=70),
