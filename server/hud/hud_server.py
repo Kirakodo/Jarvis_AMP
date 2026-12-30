@@ -126711,7 +126711,7 @@ class _CluJob:
 # ---------------- Einstellungen und Zahlen ----------------
 def clu_cfg() -> dict:
     c = _kv_get("cluster", {}) or {}
-    return {"an": c.get("an", True) is not False, "geraete": c.get("geraete") or {}}
+    return {"an": c.get("an", True) is not False, "schnell": c.get("schnell", True) is not False, "geraete": c.get("geraete") or {}}
 
 
 def _clu_cfg_geraet(hid: str, **kw) -> dict:
@@ -126743,6 +126743,14 @@ def clu_setzen(hid: str = "", an=None, anteil=None) -> dict:
         h["status"].update({k: g[k] for k in ("an", "anteil") if k in g})
         h["ev"].set()
     return g
+
+
+def clu_schnell(an: bool) -> dict:
+    """Kleines Modell für einfache Fragen an oder aus."""
+    with _clu_lk:
+        _kv_set("cluster", {**clu_cfg(), "schnell": bool(an)})
+    return {"ok": True, "meldung": "Einfache Fragen beantwortet auf kleinen Grafikkarten jetzt das kleine, schnelle Modell, schwierige weiter Qwen 4." if an else
+            "Qwen 4 beantwortet jetzt wieder alles. Das ist gründlicher, aber langsamer."}
 
 
 def _clu_zahl(h: dict, art: str, sek: float) -> None:
@@ -126791,6 +126799,42 @@ def _clu_turbo(h: dict) -> list[str]:
     return (h["status"].get("turbo") or {}).get("modelle") or []
 
 
+# Einfache Fragen an das kleine Modell, schwierige an Qwen 4 (Sven 30.12.: „Antworten sollten viel schneller kommen“). Auf einer kleinen Grafikkarte
+# hat nur eines von beiden Platz. Gemessen auf der GTX 980 Ti: 38 statt 15 Token/s, der Wechsel dauert 4 bis 15 s.
+_MDL_SCHNELL = "qwen3.5:4b"                      # wie SCHNELL in assets/jarvis_cluster.py
+_CLU_PAAR = {_MDL_QWEN4, _MDL_SCHNELL}
+_CLU_SCHWER: contextvars.ContextVar[bool] = contextvars.ContextVar("jarvis_clu_schwer", default=False)
+_CLU_BLEIBT = 300.0                              # so lange nach einer schwierigen Frage beantwortet Qwen 4 auch die nächsten („mach das kürzer“)
+_CLU_R_SCHWER = _re.compile(r"\b(analysier\w*|vergleich\w*|recherchier\w*|untersuch\w*|bewerte\w*|begründe\w*|strateg\w*|konzept\w*|ausführlich\w*|detaillier\w*|"
+                            r"optimier\w*|entwickl\w*|entwirf|entwerf\w*|fehlersuche|vertrag\w*|steuer(?:erklärung|recht)\w*|vor- und nachteile|gründlich\w*|denk\s+(?:gut\s+|genau\s+)?nach)\b", _re.I)
+
+
+def _clu_schwer_text(text: str, zusatz: str = "", schritte: int = 0) -> bool:
+    """Braucht diese Chat-Frage das große Modell? zusatz = was Jarvis der KI zu dieser Frage mitgibt, schritte = Werkzeuge, die schon liefen."""
+    t = str(text or "")
+    return bool(len(t) > 600 or _CLU_R_SCHWER.search(t) or schritte >= 3 or "PLAN für diesen Auftrag" in zusatz or "DASS ETWAS NICHT STIMMT" in zusatz)
+
+
+def _clu_braucht_gross(aufgabe: str) -> bool:
+    return aufgabe not in ("", "chat", "schnell", "uebersetzen", "hintergrund") or _CLU_SCHWER.get()
+
+
+def _clu_leicht(h: dict, aufgabe: str, body: dict | None) -> bool:
+    """Reicht hier das kleine Modell auf der Grafikkarte?"""
+    if _MDL_SCHNELL not in _clu_turbo(h) or not clu_cfg()["schnell"]:
+        return False
+    if int(((body or {}).get("options") or {}).get("num_ctx") or 0) > 16384:
+        return False
+    if _MDL_QWEN4 not in _clu_turbo(h):   # für Qwen 4 fehlt gerade der Arbeitsspeicher: besser klein am PC als langsam am Server
+        return True
+    qwen4_da = h["status"]["turbo"].get("geladen") == _MDL_QWEN4
+    if aufgabe == "hintergrund":   # nimmt, was gerade geladen ist
+        return not qwen4_da
+    if _clu_braucht_gross(aufgabe):
+        return False
+    return not (qwen4_da and time.time() - h.get("schwer_t", 0) < _CLU_BLEIBT)
+
+
 def _clu_ersetzbar(m: str) -> bool:
     """Darf Qwen 4 am PC statt dieses Modells antworten? Ja beim Hauptmodell und bei der automatischen Wahl fürs Programmieren.
     Nein, wenn du nach der Umstellung selbst wieder ein anderes Hauptmodell gewählt hast."""
@@ -126811,9 +126855,11 @@ def _clu_welches(h: dict, m: str, body: dict | None = None, aufgabe: str | None 
         bilder = [b for x in (body or {}).get("messages") or [] for b in x.get("images") or []]
         # Qwen 4 am PC sieht Bilder, sobald seine Bild-Datei da ist. WebP kann llama.cpp nicht lesen, das macht der Server.
         bild = (aufgabe == "bild" or bool(bilder)) and (not h["status"]["turbo"].get("bild") or any(str(b).startswith("UklGR") for b in bilder))
-        if m in tu:
-            return "" if bild else m
         z = _MDL_UNZENSIERT if aufgabe == "frei" else _MDL_QWEN4
+        if z == _MDL_QWEN4 and aufgabe != "bild" and not bilder and _clu_ersetzbar(m) and _clu_leicht(h, aufgabe, body):
+            return _MDL_SCHNELL
+        if m in tu and (m != _MDL_SCHNELL or not _clu_ersetzbar(m)):
+            return "" if bild or (m == _MDL_SCHNELL and bilder) else m
         if z in tu and not bild and not _NO_CHAT_RE.search(m) and _clu_ersetzbar(m):
             return z
     return m if m in (h["status"].get("modelle") or {}) else ""
@@ -126822,13 +126868,15 @@ def _clu_welches(h: dict, m: str, body: dict | None = None, aufgabe: str | None 
 def _clu_tps(h: dict, z: str) -> float:
     """Gemessenes Tempo. Beide Fassungen von Qwen 4 sind gleich gebaut, also gleich schnell."""
     t = h["tempo"].get(z, 0.0)
-    return t or (max(h["tempo"].get(_MDL_QWEN4, 0.0), h["tempo"].get(_MDL_UNZENSIERT, 0.0)) if z in _clu_turbo(h) else 0.0)
+    return t or (max(h["tempo"].get(_MDL_QWEN4, 0.0), h["tempo"].get(_MDL_UNZENSIERT, 0.0)) if z in _clu_turbo(h) and z != _MDL_SCHNELL else 0.0)
 
 
 def _clu_lohnt(h: dict, z: str, m: str) -> bool:
     """Soll dieser PC mit Qwen 4 antworten, wenn du auf die Antwort wartest? Ja, wenn er schnell genug für Gespräche ist oder schneller als
     der Server. Vorher galt fest „ab 5 Wörtern/s“: Ein PC mit 4,6 bekam nichts, und der Server quälte sich mit 3,1 (Sven, 26.12.)."""
     tps, eigen = _clu_tps(h, z), _clu_eigen(m)
+    if not tps and z in _CLU_PAAR and _MDL_SCHNELL in _clu_turbo(h):   # noch nicht gemessen, weil immer nur eines geladen ist
+        return True
     if tps >= _VORNE_TPS:
         return True
     if z == _clu_modell(m):
@@ -126865,7 +126913,9 @@ def _clu_waehle(m: str, live: bool, body: dict | None = None) -> dict | None:
         if z in _clu_turbo(h):
             geladen = h["status"]["turbo"].get("geladen")
             # Wechsel zwischen normal und ohne Filter dauert: nur, wenn du wartest und der Server selbst zu langsam wäre
-            if (live and not _clu_lohnt(h, z, m)) or (geladen and geladen != z and not (live and eigen < _VORNE_TPS)):
+            paar = {geladen, z} == _CLU_PAAR   # klein <-> Qwen 4 geht schnell: für dich immer, im Hintergrund nur, wenn du länger nichts gefragt hast
+            if (live and not _clu_lohnt(h, z, m)) or (geladen and geladen != z and not (live and (eigen < _VORNE_TPS or paar))
+                                                      and not (paar and not live and time.time() - h.get("live_t", 0) > 360)):
                 continue
             if best is None or tps > best_tps:
                 best, best_tps = h, tps
@@ -126877,6 +126927,10 @@ def _clu_waehle(m: str, live: bool, body: dict | None = None) -> dict | None:
             continue
         if best is None or tps > best_tps:
             best, best_tps = h, tps
+    if best and live and _clu_turbo(best):
+        best["live_t"] = time.time()
+        if _clu_braucht_gross(_KI_TASK.get()) and _clu_welches(best, m, body) == _MDL_QWEN4:
+            best["schwer_t"] = time.time()
     return best
 
 
@@ -127022,7 +127076,7 @@ class _CluStrom:
     async def _am_server(self):
         self.fern, self.modell = False, self.body["model"]
         await _schutz_warten(self.job.live)
-        async with self.c.stream("POST", OLLAMA + "/api/chat", json=self.body) as r:
+        async with self.c.stream("POST", OLLAMA + "/api/chat", json=_kt_body(self.body)) as r:
             if r.status_code != 200:
                 raise ValueError(f"HTTP {r.status_code}: {(await r.aread()).decode('utf-8', 'replace')[:200]}")
             async for z in r.aiter_lines():
@@ -127129,7 +127183,7 @@ async def _clu_strom(c, body: dict, live: bool, sammeln: bool):
         await _schutz_warten(live)
         _clu["lokal"] += 1
         try:
-            async with c.stream("POST", OLLAMA + "/api/chat", json=body) as r:
+            async with c.stream("POST", OLLAMA + "/api/chat", json=_kt_body(body)) as r:
                 yield _SchutzStrom(r, live)
         finally:
             _clu["lokal"] -= 1
@@ -127210,7 +127264,7 @@ async def _clu_post(c, pfad: str, body: dict, live: bool, **kw):
     await _schutz_warten(live)
     _clu["lokal"] += 1
     try:
-        return await c.post(OLLAMA + pfad, json=body, **kw)
+        return await c.post(OLLAMA + pfad, json=_kt_body(body) if pfad == "/api/chat" else body, **kw)
     finally:
         _clu["lokal"] -= 1
 
@@ -127396,7 +127450,7 @@ async def _clu_wunsch(handy: bool = False) -> dict:
         except Exception as exc:  # noqa: BLE001
             print(f"[Cluster] Modellliste: {exc}", flush=True)
     # Alte Handys laden die Spracherkennung gleich nach dem Einrichten, sonst käme sie für die erste lange Aufnahme zu spät
-    return {**_clu["wunsch"], "whisper": _stt_wanted() if handy or time.time() - _clu["whisper_t"] < 3600 else ""}
+    return {**_clu["wunsch"], "schnell": clu_cfg()["schnell"], "whisper": _stt_wanted() if handy or time.time() - _clu["whisper_t"] < 3600 else ""}
 
 
 def _clu_darf(request: Request, hid: str) -> bool:
@@ -127510,7 +127564,7 @@ def clu_uebersicht() -> dict:
                                               "akku", "strom", "app", "geraet")},
                     "konsole": [str(z)[:240] for z in (st.get("konsole") or [])[-40:]] if hid.startswith("hd-") else [],
                     "id": hid, "name": g.get("name") or "Gerät", "art": g.get("art") or ("handy" if hid.startswith("hd-") else hid[:2]), "online": an_netz, "an": g.get("an", True), "anteil": g.get("anteil", 50),
-                    "tempo": _clu_tps(h, _clu_welches(h, LOCAL_MODEL, None, "chat")) if h else 0, "tempo_qwen4": h["tempo"].get(_MDL_QWEN4, 0) if h else 0, "zahl": h["zahl"] if h else (_kv_get("cluster_zahl", {}) or {}).get(hid) or {},
+                    "tempo": _clu_tps(h, _clu_welches(h, LOCAL_MODEL, None, "chat")) if h else 0, "tempo_qwen4": h["tempo"].get(_MDL_QWEN4, 0) if h else 0, "tempo_schnell": h["tempo"].get(_MDL_SCHNELL, 0) if h and _MDL_SCHNELL in _clu_turbo(h) else 0, "zahl": h["zahl"] if h else (_kv_get("cluster_zahl", {}) or {}).get(hid) or {},
                     "nur_hintergrund": bool(h and an_netz and (z := _clu_welches(h, LOCAL_MODEL, None, "chat")) in _clu_turbo(h) and _clu_tps(h, z) and not _clu_lohnt(h, z, LOCAL_MODEL)),
                     "modelle": sorted(st.get("modelle") or {}), "arbeit": [j.art for j in list(_clu_jobs.values()) if j.h is h]})
     dabei = [g for g in ger if g["online"] and g["an"] and (cfg["an"] or g["id"] == "server")]
@@ -127527,7 +127581,7 @@ def clu_uebersicht() -> dict:
              "arbeit": len(_clu_jobs), "erledigt": sum(int(g["zahl"].get("n") or 0) for g in ger), "sek": round(sum(float(g["zahl"].get("sek") or 0) for g in ger))}
     summe["ram"] = round(100 * summe["ram_belegt_gb"] / summe["ram_gb"], 1) if summe["ram_gb"] else 0
     summe["disk"] = round(100 * summe["disk_belegt_gb"] / summe["disk_gb"], 1) if summe["disk_gb"] else 0
-    return {"an": cfg["an"], "modell": LOCAL_MODEL, "summe": summe, "geraete": ger, "chat_zeiten": _lc["zeiten"]}
+    return {"an": cfg["an"], "schnell": cfg["schnell"], "modell": LOCAL_MODEL, "summe": summe, "geraete": ger, "chat_zeiten": _lc["zeiten"], "tuning": _kv_get(_KT_KV, {}) or {}}
 
 
 async def _clu_messen(h: dict, m: str) -> None:
@@ -127597,7 +127651,8 @@ async def _clu_loop() -> None:
             for h in _clu_bereit():
                 if h["status"].get("ki") and _clu_platz(h, "ki") > 0 and time.time() - h.get("bench_t", 0) > 600 and not any(j.h is h for j in list(_clu_jobs.values())):
                     # Qwen 4 alle 6 Stunden neu messen, wenn der PC gerade nichts für Jarvis tut: ein schlechter Wert würde ihn sonst für immer aussperren
-                    m = _MDL_QWEN4 if _clu_turbo(h) and time.time() - h.get("gemessen", {}).get(_MDL_QWEN4, 0) > 6 * 3600 and h["status"]["turbo"].get("geladen") == _MDL_QWEN4 else ""
+                    g = (h["status"].get("turbo") or {}).get("geladen") or ""
+                    m = g if g in _CLU_PAAR and g in _clu_turbo(h) and time.time() - h.get("gemessen", {}).get(g, 0) > 6 * 3600 else ""
                     m = m or next((x["name"] for x in _clu["wunsch"].get("modelle") or [] if not _NO_CHAT_RE.search(x["name"]) and _clu_modell(x["name"]) not in (_MDL_QWEN4, _MDL_UNZENSIERT)
                               and _clu_modell(x["name"]) in h["status"].get("modelle", {}) and not h["tempo"].get(_clu_modell(x["name"]))), "")
                     if m:
@@ -127760,6 +127815,8 @@ async def j_cluster_post(request: Request):
         r = clu_einrichten(str(b.get("geraet") or ""), akt == "entfernen")
     elif akt == "qwen4":
         r = clu_turbo_einrichten(str(b.get("geraet") or ""))
+    elif akt == "schnell":
+        r = clu_schnell(bool(b.get("an")))
     elif akt == "vergessen":
         r = clu_vergessen(str(b.get("geraet") or ""))
     else:
@@ -127774,10 +127831,12 @@ async def _t_cluster_status(a, ctx):
 
 
 @_tool("cluster_einstellen", "Cluster: Mitrechnen an/aus oder Anteil setzen. geraet leer + an = ganzer Cluster; geraet z. B. „mein PC“, „Pi“, „Handy“, Gerätename. "
-                             "anteil = höchstens so viel Prozent der CPU-Kerne (10 bis 100)",
-       {"geraet": ("text", False, "Gerät oder leer für alle"), "an": ("text", False, "ja|nein"), "anteil": ("ganz", False, "10 bis 100")}, "normal", group="Cluster")
+                             "anteil = höchstens so viel Prozent der CPU-Kerne (10 bis 100). schnell = ja: einfache Fragen beantwortet am PC das kleine, schnelle Modell, nein: immer Qwen 4",
+       {"schnell": ("text", False, "ja|nein"), "geraet": ("text", False, "Gerät oder leer für alle"), "an": ("text", False, "ja|nein"), "anteil": ("ganz", False, "10 bis 100")}, "normal", group="Cluster")
 async def _t_cluster_einstellen(a, ctx):
     an = None if a.get("an") in (None, "") else _pc_norm(str(a["an"])) not in ("nein", "aus", "false", "0")
+    if a.get("schnell") not in (None, ""):
+        return clu_schnell(_pc_norm(str(a["schnell"])) not in ("nein", "aus", "false", "0"))
     if an is None and a.get("anteil") is None:
         return {"fehler": "an oder anteil fehlt"}
     return clu_schalten(str(a.get("geraet") or ""), an, a.get("anteil"))
@@ -127855,18 +127914,18 @@ Raspberry Pi und alte Handys helfen bei Texterkennung und Aufnahmen, für das Sp
 <div class="k"><h2>SCHUTZ</h2><ul><li><b>Temperatur:</b> Ab 85 °C an der CPU (Raspberry Pi 80 °C) oder 80 °C an der Grafikkarte macht Jarvis Pause, bis es 10 °C kühler ist. Ist eine Temperatur nicht lesbar, nimmt er höchstens die halbe CPU und macht auf der Grafikkarte regelmäßig Pausen.</li>
 <li><b>Handy:</b> Es rechnet nur am Ladegerät und ab 20 % Ladung. Wird der Akku 40 °C warm, macht es Pause, bis er bei 36 °C ist.</li>
 <li><b>Speicher:</b> Ein Teil von RAM und Grafikspeicher bleibt immer frei. Übrig gebliebene KI-Prozesse beendet Jarvis selbst, und braucht er selbst immer mehr Speicher, startet er den Teil neu.</li>
-<li><b>Kleine Grafikkarte (unter 8 GB):</b> Solange du am PC sitzt, rechnet er dort nur Antworten, auf die du wartest.</li></ul></div>
+<li><b>Kleine Grafikkarte (unter 8 GB):</b> Solange du am PC sitzt, rechnet er dort nur Antworten, auf die du wartest. Einfache Fragen beantwortet dort ein kleines, schnelles Modell, schwierige Qwen 4. Der Wechsel dauert ein paar Sekunden.</li></ul></div>
 <script>
 const $=s=>document.querySelector(s),dev=(()=>{try{return localStorage.getItem("jarvis.device")||""}catch{return""}})();
 const E=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])),R=v=>Math.round(+v||0);
 const post=b=>fetch("/j/cluster",{method:"POST",headers:{"content-type":"application/json","x-jarvis-device":dev},body:JSON.stringify(b)}).then(r=>r.json());
-const Z={rechnet:["rechnet mit","akt"],bereit:["bereit","gut"],platz:["macht Platz","warn"],aus:["aus","aus"]};let fest=0;
+let U={};const Z={rechnet:["rechnet mit","akt"],bereit:["bereit","gut"],platz:["macht Platz","warn"],aus:["aus","aus"]};let fest=0;
 const bar=(n,v,j,t)=>`<div class="b"><span>${n}</span><div><i style="width:${R(v)}%"></i>${j?`<i class="j" style="width:${R(j)}%"></i>`:""}</div><span>${t}</span></div>`;
-function qwen(g){const t=g.turbo;if(!t||g.art!=="pc")return"";const n="Qwen 4 (35B)",da=(t.da||[]).length;
+function qwen(g){const t=g.turbo;if(!t||g.art!=="pc")return"";const n="Qwen 4 (35B)",da=(t.da||[]).filter(x=>/qwen4/i.test(x)).length,kl=(t.da||[]).length>da;
  if(!t.passt)return `<div class="mut">${n} passt hier nicht: ${E(t.grund)}</div>`;
  if(!da)return t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:`<div class="mut">${n}: noch nicht eingerichtet</div>`;
- const z=t.laedt?"lädt gerade in den Speicher":t.geladen?"läuft mit der Grafikkarte"+(/abliter/i.test(t.geladen)?" (ohne Filter)":""):(t.modelle||[]).length?"startet gleich":"pausiert, deine Programme brauchen den Speicher";
- return `<div class="mut"><b>${n}</b>: ${z}${g.tempo_qwen4?`, ${R(g.tempo_qwen4)} Wörter/s`:""}${t.bild?", sieht auch Bilder":""}</div>`+(g.nur_hintergrund?`<div class="mut">Schreibt langsamer als der Server, hilft darum nur im Hintergrund.</div>`:"")+(da<2?`<div class="mut">Ohne Filter: ${t.ohne_filter?E(t.ohne_filter)+", macht der Server":"noch nicht geladen"}</div>`:"")+(t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:"");}
+ const z=t.laedt?"lädt gerade in den Speicher":t.geladen&&!/qwen4/i.test(t.geladen)?"springt bei schwierigen Fragen ein":t.geladen?"läuft mit der Grafikkarte"+(/abliter/i.test(t.geladen)?" (ohne Filter)":""):(t.modelle||[]).length?"startet gleich":"pausiert, deine Programme brauchen den Speicher";
+ return `<div class="mut"><b>${n}</b>: ${z}${g.tempo_qwen4?`, ${R(g.tempo_qwen4)} Wörter/s`:""}${t.bild?", sieht auch Bilder":""}</div>`+(kl||U.schnell===false?`<div class="mut"><b>Qwen 3.5 (4B)</b>: ${U.schnell===false?"aus, Qwen 4 beantwortet alles":`beantwortet einfache Fragen${g.tempo_schnell?`, ${R(g.tempo_schnell)} Wörter/s`:""}`}</div><div class="row" style="margin:6px 0"><button data-s="${U.schnell===false?1:0}">${U.schnell===false?"Einfache Fragen schneller beantworten":"Immer Qwen 4 nehmen"}</button></div>`:"")+(g.nur_hintergrund?`<div class="mut">Schreibt langsamer als der Server, hilft darum nur im Hintergrund.</div>`:"")+(da<2?`<div class="mut">Ohne Filter: ${t.ohne_filter?E(t.ohne_filter)+", macht der Server":"noch nicht geladen"}</div>`:"")+(t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:"");}
 function schutz(g){const x=g.schutz;if(!x)return"";if(x.akku)return `<div class="mut">Akku: ${R(g.akku)} %${g.strom?", lädt":""} · ${x.akku.grad} °C (Pause ab ${x.akku.grenze} °C)</div>`;const T=(n,w)=>w.grad===null?`${n} nicht lesbar`:`${n} ${w.grad} °C (Pause ab ${w.grenze} °C)`;
  return `<div class="mut">Temperatur: ${T("CPU",x.cpu)}${(g.gpus||[]).length?" · "+T("Grafik",x.gpu):""}</div>`+(g.geheilt||[]).map(h=>`<div class="mut">🔧 ${new Date(h[0]*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})} ${E(h[1])}</div>`).join("");}
 const kauf=new Set();document.addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)e.target.open?kauf.add(k):kauf.delete(k)},true);
@@ -127879,15 +127938,15 @@ function karte(g){const s=g.id==="server",z=!g.online?["offline","aus"]:!g.an?Z.
  `<div class="mut">${g.tempo?`Sprachmodell: ${R(g.tempo)} Wörter/s`:s?"Sprachmodell: noch nicht gemessen":g.ki?"Sprachmodell wird gemessen":g.art==="pc"?"Noch keine KI auf diesem Gerät":"Hilft bei Texterkennung und Aufnahmen"}</div>`+(s?"":qwen(g))+schutz(g)+kons(g):"")+
  (s?"":`<div class="mut">${n} Aufgaben erledigt${g.zahl&&g.zahl.sek?` (${Math.round(g.zahl.sek/60)} Min. Rechenzeit)`:""}</div>
  <div class="row" style="margin-top:8px"><button data-an="${g.an?0:1}" data-g="${E(g.id)}">${g.an?"⏻ Ausschalten":"⏻ Einschalten"}</button><select data-t="${E(g.id)}" title="So viel der CPU-Kerne darf Jarvis höchstens nehmen">${[25,50,75,100].concat([25,50,75,100].includes(g.anteil)?[]:[g.anteil]).sort((a,b)=>a-b).map(v=>`<option value="${v}" ${v===g.anteil?"selected":""}>höchstens ${v} %</option>`).join("")}</select>`+
- (g.online?u.laeuft?`<span class="mut">${E(u.schritt)} ${u.p||0} %</span>`:g.art==="pc"?(g.ki_eigen?`<button data-w="${E(g.id)}">KI entfernen</button>`:"")+((g.turbo||{}).passt&&(g.turbo.da||[]).length<(g.turbo.ohne_filter?1:2)?`<button data-q="${E(g.id)}">Qwen 4 einrichten</button>`:"")+`<button data-e="${E(g.id)}">${g.ki?"KI-Modelle abgleichen":"KI auf diesem PC einrichten"}</button>`:g.art==="handy"?`<button data-v="${E(g.id)}">Entfernen</button>`:g.ocr?"":`<button data-e="${E(g.id)}">Texterkennung einrichten</button>`:`<button data-v="${E(g.id)}">Aus der Liste nehmen</button>`)+
+ (g.online?u.laeuft?`<span class="mut">${E(u.schritt)} ${u.p||0} %</span>`:g.art==="pc"?(g.ki_eigen?`<button data-w="${E(g.id)}">KI entfernen</button>`:"")+((g.turbo||{}).passt&&(g.turbo.da||[]).filter(x=>/qwen4/i.test(x)).length<(g.turbo.ohne_filter?1:2)?`<button data-q="${E(g.id)}">Qwen 4 einrichten</button>`:"")+`<button data-e="${E(g.id)}">${g.ki?"KI-Modelle abgleichen":"KI auf diesem PC einrichten"}</button>`:g.art==="handy"?`<button data-v="${E(g.id)}">Entfernen</button>`:g.ocr?"":`<button data-e="${E(g.id)}">Texterkennung einrichten</button>`:`<button data-v="${E(g.id)}">Aus der Liste nehmen</button>`)+
  `</div>${u.fehler?`<div class="fe mut">${E(u.fehler)}</div>`:""}`)+`</div>`;}
-async function load(){if(Date.now()<fest)return;let d;try{d=await(await fetch("/j/cluster",{cache:"no-store"})).json()}catch{return}const s=d.summe;$("#an").checked=d.an;
+async function load(){if(Date.now()<fest)return;let d;try{d=await(await fetch("/j/cluster",{cache:"no-store"})).json()}catch{return}U=d;const s=d.summe;$("#an").checked=d.an;
  $("#su").innerHTML=[["Geräte",s.geraete],["CPU",R(s.cpu)+" %",s.kerne+" Kerne"],["RAM",R(s.ram)+" %",`${R(s.ram_belegt_gb)} von ${R(s.ram_gb)} GB`],["Festplatte",R(s.disk)+" %",`${s.disk_belegt_gb} von ${s.disk_gb} GB`]].concat(s.gpus.length?[["Grafik",s.gpu===null?"–":R(s.gpu)+" %",s.vram_gb?R(s.vram_gb)+" GB Speicher":s.gpus.length+" Karte(n)"]]:[],[["Läuft gerade",s.arbeit,s.erledigt+" erledigt"]]).map(x=>`<div><span class="mut">${x[0]}</span><b>${x[1]}</b><span class="mut">${x[2]||""}</span></div>`).join("");
  if(!document.activeElement||document.activeElement.tagName!=="SELECT")$("#ger").innerHTML=d.geraete.map(karte).join("")+(d.geraete.length<2?`<div class="g mut">Noch kein PC, kein Raspberry Pi und kein altes Handy dabei. PC und Pi: Sobald sie den neuen Jarvis-Stand haben und an sind, erscheinen sie hier von selbst. Handy: per USB anstecken und „Alte Handys“ öffnen.</div>`:"");}
 const tun=async b=>{let j;try{j=await post(b)}catch{j={fehler:"Server nicht erreichbar"}}$("#msg").textContent=j.meldung||j.fehler||"";load()};
 document.addEventListener("change",e=>{if(e.target.id==="an")tun({aktion:"schalten",geraet:"",an:e.target.checked});const g=e.target.dataset.t;if(g){const v=+e.target.value;e.target.blur();tun({aktion:"schalten",geraet:g,anteil:v})}});
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;b.disabled=true;
- if(d.an)tun({aktion:"schalten",geraet:d.g,an:d.an==="1"});else if(d.e)tun({aktion:"einrichten",geraet:d.e});else if(d.q)tun({aktion:"qwen4",geraet:d.q});else if(d.w)tun({aktion:"entfernen",geraet:d.w});else if(d.v)tun({aktion:"vergessen",geraet:d.v})});
+ if(d.an)tun({aktion:"schalten",geraet:d.g,an:d.an==="1"});else if(d.s)tun({aktion:"schnell",an:d.s==="1"});else if(d.e)tun({aktion:"einrichten",geraet:d.e});else if(d.q)tun({aktion:"qwen4",geraet:d.q});else if(d.w)tun({aktion:"entfernen",geraet:d.w});else if(d.v)tun({aktion:"vergessen",geraet:d.v})});
 load();setInterval(()=>{if(!document.hidden)load()},3000);
 </script></body></html>"""
 
@@ -142914,6 +142973,7 @@ def _local_convo(convo: list, ctx: dict) -> list:  # noqa: F811 - Gleichbleibend
         i = next((i for i in range(len(convo) - 1, 0, -1) if convo[i].get("role") == "user"), len(convo))
         ctx["_lc"] = {"i": i, "kopf": kopf, "neben": neben, "davor": _lc_verlauf(dev, convo[1:i])}
     x = ctx["_lc"]
+    _CLU_SCHWER.set(_clu_schwer_text(ctx.get("text") or "", zusatz, (len(convo) - x["i"] - 1) // 2))
     out = [{"role": "system", "content": x["kopf"]}, *x["davor"]]
     for n, m in enumerate(convo[x["i"]:]):
         c = m.get("content")
@@ -143892,6 +143952,125 @@ for _r in [r for r in app.router.routes if str(getattr(r, "path", "")).startswit
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+
+# =====================================================================
+# Modelle am Server auf das beste Tempo einstellen (Sven 30.12.: „Antworten sollten viel schneller kommen“, „überarbeite alle Modelle dahingehend“).
+# Wie viele CPU-Kerne ein Modell braucht, hängt vom Speicher und von den anderen Programmen auf dem Server ab: zu viele bremsen genauso wie zu
+# wenige. Deshalb misst Jarvis es je Modell einmal in Ruhe und gibt den besten Wert bei jeder Rechnung mit. Aus: JARVIS_KI_TUNING=0.
+# =====================================================================
+_KT_KV, _KT_ALT, _KT_BESSER = "ki_tuning", 60 * 86400, 1.1
+
+
+def _kt_kerne() -> tuple[int, int]:
+    """(echte Kerne, Kerne mit Hyperthreading), soweit Jarvis sie benutzen darf."""
+    try:
+        n = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        n = psutil.cpu_count() or 1
+    return min(psutil.cpu_count(logical=False) or n, n), n
+
+
+def _kt_wahl() -> list[int]:
+    """Was probiert wird. 0 = Vorgabe von Ollama. Zwei Kerne bleiben immer für alles andere auf dem Server frei."""
+    echt, alle = _kt_kerne()
+    grenze = max(1, alle - 2)
+    return [0, *sorted({max(2, min(grenze, x)) for x in (echt // 2, echt * 3 // 4, echt, alle * 3 // 4)} if grenze >= 2 else [])]
+
+
+def _kt_body(body: dict) -> dict:
+    """Der gemessene Wert geht nur bei Rechnungen auf dem Server mit, nicht an andere Geräte."""
+    if os.environ.get("JARVIS_KI_TUNING", "1") == "0":
+        return body
+    try:
+        x = (_kv_get(_KT_KV, {}) or {}).get(_clu_modell(str(body.get("model") or ""))) or {}
+    except sqlite3.Error:   # Datenbank noch nicht bereit oder belegt: dann eben mit der Vorgabe
+        return body
+    if not x.get("kerne") or x.get("cpu") != list(_kt_kerne()):
+        return body
+    return {**body, "options": {"num_thread": x["kerne"], **(body.get("options") or {})}}
+
+
+def _kt_belegt() -> bool:
+    return bool(_ki_live["n"] or _clu["lokal"] or _schutz["grund"] or _code_runs or _mdl_lock.locked())
+
+
+async def _kt_probe(c, modell: str, kerne: int, nr: str) -> dict:
+    """Eine Antwort wie im Chat: etwa 400 Token lesen, 48 schreiben. Der Text ist jedes Mal neu, sonst kommt er aus dem Zwischenspeicher."""
+    text = " ".join(f"Notiz {nr}-{i}: Der Herbst bringt kühle Tage und buntes Laub." for i in range(20))
+    r = await c.post(OLLAMA + "/api/chat", json={
+        "model": modell, "stream": False, "think": False, "messages": [{"role": "user", "content": f"{text}\n\nBeschreibe in fünf Sätzen einen Herbsttag."}],
+        "options": {"temperature": 0, "num_predict": 48, "num_ctx": KI_CTX, **({"num_thread": kerne} if kerne else {})}})
+    j = r.json() if r.status_code == 200 else {}
+    n, ns, ln, lns = (j.get(k) or 0 for k in ("eval_count", "eval_duration", "prompt_eval_count", "prompt_eval_duration"))
+    if n < 8 or not ns or not lns:
+        raise ValueError(str(j.get("error") or f"HTTP {r.status_code}")[:160])
+    tempo, lesen = n / (ns / 1e9), ln / (lns / 1e9)
+    return {"tempo": round(tempo, 1), "lesen": round(lesen, 1), "sek": 500 / lesen + 150 / tempo}   # so lange dauert eine übliche Antwort
+
+
+async def kt_messen(modell: str) -> dict:
+    """Misst ein Modell mit verschieden vielen Kernen. Fragst du dabei etwas, bricht die Messung ab."""
+    werte: dict[int, dict] = {}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=600.0)) as c:
+            async def probe(k: int, nr: int) -> None:
+                w = await _kt_probe(c, modell, k, f"{int(time.time())}-{nr}")
+                if _kt_belegt():
+                    raise ValueError("Der Server hatte währenddessen anderes zu tun")
+                if k not in werte or w["sek"] > werte[k]["sek"]:   # beim zweiten Mal zählt der schlechtere Wert: nur sichere Gewinne
+                    werte[k] = w
+            for nr, k in enumerate(_kt_wahl()):
+                await probe(k, nr)
+            best = min(werte, key=lambda k: werte[k]["sek"])
+            if best:   # Gegenprobe: war es nur gerade ruhiger?
+                await probe(best, 90)
+                erst = dict(werte[0])
+                await probe(0, 91)
+                if erst["sek"] < werte[0]["sek"]:
+                    werte[0] = erst   # bei der Vorgabe zählt der bessere Wert
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"modell": modell, "fehler": str(exc)[:160] or type(exc).__name__}
+    if werte[0]["sek"] < werte[best]["sek"] * _KT_BESSER:
+        best = 0
+    x = {"kerne": best, "tempo": werte[best]["tempo"], "lesen": werte[best]["lesen"], "vorher": werte[0]["tempo"], "vorher_lesen": werte[0]["lesen"],
+         "cpu": list(_kt_kerne()), "t": int(time.time())}
+    _kv_set(_KT_KV, {**(_kv_get(_KT_KV, {}) or {}), _clu_modell(modell): x})
+    print(f"[KI] {modell}: {f'{best} Kerne' if best else 'Vorgabe bleibt'}, schreibt {x['tempo']} (vorher {x['vorher']}) und liest {x['lesen']} "
+          f"(vorher {x['vorher_lesen']}) Token/s", flush=True)
+    return {"modell": modell, **x}
+
+
+def _kt_faellig(modelle: list[str]) -> list[str]:
+    da, cpu = _kv_get(_KT_KV, {}) or {}, list(_kt_kerne())
+    return [m for m in modelle if (x := da.get(_clu_modell(m)) or {}).get("cpu") != cpu or time.time() - x.get("t", 0) > _KT_ALT]
+
+
+async def _kt_loop() -> None:
+    await asyncio.sleep(10 * 60)
+    pech: dict[str, int] = {}
+    while True:
+        try:
+            await _ollama_installed_refresh(0)
+            alle = list(dict.fromkeys(m for m in (LOCAL_MODEL, *(_ai_local_model(p) for p in _ai_local_ids() if _ai_local_ready(p))) if m))
+            for m in _kt_faellig(alle):
+                if pech.get(m, 0) < 5 and not _kt_belegt():
+                    r = await kt_messen(m)
+                    if r.get("fehler"):
+                        pech[m] = pech.get(m, 0) + 1
+                    if m != LOCAL_MODEL:
+                        async with httpx.AsyncClient(timeout=30.0) as c:
+                            await c.post(OLLAMA + "/api/generate", json={"model": m, "keep_alive": 0})   # wieder aus dem RAM
+        except Exception as exc:  # noqa: BLE001
+            print(f"[KI] Einstellen: {type(exc).__name__}: {exc}", flush=True)
+        await asyncio.sleep(15 * 60)
+
+
+@app.on_event("startup")
+async def _kt_start() -> None:
+    if not IS_PC and os.environ.get("JARVIS_KI_TUNING", "1") != "0":
+        asyncio.get_running_loop().create_task(_kt_loop())
 
 
 if __name__ == "__main__":
