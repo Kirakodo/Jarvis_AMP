@@ -55,7 +55,7 @@ _LL_DATEIEN = {
 }
 # Diese Schalter gibt Jarvis llama-server mit. Kennt eine neue Version einen davon nicht, wird sie nicht benutzt.
 _LL_SCHALTER = ("--mmproj", "--no-mmproj-offload", "--alias", "--host", "--port", "--kv-unified", "--moe-cache-fit", "--fit-target", "--no-ui",
-                "--sleep-idle-seconds", "--cache-ram", "--ctx-checkpoints")
+                "--sleep-idle-seconds", "--cache-ram", "--ctx-checkpoints", "--ubatch-size")
 _LL_MUSTER = {("win", "cuda13"): (r"llama-{v}-bin-win-cuda-(13\.\d+)-x64\.zip", "cudart-llama-bin-win-cuda-{c}-x64.zip"),
               ("win", "cuda12"): (r"llama-{v}-bin-win-cuda-(12\.\d+)-x64\.zip", "cudart-llama-bin-win-cuda-{c}-x64.zip"),
               ("win", "vulkan"): (r"llama-{v}-bin-win-vulkan-x64()\.zip", ""),
@@ -736,7 +736,7 @@ def llama_anfrage(body: dict) -> dict:
         out["chat_template_kwargs"]["reasoning_effort"] = denk
     if int(o.get("num_predict") or 0) > 0:
         out["max_tokens"] = int(o["num_predict"])
-    for k in ("stop", "seed"):
+    for k in ("stop", "seed", "presence_penalty", "repeat_penalty"):
         if o.get(k) is not None:
             out[k] = o[k]
     if body.get("tools"):
@@ -1022,7 +1022,10 @@ class Turbo:
         klein = self.klein()
         auge = ["--mmproj", str(self.auge), *(["--no-mmproj-offload"] if klein else [])] if self.bild_da() else []
         frei = (2048 if klein else 2560 if auge else 1536) + self.mehr_frei
-        return [*auge, "-m", str(self.dateien(name)[0]), "--alias", name, "--host", "127.0.0.1", "--port", str(TURBO_PORT), "-c", str(self.ctx), "-np", "2",
+        # GTX 980 Ti (30.12.), 3000 Token einlesen: 512 (Vorgabe) 150/s, 1024 212/s, 2048 246/s. Schreiben 11,1 / 10,5 / 10,2 pro Sekunde:
+        # 1024 ist der Mittelweg, denn mit dem festen Anfang sind die meisten Fragen kurz. Größere Karten: nicht gemessen, bleibt bei der Vorgabe.
+        lesen = ["--ubatch-size", "1024"] if klein else []
+        return [*auge, *lesen, "-m", str(self.dateien(name)[0]), "--alias", name, "--host", "127.0.0.1", "--port", str(TURBO_PORT), "-c", str(self.ctx), "-np", "2",
                 "--kv-unified", "--moe-cache-fit", "--fit-target", str(frei), "-t", str(max(2, self.h.threads)), "--no-ui", "--sleep-idle-seconds", "1800",
                 "--cache-ram", "2048", "--ctx-checkpoints", "8"]   # Merkspeicher für alte Gespräche: höchstens 2 GB (Vorgabe wären 8)
 
