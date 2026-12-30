@@ -25,7 +25,7 @@ from .thinkkira import ThinkKiraBruecke
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.CONVERSATION, Platform.STT, Platform.TTS, Platform.BINARY_SENSOR]
+PLATFORMS = [Platform.CONVERSATION, Platform.STT, Platform.TTS, Platform.BINARY_SENSOR, Platform.SCENE]
 GERAET_PLATFORMS = [Platform.SENSOR]
 TK_DATEN = "thinkkira_bruecke"  # Übergabe der ThinkKira-Integration: hass.data und Dispatcher-Signal
 
