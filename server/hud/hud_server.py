@@ -143727,7 +143727,7 @@ def kiapi_weg(kid: str) -> dict:
 @app.get("/j/ki/keys")
 async def j_kiapi():
     return JSONResponse({"keys": [{k: e.get(k) for k in ("id", "name", "ende", "am", "zuletzt", "zahl")} for e in _kiapi_keys()],
-                         "pfad": "/api/ki/v1", "modell": _ai_local_title(LOCAL_MODEL)}, headers={"Cache-Control": "no-store"})
+                         "pfad": "/api/ki/v1", "pin": _kis_pin(), "modell": _ai_local_title(LOCAL_MODEL)}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/ki/keys")
