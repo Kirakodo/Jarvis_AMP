@@ -736,7 +736,7 @@ def llama_anfrage(body: dict) -> dict:
         out["chat_template_kwargs"]["reasoning_effort"] = denk
     if int(o.get("num_predict") or 0) > 0:
         out["max_tokens"] = int(o["num_predict"])
-    for k in ("stop", "seed"):
+    for k in ("stop", "seed", "presence_penalty", "repeat_penalty"):
         if o.get(k) is not None:
             out[k] = o[k]
     if body.get("tools"):
