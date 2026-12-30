@@ -1014,14 +1014,33 @@ with TestClient(h.app) as c:
     st = c.get("/j/rund/start", auth=AUTH).json()
     check(len(st["arten"]) >= 20 and all(set(x) == {"name", "gruppe", "wert", "tippen"} for x in st["arten"].values()), "Startseite: Elemente für den Editor")
     alle = [{"art": k, "x": 60 + i * 37 % 350, "y": 40 + i * 53 % 380, "w": {"ha": "light.flur", "text": "Hallo", "zone": "Oma=Europe/Rome", "countdown": "24.12.2099 Fest"}.get(st["arten"][k]["wert"], "")} for i, k in enumerate(st["arten"])]
-    for teil in (alle[:16], alle[16:], *(v["felder"] for v in st["vorlagen"].values())):
+    for teil in (*(alle[i:i + 20] for i in range(0, len(alle), 20)), *(v["felder"] for v in st["vorlagen"].values())):
         for nacht in (False, True):
             e = c.post("/j/rund/start", auth=AUTH, json={"felder": teil, "nacht": nacht}).json()
             if not e.get("bild", "").startswith("data:image/png") or (not nacht and [k[0] for k in e["kisten"]] != list(range(len(teil)))):
                 check(False, "Entwurf malen " + str(teil)[:200])
+    # viele Vorlagen (Sven 30.12.): Vorschaubild, eigenes Aussehen, alles passt in die Grenzen
+    vo = st["vorlagen"]
+    check(len(vo) >= 50 and len({v["gruppe"] for v in vo.values()}) >= 8 and len({v["name"] for v in vo.values()}) == len(vo), f"Startseite: {len(vo)} Vorlagen in Gruppen")
+    check(len({json.dumps([v["felder"], v["look"]], sort_keys=True) for v in vo.values()}) == len(vo), "Keine zwei gleichen Vorlagen")
+    bilder = {k: c.get("/j/rund/start/vorlage.png?v=" + k, auth=AUTH) for k in vo}
+    check(all(b.status_code == 200 and b.content[:4] == b"\x89PNG" for b in bilder.values()) and len({b.content for b in bilder.values()}) == len(vo), "Jede Vorlage hat ihr eigenes Vorschaubild")
+    check(c.get("/j/rund/start/vorlage.png?v=quatsch", auth=AUTH).status_code == 404, "Unbekannte Vorlage")
+    for k, v in vo.items():
+        z = c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"eigen_an": True, "eigen": v["felder"], "eigen_look": v["look"]}}).json()["ansicht"]
+        if z["eigen"] != v["felder"] or z["eigen_look"] != v["look"]:
+            check(False, f"Vorlage {k} kommt nicht unverändert an: {z['eigen_look']} {v['look']}")
+        lauf(g.zeichnen(True))
+        if len(seite(c.get(T3, headers=K2).json(), "uhr")["f"]) > 14:
+            check(False, f"Vorlage {k}: zu viele Tippflächen")
+    z = c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"eigen_look": {"hintergrund": "sterne", "farbe": "rot", "boese": 1, "schrift": "../x"}}}).json()["ansicht"]
+    check(z["eigen_look"] == {"hintergrund": "sterne"}, "Aussehen der Startseite: nur Gültiges " + str(z["eigen_look"]))
+    war = z["hintergrund"]
+    z = c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"hintergrund": "nebel" if war != "nebel" else "waben"}}).json()["ansicht"]
+    check("hintergrund" not in z["eigen_look"], "Hintergrund am Zifferblatt geändert: gilt auch für die Startseite")
     s = c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"eigen_an": True, "eigen": [{"art": "boese"}, 5, {"art": "uhr", "x": 9999, "y": "x", "g": 1, "f": "rot", "t": "loeschen"},
         {"art": "ha", "x": 233, "y": 300, "w": "light.flur"}, {"art": "ha", "x": 100, "y": 300, "w": "../etc"}, {"art": "knopf", "x": 233, "y": 400, "t": "licht"}]}}).json()["ansicht"]["eigen"]
-    check([e["art"] for e in s] == ["uhr", "ha", "ha", "knopf"] and s[0] == {"art": "uhr", "x": 456, "y": 233, "g": 40, "f": "", "w": "", "t": ""} and s[2]["w"] == "", "Startseite: nur Gültiges wird gespeichert " + str(s))
+    check([e["art"] for e in s] == ["uhr", "ha", "ha", "knopf"] and s[0] == {"art": "uhr", "x": 456, "y": 233, "g": 25, "f": "", "w": "", "t": ""} and s[2]["w"] == "", "Startseite: nur Gültiges wird gespeichert " + str(s))
     lauf(g.zeichnen(True))
     u = seite(c.get(T3, headers=K2).json(), "uhr")
     check([f[4] for f in u["f"]].count("ha:light.flur") == 1 and "auf:licht" in str(u["f"]) + str([f[4] for f in u["f"]]).replace("seite:licht", "auf:licht"), "Startseite am Display: Lampe und Knopf antippbar " + str(u["f"]))
@@ -1034,12 +1053,39 @@ with TestClient(h.app) as c:
     sag = lambda **k: lauf(tool("rund_startseite", **k))  # noqa: E731
     r = sag(aktion="vorlage", wert="Mein Tag")
     check("Mein Tag" in r["meldung"] and h.spot_ansicht_get("rund")["ansicht"]["eigen_an"], "Sprache: Vorlage")
+    r = sag(aktion="vorlage", wert="mondnacht")
+    check("Mondnacht" in r["meldung"] and h.spot_ansicht_get("rund")["ansicht"]["eigen_look"], "Sprache: Vorlage mit eigenem Aussehen " + str(r))
+    sag(aktion="vorlage", wert="Mein Tag")
     r = [sag(aktion="dazu", element="Regen", platz="unten rechts"), sag(aktion="aendern", element="uhr", groesse="größer", farbe="#ff0000"), sag(aktion="weg", element="termine"), sag(aktion="dazu", element="knopf", wert="licht aus")]
     e = {x["art"]: x for x in h.spot_ansicht_get("rund")["ansicht"]["eigen"]}
     check((e["regen"]["x"], e["regen"]["y"]) == (326, 354) and e["uhr"]["g"] == 100 and e["uhr"]["f"] == "#ff0000" and "termine" not in e and e["knopf"]["t"] == "licht_aus", "Sprache: dazu, ändern, weg " + str(r))
     check(all("fehler" in x for x in (sag(aktion="dazu", element="quatsch"), sag(aktion="dazu", element="text"), sag(aktion="weg", element="mond"), sag(aktion="dazu", element="ha", wert="gibt es nicht"))), "Sprache: klare Fehler")
     check(sag(aktion="designer")["_client"]["spot"]["tab"] == "startseite" and "Regen" in sag(aktion="zeigen")["meldung"] and not sag(aktion="aus").get("fehler"), "Sprache: öffnen, aufzählen, aus")
     check(not h.spot_ansicht_get("rund")["ansicht"]["eigen_an"], "Sprache: aus")
+    ruhig()
+
+    # Seite Cluster (Sven 30.12.): Übersicht wie Server, Geräte, Mitrechnen schalten
+    h._clu_cfg_geraet("pc-test", name="Gaming-PC", art="pc", an=True, anteil=50)
+    h._clu_helfer["pc-test"] = {"id": "pc-test", "name": "Gaming-PC", "t": time.time() + 3600, "tempo": {}, "zahl": {"n": 7}, "ev": asyncio.Event(), "annehmen": {}, "status": {
+        "an": True, "zustand": "rechnet", "cpu": 61, "kerne": 16, "ram_gb": 32, "ram_belegt_gb": 14, "disk_gb": 900, "disk_belegt_gb": 300, "gpus": [{"name": "NVIDIA GeForce RTX 4080"}], "gpu": 88}}
+    tipp3("auf:cluster")
+    u = seite(c.get(T3, headers=K2).json(), "cluster")
+    check(u and "x:cluster:alle" in str(u["f"]) and "auf:cluster:1" in str(u["f"]), "Cluster-Seite öffnet sich " + str(u and u["f"]))
+    k = h._rund().APPS.kurz("pc-test")
+    tipp3("auf:cluster:1")
+    u = seite(c.get(T3, headers=K2).json(), "cluster")
+    check(f"auf:cluster:{k}" in str(u["f"]), "Cluster: Gerät in der Liste " + str(u["f"]))
+    tipp3(f"auf:cluster:{k}")
+    tipp3(f"x:cluster:mehr:{k}")
+    tipp3(f"x:cluster:um:{k}")
+    e = h.clu_cfg()["geraete"]["pc-test"]
+    check(e["anteil"] == 60 and e["an"] is False, "Cluster: Anteil und Mitrechnen am Display " + str(e))
+    tipp3("x:cluster:alle")
+    check(h.clu_cfg()["an"] is False, "Cluster aus")
+    tipp3("x:cluster:alle")
+    check(h.clu_cfg()["an"] is True, "Cluster wieder an")
+    h.clu_vergessen("pc-test")
+    h._clu_helfer.pop("pc-test")
     ruhig()
 
     # eine Liste, die fest neben der Uhr liegt, lässt sich auch blättern

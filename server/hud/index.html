@@ -1338,6 +1338,20 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .dlg details a { color: var(--accent); }
   .set-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); margin-right: 4px; }
   .set-dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .zp-dot { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: transparent; border: 1px solid var(--muted); }
+  .zp-dot.gruen { background: var(--ok); border-color: var(--ok); }
+  .zp-dot.gelb { background: var(--warn); border-color: var(--warn); }
+  .zp-dot.rot { background: var(--bad); border-color: var(--bad); }
+  .zp-dot.neutral { background: var(--accent); border-color: var(--accent); }
+  .zp-box .hint { margin: 8px 0 0; }
+  .zp-zeile { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%; padding: 8px 2px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; text-decoration: none; cursor: pointer; }
+  .zp-zeile small { color: var(--muted); overflow-wrap: anywhere; }
+  #zp-liste:not(:empty) { margin-top: 8px; }
+  .zp-hin { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: 8px; font-size: 12.5px; line-height: 1.45; }
+  .zp-hin span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  .zp-hin .small-btn { white-space: nowrap; }
+  .zp-hin.gelb { border-left-color: var(--warn); }
+  .zp-hin.rot { border-left-color: var(--bad); justify-content: flex-start; }
   @media (max-width: 700px) { .prov-grid, .conn-grid { grid-template-columns: 1fr; } }
   .hist-wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-height: 50vh; }
   .hist-res { overflow-y: auto; max-height: 64vh; display: grid; gap: 6px; align-content: start; }
@@ -2022,6 +2036,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   #ds-dev .rst-k { position: absolute; padding: 0; min-width: 0; min-height: 0; border: 1px dashed rgba(255,255,255,.16); border-radius: 8px; background: transparent; box-shadow: none; cursor: grab; touch-action: none; }
   #ds-dev .rst-k:hover { border-color: rgba(255,255,255,.5); }
   #ds-dev .rst-k.on, #ds-dev .rst-k:focus-visible { border: 2px solid var(--accent); outline: none; }
+  #ds-dev .rst-k.durch { pointer-events: none; border-color: transparent; }
+  #ds-dev .rst-vorl { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+  #ds-dev .rst-vk { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; padding: 8px 4px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--text); font-size: 12.5px; line-height: 1.2; text-align: center; }
+  #ds-dev .rst-vk:hover, #ds-dev .rst-vk:focus-visible { border-color: var(--accent); } #ds-dev .rst-vk img { width: min(100%, 110px); height: auto; aspect-ratio: 1; border-radius: 50%; background: #000; }
+  #ds-dev .rst-vk span { max-width: 100%; overflow-wrap: anywhere; } #ds-dev .rst .rst-karte .rst-pfeile.wn-row { flex-wrap: nowrap; gap: 6px; } #ds-dev .rst-pfeile span { flex: 1 1 auto; min-width: 0; } #ds-dev .rst .rst-karte .rst-pfeile button { flex: 0 0 44px; min-width: 44px; padding: 0; min-height: 34px; font-size: 16px; }
+  body.mobile #ds-dev .rst-vorl { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 6px; }
+  body.mobile #ds-dev .rst .dsd-chip { min-height: 38px; padding: 7px 13px; font-size: 13.5px; } body.mobile #ds-dev .rst :is(.small-btn, .icon-btn) { min-height: 40px; min-width: 44px; } body.mobile #ds-dev .rst select { min-height: 40px; }
   #ds-dev .rst-rund.zieht .rst-k { cursor: grabbing; }
   #ds-dev .rst-rund > i { position: absolute; background: var(--accent); opacity: .7; pointer-events: none; }
   #ds-dev .rst-v { top: 0; bottom: 0; width: 1px; } #ds-dev .rst-h { left: 0; right: 0; height: 1px; }
@@ -2034,7 +2055,14 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   #ds-dev .rst .dsd-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   :is(#spot-dlg, #ds-dev) .rst-hin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; }
   :is(#spot-dlg, #ds-dev) .rst-hin span { flex: 1 1 200px; } :is(#spot-dlg, #ds-dev) .rst-hin button { white-space: nowrap; }
-  body.mobile #ds-dev .rst .dsd-pv { position: sticky; top: 45px; z-index: 4; } body.mobile #ds-dev .rst-rund { width: min(270px, 70vw); }   /* am Handy: Bild bleibt beim Einstellen sichtbar */
+  /* Am Handy bleibt das Bild beim Einstellen sichtbar und wird beim Runterrollen kleiner (RSTART.klein), damit darunter Platz bleibt */
+  body.mobile #ds-dev .rst { --rund: min(270px, 70vw); --weg: calc(var(--rund) - min(165px, 43vw)); }
+  body.mobile #ds-dev .rst .dsd-pv { position: sticky; top: calc(45px - var(--weg)); z-index: 4; padding: 0; background: none; pointer-events: none; } body.mobile #ds-dev .rst .dsd-pv > * { pointer-events: auto; }
+  body.mobile #ds-dev .rst .dsd-pv::before { content: ""; position: absolute; inset: var(--ab, 0px) -14px 0; background: var(--surf); }
+  body.mobile #ds-dev .rst-rund { width: var(--rund); margin: 0 auto; border: 7px solid transparent; box-sizing: border-box; transform-origin: 50% 100%; transform: scale(var(--k, 1)); }
+  body.mobile #ds-dev .rst .spot-prev-btns { position: absolute; left: 0; right: 0; bottom: 2px; margin: 0; padding: 0; justify-content: space-between; pointer-events: none; } body.mobile #ds-dev .rst .spot-prev-btns > * { pointer-events: auto; }
+  body.mobile #ds-dev .rst .spot-prev-btns .r1-chk { flex-direction: column; gap: 2px; min-width: 44px; font-size: 12px; align-items: center; } body.mobile #ds-dev .rst .spot-prev-btns .rst-lang { display: none; }
+  body:not(.mobile) #ds-dev .rst .spot-prev-btns .rst-kurz { display: none; } body.mobile #ds-dev .rst .rst-kurz { font-size: 20px; line-height: 1; }
   /* Größe je Kachel */
   .panel.sz-s .panel-body { max-height: 190px; overflow-y: auto; }
   .panel.sz-l { flex: 1 1 auto; min-height: 340px; }
@@ -4258,11 +4286,15 @@ body.mobile #holo .ho-tag span{display:none}
 <section class="dlg" id="conn-dlg" hidden role="dialog" aria-label="Zugangsdaten">
   <div class="drawer-head"><h2>Zugangsdaten</h2><button class="icon-btn" data-act="conn-close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-body">
-    <p class="hint">Nur Adressen, Schlüssel, Tokens und Passwörter. Was ein Dienst tun soll, stellst du unter Einstellungen → Alle Geräte ein. Alles wird nur auf dem Jarvis-Server gespeichert (<code>jarvis/data/secrets.json</code>) und hier nur gekürzt gezeigt. Ein leeres Feld lässt den gespeicherten Wert unverändert, „löschen“ entfernt ihn.</p>
-    <h3>Alle Zugänge</h3>
-    <p class="hint set-intro">Datenbanken, Server, APIs, Speicher, MQTT und alles andere aus deinen Projekten.</p>
+    <div class="conn-sec zp-box" id="zp-box">
+      <div class="conn-actions"><button class="small-btn go" data-act="zp-alle">Alles prüfen</button><span class="st" id="zp-st"></span></div>
+      <div id="zp-liste"></div>
+      <p class="hint">Jarvis prüft auch jeden Morgen und meldet nur neue Fehler. Alle Werte bleiben auf dem Jarvis-Server.</p>
+    </div>
+    <h3 data-zb="zg">Alle Zugänge</h3>
+    <p class="hint set-intro">Datenbanken, Server und Schlüssel deiner Projekte.</p>
     <div class="conn-sec" id="zg-sec">
-      <div class="conn-actions"><button class="small-btn" data-act="zg-neu">+ Zugang</button><button class="small-btn" data-act="zg-datei">Dateien einlesen…</button><button class="small-btn" data-act="zg-text">Text einfügen…</button><button class="small-btn" data-act="zg-alle">Alle prüfen</button><span class="st" id="zg-st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="zg-neu">+ Zugang</button><button class="small-btn" data-act="zg-datei">Dateien einlesen…</button><button class="small-btn" data-act="zg-text">Text einfügen…</button><button class="small-btn" data-act="zg-alle">Projekte prüfen</button><span class="st" id="zg-st"></span></div>
       <input type="file" id="zg-file" multiple hidden>
       <input type="search" id="zg-q" placeholder="Zugang suchen …" autocomplete="off" aria-label="Zugang suchen" style="margin-top:6px">
       <div id="zg-list" class="dsv-zg"><span class="hint">Lade…</span></div>
@@ -4272,10 +4304,10 @@ body.mobile #holo .ho-tag span{display:none}
         <li>GitHub-Secrets kann niemand auslesen, auch Jarvis nicht. Dafür die Datei von deinem PC nehmen.</li>
         <li>Sagen: „Welche Zugänge hast du?“, „Teste alle Zugänge“, „Wie viele Nutzer stehen in der ChallengeMe-Datenbank?“. Bevor Jarvis damit etwas ändert, fragt es nach.</li></ol></details>
     </div>
-    <h3>Externe KI</h3>
-    <p class="hint">Hier trägst du nur die Schlüssel ein. Wann eine Internet-KI gefragt wird und welche zuerst, stellst du unter Einstellungen → Alle Geräte → KI ein.</p>
+    <h3 data-zb="ki">Externe KI</h3>
+    <p class="hint">Reihenfolge und Einsatz stellst du unter Einstellungen → Alle Geräte → KI ein.</p>
     <div id="prov-list"></div>
-    <h3>Claude (Admin-Key)</h3>
+    <h3 data-zb="claude">Claude (Admin-Key)</h3>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Admin-Key der Claude Console</label><input type="password" data-f="claude_admin_key" autocomplete="new-password" placeholder="sk-ant-admin…"></div>
@@ -4288,7 +4320,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Fragen per Sprache: „Was hat Claude diesen Monat gekostet?“ oder „Setze die Claude-Grenze auf 50 Dollar“.</li>
       <li>Hinweis: Nur API-Kosten der Claude Console. Ein claude.ai-Abo zeigt Anthropic darüber nicht an. Die Zahlen kommen mit 4 bis 24 Stunden Verzögerung.</li></ol></details>
     </div>
-    <h3>WhatsApp</h3>
+    <h3 data-zb="wa">WhatsApp</h3>
     <p class="hint set-intro">Benachrichtigungen über CallMeBot, nur an deine eigene Nummer.</p>
     <div class="conn-grid">
       <div><label>Deine Handynummer mit Ländervorwahl</label><input type="text" id="c-wa-phone" placeholder="+491701234567" autocomplete="off"></div>
@@ -4301,7 +4333,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Schicke diesem Kontakt per WhatsApp genau die Nachricht, die auf der Seite steht.</li>
       <li>Du bekommst eine Antwort mit deinem API-Schlüssel. Trage ihn hier ein, dazu deine Nummer mit +49.</li>
       <li>Auf „Speichern“, dann „Testnachricht senden“ klicken.</li></ol></details>
-    <h3>SMS</h3>
+    <h3 data-zb="sms">SMS</h3>
     <p class="hint set-intro">Jarvis ohne Internet erreichen, auch per Satellit.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4319,7 +4351,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Im Handy die Jarvis-Nummer als Kontakt speichern. Ohne Netz: Satelliten-Modus, dann SMS an Jarvis.</li>
       <li>Per Sprache: „Ist SMS eingerichtet?“, „Schalte SMS an“, „Schick mir eine Test-SMS“, „Meine Nummer für SMS ist 0170 …“, „Simuliere eine SMS: Wetter morgen?“.</li></ol></details>
     </div>
-    <h3>Telefon</h3>
+    <h3 data-zb="telefon">Telefon</h3>
     <p class="hint set-intro">Mit Jarvis telefonieren, und Jarvis ruft dich an.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4337,17 +4369,17 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Wofür Jarvis anruft, stellst du oben ein (Standard: Alarme und Sturz). In der Ruhezeit ruft er nur bei Alarmen an.</li>
       <li>Per Sprache: „Ruf mich an“, „Ruf mich um 7 an und sag mir …“, „Ruf mich in 20 Minuten an“, „Ruf mich bei Kamera-Meldungen an“, „Ruf mich nicht mehr bei Mails an“, „Ruf mich nachts nicht an“, „Ist das Telefon eingerichtet?“, „Simuliere einen Anruf: Wetter morgen?“.</li></ol></details>
     </div>
-    <h3>E-Mail-Konten</h3>
+    <h3 data-zb="mail">E-Mail-Konten</h3>
     <p class="hint set-intro">Adresse, Passwort und Server je Postfach.</p>
     <div id="mk-zd-slot"></div>
-    <h3>Google Kalender, Tasks, Kontakte, YouTube und Drive</h3>
-    <p class="hint set-intro">Eine Anmeldung für alle fünf. Routen und Orte brauchen dazu einen Maps-Schlüssel (nächster Abschnitt).</p>
+    <h3 data-zb="google">Google Kalender, Drive und YouTube</h3>
+    <p class="hint set-intro">Eine Anmeldung für Kalender, Tasks, Kontakte, YouTube und Drive.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Client-ID</label><input type="text" data-f="gcal_client_id" placeholder="….apps.googleusercontent.com" autocomplete="off"></div>
       <div><label>Clientschlüssel</label><input type="password" data-f="gcal_client_secret" autocomplete="new-password"></div>
     </div>
-    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="g-auth">Mit Google verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="gcal_refresh_token">Verbindung trennen</button><span class="st" id="g-st"></span></div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="g-auth">Mit Google verbinden…</button><button class="small-btn" data-act="zp-test" data-b="google">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="gcal_refresh_token">Verbindung trennen</button><span class="st" id="g-st"></span></div>
     <p class="hint" id="g-tasks" hidden></p>
     <div class="hint" id="g-dienste" hidden></div>
     <div class="hint" id="g-redirect" style="margin-top:8px"><b>Google meldet „Fehler 400: redirect_uri_mismatch“?</b> Dann ist dein Client vom Typ „Webanwendung“ und kennt die Adresse von Jarvis nicht:
@@ -4371,7 +4403,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Termine trägt Jarvis nur nach deinem „Ja“ ein.</li>
       <li>Schon verbunden, aber Kontakte, YouTube oder Drive fehlen? Einmal neu „Mit Google verbinden…“ und alle Haken setzen.</li></ol></details>
     </div>
-    <h3>Google Maps (Routen und Orte)</h3>
+    <h3 data-zb="maps">Google Maps</h3>
     <p class="hint set-intro">Fahrzeit mit Verkehr, „Wann muss ich los?“, Öffnungszeiten.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4387,7 +4419,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Schlüssel kopieren, oben einfügen, „Speichern“, dann „Testen“.</li>
       <li>Im Monat sind 5.000 Routen und 1.000 Orts-Suchen frei (Stand 12/2026). Die Kostenbremse in Einstellungen → Alle Geräte → Google-Dienste hört kurz vorher auf.</li></ol></details>
     </div>
-    <h3>iCal-Kalender</h3>
+    <h3 data-zb="ical">iCal-Kalender</h3>
     <p class="hint set-intro">Private iCal-Links, nur lesen.</p>
     <label class="hint">Ein Link pro Zeile</label>
     <textarea id="c-ical" rows="3" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></textarea>
@@ -4398,7 +4430,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Ganz nach unten zu „Kalender integrieren“ scrollen.</li>
       <li>„Privatadresse im iCal-Format“ kopieren und hier einfügen. Für mehrere Kalender je eine Zeile.</li>
       <li>Der Link ist geheim: Wer ihn kennt, kann deine Termine lesen. Hier liegt er nur auf dem Server.</li></ol></details>
-    <h3>Home Assistant</h3>
+    <h3 data-zb="ha">Home Assistant</h3>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Adresse von außen (z. B. https://….ui.nabu.casa)</label><input type="text" data-f="ha_url" placeholder="https://homeassistant.example.org"></div>
@@ -4413,7 +4445,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Push aufs Handy: Home-Assistant-App auf dem Handy installieren und anmelden. In Home Assistant unter Entwicklerwerkzeuge → Aktionen nach „notify.mobile_app“ suchen. Den Teil hinter „notify.“ hier eintragen.</li>
       <li>„Geräte auswählen…“ zeigt alle Geräte. Haken setzen, dann „Speichern“.</li></ol></details>
     </div>
-    <h3>RuView (WLAN-Sensor)</h3>
+    <h3 data-zb="ruview">RuView (WLAN-Sensor)</h3>
     <p class="hint set-intro">Anwesenheit, Bewegung und Sturz über das WLAN erkennen.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4422,7 +4454,7 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="ruview">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="rv_url,rv_token">löschen</button><span class="st"></span></div>
     </div>
-    <h3>WeatherNow</h3>
+    <h3 data-zb="weathernow">WeatherNow</h3>
     <p class="hint set-intro">Wetter vom eigenen Server.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4440,7 +4472,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Ohne Fenster geht es auch: Adresse und Token einfach in den Jarvis-Chat schreiben, z. B. „WeatherNow https://…:8780 Token wn_…“.</li>
       <li>Danach: „Wie ist das Wetter?“, „Regnet es bald?“, „Brauche ich einen Schirm?“, „Wetter in Hamburg“. Die Wetter-Kachel, die Handy-Widgets, die Uhr und das Morgen-Briefing nehmen dann auch WeatherNow.</li></ol></details>
     </div>
-    <h3>Regalblick</h3>
+    <h3 data-zb="regalblick">Regalblick</h3>
     <p class="hint set-intro">Wo gibt es was in der Nähe?</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4454,7 +4486,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Oben bei „API-Token“ einfügen, „Speichern“, dann „Testen“. Oder das Token einfach in den Jarvis-Chat schicken.</li>
       <li>Danach: „Wo gibt es Grillkohle?“, „Setz Batterien auf die Einkaufsliste“, „Was steht auf meiner Einkaufsliste?“, „Streich Batterien von der Einkaufsliste“. Die Liste ist dieselbe wie in der Regalblick-App.</li></ol></details>
     </div>
-    <h3>GitHub</h3>
+    <h3 data-zb="github">GitHub</h3>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Zugriffstoken</label><input type="password" data-f="github_token" autocomplete="new-password"></div>
@@ -4467,9 +4499,9 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Nur lesen reicht auch: Dann gehen Kachel und Ansagen, aber kein Merge.</li>
       <li>„Generate token“, Token kopieren, hier eintragen, „Speichern“, dann „Testen“.</li></ol></details>
     </div>
-    <h3>Apps und Systeme überwachen</h3>
+    <h3 data-zb="systeme">Apps und Systeme überwachen</h3>
     <div class="conn-sec" id="sys-sec">
-      <label>Prüft alle 5 Minuten, ob deine App und alles, was sie braucht, läuft (Website, Prüfseite der App, AMP-Server, HiDrive, Ports). Alarm nach zwei Fehlschlägen hintereinander, Ansage wenn es wieder geht. Gruppe = Name der App, z. B. „ChallengeMe“.</label>
+      <label>Prüft alle 5 Minuten, ob alles läuft, und meldet sich nach zwei Fehlern hintereinander. Gruppe = Name der App.</label>
       <div class="sys-ed" id="sys-ed"><span class="hint">Lade…</span></div>
       <div class="conn-actions"><button class="small-btn" data-act="sy-add">+ System</button><button class="small-btn" data-act="sy-preset">ChallengeMe-Vorlage</button><button class="small-btn" data-act="sy-save">Speichern</button><span class="st"></span></div>
       <details><summary>Was bedeuten die Arten?</summary><ol>
@@ -4480,31 +4512,31 @@ body.mobile #holo .ho-tag span{display:none}
         <li><b>Port</b>: <code>host:port</code>, z. B. für eine Datenbank oder einen Spieleserver.</li>
         <li>„Zertifikat nicht prüfen“ nur bei selbstsignierten Zertifikaten (z. B. AMP ohne eigene Domain) anhaken.</li></ol></details>
     </div>
-    <h3>Apps von devsven.de</h3>
+    <h3 data-zb="devsven">Apps von devsven.de</h3>
     <div class="conn-sec" id="dsv-sec">
-      <label>Jarvis überwacht alle Apps aus der App-Überwachung von devsven.de im Detail (Webseite, API, Datenbank, SSL, Werbung, ads.txt, Google-Login, GitHub-Build, Play Store) und prüft auch nachts alle 5 Minuten. Neue Apps fügst du im Fenster App-Systeme mit „+ App“ hinzu oder per Sprache: „Überwache die neue App Kochbuch unter kochbuch.devsven.de“.</label>
+      <label>Zeigt alle Apps aus der App-Überwachung. Neue Apps fügst du im Fenster App-Systeme mit „+ App“ hinzu.</label>
       <div class="conn-grid">
         <div><label>Adresse</label><input type="text" id="dsv-url" placeholder="https://devsven.de" autocomplete="off"></div>
         <div><label>Jarvis-Schlüssel</label><input type="password" id="dsv-key" placeholder="noch nicht eingetragen" autocomplete="new-password"></div>
       </div>
-      <div class="conn-actions"><button class="small-btn" data-act="dsv-connect">Verbinden</button><button class="small-btn" data-act="dsv-remove">Trennen</button><span class="st" id="dsv-st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="dsv-connect">Verbinden</button><button class="small-btn" data-act="zp-test" data-b="devsven">Testen</button><button class="small-btn" data-act="dsv-remove">Trennen</button><span class="st" id="dsv-st"></span></div>
       <details><summary>So bekommst du den Schlüssel</summary><ol>
         <li>Auf devsven.de anmelden → <b>Interface</b> → <b>Apps</b>.</li>
         <li>Ganz unten <b>Jarvis-Verbindung</b> aufklappen → <b>Schlüssel erzeugen</b> → <b>Kopieren</b>.</li>
         <li>Hier einfügen, Adresse <code>https://devsven.de</code> lassen → <b>Verbinden</b>.</li></ol></details>
-      <h4 class="dsv-h">Zugänge (Kopie aus devsven System › Zugänge)</h4>
-      <p class="hint" id="dsv-zg-info">Nach dem Verbinden stehen hier alle Zugänge deiner Apps. Ändern und Hinzufügen geht direkt hier, devsven.de legt vorher eine Sicherung an.</p>
+      <h4 class="dsv-h">Zugänge von devsven.de</h4>
+      <p class="hint" id="dsv-zg-info">Ändern geht direkt hier, devsven.de sichert vorher den alten Stand.</p>
       <div class="conn-actions"><input type="search" id="dsv-zg-q" placeholder="Zugang suchen …" autocomplete="off" style="flex:1;min-width:140px"><button class="small-btn" data-act="dsv-zg-add">+ Zugang</button><button class="small-btn" data-act="dsv-zg-reload">Neu laden</button></div>
       <div id="dsv-zg" class="dsv-zg"></div>
       <div id="dsv-appset" class="dsv-zg"></div>
     </div>
-    <h3>Spotify</h3>
+    <h3 data-zb="spotify">Spotify</h3>
     <p class="hint set-intro">Jarvis spielt Musik über Spotify ab.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Client-ID deiner Spotify-App</label><input type="text" data-f="spotify_client_id" placeholder="32 Zeichen aus dem Spotify-Dashboard" autocomplete="off"></div>
     </div>
-    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="sp-auth">Mit Spotify verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="spotify_refresh_token">Verbindung trennen</button><span class="st" id="sp-st"></span></div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="sp-auth">Mit Spotify verbinden…</button><button class="small-btn" data-act="zp-test" data-b="spotify">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="spotify_refresh_token">Verbindung trennen</button><span class="st" id="sp-st"></span></div>
     <div id="sp-code-box" hidden style="margin-top:8px">
       <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/callback?…) und füge sie hier ein. Am Handy einfacher: in Chrome oben rechts ⋮ → Teilen → Jarvis, oder die Adresse einfach in den Jarvis-Chat einfügen.</label>
       <input type="text" id="sp-code" placeholder="http://127.0.0.1:53682/callback?code=…&amp;state=…">
@@ -4519,7 +4551,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Sagen: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“, „Spiel meine Lieblingssongs“, „Spiel Musik von Queen auf dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Stellst du unter Werkzeuge → Einstellungen „Musik am PC über“ auf Spotify, reicht „Spiel …“.</li>
       <li>Ist kein Spotify-Gerät an, öffnet Jarvis Spotify am PC. Handy und Lautsprecher gehen, wenn dort Spotify offen ist.</li></ol></details>
     </div>
-    <h3>Filme &amp; Serien</h3>
+    <h3 data-zb="filme">Filme &amp; Serien</h3>
     <p class="hint set-intro">Netflix, Disney+, Prime Video und Crunchyroll.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4527,7 +4559,7 @@ body.mobile #holo .ho-tag span{display:none}
       <div><label>Trakt Client ID</label><input type="text" data-f="trakt_client_id" autocomplete="off" placeholder="aus trakt.tv/oauth/applications"></div>
       <div><label>Trakt Client Secret</label><input type="password" data-f="trakt_client_secret" autocomplete="new-password"></div>
     </div>
-    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="st-test">TMDB testen</button><button class="small-btn" data-act="st-trakt">Mit Trakt verbinden…</button><button class="small-btn" data-act="st-disconnect">Trakt trennen</button><span class="st" id="st-st"></span></div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="zp-test" data-b="filme">Testen</button><button class="small-btn" data-act="st-trakt">Mit Trakt verbinden…</button><button class="small-btn" data-act="st-disconnect">Trakt trennen</button><span class="st" id="st-st"></span></div>
     <div id="st-code" class="hint" hidden></div>
     <details><summary>So richtest du es ein (einmalig, etwa 10 Minuten)</summary><ol>
       <li><b>TMDB</b> (sagt Jarvis, wo ein Titel in Deutschland läuft): Konto auf <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a> anlegen, dann <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Einstellungen → API</a> → „API-Schlüssel anfordern“ → „Developer“, Nutzung „Persönlich“, Formular ausfüllen. Den „API-Schlüssel“ kopieren, oben einfügen, „Speichern“, „TMDB testen“.</li>
@@ -4538,14 +4570,14 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Sagen: „Was soll ich heute schauen?“, „Ich will was Lustiges schauen, was soll ich gucken?“, „Starte den Film Dune“, „Starte One Piece auf Crunchyroll“, „Wo läuft Arcane?“, „Merk dir die Serie Shogun“, „Ich habe den Film Oppenheimer gesehen, war super“.</li>
       <li>Die Dienste erlauben keinen Start von außen. Jarvis öffnet den Titel in der Suche des Dienstes, ein Tipp auf den Treffer startet ihn. Am Handy öffnet der Link die App.</li></ol></details>
     </div>
-    <h3>OneDrive</h3>
+    <h3 data-zb="onedrive">OneDrive</h3>
     <p class="hint set-intro">Jarvis lernt aus deinen Dateien.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Anwendungs-ID (Client-ID) deiner Microsoft-App</label><input type="text" data-f="od_client_id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off"></div>
       <div><label>Kontoart</label><select data-f="od_tenant"><option value="consumers">Privates Microsoft-Konto</option><option value="common">Privat oder Arbeit/Schule</option><option value="organizations">Nur Arbeit/Schule</option></select></div>
     </div>
-    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="od-connect">Mit Microsoft verbinden…</button><button class="small-btn" data-act="od-disconnect">Verbindung trennen</button><span class="st" id="od-st"></span></div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="od-connect">Mit Microsoft verbinden…</button><button class="small-btn" data-act="zp-test" data-b="onedrive">Testen</button><button class="small-btn" data-act="od-disconnect">Verbindung trennen</button><span class="st" id="od-st"></span></div>
     <div id="od-code" class="hint" hidden></div>
     <details><summary>So richtest du den Zugang ein (einmalig, etwa 10 Minuten)</summary><ol>
       <li>Microsoft verlangt für eigene Apps ein kostenloses Azure-Konto. Hast du keins: <a href="https://azure.microsoft.com/free" target="_blank" rel="noopener">azure.microsoft.com/free</a> mit deinem Microsoft-Konto anlegen. Die Karte dient nur zur Prüfung, App-Registrierungen kosten nichts.</li>
@@ -4558,7 +4590,7 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Fertig. Jarvis liest nur (keine Änderungen an deinen Dateien). Er holt je Durchgang bis zu 20 Dateien, die neuesten zuerst. Alles steht danach unter „Dateien“ mit „OneDrive“ und im Gedächtnis. Gelöschte Dateien vergisst er wieder.</li>
       <li>Fragen: „Jarvis, such in meinem OneDrive nach Steuer“ oder „Was steht in meinem Mietvertrag?“.</li></ol></details>
     </div>
-    <h3>3D-Scan (Meshy)</h3>
+    <h3 data-zb="meshy">3D-Scan (Meshy)</h3>
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>API-Schlüssel</label><input type="password" data-f="meshy_key" autocomplete="new-password" placeholder="msy_…"></div>
@@ -4570,7 +4602,7 @@ body.mobile #holo .ho-tag span{display:none}
         <li>„Create API Key“ klicken, Schlüssel (beginnt mit msy_) kopieren, hier eintragen, „Speichern“, dann „Testen“.</li>
         <li>Deine Fotos gehen zum Bauen des Modells an Meshy. Die fertigen Dateien liegen auf deinem Server.</li></ol></details>
     </div>
-    <h3>Avatar-Modus</h3>
+    <h3 data-zb="avatar">Avatar-Modus</h3>
     <p class="hint set-intro">ElevenLabs und D-ID.</p>
     <div class="conn-sec">
       <div class="conn-grid">
@@ -4587,19 +4619,19 @@ body.mobile #holo .ho-tag span{display:none}
         <li>Stimme „Irisch, warm“ (Stimme einstellen): Mit ElevenLabs-Schlüssel sucht Jarvis selbst eine fertige irische Frauenstimme aus der ElevenLabs-Bibliothek. Eine andere aus der Bibliothek: deren Voice-ID oben eintragen.</li>
         <li>Es gehen nur Personen, die selbst vor der Kamera zugestimmt haben. Alles wird sichtbar und in den Metadaten als KI-erzeugt markiert.</li></ol></details>
     </div>
-    <h3>Stimme lernen (lokal)</h3>
+    <h3 data-zb="hf">Stimme lernen</h3>
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>Hugging-Face-Token (Stimmklon lokal mit Pocket TTS)</label><input type="password" data-f="hf_token" autocomplete="new-password" placeholder="hf_…"></div>
       </div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-clear" data-fields="hf_token">löschen</button><span class="st"></span></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="zp-test" data-b="hf">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="hf_token">löschen</button><span class="st"></span></div>
       <details><summary>Wofür und wie</summary><ol>
         <li>Nur für „Stimme lernen“ mit dem Dienst „Lokal (Pocket TTS)“. OmniVoice braucht keinen Token, ElevenLabs nimmt den Schlüssel oben.</li>
         <li>Auf <a href="https://huggingface.co/kyutai/pocket-tts" target="_blank" rel="noopener">huggingface.co/kyutai/pocket-tts</a> anmelden und die Bedingungen annehmen („Agree and access“).</li>
         <li><a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co → Settings → Access Tokens</a>, „Create new token“, Typ „Read“, kopieren, hier eintragen, „Speichern“.</li>
         <li>Der Token wird nur einmal beim Bauen einer Stimme gebraucht. Danach spricht die Stimme ohne Internet.</li></ol></details>
     </div>
-    <h3>AMP-Steuerung</h3>
+    <h3 data-zb="amp">AMP-Steuerung</h3>
     <p class="hint set-intro">Das ganze AMP-Panel über Jarvis bedienen.</p>
     <div class="conn-sec">
     <div class="conn-grid">
@@ -4633,11 +4665,11 @@ body.mobile #holo .ho-tag span{display:none}
         <li>„Auf meinen Discord schicken“ → Server wählen → <b>Autorisieren</b>. In Discord: <b>/hilfe</b>.</li>
         <li>Per Sprache: „Spiel Daft Punk im Discord“, „Übernimm Spotify im Discord“, „Schalte Jarvis im Discord-Bot aus“.</li></ol></details>
     </div>
-    <h3>Root-Server</h3>
+    <h3 data-zb="root">Root-Server</h3>
     <p class="hint set-intro">Eigene Server per SSH.</p>
     <div class="conn-sec">
       <div class="hint" id="rs-conn-sum" style="font-size:12.5px">Deine Server trägst du im Fenster Root-Server ein (Name, Adresse, Benutzer). Jarvis verbindet sich per SSH mit einem eigenen Schlüssel.</div>
-      <div class="conn-actions"><button class="small-btn go" data-act="rootsrv-open-win">Root-Server-Fenster öffnen</button><span class="st"></span></div>
+      <div class="conn-actions"><button class="small-btn go" data-act="rootsrv-open-win">Root-Server-Fenster öffnen</button><button class="small-btn" data-act="zp-test" data-b="root">Testen</button><span class="st"></span></div>
       <details><summary>So trägst du einen Server ein (einmalig, 2 Minuten)</summary><ol>
         <li>Auf „Root-Server-Fenster öffnen“ tippen → <b>＋ Server hinzufügen</b>.</li>
         <li>Name (z. B. <b>Webserver</b>), Adresse (IP oder Name des Servers), SSH-Benutzer (meist <b style="user-select:all">root</b>), Port (meist 22).</li>
@@ -12190,7 +12222,7 @@ const CONN = {
     dlg.hidden = $("#conn-bg").hidden = !on;
     if (!on) { if (mk && $("#mk-set-slot") && mk.parentElement !== $("#mk-set-slot")) $("#mk-set-slot").append(mk); return; }
     if (mk) $("#mk-zd-slot").append(mk);
-    await this.load();
+    await this.load(); ZP.load();
     if (!head) return;
     const h = [...dlg.querySelectorAll(".dlg-body h3")].find(x => x.textContent.trim().toLowerCase().startsWith(String(head).toLowerCase()));
     if (!h) return;
@@ -12221,7 +12253,7 @@ const CONN = {
     try {
       const r = await jpost("/j/secrets", body, "PUT"); if (!r.ok) throw 0;
       if (st) { st.className = "st ok"; st.textContent = "Gespeichert."; }
-      SFX.play("confirm"); await this.load(); return true;
+      SFX.play("confirm"); await this.load(); ZP.load(); return true;
     } catch { if (st) { st.className = "st bad"; st.textContent = "Speichern fehlgeschlagen."; } SFX.play("error"); return false; }
   },
   async test(what, prov, st) {
@@ -12233,6 +12265,7 @@ const CONN = {
       if (j.model && prov && j.ok) { const inp = document.querySelector(`[data-f="ai_${prov}_model"]`); if (inp) inp.value = j.model; }
       st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; SFX.play(j.ok ? "confirm" : "error");
       if (what === "ical" && j.ok) loadCalendar();
+      ZP.nach({ ai: "ki", gmail: "mail" }[what] || what);
     } catch { st.className = "st bad"; st.textContent = "Test fehlgeschlagen (Server nicht erreichbar)."; SFX.play("error"); }
   },
   async click(b) {
@@ -13195,6 +13228,55 @@ const DSV = {
 };
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-act^="dsv-"]'); if (b) { e.preventDefault(); DSV.click(b); } });
 document.addEventListener("input", e => { if (e.target.id === "dsv-zg-q") DSV.renderZg(); });
+/* ---------- Zugangsdaten: Punkt je Bereich, gleiche Schlüssel, alles prüfen ----------
+   Grün = geht, Gelb = Schlüssel steckt noch woanders, Rot = geht nicht, Blau = eingetragen, noch nicht geprüft. */
+const ZP = {
+  d: null, timer: 0,
+  async load() {
+    if (!$("#zp-box")) return;
+    try { const r = await fetch("/j/zg/bereiche", { cache: "no-store" }); if (!r.ok) throw 0; this.d = await r.json(); } catch { $("#zp-st").className = "st bad"; $("#zp-st").textContent = "Server nicht erreichbar."; return; }
+    this.render();
+    clearTimeout(this.timer);
+    if (this.d.laeuft && !$("#conn-dlg").hidden) this.timer = setTimeout(() => this.load(), 1500);
+  },
+  hinweis(b) {
+    const E = escapeHtml, rot = b.zeilen.filter(z => z.ok === false);
+    return rot.map(z => `<div class="zp-hin rot"><b>${E(z.name)}</b><span>${E(z.text)}</span></div>`).join("") + b.gleich.map(g => `<div class="zp-hin ${g.ok ? "" : "gelb"}">
+      <span>${g.namen.map(n => `<b>${E(n)}</b>`).join(", ")} ${g.namen.length > 1 ? "nutzen" : "nutzt mehrfach"} denselben Schlüssel.${g.ok ? " So gewollt." : " Besser ist überall ein eigener."}</span>
+      <button class="small-btn" data-act="zp-gleich" data-fp="${E(g.fp)}" data-an="${g.ok ? "" : "1"}">${g.ok ? "Rückgängig" : "So gewollt"}</button></div>`).join("");
+  },
+  render() {
+    const d = this.d, st = $("#zp-st"), E = escapeHtml, dlg = $("#conn-dlg"), offen = [];
+    dlg.querySelectorAll("h3[data-zb]").forEach(h => {
+      const b = d.bereiche[h.dataset.zb]; if (!b) return;
+      let p = h.querySelector(".zp-dot"); if (!p) { p = document.createElement("span"); h.prepend(p); }
+      p.className = "zp-dot " + b.farbe; p.title = { gruen: "In Ordnung", gelb: "Schlüssel mehrfach benutzt", rot: "Funktioniert nicht", neutral: "Noch nicht geprüft", leer: "Nicht eingerichtet" }[b.farbe];
+      let x = h.nextElementSibling; if (!x || !x.classList.contains("zp-hins")) { x = document.createElement("div"); x.className = "zp-hins"; h.after(x); }
+      x.innerHTML = b.farbe === "leer" ? "" : this.hinweis(b);
+      if (b.farbe === "rot" || b.farbe === "gelb") offen.push([h.dataset.zb, b, h.textContent.trim()]);
+    });
+    $('#conn-dlg [data-act="zp-alle"]').disabled = d.laeuft;
+    st.className = "st " + (d.laeuft ? "" : d.rot ? "bad" : d.t ? "ok" : "");
+    st.textContent = d.laeuft ? `Prüfe… ${d.fertig} von ${d.von}` : [d.rot && `${d.rot} ${d.rot > 1 ? "Bereiche gehen" : "Bereich geht"} nicht`, d.gelb && `${d.gelb} mit gleichem Schlüssel`].filter(Boolean).join(", ") || (d.t ? "Alles in Ordnung" : "Noch nicht geprüft");
+    if (!d.laeuft && d.t) st.textContent += Date.now() / 1000 - d.t < 90 ? " · gerade geprüft" : ` · geprüft vor ${ago(d.t)}`;
+    offen.sort((a, b) => (a[1].farbe === "rot" ? 0 : 1) - (b[1].farbe === "rot" ? 0 : 1));
+    $("#zp-liste").innerHTML = offen.map(([k, b, n]) => `<button class="zp-zeile" data-act="zp-hin" data-b="${E(k)}"><span class="zp-dot ${b.farbe}"></span><b>${E(n)}</b><small>${b.farbe === "rot" ? E(b.zeilen.filter(z => z.ok === false).map(z => z.text)[0] || "") : "Schlüssel mehrfach benutzt"}</small></button>`).join("")
+      + (d.devsven || []).map(f => `<a class="zp-zeile" href="https://devsven.de/Interface/System" target="_blank" rel="noopener"><span class="zp-dot rot"></span><b>devsven.de: ${E(f.titel)}</b><small>${E(f.text)}</small></a>`).join("");
+  },
+  /* Nach einem Test im Abschnitt den Punkt nachziehen (verschickt nichts) */
+  async nach(bereich) { if (!this.d || !this.d.bereiche[bereich]) return; try { await jpost("/j/zg/pruefen", { bereich }); } catch {} this.load(); },
+  async click(b) {
+    const act = b.dataset.act;
+    if (act === "zp-hin") { const h = $(`#conn-dlg h3[data-zb="${b.dataset.b}"]`); SETX.reveal(h); setTimeout(() => h.scrollIntoView({ block: "start", behavior: "smooth" }), 60); return; }
+    const st = act === "zp-test" ? b.parentElement.querySelector(".st") : $("#zp-st"); b.disabled = true;
+    if (act === "zp-test" && b.closest(".conn-sec").querySelector("[data-f]")) await CONN.save(CONN2.body(b.closest(".conn-sec")));   // Eingaben zuerst speichern
+    st.className = "st"; st.textContent = "Teste…";
+    let j; try { j = await (await jpost(act === "zp-gleich" ? "/j/zg/gleich" : "/j/zg/pruefen", act === "zp-gleich" ? { fp: b.dataset.fp, an: !!b.dataset.an } : { bereich: b.dataset.b || "" })).json(); } catch { j = { ok: false, msg: "Server nicht erreichbar." }; }
+    b.disabled = false; st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; if (!j.laeuft) SFX.play(j.ok ? "confirm" : "error");
+    this.load();
+  },
+};
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-act^="zp-"]'); if (b) { e.preventDefault(); ZP.click(b); } });
 /* ---------- Alle Zugänge (egal welche Art) ---------- */
 const ZG = {
   arten: {}, list: [],
@@ -28208,7 +28290,7 @@ const SPOT = (() => {
   /* Rundes Display: was Tippen, Wischen, Tasten und Schütteln tun können */
   const RSEITEN = { uhr: "Uhr", wetter: "Wetter", heute: "Heute", zuhause: "Zuhause", menue: "Schnellmenü", apps: "Alle Funktionen", timer: "Timer", stoppuhr: "Stoppuhr", wecker: "Wecker", fokus: "Fokus-Timer",
     musik: "Musik", licht: "Licht", szenen: "Szenen", vorhersage: "Vorhersage", sonne: "Sonne und Mond", kalender: "Kalender", einkauf: "Einkauf", aufgaben: "Aufgaben", notizen: "Notizen",
-    meldungen: "Meldungen", kamera: "Kameras", welt: "Weltuhr", zaehler: "Zähler", wuerfel: "Würfel", lampe: "Lampe", system: "Server", design: "Aussehen", geraet: "Gerät" };
+    meldungen: "Meldungen", kamera: "Kameras", welt: "Weltuhr", zaehler: "Zähler", wuerfel: "Würfel", lampe: "Lampe", system: "Server", cluster: "Cluster", design: "Aussehen", geraet: "Gerät" };
   const RTUN = { ...Object.fromEntries(Object.entries(RSEITEN).map(([k, n]) => [k, "Öffnen: " + n])), sprechen: "Mit Jarvis sprechen", jarvis: "Jarvis zeigen", seite: "Nächste Seite", vorige: "Vorige Seite",
     mikro: "Mikrofon aus/an", dnd: "Nicht stören", stumm: "Ton aus/an", lauter: "Lauter", leiser: "Leiser", heller: "Heller", dunkler: "Dunkler", wetter_sagen: "Jarvis sagt das Wetter",
     ueberblick_sagen: "Jarvis sagt den Tagesüberblick", zeit_sagen: "Jarvis sagt die Uhrzeit", musik_pause: "Musik: Pause/weiter", musik_weiter: "Musik: nächstes Lied", licht_aus: "Alle Lichter aus", schreiben: "Jarvis schreiben (Tastatur)", wlan: "WLANs am Display",
@@ -28329,7 +28411,7 @@ const SPOT = (() => {
     ring: n => n === "Lichtring (Rand)",
   };
   /** Weg zur selbst gestalteten Startseite, bei allem was die Uhr-Seite betrifft. */
-  const startHin = a => rund() ? `<div class="rst-hin"><span>${a.eigen_an ? "Deine eigene Startseite ist an. Uhr, Datum, Wetter und Co. stellst du dort ein, hier Farben, Schrift und Hintergrund." : "Du kannst die Startseite auch frei gestalten: jedes Element dort, wo du es willst."}</span><button class="small-btn" data-rst-auf>Startseite gestalten</button></div>` : "";
+  const startHin = a => rund() ? `<div class="rst-hin"><span>${a.eigen_an ? "Deine eigene Startseite ist an. Inhalt, Farben und Hintergrund stellst du dort ein." : "Du kannst die Startseite auch frei gestalten: jedes Element dort, wo du es willst."}</span><button class="small-btn" data-rst-auf>Startseite gestalten</button></div>` : "";
   const CHIPS = [["uhr", "Uhr"], ["datum", "Datum"], ["wetter", "Wetter"], ["termine", "Termine"], ["aufgaben", "Aufgaben"], ["meldungen", "Meldung"],
     ["gruss", "Begrüßung"], ["kreis", "Jarvis-Kreis"], ["ha", "HA-Werte"], ["woche", "Wochentage"], ["mond", "Mondphase"], ["jahr", "Jahr"], ["spruch", "Spruch"],
     ["sekunden", "Sekunden"], ["nacht", "Nachtmodus"], ["karussell", "Mehrere Seiten"]];
@@ -28652,36 +28734,38 @@ const SPOT = (() => {
   function unmount() { S.mount = null; }
   /* Zurück-Geste: aus Ansicht, Tasten, Umflashen … erst zur Übersicht */
   function raus() { if (S.tab === "zustand" || S.geraet !== "spot" || document.body.classList.contains("fern-side")) return false; S.tab = "zustand"; render(); uebLaden(); return true; }
-  return { open, mount, unmount, raus, tun: RTUN, voice: c => c && c.tab === "startseite" ? (open(false), DS.open(true, "start", "rund")) : open(!!(c && c.open !== false), c && c.tab, c && c.geraet, c && c.modell) };
+  return { open, mount, unmount, raus, tun: RTUN, opt: O, voice: c => c && c.tab === "startseite" ? (open(false), DS.open(true, "start", "rund")) : open(!!(c && c.open !== false), c && c.tab, c && c.geraet, c && c.modell) };
 })();
 /* ================= Startseite des runden Displays selbst gestalten (Designer › Rundes Display › Startseite) =================
    Sven (30.12.): „lass mich die Startseite beim AMOLED selbst designen, was ich dort sehen will“.
    Jedes Element liegt frei auf dem runden Bild. Gemalt wird auf dem Server (/j/rund/start), hier genau so, wie das Display es zeigt;
    darüber liegen die Kästen der Elemente zum Ziehen. Gespeichert wird von selbst in der Ansicht des Displays (eigen, eigen_an). */
 const RSTART = (() => {
-  const N = 466, G = { el: null, kat: null, felder: [], an: false, sel: -1, hist: [], platz: [], nacht: false, ha: null, q: "", zieh: null, malt: false, neu: false, save: 0, offen: false, dazu: false };
+  const N = 466, G = { el: null, kat: null, felder: [], look: {}, an: false, sel: -1, hist: [], platz: [], auf: new Set(), vgr: "", nacht: false, ha: null, q: "", zieh: null, malt: false, neu: false, save: 0, offen: false };
   const E = s => escapeHtml(String(s ?? ""));
   const da = () => !!(G.el && G.el.isConnected && G.el.querySelector(".rst"));
   const q = s => G.el && G.el.querySelector(s);
   const kopie = f => f.map(e => ({ ...e }));
   const haName = id => ((G.ha || []).find(x => x.id === id) || {}).name || id;
+  const mobil = () => document.body.classList.contains("mobile");
+  const form = e => G.kat.formen.includes(e.art);   // Formen und Ringe liegen hinten und fangen keine Finger ab
   const name = e => { const n = ((G.kat.arten[e.art] || {}).name) || e.art; return e.art === "ha" ? (e.w ? haName(e.w) : n) : e.art === "text" && e.w ? `„${e.w}“` : e.art === "knopf" && e.t ? `Knopf: ${(SPOT.tun[e.t] || e.t).replace("Öffnen: ", "")}` : n; };
 
   async function holen() {
     const [k, a] = await Promise.all([fetch("/j/rund/start", { cache: "no-store" }), fetch("/j/spot/ansicht?geraet=rund", { cache: "no-store" })]);
     if (!k.ok || !a.ok) throw 0;
     G.kat = await k.json(); const an = (await a.json()).ansicht || {};
-    G.an = !!an.eigen_an; G.felder = kopie(an.eigen || []);
+    G.an = !!an.eigen_an; G.felder = kopie(an.eigen || []); G.look = { ...(an.eigen_look || {}) };
     if (!G.felder.length && !G.an) G.felder = kopie(G.kat.vorlagen.klassisch.felder);   // Anfang: nicht vor einem leeren Kreis stehen
   }
   async function mount(el) {
     G.el = el; if (!el) return;
     if (!G.offen) { el.innerHTML = '<p class="hint">Lade…</p>'; try { await holen(); } catch { if (G.el === el) el.innerHTML = '<p class="bad">Server nicht erreichbar.</p>'; return; } }
     if (G.el !== el) return;
-    G.sel = -1; G.hist = []; G.platz = []; G.dazu = false;
+    G.sel = -1; G.hist = []; G.platz = []; G.auf.clear();
     el.classList.remove("geraet-r1"); el.classList.add("geraet-rund");
     el.innerHTML = `<div class="dsd rst"><div class="dsd-pv"><div class="rst-rund"><img alt="Startseite des runden Displays" draggable="false"><div class="rst-ebene"></div><i class="rst-h" hidden></i><i class="rst-v" hidden></i></div>
-        <div class="wn-row spot-prev-btns"><button class="small-btn" data-rst="zurueck" disabled>Rückgängig</button><label class="r1-chk"><input type="checkbox" data-rst="nacht" ${G.nacht ? "checked" : ""}> <span>Nacht</span></label></div></div>
+        <div class="wn-row spot-prev-btns"><button class="small-btn" data-rst="zurueck" aria-label="Rückgängig" title="Rückgängig" disabled><span class="rst-kurz" aria-hidden="true">↶</span><span class="rst-lang">Rückgängig</span></button><label class="r1-chk"><input type="checkbox" data-rst="nacht" ${G.nacht ? "checked" : ""}> <span>Nacht</span></label></div></div>
       <div class="dsd-opts spot-form"></div></div>`;
     opts(); malen();
     if (!G.ha) { G.ha = []; try { G.ha = (await (await fetch("/j/ha?all=1")).json()).entities || []; } catch {} if (da()) { ebene(); opts(); } }
@@ -28694,7 +28778,7 @@ const RSTART = (() => {
     G.malt = true; G.neu = false;
     const f = kopie(G.felder);
     try {
-      const j = await (await jpost("/j/rund/start", { felder: f, nacht: G.nacht })).json(); if (!j.bild) throw 0;
+      const j = await (await jpost("/j/rund/start", { felder: f, look: G.look, nacht: G.nacht })).json(); if (!j.bild) throw 0;
       const i = new Image(); i.src = j.bild; try { await i.decode(); } catch {}
       if (da()) {
         q(".rst-rund > img").src = j.bild;
@@ -28709,25 +28793,51 @@ const RSTART = (() => {
     while (l.children.length > G.felder.length) l.lastChild.remove();
     while (l.children.length < G.felder.length) { const b = document.createElement("button"); b.type = "button"; b.className = "rst-k"; l.append(b); }
     G.felder.forEach((e, i) => {
-      const b = l.children[i], p = G.platz[i] || { dx: -40, dy: -18, b: 80, h: 36 }, w = Math.max(p.b, 34), h = Math.max(p.h, 30);
-      b.dataset.i = i; b.hidden = G.nacht && !G.platz[i]; b.classList.toggle("on", i === G.sel); b.setAttribute("aria-label", name(e));
+      const b = l.children[i], p = G.platz[i] || { dx: -40, dy: -18, b: 80, h: 36 }, min = i === G.sel ? 44 * N / l.getBoundingClientRect().width : 32, w = Math.max(p.b, min), h = Math.max(p.h, min);
+      b.dataset.i = i; b.hidden = G.nacht && !G.platz[i]; b.classList.toggle("on", i === G.sel); b.classList.toggle("durch", form(e) && i !== G.sel); b.setAttribute("aria-label", name(e));
       b.style.cssText = `left:${(e.x + p.dx - (w - p.b) / 2 - 4) / N * 100}%;top:${(e.y + p.dy - (h - p.h) / 2 - 4) / N * 100}%;width:${(w + 8) / N * 100}%;height:${(h + 8) / N * 100}%;z-index:${Math.max(1, 400 - Math.round(Math.sqrt(w * h)))}`;
     });
   }
 
+  const roller = e => { let c = e.parentElement; while (c && !(c.scrollHeight > c.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(c).overflowY))) c = c.parentElement; return c; };
+  /** Handy: Bild mit dem Rollen verkleinern. Der Platz im Text bleibt gleich, darum springt nichts. */
+  function klein() {
+    const d = q(".rst"), b = q(".rst-rund"), pv = q(".dsd-pv"); if (!d || !mobil()) return;
+    const voll = b.offsetHeight, weg = 45 - parseFloat(getComputedStyle(pv).top), c = roller(d), oben = (c ? c.getBoundingClientRect().top : 0) + 45, ab = Math.max(0, Math.min(weg || 0, oben - d.getBoundingClientRect().top)), k = String(Math.round((1 - ab / voll) * 1000) / 1000);
+    if (d.dataset.k === k) return; d.dataset.k = k; d.style.setProperty("--k", k); d.style.setProperty("--ab", ab + "px"); if (!G.zieh) ebene();
+  }
+
+  /** Element an dieser Stelle: das kleinste darunter, sonst das nächste in Fingernähe. */
+  function treffen(cx, cy) {
+    const r = q(".rst-ebene").getBoundingClientRect(), x = (cx - r.left) / r.width * N, y = (cy - r.top) / r.height * N, nah = 26 * N / r.width; let best = -1, wert = 1e9;
+    G.felder.forEach((e, i) => {
+      const p = G.platz[i]; if (!p) return;
+      const dx = Math.max(e.x + p.dx - x, 0, x - e.x - p.dx - p.b), dy = Math.max(e.y + p.dy - y, 0, y - e.y - p.dy - p.h), d = Math.hypot(dx, dy);
+      const v = (form(e) ? 1e6 : 0) + (d ? 1e4 + d : Math.sqrt(p.b * p.h)); if (d <= nah && v < wert) { best = i; wert = v; }
+    });
+    return best;
+  }
+
   /* ---- Ändern, Rückgängig, Speichern ---- */
-  const merken = () => { G.hist.push(JSON.stringify(G.felder)); if (G.hist.length > 40) G.hist.shift(); const z = q('[data-rst="zurueck"]'); if (z) z.disabled = false; };
+  const merken = () => { G.hist.push(JSON.stringify([G.felder, G.look])); if (G.hist.length > 40) G.hist.shift(); const z = q('[data-rst="zurueck"]'); if (z) z.disabled = false; };
   function geaendert(an = true) {
     if (an && !G.an) { G.an = true; const s = q('[data-rst="an"]'); if (s) s.checked = true; }
     ebene(); malen(); G.offen = true; clearTimeout(G.save); G.save = setTimeout(senden, 500);
   }
   async function senden() {
-    G.save = 0; const stand = JSON.stringify([G.an, G.felder]);
-    let r; try { r = await (await jpost("/j/spot/ansicht", { geraet: "rund", ansicht: { eigen_an: G.an, eigen: G.felder } })).json(); } catch (e) { r = { fehler: "Startseite nicht gespeichert: Server nicht erreichbar" }; }
+    G.save = 0; const stand = JSON.stringify([G.an, G.felder, G.look]);
+    let r; try { r = await (await jpost("/j/spot/ansicht", { geraet: "rund", ansicht: { eigen_an: G.an, eigen: G.felder, eigen_look: G.look } })).json(); } catch (e) { r = { fehler: "Startseite nicht gespeichert: Server nicht erreichbar" }; }
     if (r.fehler) return toast(r.fehler, "err");
-    if (stand === JSON.stringify([G.an, G.felder])) { G.offen = false; G.eigenT = Date.now(); }
+    if (stand === JSON.stringify([G.an, G.felder, G.look])) { G.offen = false; G.eigenT = Date.now(); }
   }
-  function waehlen(i, ruhig) { if (G.sel === i) return; G.sel = i; G.q = ""; G.dazu = false; ebene(); if (!ruhig) opts(); }
+  function waehlen(i, ruhig) { if (G.sel === i) return; G.sel = i; G.q = ""; G.auf.delete("dazu"); ebene(); if (!ruhig) { opts(); zeigen(); } }
+  /** Am Handy liegen die Einstellungen unter dem Bild: zum gewählten Element rollen, wenn es nicht zu sehen ist. */
+  function zeigen() {
+    const k = q(".rst-karte"), pv = q(".dsd-pv"); if (!k || !mobil()) return;
+    const oben = pv.getBoundingClientRect().bottom, r = k.getBoundingClientRect(); if (r.top >= oben - 4 && r.top < innerHeight - 160) return;
+    const c = roller(k); if (!c) return;
+    c.scrollTop += r.top - oben - 8; klein(); c.scrollTop += k.getBoundingClientRect().top - pv.getBoundingClientRect().bottom - 8;
+  }
   function weg(i) { if (!G.felder[i]) return; merken(); G.felder.splice(i, 1); G.platz.splice(i, 1); G.sel = -1; opts(); geaendert(); }
   /** Freie Stelle für ein neues Element: größte Lücke von oben nach unten. */
   function frei() {
@@ -28745,6 +28855,7 @@ const RSTART = (() => {
         <div class="wn-row"><span>Name</span><input type="text" data-rst="zname" maxlength="20" value="${E(n)}" placeholder="z. B. Oma" autocomplete="off"></div>`; }
     if (w === "countdown") { const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})\s*(.*)$/.exec(e.w) || [];
       return `<div class="wn-row"><span>Datum</span><input type="date" data-rst="cdat" value="${m[3] ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : ""}"></div><div class="wn-row"><span>Name</span><input type="text" data-rst="cname" maxlength="40" value="${E(m[4] || "")}" placeholder="z. B. Urlaub" autocomplete="off"></div>`; }
+    if (G.kat.wahl[w]) return `<div class="wn-row"><span>Form</span><select data-rst="w">${Object.entries(G.kat.wahl[w]).map(([k, n]) => `<option value="${k}" ${e.w === k ? "selected" : ""}>${E(n)}</option>`).join("")}</select></div>`;
     if (w === "ha") return `<div class="wn-row"><span>Gerät</span><b class="rst-ha">${e.w ? E(haName(e.w)) : "noch keins"}</b></div>
         <label class="dsd-such"><svg class="i"><use href="#i-search"/></svg><input type="search" data-rst="hasuche" value="${E(G.q)}" placeholder="In Home Assistant suchen …" autocomplete="off"></label><div class="rst-treffer">${treffer()}</div>`;
     return "";
@@ -28754,6 +28865,20 @@ const RSTART = (() => {
     const l = (G.ha || []).filter(x => s.every(w => `${x.name || ""} ${x.id} ${x.area || ""}`.toLowerCase().includes(w))).slice(0, 8);
     return l.map(x => `<button class="rst-t" data-rst="ha" data-id="${E(x.id)}"><b>${E(x.name || x.id)}</b><small>${E(x.id)}</small></button>`).join("") || '<p class="hint">Nichts gefunden.</p>';
   }
+  const LN = { hintergrund: "Hintergrund", hintergrund_farbe: "Farbe vom Hintergrund", farbe: "Hauptfarbe", text_farbe: "Textfarbe", schrift: "Schrift", schrift_dicke: "Schriftdicke", uhr_stil: "Stil der Uhr", uhr_verlauf: "Uhr mit Farbverlauf",
+    analog_stil: "Zeigeruhr", zeiger_stil: "Zeiger", analog_rahmen: "Zeigeruhr mit Rahmen", karten: "Flächen und Knöpfe", kreis_stil: "Jarvis-Kreis" };
+  function lookHtml() {
+    const wie = '<option value="">wie Zifferblatt</option>';
+    return Object.entries(G.kat.look).filter(([k]) => k !== "hintergrund_farbe" || G.look.hintergrund === "farbe").map(([k, w]) => { const v = G.look[k];
+      return `<div class="wn-row"><span>${E(LN[k] || k)}</span>${w === "farbe" ? `<input type="color" data-rstl="${k}" value="${E(v || (k === "text_farbe" ? "#e8f6ff" : k === "farbe" ? "#22d3ee" : "#061018"))}"><button class="small-btn" data-rst="lookweg" data-k="${k}" ${v === undefined ? "disabled" : ""}>Standard</button>`
+        : `<select data-rstl="${k}">${wie}${(w === "bool" ? ["ja", "nein"] : w).map(o => `<option value="${o}" ${(w === "bool" ? (v === undefined ? "" : v ? "ja" : "nein") : v) === o ? "selected" : ""}>${E(w === "bool" ? (o === "ja" ? "Ja" : "Nein") : SPOT.opt[o] || o)}</option>`).join("")}</select>`}</div>`; }).join("")
+      + `<button class="small-btn" data-rst="lookalle" ${Object.keys(G.look).length ? "" : "disabled"}>Alles wie beim Zifferblatt</button>`;
+  }
+  function vorlHtml() {
+    const v = Object.entries(G.kat.vorlagen), gr = [...new Set(v.map(([, x]) => x.gruppe))];
+    return `<div class="dsd-chips rst-vgr">${["", ...gr].map(g => `<button class="dsd-chip ${g === G.vgr ? "on" : ""}" data-rst="vgr" data-g="${E(g)}" aria-pressed="${g === G.vgr}">${E(g || `Alle ${v.length}`)}</button>`).join("")}</div>
+      <div class="rst-vorl">${v.filter(([, x]) => !G.vgr || x.gruppe === G.vgr).map(([k, x]) => `<button class="rst-vk" data-rst="vorlage" data-v="${k}"><img src="/j/rund/start/vorlage.png?v=${k}" alt="" loading="lazy" width="110" height="110"><span>${E(x.name)}</span></button>`).join("")}</div>`;
+  }
   function opts() {
     const o = q(".dsd-opts"); if (!o) return;
     const e = G.felder[G.sel], gr = {};
@@ -28762,34 +28887,50 @@ const RSTART = (() => {
     o.innerHTML = `<label class="r1-chk rst-an"><input type="checkbox" class="switch" data-rst="an" ${G.an ? "checked" : ""}> <span>Eigene Startseite verwenden</span></label>
       <p class="hint">Zieh die Elemente im Bild dorthin, wo du sie haben willst. Antippen wählt ein Element aus. Das Display übernimmt jede Änderung sofort.</p>
       ${e ? `<div class="rst-karte"><div class="rst-kopf"><b>${E(name(e))}</b><button class="icon-btn" data-rst="fertig" aria-label="Auswahl schließen">✕</button></div>${wertHtml(e)}
-        <div class="wn-row spot-zahl"><span>Größe</span><input type="range" min="40" max="300" step="5" data-rst="g" value="${e.g}"><output>${e.g}</output></div>
+        <div class="wn-row rst-pfeile"><span>Verschieben</span>${[["←", -1, 0, "nach links"], ["→", 1, 0, "nach rechts"], ["↑", 0, -1, "nach oben"], ["↓", 0, 1, "nach unten"]].map(([z, x, y, n]) => `<button class="small-btn" data-rst="schub" data-x="${x}" data-y="${y}" aria-label="Etwas ${n}">${z}</button>`).join("")}</div>
+        <div class="wn-row spot-zahl"><span>Größe</span><input type="range" min="25" max="400" step="5" data-rst="g" value="${e.g}"><output>${e.g}</output></div>
         <div class="wn-row"><span>Farbe</span><input type="color" data-rst="f" value="${e.f || "#e8f6ff"}"><button class="small-btn" data-rst="farbweg" ${e.f ? "" : "disabled"}>Standard</button></div>
         <div class="wn-row"><span>Antippen</span><select data-rst="t"><option value="">${e.art === "ha" ? "Schalten" : "Nichts Eigenes"}</option>${Object.entries(SPOT.tun).filter(([k]) => k !== "nichts" && G.kat.tippen.includes(k)).map(([k, n]) => `<option value="${k}" ${e.t === k ? "selected" : ""}>${E(n)}</option>`).join("")}</select></div>
-        <div class="rst-knoepfe"><button class="small-btn" data-rst="mx">Waagerecht mittig</button><button class="small-btn" data-rst="my">Senkrecht mittig</button><button class="small-btn" data-rst="doppelt" ${voll ? "disabled" : ""}>Verdoppeln</button><button class="small-btn rst-weg" data-rst="weg">Entfernen</button></div></div>` : ""}
+        <div class="rst-knoepfe"><button class="small-btn" data-rst="mx">Waagerecht mittig</button><button class="small-btn" data-rst="my">Senkrecht mittig</button><button class="small-btn" data-rst="hinten" ${G.sel ? "" : "disabled"}>Nach hinten</button><button class="small-btn" data-rst="doppelt" ${voll ? "disabled" : ""}>Verdoppeln</button><button class="small-btn rst-weg" data-rst="weg">Entfernen</button></div></div>` : ""}
       <h4 class="r1-h">Auf der Startseite <small>${G.felder.length} von ${G.kat.hoechstens}</small></h4>
       <div class="dsd-chips">${G.felder.map((x, i) => `<button class="dsd-chip ${i === G.sel ? "on" : ""}" data-rst="wahl" data-i="${i}">${E(name(x))}</button>`).join("") || '<p class="hint">Noch leer. Füge unten etwas hinzu.</p>'}</div>
-      <details class="spot-grp" data-rstg="dazu" ${G.dazu || !G.felder.length ? "open" : ""}><summary>Element hinzufügen</summary>${voll ? '<p class="hint">Es passen keine weiteren Elemente dazu. Entferne erst eins.</p>'
+      <details class="spot-grp" data-rstg="dazu" ${G.auf.has("dazu") ? "open" : ""}><summary>Element hinzufügen</summary>${voll ? '<p class="hint">Es passen keine weiteren Elemente dazu. Entferne erst eins.</p>'
         : Object.entries(gr).map(([n, l]) => `<div class="rst-gr"><span>${E(n)}</span><div class="dsd-chips">${l.map(([k, m]) => `<button class="dsd-chip" data-rst="dazu" data-a="${k}">+ ${E(m)}</button>`).join("")}</div></div>`).join("")}</details>
-      <details class="spot-grp" ${G.felder.length ? "" : "open"}><summary>Mit einer Vorlage anfangen</summary><div class="dsd-chips rst-vorl">${Object.entries(G.kat.vorlagen).map(([k, v]) => `<button class="dsd-chip" data-rst="vorlage" data-v="${k}">${E(v.name)}</button>`).join("")}</div>
-        <p class="hint">Ersetzt, was gerade auf der Startseite steht. Mit „Rückgängig“ kommst du zurück.</p></details>
-      <p class="hint">Hintergrund, Schrift und Farben stellst du unter „Zifferblatt“ ein. Oder sagen: „Pack das Wetter oben auf die Startseite vom runden Display“, „Mach dort die Uhr größer“.</p>`;
+      <details class="spot-grp" data-rstg="vorl" ${G.auf.has("vorl") || !G.felder.length ? "open" : ""}><summary>Vorlagen <small>${Object.keys(G.kat.vorlagen).length}</small></summary>
+        <p class="hint">Antippen ersetzt, was gerade auf der Startseite steht, samt Farben und Hintergrund. Mit „Rückgängig“ kommst du zurück.</p><div class="rst-vbox">${vorlHtml()}</div></details>
+      <details class="spot-grp" data-rstg="look" ${G.auf.has("look") ? "open" : ""}><summary>Farben, Hintergrund und Schrift</summary><div class="rst-look">${lookHtml()}</div>
+        <p class="hint">Gilt nur für deine Startseite. „wie Zifferblatt“ nimmt, was dort eingestellt ist.</p></details>
+      <p class="hint">Geht auch per Sprache: „Pack das Wetter oben auf die Startseite vom runden Display“, „Mach dort die Uhr größer“, „Nimm für die Startseite die Vorlage Mondnacht“.</p>`;
+  }
+
+  /** Optionen neu, aber die Vorlagen bleiben an ihrer Stelle stehen (man probiert mehrere nacheinander). */
+  function neben() {
+    const alt = q(".rst-vbox"), y = alt ? alt.getBoundingClientRect().top : 0; opts(); const neu = q(".rst-vbox"); if (!alt || !neu) return;
+    neu.replaceWith(alt); const c = roller(alt);
+    if (c) c.scrollTop += alt.getBoundingClientRect().top - y;
   }
 
   /* ---- Bedienen ---- */
   function klick(b) {
     const a = b.dataset.rst, e = G.felder[G.sel];
-    if (a === "zurueck") { const h = G.hist.pop(); if (!h) return; G.felder = JSON.parse(h); G.platz = []; G.sel = -1; b.disabled = !G.hist.length; opts(); return geaendert(); }
+    if (a === "zurueck") { const h = G.hist.pop(); if (!h) return; [G.felder, G.look] = JSON.parse(h); G.platz = []; G.sel = -1; b.disabled = !G.hist.length; opts(); return geaendert(); }
     if (a === "wahl") return waehlen(+b.dataset.i);
     if (a === "fertig") return waehlen(-1);
     if (a === "dazu") {
       if (G.felder.length >= G.kat.hoechstens) return;
       merken(); const x = G.kat.arten[b.dataset.a];
-      G.felder.push({ art: b.dataset.a, x: 233, y: frei(), g: 100, f: "", w: "", t: x.tippen }); G.sel = G.felder.length - 1; G.q = ""; G.dazu = false; opts(); return geaendert();
+      const neu = { art: b.dataset.a, x: 233, y: frei(), g: 100, f: "", w: "", t: x.tippen };
+      if (form(neu)) { if (/ring|kranz/.test(neu.art)) { neu.y = 233; neu.g = 220; } G.felder.unshift(neu); G.platz.unshift(undefined); G.sel = 0; } else { G.felder.push(neu); G.sel = G.felder.length - 1; }
+      G.q = ""; G.auf.delete("dazu"); opts(); zeigen(); return geaendert();
     }
-    if (a === "vorlage") { merken(); G.felder = kopie(G.kat.vorlagen[b.dataset.v].felder); G.platz = []; G.sel = -1; opts(); return geaendert(); }
+    if (a === "vorlage") { merken(); const v = G.kat.vorlagen[b.dataset.v]; G.felder = kopie(v.felder); G.look = { ...v.look }; G.platz = []; G.sel = -1; G.auf.add("vorl"); neben(); return geaendert(); }
+    if (a === "vgr") { G.vgr = b.dataset.g; q(".rst-vbox").innerHTML = vorlHtml(); return; }
+    if (a === "lookweg" || a === "lookalle") { merken(); if (a === "lookweg") delete G.look[b.dataset.k]; else G.look = {}; q(".rst-look").innerHTML = lookHtml(); return geaendert(); }
     if (!e) return;
     if (a === "weg") return weg(G.sel);
     if (a === "mx" || a === "my") { merken(); e[a === "mx" ? "x" : "y"] = 233; return geaendert(); }
+    if (a === "schub") { merken(); e.x = Math.max(10, Math.min(456, e.x + 4 * b.dataset.x)); e.y = Math.max(10, Math.min(456, e.y + 4 * b.dataset.y)); return geaendert(); }
+    if (a === "hinten") { merken(); G.felder.unshift(G.felder.splice(G.sel, 1)[0]); G.platz.unshift(G.platz.splice(G.sel, 1)[0]); G.sel = 0; opts(); return geaendert(); }
     if (a === "farbweg") { merken(); e.f = ""; opts(); return geaendert(); }
     if (a === "doppelt") { if (G.felder.length >= G.kat.hoechstens) return; merken(); G.felder.push({ ...e, x: Math.min(440, e.x + 24), y: Math.min(440, e.y + 24) }); G.sel = G.felder.length - 1; opts(); return geaendert(); }
     if (a === "ha") { merken(); e.w = b.dataset.id; G.q = ""; opts(); return geaendert(); }
@@ -28809,8 +28950,18 @@ const RSTART = (() => {
     if (JSON.stringify(neu) !== JSON.stringify(e)) { if (!G.zug) { merken(); G.zug = true; } Object.assign(e, neu); geaendert(); }
     if (ende) { G.zug = false; if (a === "f") { const s = q('[data-rst="farbweg"]'); if (s) s.disabled = !e.f; } if (a === "t" || a === "w") { const k = q(".rst-kopf b"), c = q(`.dsd-chip[data-i="${G.sel}"]`); if (k) k.textContent = name(e); if (c) c.textContent = name(e); } }
   }
+  function lookFeld(b, ende) {
+    const k = b.dataset.rstl, w = G.kat.look[k], v = w === "bool" ? (b.value ? b.value === "ja" : undefined) : b.value || undefined;
+    if (v !== G.look[k]) { if (!G.zug) { merken(); G.zug = true; } if (v === undefined) delete G.look[k]; else G.look[k] = v; geaendert(); }
+    if (ende) { G.zug = false; q(".rst-look").innerHTML = lookHtml(); }
+  }
   const drin = e => e.target.closest && G.el && e.target.closest("#ds-dev") && da();
   document.addEventListener("click", e => { if (!drin(e)) return; const b = e.target.closest("button[data-rst]"); if (b) { e.preventDefault(); klick(b); } });
+  document.addEventListener("click", e => { if (!drin(e) || !e.target.classList.contains("rst-ebene")) return; const i = treffen(e.clientX, e.clientY); if (i >= 0) waehlen(i); });   // knapp daneben getippt
+  document.addEventListener("scroll", () => { if (da()) klein(); }, { capture: true, passive: true });
+  document.addEventListener("toggle", e => { const d = e.target; if (d.matches && d.matches("details[data-rstg]") && da() && G.el.contains(d)) G.auf[d.open ? "add" : "delete"](d.dataset.rstg); }, true);
+  document.addEventListener("input", e => { if (drin(e) && e.target.matches("input[data-rstl]")) lookFeld(e.target, false); });
+  document.addEventListener("change", e => { if (drin(e) && e.target.matches("[data-rstl]")) lookFeld(e.target, true); });
   document.addEventListener("input", e => { if (drin(e) && e.target.matches("[data-rst]:not([type=checkbox]):not(select)")) feld(e.target, false); });
   document.addEventListener("change", e => { if (drin(e) && e.target.matches("[data-rst]") && e.target.dataset.rst !== "hasuche") feld(e.target, true); });
 
@@ -28820,7 +28971,7 @@ const RSTART = (() => {
     const k = e.target.closest(".rst-k"); if (!k) return;
     e.preventDefault(); k.focus({ preventScroll: true });
     const i = +k.dataset.i, f = G.felder[i]; if (!f) return;
-    waehlen(i); G.zieh = { i, x: e.clientX, y: e.clientY, fx: f.x, fy: f.y, m: N / q(".rst-rund").clientWidth, los: false, id: e.pointerId };
+    waehlen(i); G.zieh = { i, x: e.clientX, y: e.clientY, fx: f.x, fy: f.y, m: N / q(".rst-ebene").getBoundingClientRect().width, los: false, id: e.pointerId };
     try { k.setPointerCapture(e.pointerId); } catch {}
   });
   document.addEventListener("pointermove", e => {
@@ -28844,9 +28995,9 @@ const RSTART = (() => {
   document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-rst-auf]")) { e.preventDefault(); SPOT.voice({ tab: "startseite" }); } });
   /* Per Sprache oder an einem anderen Gerät geändert */
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); const a = ev && ev.type === "spot-ansicht" && ev.data && ev.data.geraet === "rund" && ev.data.ansicht;
-      if (!a || !da() || G.offen || G.zieh || Date.now() - (G.eigenT || 0) < 2000 || JSON.stringify([!!a.eigen_an, a.eigen || []]) === JSON.stringify([G.an, G.felder])) { if (a && da() && !G.zieh) malen(); return; }   // späte Meldung zu einer eigenen Änderung dreht nichts zurück
+      if (!a || !da() || G.offen || G.zieh || Date.now() - (G.eigenT || 0) < 2000 || JSON.stringify([!!a.eigen_an, a.eigen || [], a.eigen_look || {}]) === JSON.stringify([G.an, G.felder, G.look])) { if (a && da() && !G.zieh) malen(); return; }   // späte Meldung zu einer eigenen Änderung dreht nichts zurück
       if (!(a.eigen || []).length && !a.eigen_an && !G.an) return;
-      G.an = !!a.eigen_an; G.felder = kopie(a.eigen || []); G.platz = []; G.sel = -1; opts(); malen(); }; }
+      G.an = !!a.eigen_an; G.felder = kopie(a.eigen || []); G.look = { ...(a.eigen_look || {}) }; G.platz = []; G.sel = -1; opts(); malen(); }; }
   return { mount, unmount };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "spot", n: "Echo Spot", i: "i-wave", g: "tools", m: "spot" });
@@ -32067,8 +32218,8 @@ const SETX = (() => {
     ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon", "discord"]],
     ["Mail und Kalender", ["e-mail-konten", "google", "ical-kalender"]],
     ["Smart Home", ["home assistant", "licht-regeln", "ruview"]],
-    ["Internet und Dienste", ["weathernow", "regalblick", "github", "apps und systeme", "apps von devsven"]],
-    ["Medien und Kreatives", ["spotify", "filme", "onedrive", "3d-scan", "avatar"]],
+    ["Apps und Dienste", ["weathernow", "regalblick", "github", "apps und systeme", "apps von devsven"]],
+    ["Medien und Stimme", ["spotify", "filme", "onedrive", "3d-scan", "avatar", "stimme lernen"]],
     ["Server", ["amp-steuerung", "root-server"]],
   ];
   const groupOf = h => { const t = norm(h); for (let i = 0; i < CONN_GROUPS.length; i++) if (CONN_GROUPS[i][1].some(k => t.startsWith(k))) return i; return CONN_GROUPS.length - 1; };
