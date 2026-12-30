@@ -1953,6 +1953,11 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 - **Kalender:** private iCal-Links (nur lesen), einer pro Zeile.
 - **Benachrichtigungen:** Kanal wählbar (Home-Assistant-App, WhatsApp oder beide) und eine Ruhezeit des Servers: nachts nur Push,
   kein Ton und kein Alarm-Licht.
+- **Seite Benachrichtigungen** (Menü → Kommunikation → Benachrichtigungen, am PC und Handy):
+  - *Verlauf:* alle Meldungen der letzten 24 Stunden mit ihren Aktionen und dem, was auf jedem Gerät daraus wurde (angekommen, wartet, nur in der Liste, mit Grund und Knopf zum Beheben).
+  - *Geräte:* für Handy, rundes Display, Echo Spot und Rabbit R1 einzeln an/aus, Nicht stören, Ring, Ton, Anzeigedauer und „Test schicken“.
+  - *Was kommt wohin:* jede Art je Gerät an- oder abwählen. *Ruhezeit und Handy:* Zeiten, Verhalten nachts, Kanal, Uhr.
+  - Sprache: „Warum kam die Meldung nicht am Display an?“, „Mails nicht mehr auf dem runden Display“, „Zeig Meldungen am Display 40 Sekunden“, „Schick einen Test ans Display“, „Ruhezeit von 23 bis 7 Uhr“, „Öffne die Benachrichtigungen“.
 - **Home Assistant:** Adresse, unter der Home Assistant von außen erreichbar ist (z. B. Home Assistant Cloud), und ein
   langlebiges Zugriffstoken. Dazu wählbar: Geräte für die Kachel, Push-Dienst der Handy-App, Licht, das bei Alarm blinkt.
 - **E-Mail-Konten:** beliebig viele Postfächer (z. B. alle Adressen von devsven.de, Gmail, GMX, WEB.DE, IONOS, Telekom, eigene Server).
@@ -2678,6 +2683,7 @@ Notizen, Meldungen, Kameras, Weltuhr, Zähler, Würfel, Lampe, Server, Aussehen,
 - **Mehrere WLANs:** am Display „Alle Funktionen“ → Gerät → WLANs. Netz antippen, Passwort auf der runden Tastatur eintippen, OK. Bis zu 8 merkt es sich und nimmt das stärkste, das gerade da ist. Findet es keins, reicht ein Tipp auf den Bildschirm. Geht auch in Jarvis auf der Karte des Displays unter „WLANs“. Die Passwörter bleiben auf dem Display.
 - **Tastatur:** überall, wo etwas einzugeben ist: „+ Neu“ bei Einkauf, Aufgaben und Notizen, „Andere Zeit“ beim Timer, „Eintippen“ beim Zähler, Name vom Display, Frage an Jarvis. Lange drücken: oberste Reihe gibt Ziffern, s gibt ß, Umschalten stellt Großbuchstaben fest. Am Echo Spot (runder Bildschirm) erscheint dieselbe Tastatur bei jedem Eingabefeld in Jarvis, in den Android-Einstellungen nicht.
 - **Neue Benachrichtigungen** kommen von selbst ins Bild, auch alles, was sonst nur ans Handy geht (Mail, Einkauf, fertige Arbeit, Alarme …): Der Ring leuchtet, die Meldung steht 20 Sekunden groß da, dann kommt die Seite von vorher wieder. Bedienst du das Display gerade, wartet sie kurz. In der Ruhezeit leuchtet der Ring nicht, bei „Nicht stören“ steht sie nur in der Liste.
+- **Kommt sicher an:** Die Anzeigezeit zählt erst, wenn das Bild am Display ist. War das Display kurz ohne WLAN oder gerade in Benutzung, kommt die Meldung danach (bis zu einer Stunde später). Mehrere erscheinen nacheinander. Wie lange eine stehen bleibt und ob ein Ton kommt, stellst du unter Kommunikation → Benachrichtigungen ein.
 - **Benachrichtigungen ansehen:** Seite Meldungen. Antippen öffnet eine, hoch und runter wischen blättert durch alle, nach rechts geht zurück zur Liste. Der große Knopf ist die passendste Aktion (Mail vorlesen, Kamera ansehen, Erledigt …), dazu Vorlesen, alle Aktionen (etwas dazu schreiben, in 10 Minuten nochmal, als Aufgabe merken) und Ausblenden. Links öffnen sich am Handy. Ausgeblendetes lässt sich zurückholen, solange es nicht älter als einen Tag ist.
 - **Neues WLAN oder neue Server-Adresse per USB:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
 - **Meldungen ausblenden:** Aussehen → „Meldungen von oben einblenden“ aus, oder „Blende die Benachrichtigungen auf dem runden Display aus“. Dann leuchtet das Display bei neuen Meldungen nicht auf und zeigt keinen Text.

@@ -17,6 +17,7 @@ Haken, die hud_server.py setzt:
   BEFEHL(text, geraet)       -> async dict wie FRAGE, aber mit fertigem Text (eigene Befehle auf Tasten und Gesten)
   BILD()                     -> eigenes Hintergrundbild (Pillow) oder None
   LOG(text), GEAENDERT()     -> Protokoll, Fenster in Jarvis auffrischen
+  SPUR(g, text, stand, grund) -> was aus einer Meldung wurde: gezeigt, wartet oder liste (Seite Benachrichtigungen)
 
 Die Seiten zum Öffnen (Timer, Musik, Licht …) stehen in jarvis_rund_apps.py, die selbst gestaltete Startseite in jarvis_rund_start.py.
 """
@@ -27,15 +28,18 @@ import datetime as dt
 import hashlib
 import importlib.util
 import math
+import re
 import secrets
 import time
 import zlib
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
 DATEN = ANSICHT = HA_SCHALTEN = FRAGE = STIMME = LADEN = SPEICHERN = FIRMWARE = SEITE_DATEN = TUN = BEFEHL = BILD = None
 LOG = print
+SPUR = None
 
 
 def GEAENDERT():  # noqa: N802
@@ -72,7 +76,9 @@ GRUNDSEITEN = ("uhr", "wetter", "heute", "zuhause", "menue")
 SEITEN_NAMEN = {"uhr": "Uhr", "wetter": "Wetter", "heute": "Heute", "zuhause": "Zuhause", "menue": "Schnellmenü", **APPS.SEITEN_NAMEN}
 SEITEN = tuple(SEITEN_NAMEN)
 WISCHBAR = ("wetter", "heute", "zuhause", *(s for s in APPS.SEITEN_NAMEN if s != "lampe"))  # kann als feste Seite neben der Uhr liegen
-MELDUNG_SEK = 20  # so lange bleibt eine neue Meldung von selbst im Bild
+MELDUNG_SEK = 20  # so lange bleibt eine neue Meldung von selbst im Bild (Einstellung meldung_dauer)
+MELDUNG_KURZ = 8  # … wenn schon die nächste wartet
+MELDUNG_WARTET = 3600  # so lange wird eine Meldung nachgeholt (Display aus, ohne WLAN oder gerade bedient)
 ANTWORT_SEK = 15  # so lange mindestens eine Antwort, dazu die Zeit fürs Vorlesen
 # Was Tippen, Wischen, Tasten und Schütteln auslösen können: Name -> Befehl fürs Gerät (höchstens 15 Zeichen)
 AKTIONEN = {"nichts": "", "sprechen": "sprechen", "jarvis": "sprechen", "menue": "seite:menue", "uhr": "seite:uhr", "mikro": "mikro", "dnd": "dnd",
@@ -275,9 +281,15 @@ def kuerzen(b: Blatt, t: str, px: float, breite: float, art: str) -> str:
     t = " ".join(str(t or "").split())
     if b.breite(t, px, art) <= breite:
         return t
-    while t and b.breite(t + "…", px, art) > breite:
-        t = t[:-1]
-    return t.rstrip() + "…"
+    # Halbieren statt Zeichen für Zeichen abschneiden: Eine lange Meldung brauchte sonst Hunderte Messungen, das Malen dauerte Sekunden
+    da, zu = 0, len(t)
+    while zu - da > 1:
+        m = (da + zu) // 2
+        if b.breite(t[:m] + "…", px, art) <= breite:
+            da = m
+        else:
+            zu = m
+    return t[:da].rstrip() + "…"
 
 
 def umbruch(b: Blatt, t: str, px: float, breite, art: str, zeilen: int) -> list[str]:
@@ -1156,22 +1168,51 @@ def rgb565(bild) -> bytes:
 STD_ZUSTAND = {"laut": 60, "hell": 80, "mikro_aus": False, "dnd": False, "wachwort": True, "drehung": 0}
 GERAETE: dict[str, "Geraet"] = {}
 _geladen = [False]
-_daten_cache: dict = {"t": 0.0, "d": {}}
+MALER = ThreadPoolExecutor(2, thread_name_prefix="rund-maler")  # eigene Fäden: Die allgemeinen sind oft mit wartenden Netz-Anfragen belegt
+_daten_cache: dict = {"t": 0.0, "d": {}, "ab": 0.0}  # t = von wann, ab = was davor geholt wurde, gilt nicht mehr
+_daten_schloss = asyncio.Lock()
 
 
-async def daten(frisch: bool = False) -> dict:
-    if frisch or time.time() - _daten_cache["t"] > 40:
-        try:
-            _daten_cache.update(d=await DATEN() if DATEN else {}, t=time.time())
-        except Exception as exc:  # noqa: BLE001
-            LOG(f"Rundes Display: Daten fehlen ({exc})")
-            _daten_cache["t"] = time.time() - 30
+async def daten(frisch: bool = False, warten: bool = True) -> dict:
+    """Wetter, Termine, HA … Holen kann Sekunden dauern. warten=False: sofort nehmen, was da ist (fürs Tippen und für Antworten)."""
+    if not warten and _daten_cache["d"]:
+        return _daten_cache["d"]
+    seit = time.time()
+    if frisch or seit - _daten_cache["t"] > 40:
+        async with _daten_schloss:
+            if _daten_cache["t"] < seit and (frisch or seit - _daten_cache["t"] > 40):  # sonst hat es gerade jemand anders geholt
+                beginn = time.time()
+                try:
+                    d = await DATEN() if DATEN else {}
+                    _daten_cache.update(d=d, t=beginn if beginn >= _daten_cache["ab"] else 0.0)
+                except Exception as exc:  # noqa: BLE001
+                    LOG(f"Rundes Display: Daten fehlen ({exc})")
+                    _daten_cache["t"] = time.time() - 30
     return _daten_cache["d"]
+
+
+def meldung_merken(text: str, kennung: str) -> None:
+    """Neueste Meldung für die Uhr merken, ohne die übrigen Daten neu zu holen."""
+    _daten_cache["d"] = {**(_daten_cache["d"] or {}), "meldung": text, "meldung_id": kennung}
 
 
 def vergessen():
     """Beim nächsten Malen die Daten frisch holen."""
-    _daten_cache["t"] = 0.0
+    _daten_cache.update(t=0.0, ab=time.time())
+
+
+SATZ_ENDE = re.compile(r"(?<=[a-zäöüß0-9)\"“][.!?…])(?<!\d\.)\s+(?=[A-ZÄÖÜ0-9„\"])")
+
+
+def saetze(text: str) -> list[str]:
+    """Text in Stücke zum Sprechen: das erste kurz, damit es schnell losgeht, danach etwas längere."""
+    aus: list[str] = []
+    for s in SATZ_ENDE.split(text.strip()):
+        if aus and (len(aus[-1]) < 25 or (len(aus) > 1 and len(aus[-1]) + len(s) < 160)):
+            aus[-1] += " " + s
+        elif s:
+            aus.append(s)
+    return aus
 
 
 def ansicht() -> dict:
@@ -1203,12 +1244,17 @@ class Geraet:
         self.gesten: dict[str, dict] = {}    # Seite -> wohin Wischen dort blättert (v vor, r rück, z zurück)
         self.beruehrt = 0.0
         self.klingelt: dict | None = None    # Timer oder Wecker, der gerade klingelt
-        self.meldung: dict | None = None     # Meldung, die gerade von selbst im Bild ist: id, bis, vor (Seite davor)
+        self.meldung: dict | None = None     # Meldung, die gerade von selbst im Bild ist: id, bis, vor (Seite davor), da (seit wann das Gerät sie hat)
+        self.wartet: list[dict] = []         # Meldungen, die noch kommen: finden, text, t
         self.kurz: dict | None = None        # Antwort oder Fokus-Ende, gerade von selbst im Bild: seite, bis, vor
         self.vorher = ("uhr", "")            # letzte Seite, die der Nutzer offen hatte (id, arg)
         self.horcht = 0                      # so viele Takt-Anfragen warten gerade
-        self.wartet: dict | None = None      # Meldung, die kommt, sobald niemand mehr am Display ist: finden, t
         self.gemeldet: dict[str, float] = {} # Text -> wann gemeldet (dieselbe Meldung nicht zweimal)
+        self.daten_nr = 0                    # zählt jedes Holen von Seiten-Daten: Langsames, Altes überschreibt nie Neueres
+        self.gemalt_nr: dict[str, int] = {}
+        self.reihe: dict[str, asyncio.Task] = {}  # laufende Ereignisse, je Seite eins nach dem anderen
+        self.malt: asyncio.Task | None = None
+        self.nochmal = False
         APPS.zustand(self)
 
     @property
@@ -1279,33 +1325,65 @@ class Geraet:
         return seiten_liste(a, 3 if self.stufe() < 2 else max(3, min(8, int(self.info.get("pl") or 9) - 6)))
 
     async def seite_daten(self, seite: str, arg: str = "") -> dict:
+        neu = {}
+        if SEITE_DATEN:
+            try:
+                neu = await asyncio.wait_for(SEITE_DATEN(seite, self, arg), 12) or {}
+            except Exception as exc:  # noqa: BLE001
+                LOG(f"Rundes Display: Seite {seite} ohne Daten ({type(exc).__name__} {exc})")
         x = {**APPS.zustand(self), "arg": arg, "live": self.live(), "timer": [], "stufe": self.stufe() if self.online() else 3}
         if self.klingelt:
             x["klingel"] = self.klingelt
-        if SEITE_DATEN:
-            try:
-                x.update(await asyncio.wait_for(SEITE_DATEN(seite, self, arg), 12) or {})
-            except Exception as exc:  # noqa: BLE001
-                LOG(f"Rundes Display: Seite {seite} ohne Daten ({type(exc).__name__} {exc})")
-        return x
+        return {**x, **neu}
 
-    async def zeichnen(self, frisch: bool = False, nur: str = ""):
-        """Alle Seiten neu malen (nur = bloß diese eine). Die Uhr gleich auch für die nächste Minute, dann springt sie pünktlich um."""
+    def _zu_malen(self, a: dict, nur: str) -> tuple[list[str], list[str], list[str]]:
+        """Feste Seiten, alle Seiten, und welche davon jetzt neu gemalt werden."""
+        if int(self.z.get("drehung") or 0) != self.gemalt_dreh:  # nie gedrehte und ungedrehte Seiten mischen
+            nur = ""
+        liste = self.wisch(a)
+        if self.offen and self.offen["id"] in liste:
+            self.offen = None
+        seiten = [*liste, "menue"] + (["klingel"] if self.klingelt else [self.offen["id"]] if self.offen else [])
+        alt = {e["id"] for e in self.seiten}
+        return liste, seiten, [s for s in seiten if not nur or s == nur or s not in alt]
+
+    def _braucht(self, a: dict, nur: str) -> list[tuple]:
+        return [(s, self.arg_von(s), (self.klingelt or {}).get("id")) for s in self._zu_malen(a, nur)[2] if s in APPS.MALEN or (s == "uhr" and START.braucht(a, "timer", "akku"))]
+
+    async def zeichnen(self, frisch: bool = False, nur: str = "", warten: bool = True):
+        """Alle Seiten neu malen (nur = bloß diese eine). Die Uhr gleich auch für die nächste Minute, dann springt sie pünktlich um.
+        Geholt wird vorher und ohne Schloss: Eine langsame Seite (Kamera, Musik, Kalender) hält so kein Tippen und keine Antwort auf."""
+        d = await daten(frisch, warten and not nur)
+        geholt: dict[tuple, tuple[int, dict]] = {}
+        while not await self._malen(d, nur, geholt):
+            fehlt = [k for k in self._braucht(ansicht(), nur) if k not in geholt]
+            self.daten_nr += 1
+            nr = self.daten_nr
+            for k, x in zip(fehlt, await asyncio.gather(*[self.seite_daten(k[0], k[1]) for k in fehlt])):
+                geholt[k] = (nr, x)
+
+    async def _malen(self, d: dict, nur: str, geholt: dict) -> bool:
+        """Malen und übernehmen. False = inzwischen ist eine andere Seite dran, für die noch Daten fehlen."""
         async with self.schloss:
-            a, d = ansicht(), await daten(frisch)
+            a = ansicht()
+            braucht = self._braucht(a, nur)
+            if any(k not in geholt for k in braucht):
+                return False
             t = jetzt()
             t0 = t.replace(second=0, microsecond=0)
             z, dreh = dict(self.z), int(self.z.get("drehung") or 0)
-            if dreh != self.gemalt_dreh:  # nie gedrehte und ungedrehte Seiten mischen
+            if dreh != self.gemalt_dreh:
                 nur = ""
             antwort = self.antwort if self.antwort and (time.time() - self.antwort["t"] < 180 or self.info.get("seite") == self.antwort["id"]) else None
-            liste = self.wisch(a)
-            if self.offen and self.offen["id"] in liste:
-                self.offen = None
-            seiten = [*liste, "menue"] + (["klingel"] if self.klingelt else [self.offen["id"]] if self.offen else [])
+            liste, seiten, malen_ = self._zu_malen(a, nur)
             alt = {e["id"]: e for e in self.seiten}
-            malen_ = [s for s in seiten if not nur or s == nur or s not in alt]
-            extra = {s: await self.seite_daten(s, self.arg_von(s)) for s in malen_ if s in APPS.MALEN or (s == "uhr" and START.braucht(a, "timer", "akku"))}
+            extra = {}
+            for k in braucht:
+                s, (nr, x) = k[0], geholt[k]
+                if s in alt and dreh == self.gemalt_dreh and nr < self.gemalt_nr.get(s, 0):
+                    malen_.remove(s)  # inzwischen mit neueren Daten gemalt
+                    continue
+                self.gemalt_nr[s], extra[s] = nr, x
 
             def ziel(k: str) -> str:
                 name, std = {"links": ("wisch_links", "seite"), "rechts": ("wisch_rechts", "vorige"), "hoch": ("wisch_hoch", "apps"), "runter": ("wisch_runter", "menue")}[k]
@@ -1348,7 +1426,7 @@ class Geraet:
                         b = blatt(antwort["id"], a, d, t0, z, antwort)
                         out.append({"id": antwort["id"], "v": packen(b.fertig(), dreh), "f": b.flaechen, "hoch": "uhr", "links": "uhr", "rechts": "uhr", "runter": "menue"})
                 return out
-            neu = await asyncio.to_thread(alle)
+            neu = await asyncio.get_running_loop().run_in_executor(MALER, alle)
             if not nur:
                 self.gemalt = time.time()
             if self.offen:
@@ -1356,6 +1434,22 @@ class Geraet:
             if neu != self.seiten:
                 self.seiten, self.gemalt_dreh = neu, dreh
                 self.wecken()
+            return True
+
+    def nachmalen(self) -> None:
+        """Alles neu malen, aber nebenbei. Kommt währenddessen noch etwas dazu, danach genau ein weiteres Mal."""
+        self.nochmal = True
+        if self.malt and not self.malt.done():
+            return
+
+        async def lauf():
+            while self.nochmal:
+                self.nochmal = False
+                try:
+                    await self.zeichnen(warten=False)
+                except Exception as exc:  # noqa: BLE001
+                    LOG(f"Rundes Display {self.name}: nicht gemalt ({exc})")
+        self.malt = asyncio.create_task(lauf())
 
     def befehl(self, was: str, liste: list[str] | None = None) -> str:
         """Eingestellte Aktion als Text, den das Gerät ausführt."""
@@ -1375,12 +1469,15 @@ class Geraet:
     async def oeffnen(self, seite: str, arg: str = "", zeigen: bool = True, von_selbst: bool = False) -> None:
         """Eine Seite malen und am Gerät zeigen."""
         if not von_selbst:
-            self.meldung = self.kurz = None
+            self.meldung_ab()
+            self.kurz = None
         if seite not in SEITEN and seite != "klingel":
             return
         if seite not in self.wisch(ansicht()) and seite not in ("menue", "klingel"):
-            self.offen = {"id": seite, "arg": arg, "t": time.time(), "gemalt": 0.0}
+            self.offen = o = {"id": seite, "arg": arg, "t": time.time(), "gemalt": 0.0}
             await self.zeichnen(nur=seite)
+            if self.offen is not o:  # beim Laden schon etwas anderes geöffnet
+                return
         elif seite in APPS.MALEN and seite != "klingel":  # liegt fest neben der Uhr: Blättern geht trotzdem
             self.fest = {"id": seite, "arg": arg, "t": time.time()} if arg else None
             await self.zeichnen(nur=seite)
@@ -1404,18 +1501,67 @@ class Geraet:
     def arbeitet(self) -> bool:
         return any(not j["fertig"].is_set() for j in self.jobs.values())
 
-    async def einblenden(self, finden) -> None:
-        """Die neue Meldung groß zeigen, danach zurück zur Seite davor. finden() -> Kennung der Meldung ("" = gibt es nicht mehr)."""
-        if not self.frei():
-            self.wartet = {"finden": finden, "t": time.time()}
-            return
-        self.wartet = None
-        kennung = finden()
-        if not kennung:
-            return
-        await self.seite_fragen()
-        self.meldung, self.kurz = {"id": kennung, "bis": time.time() + MELDUNG_SEK, "vor": self.gerade()}, None
-        await self.oeffnen("meldungen", kennung, von_selbst=True)
+    def spur(self, text: str, stand: str, grund: str = "") -> None:
+        if SPUR and text:
+            SPUR(self, text, stand, grund)
+
+    async def einblenden(self, finden, text: str = "", ring: bool = False, ton: bool = True) -> None:
+        """Eine neue Meldung groß zeigen, danach zurück zur Seite davor. finden() -> Kennung der Meldung ("" = gibt es nicht mehr).
+        Geht es gerade nicht (aus, ohne WLAN, wird bedient, eine andere steht da), wartet sie und kommt danach."""
+        self.wartet = [*self.wartet, {"finden": finden, "text": text, "ring": ring, "ton": ton, "t": time.time()}][-10:]
+        if not self.online():
+            self.spur(text, "wartet", "Display ist gerade nicht verbunden, sie kommt danach")
+        elif not self.frei():
+            self.spur(text, "wartet", "Display wird gerade benutzt, sie kommt gleich danach")
+        elif not await self.meldung_weiter():
+            self.spur(text, "wartet", "eine andere Meldung steht noch da")
+
+    async def meldung_weiter(self) -> bool:
+        """Die nächste wartende Meldung zeigen, wenn es gerade passt."""
+        m, n = self.meldung, time.time()
+        if not self.online() or not self.frei() or (m and not (m["da"] and n - m["da"] >= MELDUNG_KURZ)):
+            return False
+        while self.wartet:
+            w = self.wartet.pop(0)
+            kennung = w["finden"]()
+            if not kennung:  # inzwischen ausgeblendet oder erledigt
+                continue
+            if n - w["t"] > MELDUNG_WARTET or self.z["dnd"]:
+                self.spur(w["text"], "liste", "Nicht stören ist an" if self.z["dnd"] else "Display war zu lange weg")
+                continue
+            await self.seite_fragen()
+            vor, self.kurz = self.gerade(), None  # erst fragen, wo das Display steht: dorthin geht es danach zurück
+            # Die Anzeigezeit (bis) läuft erst, wenn das Bild am Gerät ist: bei schwachem WLAN war sie sonst vorbei, bevor etwas zu sehen war
+            self.meldung = m = {**w, "id": kennung, "bis": None, "vor": vor, "da": 0.0, "empfangen": 0.0, "nr": 0, "seit": n}
+            self.spur(w["text"], "wartet", "ist unterwegs zum Display")
+            await self.oeffnen("meldungen", kennung, von_selbst=True)
+            if self.meldung is not m:  # beim Malen kam jemand dazwischen
+                return True
+            m["nr"], m["seit"] = self.nr, time.time()
+            if w["ring"]:
+                self.auftrag("meldung")
+            if w["ton"] and (art := ansicht().get("meldung_ton") or "aus") != "aus" and self.z["laut"]:
+                self.auftrag("ton", id=self.ton_ablegen(APPS.klingelton(art)))
+            return True
+        return False
+
+    def meldung_da(self) -> None:
+        """Das Gerät hat das Bild der Meldung: ab jetzt zählt die Anzeigezeit."""
+        m = self.meldung
+        if m and not m["da"]:
+            m["da"] = time.time()
+            m["bis"] = m["da"] + (ansicht().get("meldung_dauer") or MELDUNG_SEK)
+            self.spur(m["text"], "gezeigt")
+
+    def bild_geholt(self, v: str) -> None:
+        if self.meldung and any(e["id"] == "meldungen" and e["v"] == v for e in self.seiten):
+            self.meldung_da()
+
+    def meldung_ab(self) -> None:
+        """Etwas anderes geht vor. War die Meldung noch gar nicht zu sehen, kommt sie danach noch einmal."""
+        m, self.meldung = self.meldung, None
+        if m and not m["da"]:
+            self.wartet = [{"finden": m["finden"], "text": m["text"], "ring": False, "ton": False, "t": m["t"]}, *self.wartet]  # geleuchtet hat es schon
 
     async def meldung_zu(self) -> None:
         vor, self.meldung = self.meldung["vor"], None
@@ -1425,8 +1571,10 @@ class Geraet:
 
     async def klingeln(self, was: dict):
         await self.seite_fragen()
-        self.klingelt = {**was, "vor": self.gerade(), "seit": time.time(), "ton": 0.0}
-        self.meldung = self.kurz = None
+        vor = self.gerade()
+        self.meldung_ab()
+        self.kurz = None
+        self.klingelt = {**was, "vor": vor, "seit": time.time(), "ton": 0.0}
         await self.zeichnen(nur="klingel")
         self.auftrag("zeige", seite="klingel")
         self.klingel_ton()
@@ -1462,15 +1610,21 @@ class Geraet:
             self.kurz_zeigen("fokus", MELDUNG_SEK)
             await self.oeffnen("fokus", von_selbst=True)
             return
-        if self.wartet:
-            if n - self.wartet["t"] > 600:  # so lange beschäftigt: steht in der Liste
-                self.wartet = None
-            elif self.frei():
-                await self.einblenden(self.wartet["finden"])
-                return
-        if self.meldung:
-            if n >= self.meldung["bis"]:
+        if self.wartet and await self.meldung_weiter():
+            return
+        if m := self.meldung:
+            if m["bis"] is not None:
+                if n >= m["bis"]:
+                    await self.meldung_zu()
+            elif m["empfangen"] and n - m["empfangen"] > 12:  # Auftrag ist da, kein Bild geholt: das Gerät hatte es schon
+                self.meldung_da()
+            elif n - m["t"] > MELDUNG_WARTET:
+                self.spur(m["text"], "liste", "Display hat sie nicht abgeholt")
                 await self.meldung_zu()
+            elif not m["empfangen"] and n - m["seit"] > 20:  # nichts gehört: noch einmal schicken
+                m["seit"] = n
+                self.auftrag("zeige", seite="meldungen")
+                m["nr"] = self.nr
             self.nachfragen(self.meldung)
             return
         if k := self.kurz:
@@ -1523,24 +1677,29 @@ class Geraet:
                          "meldung": f("ring_farbe_meldung", "#ffc531"), "fehler": "#ef4444", "lautstaerke": f("ring_farbe_lautstaerke", ak), "laden": ak,
                          "mikro": f("ring_farbe_mikro", "#ff3b3b")}}
 
-    async def takt(self, seit: int, ab_auftrag: int, info: dict) -> dict:
+    async def takt(self, seit: int, ab_auftrag: int, info: dict, warten: bool = True) -> dict:
         war = self.online()
         self.gesehen = time.time()
         self.info = {**self.info, **info}
+        if (m := self.meldung) and m["nr"] and ab_auftrag >= m["nr"] and not m["empfangen"]:
+            m["empfangen"] = self.gesehen
         if getattr(self, "frisch", None):
             self.frisch.set()
         for x, s in ((self.meldung, "meldungen"), (self.kurz, (self.kurz or {}).get("seite"))):
             if x and self.info.get("seite") == s:
                 x["sah"] = True
             elif x and x.get("sah"):  # weggewischt: nicht mehr zurückspringen
-                self.meldung = self.kurz = None
+                self.meldung_ab()
+                self.kurz = None
         if not war:
             self.g.update(version=info.get("fw") or "", ip=info.get("ip") or "", gesehen=int(self.gesehen))  # fürs Fenster, wenn es später aus ist
             sichern()
             GEAENDERT()
-        if not self.seiten or time.time() - self.gemalt > 70:
+        if not self.seiten:
             await self.zeichnen()
-        if seit == self.n and not any(x["nr"] > ab_auftrag for x in self.auftraege):
+        elif time.time() - self.gemalt > 70:
+            self.nachmalen()
+        if warten and seit == self.n and not any(x["nr"] > ab_auftrag for x in self.auftraege):
             self.neu.clear()
             self.horcht += 1
             try:
@@ -1550,7 +1709,7 @@ class Geraet:
             finally:
                 self.horcht -= 1
         t = jetzt()
-        aus: dict = {"n": self.n, "versatz": int(t.utcoffset().total_seconds()), "auftrag_ab": 0}
+        aus: dict = {"w": 1, "n": self.n, "versatz": int(t.utcoffset().total_seconds()), "auftrag_ab": 0}
         self.gesehen = time.time()
         if seit != self.n:
             aus.update(vor=self.vorgaben(), seiten=self.seiten)
@@ -1647,6 +1806,30 @@ class Geraet:
         if seite in APPS.MALEN:
             await self.oeffnen(seite, zeigen=not hin)
 
+    def annehmen(self, ev: str, was: str, wert: int, mehr: dict | None = None) -> None:
+        """Ereignis nebenbei erledigen, das Display wartet nicht darauf. Auf derselben Seite (und beim selben HA-Gerät) bleibt die Reihenfolge."""
+        if ev != "netze":
+            self.gesehen = self.beruehrt = time.time()
+        t = was.split(":")
+        k = f"{ev}:{secrets.token_hex(4)}"
+        if ev == "tippen" and t[0] == "x" and len(t) > 2:
+            k = "x:" + (t[2] if t[1] in ("v", "r", "z") else t[1])
+        elif ev == "tippen" and t[0] == "ha":
+            k = was
+        elif ev in ("eingabe", "netze"):
+            k = ev
+        vor = self.reihe.get(k)
+
+        async def lauf():
+            if vor:
+                await asyncio.wait([vor])
+            try:
+                await self.ereignis(ev, was, wert, mehr)
+            except Exception as exc:  # noqa: BLE001
+                LOG(f"Rundes Display {self.name}: {ev} {was[:40]} ging nicht ({type(exc).__name__} {exc})")
+        neu = self.reihe[k] = asyncio.create_task(lauf())
+        neu.add_done_callback(lambda f: self.reihe.pop(k, None) if self.reihe.get(k) is f else None)
+
     async def ereignis(self, ev: str, was: str, wert: int, mehr: dict | None = None):
         mehr = mehr or {}
         if ev == "netze":  # gemerkte WLANs, nur die Namen; das ist keine Berührung
@@ -1658,7 +1841,8 @@ class Geraet:
             return
         self.gesehen = self.beruehrt = time.time()
         if ev in ("tippen", "eingabe"):
-            self.meldung = self.kurz = None  # wer hinfasst, bestimmt selbst, wie lange die Meldung bleibt
+            self.meldung_ab()  # wer hinfasst, bestimmt selbst, wie lange die Meldung bleibt
+            self.kurz = None
         if self.offen:
             self.offen["t"] = self.beruehrt
         if ev in ("laut", "hell"):
@@ -1695,13 +1879,18 @@ class Geraet:
                 erlaubt = [*(ansicht().get("ha") or []), *START.entitaeten(ansicht())]
                 eid = next((e for e in erlaubt if was[3:] in (e, APPS.kurz(e))), "")
                 if eid and eid.split(".")[0] in SCHALTBAR:
+                    schaltet, zeigt = asyncio.create_task(HA_SCHALTEN(eid)), "uhr" if eid in START.entitaeten(ansicht()) else "zuhause"
+                    umdrehen(eid)  # gleich zeigen, was kommt; danach gilt, was HA sagt
+                    await self.zeichnen(nur=zeigt)
                     try:
-                        await HA_SCHALTEN(eid)
+                        await schaltet
                     except Exception as exc:  # noqa: BLE001
                         LOG(f"Rundes Display: {eid} nicht geschaltet ({exc})")
                         self.auftrag("meldung")
                     await asyncio.sleep(0.6)  # HA braucht einen Moment, bis der neue Zustand da ist
-                    await self.zeichnen(frisch=True)
+                    await daten(True)
+                    await self.zeichnen(nur=zeigt)
+                    self.nachmalen()
                 return
             else:
                 return
@@ -1710,7 +1899,8 @@ class Geraet:
         self.merken()
         self.wecken()
         GEAENDERT()
-        await self.zeichnen()
+        await self.zeichnen(nur="menue")
+        self.nachmalen()
 
     async def einstellen(self, neu: dict):
         for k, v in neu.items():
@@ -1729,36 +1919,51 @@ class Geraet:
             self.gemalt = 0.0
         GEAENDERT()
         if self.online():
-            await self.zeichnen()
+            await self.zeichnen(warten=False)
 
     # -- Sprechen
 
     def ton_ablegen(self, pcm) -> str:
-        """pcm = bytes oder Task, der sie liefert."""
+        """pcm = bytes oder eine Liste von Tasks, die je ein Stück liefern."""
         k = secrets.token_hex(6)
         self.toene[k] = pcm
         while len(self.toene) > 6:
             self.toene.popitem(last=False)
         return k
 
-    async def ton(self, k: str) -> bytes:
+    def reden(self, text: str) -> str:
+        """Stimme Satz für Satz bauen, in der Reihenfolge: Der erste ist fertig, lange bevor es der ganze Text wäre."""
+        teile: list[asyncio.Task] = []
+
+        async def bauen(vor, satz):
+            if vor:
+                await asyncio.wait([vor])
+            return await STIMME(satz)
+        for s in saetze(text):
+            teile.append(asyncio.create_task(bauen(teile[-1] if teile else None, s)))
+        return self.ton_ablegen(teile)
+
+    async def ton(self, k: str, teil: int | None = None) -> bytes | None:
+        """Ein Stück davon (teil) oder alles am Stück (ältere Firmware). None = zu Ende oder unbekannt."""
         p = self.toene.get(k)
-        if isinstance(p, (bytes, bytearray)):
-            return bytes(p)
-        if p is None:
-            return b""
-        try:
-            return await p
-        except Exception as exc:  # noqa: BLE001
-            LOG(f"Rundes Display: keine Stimme ({exc})")
-            return b""
+        teile = p if isinstance(p, list) else [] if p is None else [p]
+        if teil is not None:
+            teile = teile[teil:teil + 1] if teil >= 0 else []
+        aus = b""
+        for t in teile:
+            try:
+                aus += t if isinstance(t, (bytes, bytearray)) else await asyncio.shield(t)
+            except Exception as exc:  # noqa: BLE001
+                LOG(f"Rundes Display: keine Stimme ({exc})")
+        return aus if teile else None
 
     async def antwort_zeigen(self, frage: str, text: str) -> str:
         sid = "antwort" + str(int(time.time() * 10) % 100000)  # jede Antwort eine eigene Seite, nie kurz die alte zeigen
         self.antwort = {"id": sid, "frage": frage, "text": text, "t": time.time()}
         self.kurz_zeigen(sid, ANTWORT_SEK + len(text) / 12)  # so lange zum Vorlesen und Lesen, danach zurück zur Seite davor
-        self.info["seite"], self.meldung = sid, None
-        await self.zeichnen()
+        self.meldung_ab()
+        self.info["seite"] = sid
+        await self.zeichnen(nur=sid)
         return sid
 
     async def sagen(self, text: str, zeigen: bool = True) -> None:
@@ -1766,14 +1971,12 @@ class Geraet:
         text = " ".join(str(text or "").split())[:900]
         if not text:
             return
-        ton = asyncio.create_task(STIMME(text))
+        ton = "" if self.z["dnd"] and zeigen else self.reden(text)
         await self.seite_fragen()
         sid = await self.antwort_zeigen("", text)
         self.auftrag("zeige", seite=sid)
-        if self.z["dnd"] and zeigen:
-            ton.cancel()
-            return
-        self.auftrag("ton", id=self.ton_ablegen(ton))
+        if ton:
+            self.auftrag("ton", id=ton)
 
     def sprich(self, pcm: bytes) -> str:
         k = secrets.token_hex(6)
@@ -1792,9 +1995,9 @@ class Geraet:
             text = (r.get("text") or "").strip()
             if text:
                 sag = (r.get("sag") or text).strip()
-                ton = asyncio.create_task(STIMME(sag))
+                ton = self.reden(sag)
                 aus["seite"] = await self.antwort_zeigen(r.get("frage") or "", text)
-                aus["ton"] = self.ton_ablegen(ton)
+                aus["ton"] = ton
                 aus["weiter"] = bool(r.get("weiter"))
         except asyncio.CancelledError:
             pass
@@ -1822,7 +2025,7 @@ class Geraet:
         return {"id": self.id, "name": self.name, "online": self.online(), "gesehen": int(self.gesehen or self.g.get("gesehen") or 0),
                 "version": str(i.get("fw") or self.g.get("version") or "").strip('"'), "ip": i.get("ip") or self.g.get("ip") or "", "rssi": i.get("rssi"),
                 "laeuft": i.get("an"), "sr": i.get("sr"), "mikro": i.get("mikro"), "codec": i.get("codec"), "heap": i.get("heap"), "psram": i.get("psram"),
-                "seit": self.g.get("seit"), "zustand": self.z, "akku": i.get("akku"), "laedt": i.get("laedt"), "stufe": self.stufe(), "netze": self.g.get("netze") or [], "wlan_an": self.g.get("wlan_an") or "", "update": i.get("update") or "",
+                "seit": self.g.get("seit"), "zustand": self.z, "akku": i.get("akku"), "laedt": i.get("laedt"), "ms": i.get("ms"), "stufe": self.stufe(), "netze": self.g.get("netze") or [], "wlan_an": self.g.get("wlan_an") or "", "update": i.get("update") or "",
                 "aktualisiert": bool(self.update_ab and time.time() - self.update_ab < 240)}
 
 
@@ -1918,15 +2121,26 @@ def pruefen(kopf: str, geraet: str) -> Geraet | None:
     return g if g.g.get("token") and secrets.compare_digest(h, g.g["token"]) else None
 
 
+def umdrehen(eid: str) -> None:
+    """HA-Wert in den gemerkten Daten schon umschalten, bevor HA es bestätigt."""
+    d = _daten_cache["d"] or {}
+    for x in [*(d.get("ha") or []), *(d.get("ha_eigen") or {}).values()]:
+        if x.get("id") == eid and x.get("roh") in ("on", "off"):
+            x["roh"], x["wert"] = ("off", "Aus") if x["roh"] == "on" else ("on", "An")
+
+
 async def alle_zeichnen(frisch: bool = False):
+    """Erst mit dem, was da ist (neues Aussehen sofort), dann mit frischen Daten."""
     laden()
     if frisch:
-        _daten_cache["t"] = 0
+        vergessen()
     for g in list(GERAETE.values()):
         if g.online():
             g.wecken()
             try:
-                await g.zeichnen()
+                await g.zeichnen(warten=False)
+                if frisch:
+                    await g.zeichnen()
             except Exception as exc:  # noqa: BLE001
                 LOG(f"Rundes Display {g.name}: nicht gemalt ({exc})")
 

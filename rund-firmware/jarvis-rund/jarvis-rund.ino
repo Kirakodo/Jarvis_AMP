@@ -43,7 +43,9 @@ static int finde(const char *id) {   // unter Sperre
 static void geheZu(const char *id) {
   if (!id || !*id) return;
   Sperre s;
-  if (finde(id) < 0) return;
+  int i = finde(id);
+  if (i < 0) return;
+  if (strcmp(id, "uhr") && !bildDa(z.seiten[i].v)) { strlcpy(z.zeige, id, sizeof z.zeige); return; }  // lädt noch: kommt, sobald das Bild da ist
   strlcpy(seite, id, sizeof seite);
   strlcpy(z.zeigt, seite, sizeof z.zeigt);
   z.neuMalen = 1;
@@ -96,6 +98,41 @@ static void hinweisMalen(Streifen &s, const char *t) {
   rechteck(s, 233 - b / 2, 372, b, 46, 23, 0x0B1624, 235);
   text(s, KLEIN, t, 233, 404, 0xE6F6FF, 255);
 }
+// Ans Display geht nur, was sich geändert hat: ganze Bilder streifenweise mit Prüfsumme, Animationen nur mit dem Stück, das sich bewegt.
+static uint32_t summen[(HOCH + STREIFEN - 1) / STREIFEN];  // was in jedem Streifen gerade zu sehen ist, 0 = unbekannt
+static void streifenRaus(int y, int h) {
+  const uint32_t *w = (const uint32_t *)streifen;
+  uint32_t p = 2166136261u;
+  for (int n = BREIT * h / 2; n > 0; n--) { p = (p ^ *w++) * 16777619u; p ^= p >> 15; }
+  p |= 1;
+  uint32_t &war = summen[y / STREIFEN];
+  if (war == p) return;
+  war = p;
+  lcd->draw16bitRGBBitmap(0, y, streifen, BREIT, h);
+}
+static void stueckRaus(int y, int h, int x0, int x1) {
+  static uint16_t paket[1024];  // so viel schickt die Bibliothek auf einmal
+  int w = x1 - x0, n = 0;
+  summen[y / STREIFEN] = 0;
+  lcd->startWrite();
+  lcd->writeAddrWindow(x0, y, w, h);
+  for (int j = 0; j < h; j++) {
+    if (n + w > 1024) { bus->writePixels(paket, n); n = 0; }
+    memcpy(paket + n, streifen + j * BREIT + x0, w * 2);
+    n += w;
+  }
+  bus->writePixels(paket, n);
+  lcd->endWrite();
+}
+// Zeile q des Bildes, um vx verschoben, Spalten x0..x1-1; außerhalb des Bildes schwarz
+static void grundZeile(uint16_t *ziel, const uint16_t *bild, int q, int vx, int x0, int x1) {
+  int a = max(x0, vx), e = min(x1, BREIT + vx);
+  if (q < 0 || q >= HOCH || a >= e) { memset(ziel + x0, 0, (x1 - x0) * 2); return; }
+  if (a > x0) memset(ziel + x0, 0, (a - x0) * 2);
+  memcpy(ziel + a, bild + q * BREIT + a - vx, (e - a) * 2);
+  if (x1 > e) memset(ziel + e, 0, (x1 - e) * 2);
+}
+
 static void lokalZeigen(const uint16_t *bild) {  // WLAN-Liste oder Tastatur, schon fertig gemalt: nur noch drehen und ans Display
   char hin[64] = "";
   int dreh;
@@ -105,12 +142,18 @@ static void lokalZeigen(const uint16_t *bild) {  // WLAN-Liste oder Tastatur, sc
     Streifen s = {streifen, y, h, dreh};
     bildStreifen(s, bild);
     if (hin[0]) hinweisMalen(s, hin);
-    lcd->draw16bitRGBBitmap(0, y, streifen, BREIT, h);
+    streifenRaus(y, h);
   }
 }
 
-static void malen() {
-  if (const uint16_t *eigen = lokalBild()) { lokalZeigen(eigen); return; }
+// Was beim letzten Bild zu sehen war: Ist es noch dasselbe, reicht es, das Bewegte neu zu malen.
+struct Zuletzt { const uint16_t *bild; int vx, vy; Phase ph; bool laut, zeiger; uint8_t live; int liveY; float x0, y0, x1, y1; };
+static Zuletzt vorher = {};
+static bool vorherGilt = false;
+
+static void malen(bool ganz) {
+  uint32_t beginn = micros();
+  if (const uint16_t *eigen = lokalBild()) { vorherGilt = false; lokalZeigen(eigen); return; }
   static Vorgaben v;                 // Kopie, damit die Sperre nur kurz gilt
   static Flaeche d;
   const uint16_t *bild = nullptr;
@@ -146,29 +189,59 @@ static void malen() {
   int vx = 0, vy = 0;
   if (v.schutz && uhr) { vx = WEG[(jetzt / 60) % 8][0]; vy = WEG[(jetzt / 60) % 8][1]; }
   Phase ph = z.phase;
-  bool lautZeigen = (int32_t)(z.lautZeigen - millis()) > 0;
+  bool lautZeigen = (int32_t)(z.lautZeigen - millis()) > 0, istDruck = (int32_t)(druckBis - millis()) > 0;
+
+  Zuletzt neu = {bild, vx, vy, ph, lautZeigen, bild && uhr && v.sekundenZeiger, bild ? live.art : (uint8_t)0, live.art ? live.y : 0, 0, 0, 0, 0};
+  if (neu.zeiger) {
+    float w = (sek / 60 + v.drehung / 360.0f) * 6.2831853f, sx = sinf(w), sy = -cosf(w);
+    neu.x0 = MITTE + vx - sx * 26;
+    neu.y0 = MITTE + vy - sy * 26;
+    neu.x1 = MITTE + vx + sx * 178;
+    neu.y1 = MITTE + vy + sy * 178;
+  }
+  if (!vorherGilt || !bild || neu.bild != vorher.bild || vx != vorher.vx || vy != vorher.vy || ph != vorher.ph || lautZeigen != vorher.laut ||
+      neu.zeiger != vorher.zeiger || neu.live != vorher.live || neu.liveY != vorher.liveY) ganz = true;
+  float innen = 999;  // alles weiter außen bewegt sich
+  if (!ganz) {
+    if (lautZeigen || (ph != RUHE && (v.ringAn || ph == LADEN))) innen = ringInnen(v.ring);
+    if (uhr && v.rand) innen = min(innen, 228.0f - v.randDicke);
+    if (neu.live) innen = min(innen, 217.0f);
+  }
 
   for (int y = 0; y < HOCH; y += STREIFEN) {
-    int h = min(STREIFEN, HOCH - y);
+    int h = min(STREIFEN, HOCH - y), n = 0;
+    Spanne teile[6];
+    if (ganz) {
+      teile[n++] = {0, BREIT};
+    } else {
+      if (innen < 233) n = ringSpannen(y, h, innen, teile, n);
+      if (neu.live && neu.live != 3) {  // laufende Zeit in der Mitte, Platz für 0:00:00
+        int hb = textBreite(MITTEL, "00:00:00") / 2 + 6, hh = (MITTEL.auf + MITTEL.ab) / 2 + 6;
+        int xa = 233 - hb, ya = live.y - hh, xe = 233 + hb, ye = live.y + hh;
+        drehHin(v.drehung, xa, ya);
+        drehHin(v.drehung, xe, ye);
+        if (max(ya, ye) >= y && min(ya, ye) < y + h) n = spanneDazu(teile, n, min(xa, xe), max(xa, xe) + 1);
+      }
+      if (neu.zeiger)
+        for (const Zuletzt *k : {(const Zuletzt *)&vorher, (const Zuletzt *)&neu}) {  // wo der Zeiger war und wo er jetzt ist
+          float yo = min(k->y0, k->y1), yu = max(k->y0, k->y1), a = max(yo, y - 3.0f), b = min(yu, y + h + 3.0f);
+          if (a > b) continue;
+          float m = yu - yo > 0.01f ? (k->x1 - k->x0) / (k->y1 - k->y0) : 0;
+          float xa = yu - yo > 6 ? k->x0 + (a - k->y0) * m : k->x0, xb = yu - yo > 6 ? k->x0 + (b - k->y0) * m : k->x1;
+          n = spanneDazu(teile, n, (int)min(xa, xb) - 4, (int)max(xa, xb) + 6);
+        }
+      if (!n) continue;
+    }
     Streifen s = {streifen, y, h, v.drehung};
     if (bild) {
-      for (int j = 0; j < h; j++) {
-        uint16_t *ziel = streifen + j * BREIT;
-        int q = y + j - vy;
-        if (q < 0 || q >= HOCH) { memset(ziel, 0, BREIT * 2); continue; }
-        const uint16_t *z0 = bild + q * BREIT;
-        if (vx >= 0) { memset(ziel, 0, vx * 2); memcpy(ziel + vx, z0, (BREIT - vx) * 2); }
-        else { memcpy(ziel, z0 - vx, (BREIT + vx) * 2); memset(ziel + BREIT + vx, 0, -vx * 2); }
-      }
+      for (int k = 0; k < n; k++)
+        for (int j = 0; j < h; j++) grundZeile(streifen + j * BREIT, bild, y + j - vy, vx, teile[k].x0, teile[k].x1);
     } else {
       memset(streifen, 0, BREIT * h * 2);
       notUhr(s, t);
     }
     if (bild && uhr) {
-      if (v.sekundenZeiger) {
-        float w = (sek / 60 + v.drehung / 360.0f) * 6.2831853f, sx = sinf(w), sy = -cosf(w);
-        linie(s, MITTE + vx - sx * 26, MITTE + vy - sy * 26, MITTE + vx + sx * 178, MITTE + vy + sy * 178, 3, v.zeigerFarbe, 255);
-      }
+      if (neu.zeiger) linie(s, neu.x0, neu.y0, neu.x1, neu.y1, 3, v.zeigerFarbe, 255);
       float r = 229 - v.randDicke / 2.0f;
       if (v.rand == 1) bogen(s, r, v.randDicke, 0, max(0.002f, sek / 60), v.randFarbe, 230);
       else if (v.rand == 2) bogen(s, r, v.randDicke, 0, max(0.004f, (t.tm_min + sek / 60) / 60), v.randFarbe, 230);
@@ -176,14 +249,19 @@ static void malen() {
       else if (v.rand == 4) bogen(s, r, v.randDicke, 0, 1, v.randFarbe, 110);
     }
     if (bild && live.art) liveMalen(s, live, tv.tv_sec + tv.tv_usec / 1e6);
-    if ((int32_t)(druckBis - millis()) > 0) rechteck(s, d.x, d.y, d.w, d.h, 22, 0xFFFFFF, 38);
+    if (istDruck) rechteck(s, d.x, d.y, d.w, d.h, 22, 0xFFFFFF, 38);
     if (lautZeigen) ringMalen(s, v.ring, LAUTSTAERKE, 0, v.laut / 100.0f, v.farbe[LAUTSTAERKE]);
     else if (ph != RUHE && (v.ringAn || ph == LADEN)) ringMalen(s, v.ring, ph, sZeit, z.laut, v.farbe[ph]);
     else if (v.mikroAus && v.ringAn && uhr) bogen(s, 227, 3, 0, 1, v.farbeMikro, 200);
     else if (v.ringRuhe && uhr && !v.rand) ringMalen(s, v.ring, RUHE, 0, 1, v.farbe[RUHE]);
     if (hin[0]) hinweisMalen(s, hin);
-    lcd->draw16bitRGBBitmap(0, y, streifen, BREIT, h);
+    if (ganz) streifenRaus(y, h);
+    else for (int k = 0; k < n; k++) stueckRaus(y, h, teile[k].x0, teile[k].x1);
   }
+  vorher = neu;
+  vorherGilt = true;
+  uint32_t dauer = (micros() - beginn) / 1000;
+  if (ganz) z.msBild = dauer; else z.msTeil = dauer;
 }
 
 // ---------------------------------------------------------------- Bedienen
@@ -225,80 +303,127 @@ static void tun(const char *was) {   // Aktion aus Antippen, Wischen, Taste
   z.neuMalen = 1;
 }
 
+// „Sprechen“ wartet nicht, ob noch ein zweites Tippen kommt: Zuhören beginnt sofort, kommt eins, wird es still verworfen.
+static bool sofort(const char *was) { return !strcmp(was, "sprechen") && !z.vor.mikroAus && tonStatus.mikro && z.online && !lokalOffen(); }
+constexpr uint32_t DOPPELT_MS = 330;
+
+static bool aufFlaeche(int x, int y, Flaeche &f) {
+  Sperre s;
+  int i = finde(seite);
+  if (i >= 0)
+    for (int k = 0; k < z.seiten[i].n; k++) {
+      f = z.seiten[i].f[k];
+      if (x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h) return true;
+    }
+  return false;
+}
 static uint32_t tippSeit = 0;
+static bool tippGetan = false;
 static void getippt(int x, int y) {
   Flaeche f;
+  bool da = aufFlaeche(x, y, f);
+  uint32_t t = millis();
+  if (da) { Sperre s; druck = f; druckBis = t + 120; }
+  if (ohneBild && !z.wlan && einr.token.length()) { wlanOeffnen(); return; }
+  if (da) { tippSeit = 0; tun(f.id); return; }
+  if (tippSeit) {  // zweites Tippen
+    bool getan = tippGetan;
+    tippSeit = 0;
+    if (getan) arbeitStopp();
+    tun(z.vor.doppelt);
+    return;
+  }
+  if (arbeitLaeuft()) { arbeitStopp(); return; }
+  if (strcmp(seite, "uhr")) return;
+  if (!z.vor.doppelt[0]) { tun(z.vor.tippen); return; }
+  tippGetan = sofort(z.vor.tippen);
+  if (tippGetan) tun(z.vor.tippen);
+  tippSeit = t ? t : 1;  // kurz warten, ob noch eins kommt (tippTakt)
+}
+static void tippTakt() {
+  if (tippSeit && millis() - tippSeit > DOPPELT_MS) { tippSeit = 0; if (!tippGetan) tun(z.vor.tippen); }
+}
+
+// Der Finger wird in einem eigenen Task alle 10 ms gelesen, auch während gemalt wird. So geht kein kurzes Tippen verloren.
+struct Probe { int16_t x, y; bool da; uint32_t t; };
+static QueueHandle_t proben;
+static void fingerTask(void *) {
+  bool liegt = false;
+  uint32_t zuletzt = 0;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(10));
+    int16_t x[5], y[5];
+    bool da = finger.getPoint(x, y, 1) > 0;
+    uint32_t t = millis();
+    if (da) {
+      Probe p = {(int16_t)constrain(x[0], 0, 465), (int16_t)constrain(y[0], 0, 465), true, t};
+      if (!liegt) netzWach();
+      liegt = true;
+      zuletzt = t;
+      if (uxQueueSpacesAvailable(proben) > 2) xQueueSend(proben, &p, 0);  // Platz fürs Loslassen bleibt frei
+    } else if (liegt && t - zuletzt > 45) {
+      Probe p = {0, 0, false, t};
+      if (xQueueSend(proben, &p, 0) == pdTRUE) liegt = false;
+    }
+  }
+}
+
+static void wisch(int dx, int dy) {
+  char ziel[24] = "";
   bool da = false;
   {
     Sperre s;
     int i = finde(seite);
-    if (i >= 0)
-      for (int k = 0; k < z.seiten[i].n && !da; k++) {
-        f = z.seiten[i].f[k];
-        da = x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h;
-      }
-    if (da) { druck = f; druckBis = millis() + 160; }
+    if (i >= 0) {
+      Seite &p = z.seiten[i];
+      strlcpy(ziel, abs(dx) > abs(dy) ? (dx < 0 ? p.links : p.rechts) : (dy < 0 ? p.hoch : p.runter), sizeof ziel);
+      da = finde(ziel) >= 0;
+    }
   }
-  if (ohneBild && !z.wlan && einr.token.length()) { wlanOeffnen(); return; }
-  if (da) { tun(f.id); return; }
-  if (arbeitLaeuft()) { arbeitStopp(); return; }
-  if (strcmp(seite, "uhr")) return;
-  if (!z.vor.doppelt[0]) { tun(z.vor.tippen); return; }
-  if (tippSeit) { tippSeit = 0; tun(z.vor.doppelt); }  // zweites Tippen
-  else tippSeit = millis();                            // kurz warten, ob noch eins kommt (tippTakt)
-}
-static void tippTakt() {
-  if (tippSeit && millis() - tippSeit > 330) { tippSeit = 0; tun(z.vor.tippen); }
+  if (da) geheZu(ziel); else tun(ziel);  // Seite oder Befehl
 }
 
-static void fingerTakt() {
-  static bool unten = false, langDa = false, warLokal = false;
+static void fingerProbe(bool da, int px, int py, uint32_t t) {
+  static bool unten = false, erledigt = false, warLokal = false;  // erledigt: lang gedrückt oder schon gewischt
   static int x0, y0, x1, y1;
-  static uint32_t seit = 0, zuletzt = 0;
-  static uint32_t nochmal = 0;
-  if (!fingerDa || millis() < nochmal) return;
-  nochmal = millis() + 12;
-  int16_t x[5], y[5];
-  bool da = finger.getPoint(x, y, 1) > 0;
-  uint32_t t = millis();
+  static uint32_t seit = 0;
   if (da) {
-    int px = constrain(x[0], 0, 465), py = constrain(y[0], 0, 465);
     drehWeg(z.vor.drehung, px, py);
-    zuletzt = letzteBeruehrung = t;
+    letzteBeruehrung = millis();
     if (lokalOffen()) { if (unten) return; warLokal = true; x1 = px; y1 = py; lokalFinger(px, py, true); return; }  // unten: lag schon vor dem Öffnen
     if (warLokal) return;  // eben geschlossen, der Finger liegt noch
     x1 = px;
     y1 = py;
-    if (!unten) { unten = true; langDa = false; x0 = px; y0 = py; seit = t; }
-    if (!langDa && t - seit > 650 && abs(x1 - x0) < 25 && abs(y1 - y0) < 25) { langDa = true; if (ohneBild && !z.wlan && einr.token.length()) wlanOeffnen(); else tun(z.vor.lang); }
-  } else if (warLokal && t - zuletzt > 45) {
-    unten = false;
-    warLokal = false;
-    if (lokalOffen()) lokalFinger(x1, y1, false);
-  } else if (unten && t - zuletzt > 45) {
-    unten = false;
-    int dx = x1 - x0, dy = y1 - y0;
-    if (langDa || lokalOffen()) return;
-    if (abs(dx) < 25 && abs(dy) < 25) { getippt(x0, y0); return; }
-    if (abs(dx) < 55 && abs(dy) < 55) return;
-    char ziel[24] = "";
-    bool da2 = false;
-    {
-      Sperre s;
-      int i = finde(seite);
-      if (i >= 0) {
-        Seite &p = z.seiten[i];
-        strlcpy(ziel, abs(dx) > abs(dy) ? (dx < 0 ? p.links : p.rechts) : (dy < 0 ? p.hoch : p.runter), sizeof ziel);
-        da2 = finde(ziel) >= 0;
-      }
+    if (!unten) {
+      unten = true; erledigt = false; x0 = px; y0 = py; seit = t;
+      Flaeche f;
+      if (aufFlaeche(px, py, f)) { Sperre s; druck = f; druckBis = millis() + 700; }  // leuchtet schon beim Berühren
     }
-    if (da2) geheZu(ziel); else tun(ziel);  // Seite oder Befehl
+    if (erledigt) return;
+    int dx = x1 - x0, dy = y1 - y0;
+    if (abs(dx) >= 25 || abs(dy) >= 25) druckBis = millis();
+    if (abs(dx) >= 55 || abs(dy) >= 55) { erledigt = true; wisch(dx, dy); }  // schon beim Wischen, nicht erst beim Loslassen
+    else if (t - seit > 650 && abs(dx) < 25 && abs(dy) < 25) {
+      erledigt = true;
+      druckBis = millis();
+      if (ohneBild && !z.wlan && einr.token.length()) wlanOeffnen(); else tun(z.vor.lang);
+    }
+  } else if (warLokal) {
+    unten = warLokal = false;
+    if (lokalOffen()) lokalFinger(x1, y1, false);
+  } else if (unten) {
+    unten = false;
+    if (!erledigt && !lokalOffen() && abs(x1 - x0) < 25 && abs(y1 - y0) < 25) getippt(x0, y0);
   }
+}
+static void fingerTakt() {
+  Probe p;
+  while (proben && xQueueReceive(proben, &p, 0) == pdTRUE) fingerProbe(p.da, p.x, p.y, p.t);
 }
 
 static void tasteTakt() {  // BOOT-Taste: kurz, doppelt und lang sind in Jarvis einstellbar
   static uint32_t seit = 0, einmal = 0;
-  static bool lang = false;
+  static bool lang = false, getan = false;
   bool unten = digitalRead(P_BOOT) == LOW;
   uint32_t t = millis();
   if (unten && !seit) { seit = t; lang = false; }
@@ -307,12 +432,12 @@ static void tasteTakt() {  // BOOT-Taste: kurz, doppelt und lang sind in Jarvis 
     if (!lang && t - seit > 30) {
       letzteBeruehrung = t;
       if (!z.vor.tasteDoppelt[0]) tun(z.vor.taste);
-      else if (einmal) { einmal = 0; tun(z.vor.tasteDoppelt); }
-      else einmal = t;
+      else if (einmal) { einmal = 0; if (getan) arbeitStopp(); tun(z.vor.tasteDoppelt); }
+      else { einmal = t; getan = !arbeitLaeuft() && sofort(z.vor.taste); if (getan) tun(z.vor.taste); }
     }
     seit = 0;
   }
-  if (einmal && !seit && t - einmal > 330) { einmal = 0; tun(z.vor.taste); }
+  if (einmal && !seit && t - einmal > DOPPELT_MS) { einmal = 0; if (!getan) tun(z.vor.taste); }
 }
 
 // ---------------------------------------------------------------- Start
@@ -331,15 +456,22 @@ void setup() {
   lcd->fillScreen(0);
   lcd->setBrightness(160);
   bilderStart();
-  malen();
+  malen(true);
   finger.setPins(P_TP_RST, P_TP_INT);
   fingerDa = finger.begin(Wire, 0x5A, P_SDA, P_SCL);
-  if (fingerDa) { finger.setMaxCoordinates(BREIT, HOCH); finger.setMirrorXY(true, true); }
+  if (fingerDa) {
+    finger.setMaxCoordinates(BREIT, HOCH);
+    finger.setMirrorXY(true, true);
+    proben = xQueueCreate(48, sizeof(Probe));
+  }
+  Wire.setClock(400000);  // alle Teile am I2C können 400 kHz; mit 100 kHz kostet jedes Lesen des Fingers 4 ms
   netzStart();   // vor dem Ton: startet das Wachwort nicht, bleibt das Gerät trotzdem erreichbar
   tonStart();
+  netzMehr();
   bilderMehr();  // erst jetzt ist klar, wie viel Speicher das Wachwort braucht
   teileTun = tun;
   teileStart();
+  if (proben) xTaskCreatePinnedToCore(fingerTask, "finger", 4096, nullptr, 2, nullptr, 1);
 }
 
 void loop() {
@@ -376,8 +508,13 @@ void loop() {
   if (istDruck != warDruck || istLaut != warLaut || istHinweis != warHinweis) z.neuMalen = 1;
   warDruck = istDruck; warLaut = istLaut; warHinweis = istHinweis;
   if (time(nullptr) / 60 != minute) { minute = time(nullptr) / 60; z.neuMalen = 1; }
-  uint32_t pause = z.phase != RUHE ? 40 : (uhr && z.vor.sekundenZeiger) || lebt ? 200 : uhr && z.vor.rand == 1 ? 500 : 10000;
+  uint32_t pause = z.phase != RUHE ? 33 : uhr && z.vor.sekundenZeiger ? 100 : lebt || (uhr && z.vor.rand == 1) ? 200 : 10000;
   if (lokalNeu()) z.neuMalen = 1;
-  if (z.neuMalen || t - gemalt >= pause) { z.neuMalen = 0; gemalt = t; malen(); }
-  delay(4);
+  if (z.neuMalen || t - gemalt >= pause) {
+    bool ganz = z.neuMalen;
+    z.neuMalen = 0;
+    gemalt = t;
+    malen(ganz);
+  }
+  delay(2);
 }

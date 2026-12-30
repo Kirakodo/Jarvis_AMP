@@ -1,3 +1,4 @@
+#pragma GCC optimize("O3")  // Arduino baut sonst auf Größe, hier zählt jedes Pixel
 #include "malen.h"
 #include <math.h>
 #include <stdlib.h>
@@ -5,14 +6,17 @@
 
 uint16_t farbe565(uint32_t c) { return ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x1F); }
 
+static inline __attribute__((always_inline)) void misch(uint16_t &z, int cr, int cg, int cb, int a) {  // a = 1..254
+  int r = (z >> 11) << 3, g = ((z >> 5) & 63) << 2, b = (z & 31) << 3;
+  r += ((cr - r) * a) >> 8;
+  g += ((cg - g) * a) >> 8;
+  b += ((cb - b) * a) >> 8;
+  z = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+}
 void mischen(uint16_t &z, uint32_t c, int a) {
   if (a <= 0) return;
   if (a >= 255) { z = farbe565(c); return; }
-  int r = (z >> 11) << 3, g = ((z >> 5) & 63) << 2, b = (z & 31) << 3;
-  r += (((int)((c >> 16) & 255) - r) * a) >> 8;
-  g += (((int)((c >> 8) & 255) - g) * a) >> 8;
-  b += (((int)(c & 255) - b) * a) >> 8;
-  z = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+  misch(z, (c >> 16) & 255, (c >> 8) & 255, c & 255, a);
 }
 
 void drehHin(int dreh, int &x, int &y) {
@@ -27,12 +31,16 @@ void drehWeg(int dreh, int &x, int &y) { drehHin(dreh ? 360 - dreh : 0, x, y); }
 
 void bildStreifen(Streifen &s, const uint16_t *bild) {
   if (!s.dreh) { memcpy(s.px, bild + s.y0 * BREIT, BREIT * s.h * 2); return; }
-  for (int j = 0; j < s.h; j++)
-    for (int i = 0; i < BREIT; i++) {
-      int a = i, b = s.y0 + j;
-      drehWeg(s.dreh, a, b);
-      s.px[j * BREIT + i] = bild[b * BREIT + a];
-    }
+  // Spalte für Spalte: Bei 90 und 270 Grad liegen die Punkte einer Spalte im Bild nebeneinander, im großen Speicher ist das vielfach schneller
+  for (int i = 0; i < BREIT; i++) {
+    int a = i, b = s.y0, a1 = i, b1 = s.y0 + 1;
+    drehWeg(s.dreh, a, b);
+    drehWeg(s.dreh, a1, b1);
+    const uint16_t *q = bild + b * BREIT + a;
+    const int schritt = (b1 - b) * BREIT + a1 - a;
+    uint16_t *z = s.px + i;
+    for (int j = 0; j < s.h; j++, q += schritt, z += BREIT) *z = *q;
+  }
 }
 
 static inline float grenze(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
@@ -225,23 +233,104 @@ static float ringForm(uint8_t stil, Phase p, float w, float t, float laut) {
   }
 }
 
-void ringMalen(Streifen &s, const Ring &r, Phase p, float t, float laut, uint32_t rgb) {
+float ringInnen(const Ring &r) { return 230 - 9 * r.breite - (r.glanz ? 10 + 8 * r.breite : 0) - 1; }
+
+int spanneDazu(Spanne *l, int n, int x0, int x1) {
+  x0 = (x0 < 0 ? 0 : x0) & ~1;
+  x1 = (x1 + 1) & ~1;
+  if (x1 > BREIT) x1 = BREIT;
+  if (x0 >= x1) return n;
+  for (int i = 0; i < n;) {  // was sich berührt, wird eins
+    if (l[i].x0 > x1 || l[i].x1 < x0) { i++; continue; }
+    if (l[i].x0 < x0) x0 = l[i].x0;
+    if (l[i].x1 > x1) x1 = l[i].x1;
+    l[i] = l[--n];
+    i = 0;
+  }
+  if (n == 6) { l[0] = {0, BREIT}; return 1; }
+  l[n] = {x0, x1};
+  return n + 1;
+}
+int ringSpannen(int y0, int h, float innen, Spanne *l, int n) {
+  float a = fabsf(y0 - MITTE), b = fabsf(y0 + h - 1 - MITTE), nah = a < b ? a : b, fern = a < b ? b : a;
+  if (y0 <= MITTE && y0 + h - 1 >= MITTE) nah = 0;
+  float r2 = 233.0f * 233.0f - nah * nah, i2 = innen * innen - fern * fern;
+  int xa = r2 > 0 ? (int)floorf(MITTE - sqrtf(r2)) : (int)MITTE, xi = i2 > 0 ? (int)ceilf(MITTE - sqrtf(i2)) + 1 : (int)MITTE + 1;
+  n = spanneDazu(l, n, xa, xi);
+  return spanneDazu(l, n, BREIT - xi, BREIT - xa);
+}
+
+// Abstand und Winkel jedes Ringpunkts ändern sich nie. Einmal für ein Viertel ausrechnen, der Rest ist gespiegelt: So kostet ein Bild
+// der Animation nur noch Nachschlagen und Mischen statt Wurzel, Winkel und Form für jeden Punkt.
+constexpr int TEILE = 2048;  // Winkelstufen, der Umfang hat rund 1450 Punkte
+struct Punkt { uint16_t w; uint8_t d; };
+struct Karte { float breite = -1; bool glanz = false; Punkt *p = nullptr; int ab[HOCH / 2 + 1]; int16_t xa[HOCH / 2]; };
+static Karte karte;
+static bool karteBauen(const Ring &r) {
+  if (karte.p && karte.breite == r.breite && karte.glanz == r.glanz) return true;
   float dicke = 9 * r.breite, ra = 230 - dicke / 2, glanz = r.glanz ? 10 + 8 * r.breite : 0;
+  float innen = ra - dicke / 2 - glanz - 1, aussen = ra + dicke / 2 + 1;
+  if (innen < 0) innen = 0;
+  free(karte.p);
+  karte.p = nullptr;
+  for (int lauf = 0; lauf < 2; lauf++) {  // erst zählen, dann füllen
+    int n = 0;
+    for (int y = 0; y < HOCH / 2; y++) {
+      float dy = y - MITTE, a2 = aussen * aussen - dy * dy, i2 = innen * innen - dy * dy;
+      karte.ab[y] = n;
+      karte.xa[y] = 0;
+      if (a2 <= 0) continue;
+      int xa = (int)ceilf(MITTE - sqrtf(a2)), xi = i2 > 0 ? (int)floorf(MITTE - sqrtf(i2)) : (int)MITTE;
+      if (xa < 0) xa = 0;
+      karte.xa[y] = xa;
+      for (int x = xa; x <= xi; x++, n++) {
+        if (!lauf) continue;
+        float dx = x - MITTE, ab = sqrtf(dx * dx + dy * dy), d = grenze(dicke / 2 + 0.5f - fabsf(ab - ra), 0, 1);
+        if (d < 1 && glanz > 0 && ab < ra) {
+          float g = grenze(1 - (ra - dicke / 2 - ab) / glanz, 0, 1);
+          g *= g * 0.38f;
+          if (g > d) d = g;
+        }
+        karte.p[n] = {(uint16_t)((int)(umdrehung(dx, dy) * TEILE + 0.5f) & (TEILE - 1)), (uint8_t)(d * 255 + 0.5f)};
+      }
+    }
+    karte.ab[HOCH / 2] = n;
+    if (!lauf && !(karte.p = (Punkt *)malloc(n * sizeof(Punkt)))) return false;
+  }
+  karte.breite = r.breite;
+  karte.glanz = r.glanz;
+  return true;
+}
+
+void ringMalen(Streifen &s, const Ring &r, Phase p, float t, float laut, uint32_t rgb) {
+  if (!karteBauen(r)) return;
   if (!r.animation && (p == HOERT || p == SPRICHT || p == RUHE)) { t = 0; laut = 1; }
   t *= r.tempo;
-  float dreh = s.dreh / 360.0f;
-  ringPixel(s, ra - dicke / 2 - glanz - 1, ra + dicke / 2 + 1, [&](uint16_t &z, float ab, float w) {
-    float d = grenze(dicke / 2 + 0.5f - fabsf(ab - ra), 0, 1);
-    if (d < 1 && glanz > 0 && ab < ra) {
-      float g = 1 - (ra - dicke / 2 - ab) / glanz;
-      g = grenze(g, 0, 1);
-      g *= g * 0.38f;
-      if (g > d) d = g;
+  static uint16_t kraft[TEILE];  // Helligkeit je Winkel, gilt für alle Streifen eines Bildes
+  static struct { int stil = -1; Phase p; float t, laut, hell; } war;
+  if (war.stil != r.stil || war.p != p || war.t != t || war.laut != laut || war.hell != r.hell) {
+    war.stil = r.stil; war.p = p; war.t = t; war.laut = laut; war.hell = r.hell;
+    for (int i = 0; i < TEILE; i++) {
+      float f = ringForm(r.stil, p, (float)i / TEILE, t, laut) * r.hell * 256;
+      kraft[i] = f > 0 ? (f < 1024 ? f : 1024) : 0;
     }
-    if (d <= 0) return;
-    w -= dreh;
-    if (w < 0) w += 1;
-    float f = ringForm(r.stil, p, w, t, laut);
-    if (f > 0) mischen(z, rgb, (int)(255 * d * f * r.hell));
-  });
+  }
+  const int cr = (rgb >> 16) & 255, cg = (rgb >> 8) & 255, cb = rgb & 255, dreh = s.dreh * TEILE / 360;
+  const uint16_t voll = farbe565(rgb);
+  auto punkt = [&](uint16_t &z, int w, int d) {
+    int a = (d * kraft[(w - dreh) & (TEILE - 1)]) >> 8;
+    if (a >= 255) z = voll; else if (a > 0) misch(z, cr, cg, cb, a);
+  };
+  for (int y = s.y0; y < s.y0 + s.h; y++) {
+    bool unten = y >= HOCH / 2;
+    int q = unten ? HOCH - 1 - y : y;
+    const Punkt *k = karte.p + karte.ab[q], *ende = karte.p + karte.ab[q + 1];
+    uint16_t *l = s.px + (y - s.y0) * BREIT + karte.xa[q], *re = s.px + (y - s.y0 + 1) * BREIT - 1 - karte.xa[q];
+    for (; k < ende; k++, l++, re--) {
+      if (!k->d) continue;
+      int w = unten ? TEILE * 3 / 2 - k->w : k->w;  // gespiegelt an der waagerechten Achse
+      punkt(*l, w, k->d);
+      punkt(*re, TEILE - w, k->d);
+    }
+  }
 }
