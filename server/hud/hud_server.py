@@ -27117,10 +27117,11 @@ async def _t_app_update(a, ctx):
 @_tool("alles_aktualisieren", "Alles auf einmal aktualisieren, in der richtigen Reihenfolge: zuerst den Jarvis-Server (AMP), "
        "danach das Gerät, auf dem gerade gesprochen wird (PC-Programm/HUD oder Handy-App). Was schon aktuell ist, wird "
        "übersprungen. aktion = jetzt | status. Fortschritt zeigt das Gerät oben in einer Leiste, kein Fenster nötig. "
-       "aktion komplett = wirklich ALLES (Komplett-Update, auch über Alexa): Server, Bausteine, KI-Modelle, alle verbundenen PCs/Knoten/Apps, "
-       "Displays, ESP-/ThinkKira-Geräte im WLAN und Home Assistant. komplett_status = wie weit es ist. teil_an | teil_aus = was dazugehört.",
+       "jetzt aktualisiert wirklich ALLES, egal von welchem Gerät (auch über Alexa): Server, Bausteine, KI-Modelle, alle verbundenen PCs/Knoten/Apps "
+       "(Handy, Echo Spot, R1), Helfer-Handys, runde Displays, ESP-/ThinkKira-Geräte im WLAN und Home Assistant. "
+       "komplett_status = wie weit es ist. teil_an | teil_aus = was dazugehört.",
        {"aktion": ("text", False, "jetzt, status, komplett, komplett_status, teil_an oder teil_aus"),
-        "teil": ("text", False, "bei teil_an/teil_aus: server, display, esp, geraete, ha oder ha_neustart")}, "normal")
+        "teil": ("text", False, "bei teil_an/teil_aus: server, display, esp, geraete, helfer, ha oder ha_neustart")}, "normal")
 async def _t_alles_aktualisieren(a, ctx):
     act = _pc_norm(a.get("aktion") or "jetzt").replace(" ", "_")
     if act.startswith(("komplett", "teil")):
@@ -27129,7 +27130,7 @@ async def _t_alles_aktualisieren(a, ctx):
         if act == "komplett_status":
             return {"text": _ku_text()}
         if act.startswith("komplett"):
-            return await ku_start("Sprache")
+            return {**await ku_start("Sprache"), "_client": {"update_all": "start"}}
         teil = _pc_norm(a.get("teil") or "").replace(" ", "_")
         if teil not in KU_TEILE or act not in ("teil_an", "teil_aus"):
             return {"fehler": "Welcher Teil? Möglich: " + ", ".join(f"{k} = {n}" for k, (n, _s) in KU_TEILE.items())}
@@ -27141,10 +27142,9 @@ async def _t_alles_aktualisieren(a, ctx):
         return {"server_installiert": _vname(cur) or "unbekannt", "neuester_stand": _vname(latest) or "unbekannt",
                 "server_update_da": bool(latest) and cur != latest, "neueste_app": v or "unbekannt",
                 "hinweis": "Den Stand von PC und App prüft das Gerät selbst (Einstellungen → Updates)."}
-    if _rund_da():
-        asyncio.create_task(rund_alle_update())
-    return {"ok": True, "text": "Ich prüfe alles und aktualisiere der Reihe nach: erst den Server, dann dieses Gerät. "
-                                "Den Fortschritt siehst du oben.", "_client": {"update_all": "start"}}
+    if (ctx or {}).get("dev") == "discord":
+        return {"fehler": "Das Update geht nicht über Discord."}
+    return {**await ku_start("Sprache"), "_client": {"update_all": "start"}}   # überall dasselbe: der Server führt, alle Geräte
 
 
 # ---------------- Routinen ----------------
@@ -127528,7 +127528,7 @@ async def j_cluster_holen(request: Request):
                 h["warte"].remove(j)
                 j.geholt, j.puls = True, time.time()
                 jobs.append({"id": j.id, "art": j.art, "live": j.live, **j.kopf})
-        if jobs or neu or h.get("befehl") or time.time() >= ende or await request.is_disconnected():
+        if jobs or neu or h.get("befehl") or h.get("app_jetzt") or time.time() >= ende or await request.is_disconnected():
             break
         try:
             await asyncio.wait_for(h["ev"].wait(), max(0.05, min(2.0, ende - time.time())))
@@ -127539,7 +127539,7 @@ async def j_cluster_holen(request: Request):
         neu = int(cfg.get("ts") or 0) > int(st.get("ts") or 0)
     return {"jobs": jobs, "einst": {k: cfg.get(k) for k in ("an", "anteil", "ts")}, "befehl": h.pop("befehl", ""), "wunsch": await _clu_wunsch(hid.startswith("hd-")),
             "llama": _bst_eigen("llamacpp"),
-            **({"app": _handy_app()} if hid.startswith("hd-") else {})}
+            **({"app": {**_handy_app(), **({"jetzt": True} if h.pop("app_jetzt", 0) else {})}} if hid.startswith("hd-") else {})}
 
 
 @app.get("/j/cluster/daten")
@@ -134918,7 +134918,7 @@ _BST_HTML = _CA_HTML.split("</style>")[0].replace("<title>Programm-Steuerung", "
 <div class="top"><h1>Updates</h1><span class="mut" id="kopf"></span></div>
 <div class="wrap"><section class="card"><div class="su" id="su"></div><div class="row" style="margin-top:10px"><button id="b-pruef">Alles prüfen</button><button class="pri" id="b-alle" hidden></button><button id="b-geraete" hidden>PC und App aktualisieren</button></div>
 <div class="mut" id="msg" style="margin-top:8px" role="status"></div></section>
-<section class="card"><h2>Alles auf einmal</h2><div class="mut">Server, alle verbundenen Geräte und Home Assistant, in der richtigen Reihenfolge.</div>
+<section class="card"><h2>Alles auf einmal</h2><div class="mut">Server, alle verbundenen Geräte und Home Assistant, in der richtigen Reihenfolge. Dasselbe macht „Aktualisiere alles“, auch über Alexa.</div>
 <div class="row" style="margin-top:10px"><button class="pri" id="ku-los">Wirklich alles aktualisieren</button></div><div class="mut" id="ku-msg" style="margin-top:8px" role="status"></div><div id="ku-lauf"></div>
 <details style="margin-top:10px"><summary>Was gehört dazu?</summary><div id="ku-teile"></div><div class="mut">Über ein USB-Kabel beschreibt Jarvis dabei nichts von selbst. Minecraft und andere AMP-Instanzen bleiben unberührt.</div></details>
 <details style="margin-top:10px"><summary>Mit Alexa verbinden</summary><ol class="mut" style="padding-left:20px;line-height:1.6">
@@ -143110,20 +143110,21 @@ async def _ollama_stream(model: str, messages: list, max_tokens: int, temperatur
 
 # =====================================================================
 # Komplett-Update (Sven 30.12.: „bei Alexa einen Befehl anlegen und so verknüpfen, dass Jarvis absolut alles aktualisiert“).
-# „Aktualisiere alles“ im HUD steuert das Gerät, das gefragt hat. Alexa hat kein HUD, deshalb führt hier der Server:
+# „Aktualisiere alles“ heißt überall dasselbe (HUD, Sprache, Home Assistant, Alexa). Den Ablauf führt der Server, Alexa hat kein HUD:
 #   1. Server mit Bausteinen und KI-Modellen (startet neu und macht danach hier weiter), 2. runde Displays, 3. ESP-/ThinkKira-Geräte im WLAN,
-#   4. PCs, Knoten, Apps, 5. Home Assistant. PCs und HA kommen zuletzt, weil die Geräte in 2 und 3 über sie erreicht werden.
+#   4. PCs, Knoten, Apps, 5. Helfer-Handys, 6. Home Assistant. PCs und HA kommen zuletzt, weil die Geräte in 2 und 3 über sie erreicht werden.
 # Per USB wird nichts von selbst beschrieben (Geräteschutz). Minecraft, andere AMP-Instanzen und Root-Server gehören nicht dazu.
 # Auslöser: Szene „Jarvis Update“ der HA-Integration (die sieht Alexa), Fenster „Updates“, Sprache, Werkzeug alles_aktualisieren.
 # Stand in kv komplett_update, Auswahl in kv komplett_update_teile.
 # =====================================================================
 _KU_KV, _KU_WAHL = "komplett_update", "komplett_update_teile"
 KU_TEILE = {"server": ("Server, Bausteine, KI-Modelle", True), "display": ("Runde Displays", True), "esp": ("ESP- und ThinkKira-Geräte (WLAN)", True),
-            "geraete": ("PCs, Knoten und Apps", True), "ha": ("Home Assistant (Add-ons, Integrationen, Core)", True),
+            "geraete": ("PCs, Knoten und Apps (Handy, Echo Spot, R1)", True), "helfer": ("Helfer-Handys im Cluster", True), "ha": ("Home Assistant (Add-ons, Integrationen, Core)", True),
             "ha_neustart": ("Home Assistant danach neu starten", False)}
 _KU_ALT = 12 * 3600       # danach gilt ein Lauf als hängengeblieben
 _KU_NEUSTART = 45 * 60    # so lange darf der Server für den Neustart brauchen
 _KU_WARTEN = 180          # so lange nach dem Neustart auf die Geräte warten
+_KU_HELFER = 150         # so lange auf die Helfer-Handys warten (App laden und installieren)
 _KU_TAKT = 2.0
 _ku_task: list = [None]
 
@@ -143199,7 +143200,7 @@ class _KuNeustart(Exception):
 
 
 async def _ku_lauf(z: dict) -> dict:
-    arbeit = {"server": _ku_server, "display": _ku_display, "esp": _ku_esp, "geraete": _ku_geraete, "ha": _ku_ha}
+    arbeit = {"server": _ku_server, "display": _ku_display, "esp": _ku_esp, "geraete": _ku_geraete, "helfer": _ku_helfer, "ha": _ku_ha}
     try:
         for s in z["schritte"]:
             if s["status"] in ("fertig", "fehler"):
@@ -143353,6 +143354,41 @@ async def _ku_geraete(z: dict, s: dict) -> str:
     return t
 
 
+def _ku_zahlen(v: str) -> tuple:
+    return tuple(int(x) for x in _re.findall(r"\d+", str(v or ""))[:4])
+
+
+async def _ku_helfer(z: dict, s: dict) -> str:
+    """Alte Handys im Cluster: Sie holen die neue Helfer-App selbst, hier nur sofort statt irgendwann."""
+    if not (_kv_get("handy_geraete", {}) or {}):
+        return "Keins eingerichtet."
+    try:
+        await _app_latest_version(True)
+    except Exception as exc:  # noqa: BLE001 - dann gilt die zuletzt bekannte Version
+        print(f"[Komplett-Update] App-Version: {exc}", flush=True)
+    neu = _handy_app()["version"]
+    if not neu:
+        raise RuntimeError("Die neueste Helfer-App ist gerade nicht zu ermitteln.")
+    alt = lambda: [g for g in _handy_liste() if g["online"] and _ku_zahlen(g["app"]) < _ku_zahlen(neu)]  # noqa: E731
+    aus = [g["name"] for g in _handy_liste() if not g["online"]]
+    los = alt()
+    for g in los:
+        if h := _clu_helfer.get(g["id"]):
+            h["app_jetzt"] = time.time()
+            h["ev"].set()
+    if los:
+        s["text"] = "Neue App geht an " + ", ".join(g["name"] for g in los)
+        _ku_merken(z)
+    t0 = time.time()
+    while alt() and time.time() - t0 < _KU_HELFER:
+        await asyncio.sleep(_KU_TAKT)
+    offen = {g["id"] for g in alt()}
+    gut, laedt = [g["name"] for g in los if g["id"] not in offen], [g["name"] for g in los if g["id"] in offen]
+    return " ".join(t for t in ("Aktualisiert: " + ", ".join(gut) + "." if gut else "" if los else "Alle verbundenen sind aktuell.",
+                                "Lädt noch und installiert sich gleich selbst: " + ", ".join(laedt) + "." if laedt else "",
+                                "Gerade aus: " + ", ".join(aus) + " (holt es nach, sobald es wieder an ist)." if aus else "") if t)
+
+
 async def _ku_ha(z: dict, s: dict) -> str:
     if not _ha_ready():
         return "Nicht eingerichtet."
@@ -143402,14 +143438,14 @@ _ku_prev_phase2 = phase2_intent
 
 async def phase2_intent(text: str, dev: str):  # noqa: F811 - Komplett-Update: der Server führt, alle Geräte
     if not PREFS_UPSTREAM and not IS_PC and dev != "discord" and not _listen_active(dev):
-        t, say = str(text or ""), ""
+        t, say, los = str(text or ""), "", False
         if _R_KU_STAND.match(t):
             say = _ku_text()
-        elif _R_KU.match(t) or (_is_ha_dev(dev) and _R_UPD_ALL.match(t)):  # über Home Assistant gibt es kein HUD, das den Ablauf führen könnte
+        elif _R_KU.match(t) or _R_UPD_ALL.match(t):  # von jedem Gerät dasselbe, auch über Home Assistant und Alexa
             r = await ku_start("Home Assistant" if _is_ha_dev(dev) else "Sprache")
-            say = r.get("fehler") or r["meldung"]
+            say, los = r.get("fehler") or r["meldung"], bool(r.get("ok"))
         if say:
-            return {"handled": True, "say": say, "display": say}
+            return {"handled": True, "say": say, "display": say, **({"update_all": "start"} if los else {})}
     return await _ku_prev_phase2(text, dev)
 
 

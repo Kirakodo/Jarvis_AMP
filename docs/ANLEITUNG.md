@@ -25,17 +25,13 @@ Ein echtes Zertifikat ist optional und nur aktiv, wenn du es einträgst, siehe [
 
 Updates: In der Instanz auf **Update** klicken. Das lädt immer den neuesten Stand von `main`.
 
-**Alles mit einem Klick:** Im HUD oben auf den Chip **Update** tippen (oder Einstellungen → Updates → „Alles aktualisieren“,
-oder sagen „Aktualisiere alles“). Jarvis prüft selbst und aktualisiert nur, was alt ist: zuerst den Server (Selbst-Update,
-ein paar Minuten Pause), danach das Gerät, auf dem du gerade bist (PC-Programm + HUD auf genau den Stand des Servers,
-bzw. die Handy-App). Der Fortschritt steht oben in einer Leiste. PCs mit automatischen Updates ziehen nach einem
-Server-Update innerhalb von etwa 5 Minuten von selbst nach, aber nie vor dem Server.
-
-**Wirklich alles auf einmal (Komplett-Update):** Fenster **Updates** → **Wirklich alles aktualisieren**, sagen „Aktualisiere wirklich alles“
-oder per [Alexa](#jarvis-in-home-assistant) (Punkt 7). Den Ablauf führt der Server und macht nach seinem Neustart von selbst weiter: Server mit Bausteinen
-und KI-Modellen, runde Displays, ESP-/ThinkKira-Geräte im WLAN, alle verbundenen PCs, Knoten und Apps, zuletzt Home Assistant. Am Ende kommt ein Push.
-Unter „Was gehört dazu?“ lassen sich Teile abwählen. Über ein USB-Kabel beschreibt Jarvis dabei nichts von selbst. Nicht dabei:
-Minecraft, andere AMP-Instanzen und Root-Server.
+**Alles mit einem Klick:** Im HUD oben auf den Chip **Update** tippen, sagen „Aktualisiere alles“, im Fenster **Updates** auf
+**Wirklich alles aktualisieren** oder per [Alexa](#jarvis-in-home-assistant) (Punkt 7). Überall passiert dasselbe, egal von welchem Gerät:
+Den Ablauf führt der Server und macht nach seinem Neustart von selbst weiter. Reihenfolge: Server mit Bausteinen und KI-Modellen, runde Displays,
+ESP-/ThinkKira-Geräte im WLAN, alle verbundenen PCs, Knoten und Apps (Handy, Echo Spot, R1), Helfer-Handys im Cluster, zuletzt Home Assistant.
+Der Fortschritt steht oben in einer Leiste (auf jedem offenen Gerät), am Ende kommt ein Push. Aktualisiert wird nur, was alt ist.
+Geräte, die gerade aus sind, holen es nach, sobald sie wieder an sind. Unter „Was gehört dazu?“ im Fenster Updates lassen sich Teile abwählen.
+Über ein USB-Kabel beschreibt Jarvis dabei nichts von selbst. Nicht dabei: die Uhr-App (von Hand installieren), Minecraft, andere AMP-Instanzen und Root-Server.
 Ein erneutes **Fetch** in AMP ist nur nötig, wenn sich die AMP-Einstellungen selbst ändern.
 Daten in `jarvis/data/` (Gedächtnis, Modelle, Zertifikat, Geräte-Einstellungen) bleiben bei Updates erhalten.
 
