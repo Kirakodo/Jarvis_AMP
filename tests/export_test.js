@@ -49,7 +49,7 @@ const fehler = [], ok = (c, m) => { console.log((c ? "ok   " : "FEHLT ") + m); i
   }, [msgs, art]);
   const T = "Straße, Übergröße, „Zitat“ – 5 € … 😀 👍🏽 " + "Wort ".repeat(60) + "https://beispiel.test/" + "a".repeat(200);
   const mit = [{ role: "user", time: "10:00", content: "Schau dir das an", files: [{ id: 1, name: "eins.jpg" }, { id: 2, name: "zwei.PNG" }, { id: 9, name: "weg.jpg" }, { id: 8, name: "liste.csv" }] },
-    { role: "assistant", time: "10:01", content: "**Gern**\n\n" + (T + "\n").repeat(12) }], ohne = [{ role: "user", time: "10:00", content: "Hallo" }, { role: "assistant", time: "10:01", content: "Guten Tag" }];
+    { role: "assistant", time: "10:01", via: "Testmodell", content: "**Gern**\n\n" + (T + "\n").repeat(12) }], ohne = [{ role: "user", time: "10:00", content: "Hallo" }, { role: "assistant", time: "10:01", content: "Guten Tag" }];
 
   let r = await lauf(mit, { api: 28 }), z = r.spur[0];
   ok(r.spur.length === 1 && z[0] === "teilen" && z[1].endsWith(".pdf") && z[2] === "application/pdf", "neue App: nur die PDF-Datei wird geteilt");
@@ -62,6 +62,7 @@ const fehler = [], ok = (c, m) => { console.log((c ? "ok   " : "FEHLT ") + m); i
   ok(+l.match(/\/Count (\d+)/)[1] >= 3, "mehrere Seiten");
   const text = [...l.matchAll(/<([0-9a-f]+)> Tj/g)].map(m => Buffer.from(m[1], "hex").toString("latin1")).join("\n");
   ok(text.includes("Straße, Übergröße") && text.includes("Bild nicht verfügbar") && text.includes("liste.csv") && !text.includes("**"), "Umlaute, fehlendes Bild und andere Anhänge genannt");
+  ok(text.includes("Jarvis (Testmodell):"), "Modell steht an der Antwort");
   ok(r.meldungen.some(m => m[0].includes("Ein Bild ist nicht mehr da")), "fehlendes Bild wird gemeldet");
   r = await lauf(ohne, { api: 28 }); ok(r.spur.length === 1 && r.spur[0][0] === "teilen" && r.spur[0][1].endsWith(".txt") && Buffer.from(r.spur[0][3], "base64").toString("utf8").includes("Du: Hallo"), "ohne Bilder: Textdatei");
   r = await lauf(mit, { api: 27 }); ok(r.spur.length === 1 && r.spur[0][0] === "speichern" && r.spur[0][1].endsWith(".pdf"), "App von vorher: PDF speichern: " + JSON.stringify(r.spur.map(x => x.slice(0, 2))));

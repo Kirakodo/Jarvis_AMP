@@ -10348,7 +10348,7 @@ async function exportChat() {
   const d = new Date(), pad = n => String(n).padStart(2, "0");
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
   const titel = `Jarvis-Unterhaltung vom ${d.toLocaleString("de-DE")}`, offen = abortCtl ? "(Jarvis arbeitet gerade noch an der Antwort.)" : "";
-  const istBild = f => CHATPDF.IST.test(f.name || ""), wer = m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}:`;
+  const istBild = f => CHATPDF.IST.test(f.name || ""), wer = m => `[${m.time || ""}] ${m.role === "user" ? "Du" : `Jarvis${m.via ? ` (${m.via})` : ""}`}:`;
   let name = `jarvis-unterhaltung-${stamp}.txt`, fehlt = 0;
   const txt = titel + "\n\n" + msgs.map(m => `${wer(m)} ${txtOf(m.content)}${m.files && m.files.length ? `\n(📎 ${m.files.map(f => f.name).join(", ")})` : ""}`).join("\n\n") + "\n" + (offen ? `\n${offen}\n` : "");
   let file = new File([txt], name, { type: "text/plain" });

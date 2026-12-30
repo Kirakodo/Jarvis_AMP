@@ -81,6 +81,7 @@ TESTS: list[dict] = [
     dict(name="Wahrheit und Regeln (Anweisungen erzwungen, richtige KI, „läuft/erledigt“ nur mit Beleg, alle Eingabewege)", cmd=[["py", "tests/wahrheit_test.py"]], s=96),
     dict(name="Regeln im Gehirn (alle Quellen, schalten, Gehirn-Knoten, Sprache, Gedanken in der Gruppe)", cmd=[["py", "tests/regeln_test.py"]], s=60),
     dict(name="Gespräche zum Ziel führen (KI-Ausfall, „Versuche neu“, Neustart, Bitte von selbst nachholen, Ergebnis als Datei oder Link)", cmd=[["py", "tests/zum_ziel_test.py"], ["node", "tests/zum_ziel_hud_test.js"]], s=70),
+    dict(name="Kein Englisch mitten in deutschen Antworten (alle Wege, Titel und Code bleiben)", cmd=[["py", "tests/sprache_test.py"]], s=40),
     dict(name="Nachrichten schreiben (Rückmeldungen, Aussagen gelten, Fragen, Gestrichenes bleibt draußen, alle Bilder)", cmd=[["py", "tests/texte_test.py"]], s=70),
     dict(name="Links immer selbst lesen (JavaScript-Seiten im Browser, jede Formulierung, Ersatzsuche, Heimnetz gesperrt)", cmd=[["py", "tests/link_lesen_test.py"], ["node", "tests/fragebogen_test.js"]], s=75),
     dict(name="Agenten-Kern (Planen, Selbstprüfung, Erfahrungen, Abläufe, Ziele, Sprache)", cmd=[["py", "tests/agent_kern_test.py"]], s=69),

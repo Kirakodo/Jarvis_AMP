@@ -1072,6 +1072,8 @@ Husten, Niesen, Lachen oder Klopfen wecken Jarvis nicht und unterbrechen ihn nic
 - Bei mehreren Bildern liest Jarvis alle, sortiert sie und antwortet auf das neueste.
 - Vor dem Zeigen liest er den Text gegen und bessert höchstens zweimal nach. Bleibt ein Zweifel, sagt er es dazu.
 
+**Kein Englisch mittendrin:** Rutscht der KI in einer deutschen Antwort ein fremdes Wort in den Satz, schreibt Jarvis nur diesen Satz neu. Namen, Titel, Zitate, Code, Übersetzungen und übliche Fremdwörter bleiben.
+
 **Unterhaltung exportieren:** Mit Bildern im Chat entsteht ein PDF, in dem sie enthalten sind, sonst eine Textdatei. Geteilt wird nur die Datei (in der Handy-App ab api 28).
 
 ## Jarvis baut sich selbst neue Funktionen
