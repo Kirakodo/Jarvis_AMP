@@ -36,6 +36,9 @@ OLLAMA_RELEASE = "https://github.com/ollama/ollama/releases"
 TURBO_PORT = 11445
 QWEN4 = "qwen4:35b-a3b"                               # gleicher Name wie in der Ollama-Bibliothek: Server und PC meinen dasselbe Modell
 QWEN4_FREI = "huihui_ai/Qwen4-abliterated:latest"     # dasselbe Modell ohne Ablehnungen (abliteriert)
+# Kleines Modell, das ganz auf eine kleine Karte passt. GTX 980 Ti (30.12.): schreibt 38 Token/s, Qwen 4 dort 15. Einfache Fragen gehen hierhin,
+# schwierige an Qwen 4 (das entscheidet der Server, _clu_leicht). Beide zugleich passen nicht: gewechselt wird in 4 bis 15 Sekunden.
+SCHNELL = "qwen3.5:4b"
 LL_VER = "b13699"
 _LL_BASIS = "https://github.com/ggml-org/llama.cpp/releases/download/"
 _LL = f"{_LL_BASIS}{LL_VER}/"
@@ -55,7 +58,7 @@ _LL_DATEIEN = {
 }
 # Diese Schalter gibt Jarvis llama-server mit. Kennt eine neue Version einen davon nicht, wird sie nicht benutzt.
 _LL_SCHALTER = ("--mmproj", "--no-mmproj-offload", "--alias", "--host", "--port", "--kv-unified", "--moe-cache-fit", "--fit-target", "--no-ui",
-                "--sleep-idle-seconds", "--cache-ram", "--ctx-checkpoints", "--ubatch-size")
+                "--sleep-idle-seconds", "--cache-ram", "--ctx-checkpoints", "--ubatch-size", "--gpu-layers")
 _LL_MUSTER = {("win", "cuda13"): (r"llama-{v}-bin-win-cuda-(13\.\d+)-x64\.zip", "cudart-llama-bin-win-cuda-{c}-x64.zip"),
               ("win", "cuda12"): (r"llama-{v}-bin-win-cuda-(12\.\d+)-x64\.zip", "cudart-llama-bin-win-cuda-{c}-x64.zip"),
               ("win", "vulkan"): (r"llama-{v}-bin-win-vulkan-x64()\.zip", ""),
@@ -130,6 +133,9 @@ _GGUF = {
     (QWEN4_FREI, "Q2"): [(_HF_H + "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf", 16161538144, "2dd6293b2a0976c67f0d4d2051ff144248985bc0e1c81eae67f023b052c70c08"),
                          (_HF_H + "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf", 11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")],
 }
+_GGUF[(SCHNELL, "Q4")] = _GGUF[(SCHNELL, "Q2")] = [
+    ("https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf", 2740937888,
+     "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4")]
 # Augen für Qwen 4 (Bilder ansehen), für beide Fassungen dieselbe Datei
 _BILD = (_HF_Q + "mmproj-Qwen4-35B-A3B-Q8_0.gguf", 614194208, "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491")
 _TURBO_RAM = {"Q4": 24.0, "Q2": 17.0}                 # GB, die wirklich in Arbeits- oder Grafikspeicher liegen müssen
@@ -935,7 +941,15 @@ class Turbo:
     def da(self) -> list:
         if not self.exe.exists():
             return []
-        return [n for n in (QWEN4, QWEN4_FREI) if (f := self.dateien(n)) and all(x.exists() for x in f)]
+        return [n for n in (QWEN4, QWEN4_FREI, *([SCHNELL] if self.schnell_an() else [])) if (f := self.dateien(n)) and all(x.exists() for x in f)]
+
+    def schnell_an(self) -> bool:
+        """Kleines Modell für einfache Fragen: nur auf kleinen Karten (größere sind nicht gemessen) und nur, solange du es willst."""
+        return self.klein() and self.h.wunsch.get("schnell", True) is not False and time.time() - self.merken().get("schnell_fehler", 0) > 86400
+
+    def zuerst(self) -> str:
+        """Dieses Modell liegt bereit, solange nichts anderes verlangt ist."""
+        return SCHNELL if SCHNELL in self.da() else QWEN4
 
     @property
     def auge(self) -> Path:
@@ -962,7 +976,8 @@ class Turbo:
             raise RuntimeError(f"Zu wenig Platz auf der Festplatte für Qwen 4 35B: {b:.0f} GB nötig, {frei:.0f} GB frei.")
         with httpx.Client(timeout=httpx.Timeout(30, read=120), follow_redirects=True) as c:
             self._programm_laden(c)
-            for name, titel in ((QWEN4, "Qwen 4 35B"), (QWEN4_FREI, "Qwen 4 35B ohne Filter")):
+            for name, titel in ((QWEN4, "Qwen 4 35B"), *([(SCHNELL, "Qwen 3.5 4B")] if self.schnell_an() and (SCHNELL, q) in _GGUF else []),
+                                (QWEN4_FREI, "Qwen 4 35B ohne Filter")):
                 if name == QWEN4_FREI and fehlt(name) and fehlt(name) + 15 > self.h.ps.disk_usage(str(self.ordner)).free / 1e9:
                     self.merken(ohne_filter="zu wenig Platz auf der Festplatte")
                     self.h.log("Qwen 4 ohne Filter: zu wenig Platz auf der Festplatte, der Server übernimmt diese Fragen")
@@ -975,11 +990,11 @@ class Turbo:
                         self.h._laden(c, u, teil, summe, f"{titel}, Teil {i} von {len(viele)}")
                         os.replace(teil, ziel)
                 if name == QWEN4:   # sofort benutzbar, die zweite Fassung lädt danach weiter
-                    if self.laeuft() and not self.sieht and not self.aktiv and self.bild_da():
+                    if self.laeuft() and self.geladen != SCHNELL and not self.sieht and not self.aktiv and self.bild_da():
                         self.stopp()   # läuft noch ohne Bild-Datei: neu starten
                     self.h._schritt("Qwen 4 35B startet", 100)
                     if not self.h.grund and not self.h.gpu_grund and self.platz():
-                        self.sicher(QWEN4)
+                        self.sicher(self.zuerst())
                         self.fertig()
         self.versuche = 0
 
@@ -1015,14 +1030,22 @@ class Turbo:
         """So viel Text passt in alle Antworten zusammen. Auf kleinen Karten weniger, sonst ist für das Modell kaum noch Platz."""
         return 24576 if self.klein() else 65536
 
+    def ctx_von(self, name: str) -> int:
+        return 16384 if name == SCHNELL else self.ctx
+
     def nutzbar(self) -> list:
         h = self.h
-        if not h.einst["an"] or h.grund or h.gpu_grund or time.time() < self.pause or not (self.laeuft() or self.platz()):
+        if not h.einst["an"] or h.grund or h.gpu_grund or time.time() < self.pause:
             return []
-        return self.da()
+        gross = (self.laeuft() and self.geladen != SCHNELL) or self.platz()
+        return [n for n in self.da() if gross or n == SCHNELL]
 
     def argumente(self, name: str) -> list:
         # Die Bild-Datei liegt mit auf der Grafikkarte: entsprechend mehr Platz frei lassen. Auf kleinen Karten rechnet die CPU die Bilder.
+        if name == SCHNELL:
+            return ["-m", str(self.dateien(name)[0]), "--alias", name, "--host", "127.0.0.1", "--port", str(TURBO_PORT), "-c", str(self.ctx_von(name)), "-np", "2",
+                    "--kv-unified", "--gpu-layers", "all", "-t", str(max(2, self.h.threads)), "--no-ui", "--sleep-idle-seconds", "1800",
+                    "--cache-ram", "2048", "--ctx-checkpoints", "8"]
         klein = self.klein()
         auge = ["--mmproj", str(self.auge), *(["--no-mmproj-offload"] if klein else [])] if self.bild_da() else []
         stelle = 2 if self.mehr_frei else self.eng   # war der Grafikspeicher einmal voll, geht Reserve vor Tempo
@@ -1062,7 +1085,7 @@ class Turbo:
             if self.eng and time.time() - self.eng_t > 6 * 3600:   # vielleicht ist inzwischen mehr Platz auf der Karte
                 self.eng = 0
             log, arg = self.ordner / "llama.log", self.argumente(name)
-            probe = self.klein() and not self.mehr_frei and self.eng < len(_KLEIN_FREI) - 1
+            probe = name != SCHNELL and self.klein() and not self.mehr_frei and self.eng < len(_KLEIN_FREI) - 1
             try:
                 log.write_bytes(b"")   # sonst liest _passt_nicht noch die Meldung vom letzten Start
             except OSError:
@@ -1081,6 +1104,10 @@ class Turbo:
                         if self._programm_zurueck(" | ".join(z)):
                             self.laedt = ""
                             return self.sicher(name, abbruch)
+                        if name == SCHNELL:   # passt gerade nicht auf die Karte: einen Tag lang macht Qwen 4 wieder alles
+                            self.merken(schnell_fehler=int(time.time()))
+                            self.h.log("Das kleine Modell startet nicht: " + " | ".join(z)[:200])
+                            raise Abbruch("das kleine Modell startet nicht")
                         if self.sieht:   # mit Bild-Datei geht es auf dieser Karte nicht: beim nächsten Mal ohne, Bilder macht dann der Server
                             self.merken(bild_fehler=int(time.time()))
                             self.h.log("Qwen 4 startet mit der Bild-Datei nicht, ab jetzt ohne")
@@ -1147,12 +1174,17 @@ class Turbo:
                 and h.ps.disk_usage(str(self.ordner)).free > 6e9:   # neuere llama.cpp-Version (mit Jarvis oder vom Fenster Updates)
             h.einrichten("turbo")
             return
-        zurueck = self.laeuft() and self.geladen == QWEN4_FREI and not self.aktiv and time.time() - self.zuletzt > 600
+        if self.schnell_an() and QWEN4 in self.da() and SCHNELL not in self.da() and (SCHNELL, self.merken().get("stufe")) in _GGUF and not self.aktiv and self.versuche < 3 \
+                and time.time() - self.versuch_t > 1800 and h.ps.disk_usage(str(self.ordner)).free > 8e9:   # vor dem 30.12. eingerichtet: 2,7 GB nachladen
+            h.einrichten("turbo")
+            return
+        ziel = self.zuerst()
+        zurueck = self.laeuft() and self.geladen != ziel and not self.aktiv and time.time() - self.zuletzt > (300 if ziel == SCHNELL else 600)
         neu = not self.laeuft() and time.time() - self.gestoppt > 120
-        if (zurueck or neu) and not self.laedt and QWEN4 in self.nutzbar():
+        if (zurueck or neu) and not self.laedt and ziel in self.nutzbar():
             def tun():
                 try:
-                    self.sicher(QWEN4)
+                    self.sicher(ziel)
                     self.fertig()
                 except Exception:  # noqa: BLE001 - steht in self.fehler
                     pass
@@ -1177,7 +1209,7 @@ class Turbo:
         q, grund = self.stufe()
         da = self.da()
         return {"programm": self.merken().get("programm") or "", "programm_fehler": self.merken().get("programm_fehler") or {}, "passt": bool(q), "grund": grund, "stufe": self.merken().get("stufe") or q, "da": da, "modelle": self.nutzbar(), "geladen": self.geladen,
-                "laedt": self.laedt, "fehler": self.fehler, "bild": self.bild_da() and (self.sieht or not self.laeuft()), "ohne_filter": self.merken().get("ohne_filter", "") if QWEN4_FREI not in da else ""}
+                "laedt": self.laedt, "fehler": self.fehler, "bild": self.bild_da() and (self.sieht or not self.laeuft() or self.geladen == SCHNELL), "ohne_filter": self.merken().get("ohne_filter", "") if QWEN4_FREI not in da else ""}
 
 
 # ---------------- Der Helfer ----------------
@@ -1447,6 +1479,7 @@ class Helfer:
 
     def _wache(self) -> None:
         belegt = gpu_belegt = voll = 0
+        voll_t = 0.0   # wann der Grafikspeicher zuletzt fast voll war
         gpu_t = 0.0
         while not self.halt.is_set():
             try:
@@ -1481,11 +1514,14 @@ class Helfer:
                 voll = voll + 1 if self.turbo.laeuft() and not self.turbo.laedt and k and m["vram"] > k * 0.95 else 0
                 if voll >= 10:
                     voll = 0
-                    self.turbo.mehr_frei = min(2048, self.turbo.mehr_frei + 512)
-                    self.turbo.pause = time.time() + 600
+                    # Auf kleinen Karten füllt schon ein einzelnes Bild den Speicher: beim ersten Mal nur leeren, erst beim zweiten Mal langsamer rechnen
+                    nur_leeren = klein and time.time() - voll_t > 6 * 3600
+                    voll_t = time.time()
+                    self.turbo.mehr_frei = self.turbo.mehr_frei if nur_leeren else min(2048, self.turbo.mehr_frei + 512)
+                    self.turbo.pause = time.time() + (60 if nur_leeren else 600)
                     self._abbrechen("Grafikspeicher ist voll", alle=True, nur="ki")
                     self.turbo.stopp()
-                    self._heilen("Grafikspeicher war fast voll: Qwen 4 beendet, startet in 10 Minuten mit mehr Reserve")
+                    self._heilen("Grafikspeicher war fast voll: Qwen 4 beendet, startet in " + ("1 Minute neu" if nur_leeren else "10 Minuten mit mehr Reserve"))
                 if klein and self.aktiv_da() and any(j["art"] == "ki" and not j.get("live") for j in list(self.jobs.values())):
                     self._abbrechen("du bist am PC", nur="ki")
                 self.gpu_grund = "Grafikkarte wird gerade gebraucht" if gpu_belegt >= 3 else ""
@@ -1654,7 +1690,7 @@ class Helfer:
         ram = self.ps.virtual_memory().total / 1024**3 + max([g["vram_gb"] for g in self.gpus if g["hersteller"] != "Intel"] or [0])
         plan, passt_nicht, turbo = [], [], bool(self.turbo.stufe()[0])
         for m in self.wunsch.get("modelle") or []:
-            if turbo and m["name"] in (QWEN4, QWEN4_FREI):   # läuft hier in llama.cpp, nicht doppelt laden
+            if turbo and m["name"] in (QWEN4, QWEN4_FREI, *self.turbo.da()):   # läuft hier in llama.cpp, nicht doppelt laden
                 continue
             gb = float(m.get("gb") or 0)
             if modell_name(m["name"]) in self.modelle:
@@ -1979,11 +2015,13 @@ class Helfer:
         turbo = pfad == "/api/chat" and body.get("model") in self.turbo.nutzbar()
         if not turbo and (pfad not in ("/api/chat", "/api/embed") or modell_name(body.get("model")) not in self.modelle or not self.ki_url):
             raise Abbruch("Modell fehlt hier")
-        if turbo and int((body.get("options") or {}).get("num_ctx") or 0) > self.turbo.ctx:
+        if turbo and int((body.get("options") or {}).get("num_ctx") or 0) > self.turbo.ctx_von(body["model"]):
             raise Abbruch("zu lang für dieses Gerät")
         if turbo and not self.turbo.bild_da() and any(m.get("images") for m in body.get("messages") or []):
             raise Abbruch("Bilder macht hier ein anderes Modell")
-        if turbo and not j.get("live") and self.turbo.geladen not in ("", body["model"]):   # nur für Hintergrund-Arbeit nicht umladen
+        # Für Hintergrund-Arbeit nicht umladen, außer vom kleinen Modell auf Qwen 4, wenn länger niemand etwas gefragt hat
+        if turbo and not j.get("live") and self.turbo.geladen not in ("", body["model"]) and not (
+                {self.turbo.geladen, body["model"]} == {QWEN4, SCHNELL} and time.time() - self.turbo.zuletzt > 300):
             raise Abbruch("gerade ist die andere Fassung geladen")
         body["keep_alive"] = "5m"
         if not self.gpus:   # nur CPU: höchstens der eingestellte Anteil der Kerne

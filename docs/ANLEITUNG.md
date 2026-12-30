@@ -3730,6 +3730,10 @@ steht nie im Chat, in Logs oder im Gedächtnis. Höchstens 5 Anfragen je Gerät 
   zwischen Grafikkarte und Arbeitsspeicher. Gemessen auf einer GTX 980 Ti: 15,1 statt 10,3 Token pro Sekunde beim Schreiben, 204 statt 146 beim
   Lesen. Reicht der Platz nicht, versucht Jarvis 1,2 GB und danach wieder die alte Einstellung. War der Grafikspeicher einmal fast voll, bleibt
   mehr frei.
+- **Kleine Grafikkarte, kleines Modell:** Einfache Fragen beantwortet dort Qwen 3.5 (4B), das ganz auf die Karte passt (38 statt 15 Token pro
+  Sekunde auf der GTX 980 Ti). Qwen 4 übernimmt bei Programmieren, Texten, Rechnen, Bildern, Aufträgen mit mehreren Schritten, langen Fragen und
+  wenn du sagst, dass etwas nicht stimmt. Der Wechsel dauert 4 bis 15 Sekunden, danach bleibt Qwen 4 etwa 5 Minuten zuständig. Jarvis lädt das
+  kleine Modell (2,7 GB) von selbst nach. Umschalten: Fenster **Cluster** → „Immer Qwen 4 nehmen“.
 - **Server:** Jarvis misst jedes lokale Modell einmal in Ruhe mit verschieden vielen CPU-Kernen und nimmt die schnellste Einstellung, wenn sie
   mindestens 10 % bringt. Zwei Kerne bleiben immer frei. Fragst du währenddessen etwas, bricht die Messung ab. Die Werte stehen in der
   Server-Konsole („[KI] … Kerne“) und unter `tuning` in `/j/cluster`. Ausschalten: `JARVIS_KI_TUNING=0`.
