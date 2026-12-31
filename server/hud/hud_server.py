@@ -4154,18 +4154,22 @@ def _model_candidates(models: list[str], limit: int = 6) -> list[str]:
     return out[:limit] or models[:1]
 
 
-_KI_LIMIT_WO = {"gemini": ("Google", "im Google AI Studio unter „Usage“ bzw. „Billing“ prüfen."),
-                "openai": ("OpenAI", "auf platform.openai.com unter „Billing“ prüfen. Oft fehlt dort nur Guthaben."),
-                "anthropic": ("Claude", "in der Claude Console unter „Billing“ und „Limits“ prüfen."),
-                "openrouter": ("OpenRouter", "auf openrouter.ai unter „Credits“ prüfen."),
-                "apinex": ("APInex", "auf apinex.bond das Guthaben prüfen."),
-                "ionos": ("IONOS", "im IONOS-Konto das Limit prüfen.")}
+_KI_LIMIT_WO = {"gemini": ("Google", "im Google AI Studio unter „Usage“ bzw. „Billing“"),
+                "openai": ("OpenAI", "auf platform.openai.com unter „Billing“"),
+                "anthropic": ("Claude", "in der Claude Console unter „Billing“"),
+                "openrouter": ("OpenRouter", "auf openrouter.ai unter „Credits“"),
+                "apinex": ("APInex", "auf apinex.bond beim Guthaben"),
+                "ionos": ("IONOS", "im IONOS-Konto")}
+_KI_LEER = _re.compile(r"insufficient_quota|exceeded your current quota|billing|credit balance|insufficient (credit|balance|funds)|payment required", _re.I)
 
 
-def ki_limit_text(prov: str) -> str:
-    """Meldung bei HTTP 429: nennt den Anbieter, der wirklich gefragt wurde (vorher stand überall „Google“)."""
-    name, wo = _KI_LIMIT_WO.get(prov, (_PROV_NAMES.get(prov, "Der Anbieter"), "beim Anbieter Limit und Guthaben prüfen."))
-    return f"{name} meldet: Kontingent erschöpft (HTTP 429). Kurz warten und erneut testen. Bleibt es, {wo}"
+def ki_limit_text(prov: str, fehler: str = "") -> str:
+    """Meldung, wenn der Anbieter den Schlüssel annimmt, aber nicht antwortet (HTTP 429/402, Guthaben). Kurz genug für die Liste
+    auf devsven.de. Nennt den gefragten Anbieter und unterscheidet „Guthaben leer“ von „gerade zu viele Anfragen“."""
+    name, wo = _KI_LIMIT_WO.get(prov, (_PROV_NAMES.get(prov, "Der Anbieter"), "beim Anbieter"))
+    if _KI_LEER.search(fehler or ""):
+        return f"Schlüssel gilt. {name} meldet: kein Guthaben. Für Antworten bitte {wo} aufladen."
+    return f"Schlüssel gilt. {name} meldet: Limit gerade erreicht (HTTP 429). Bleibt es, {wo} prüfen."
 
 
 async def ki_key_test(prov: str) -> dict:
@@ -4209,8 +4213,10 @@ async def ki_key_test(prov: str) -> dict:
                 "msg": f"Verbunden mit {conf['model']}: {txt[:60]}"}
     if not order:
         return {"ok": False, "models": models[:400], "msg": "Keine Modell-Liste vom Anbieter. Schlüssel prüfen."}
-    if any(e.startswith("HTTP 429") for e in errs.values()):
-        msg = ki_limit_text(prov) + " Probiert: " + ", ".join(tried)
+    alle = " ".join(errs.values())
+    if any(e.startswith(("HTTP 429", "HTTP 402")) for e in errs.values()) or _KI_LEER.search(alle):
+        # Sven 31.12.2026: „Testen muss auch ohne Guthaben überall gehen“. Der Anbieter hat den Schlüssel erkannt: Test bestanden, mit Hinweis
+        return {"ok": True, "hinweis": True, "model": conf["model"], "models": models[:400], "msg": ki_limit_text(prov, alle)}
     else:
         first = next(iter(errs.items()))
         msg = f"Keine Antwort ({', '.join(tried)}). Fehler bei {first[0]}: {first[1][:200]}"
@@ -141387,11 +141393,11 @@ async def kik_stand() -> list[dict]:
             r = {"ok": False, "msg": _err_name(exc)}
         t = str(r.get("msg") or "")
         if r.get("ok"):
-            t = "ok"
+            t = t if r.get("hinweis") else "ok"   # gilt, aber z. B. kein Guthaben: devsven.de zeigt den Text gelb
         elif _re.search(r"HTTP 401|401 Unauthorized|400 Bad Request|API[ _]?key", t, _re.I):
             t = "Schlüssel ungültig oder gelöscht"
         k = str(_secrets_load().get(f"ai_{p}_key") or "")
-        return {"anbieter": p, "modell": str(r.get("model") or ""), "ok": bool(r.get("ok")), "text": t[:200],
+        return {"anbieter": p, "modell": str(r.get("model") or ""), "ok": bool(r.get("ok")), "text": t[:300],
                 "fp": hashlib.sha256(k.encode()).hexdigest()[:12] if k else "", "ende": k[-3:] if len(k) > 8 else ""}   # Kurzcode: teilen sich zwei Apps einen Schlüssel?
     return list(await asyncio.gather(*(einer(p) for p in kik_anbieter())))
 
