@@ -3445,10 +3445,10 @@ AI_PRESETS = {  # Reihenfolge = Standard-Reihenfolge (Gemini zuerst)
     "openrouter": {"name": "OpenRouter", "url": "https://openrouter.ai/api/v1", "model": "openrouter/auto"},
     "anthropic": {"name": "Anthropic Claude", "url": "https://api.anthropic.com/v1", "model": ""},
     "openai": {"name": "OpenAI", "url": "https://api.openai.com/v1", "model": ""},
-    "apinex": {"name": "APInex", "url": "https://api.apinex.bond/v1", "model": "free/gpt-6-luna"},
-    "ionos": {"name": "IONOS", "url": "https://openai.inference.de-txl.ionos.com/v1", "model": "mistralai/Mistral-Small-24B-Instruct"},
+    "ionos": {"name": "IONOS AI Model Hub", "url": "https://openai.inference.de-txl.ionos.com/v1", "model": "mistralai/Mistral-Small-24B-Instruct"},
     "custom": {"name": "Eigene Adresse (OpenAI-kompatibel)", "url": "", "model": ""},
 }
+AI_ERST_AUS = {"ionos"}   # bezahlt: bleibt nach dem Eintragen des Schlüssels aus, bis Sven die KI selbst einschaltet
 SECRET_FIELDS = {f"ai_{p}_key" for p in AI_PRESETS} | {"whatsapp_key", "ical_urls", "whatsapp_phone"}
 PLAIN_FIELDS = {f"ai_{p}_model" for p in AI_PRESETS} | {"ai_custom_url", "ai_order", "ai_off", "push_timers"}
 
@@ -3532,6 +3532,8 @@ async def secrets_put(request: Request):
                 continue
             if k in SECRET_FIELDS and v.startswith("••"):
                 continue  # maskierter Wert unveraendert
+            if v and k.endswith("_key"):
+                _ai_erst_aus(s, k[3:-4])
         s[k] = v
     _secrets_save(s)
     _ical_cache["t"] = 0.0
@@ -3541,6 +3543,12 @@ async def secrets_put(request: Request):
 
 
 # ---------------- Externe KI (OpenAI-kompatibel), lokales Modell als Ersatz ----------------
+def _ai_erst_aus(s: dict, p: str) -> None:
+    """Erster Schlüssel einer bezahlten KI aus AI_ERST_AUS: sie bleibt aus, außer Sven hat sie schon für eine Stelle ausgewählt."""
+    if p in AI_ERST_AUS and not s.get(f"ai_{p}_key") and not any(p in kis_wahl(x[0]) for x in KIS_STELLEN):
+        s["ai_off"] = ",".join(sorted(_ai_off_gespeichert(s) | {p}))
+
+
 def _ai_off_gespeichert(s: dict) -> set[str]:
     """KIs, die Sven in der KI-Reihenfolge ausgeschaltet hat, ohne die per Anweisung verbotenen (nur zum Speichern)."""
     return {p for p in str(s.get("ai_off") or "").split(",") if p}
@@ -3848,7 +3856,7 @@ async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: flo
 
 
 _WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
-_PROV_NAMES = {"anthropic": "Claude", "gemini": "Gemini", "openai": "ChatGPT", "openrouter": "OpenRouter", "apinex": "APInex", "ionos": "IONOS",
+_PROV_NAMES = {"anthropic": "Claude", "gemini": "Gemini", "openai": "ChatGPT", "openrouter": "OpenRouter", "ionos": "IONOS",
                "custom": "Externe KI", "ollama": "lokal"}
 
 
@@ -4081,7 +4089,7 @@ async def _ai_models(conf: dict) -> list[str]:
 
 
 _MODEL_PREF = [r"claude-sonnet", r"anthropic/claude-sonnet", r"gpt-5(?!.*(nano|audio|realtime))", r"gpt-4\.1",
-               r"gemini-[\d.]+-flash$", r"gemini-.*flash", r"openrouter/auto"]
+               r"gemini-[\d.]+-flash$", r"gemini-.*flash", r"openrouter/auto", r"gpt-oss-120b", r"llama-3\.3-70b"]
 # Spezial-, Test- und Vorschau-Modelle koennen oft kein normales Chatten (oder verschwinden wieder)
 _MODEL_AVOID = r"(preview|exp|omni|live|image|tts|audio|lite|embed|native|robotics|computer|thinking|vision|aqa|learnlm|gemma|realtime|search|transcribe|nano)"
 
@@ -4164,6 +4172,8 @@ async def secrets_test(request: Request):
         if prov not in AI_PRESETS:
             return JSONResponse({"ok": False, "msg": "Unbekannter Anbieter."}, status_code=400)
         return JSONResponse(await ki_key_test(prov))
+    if what == "gratis" and prov in GK_QUELLEN:
+        return JSONResponse(await gk_test(prov))
     if what == "weathernow":
         return JSONResponse(await wn_test())
     if what == "regalblick":
@@ -28591,7 +28601,7 @@ async def j_chat_stream(request: Request):
                     if ev["t"] == "done":
                         return
                 convo[0]["content"] += await _conv_files_ctx(raw_hist, text)   # keine KI da: normales Gespräch, das wartet und weiter versucht
-            if not lage and _ha_ready() and _HA_LIKELY.search(ohne_links(text)) and _agent_ok():
+            if not lage and _ha_ready() and _HA_LIKELY.search(ohne_links(text)) and not gk_reiner_code(text) and _agent_ok():
                 yield sse({"t": "status", "text": "Spricht mit Home Assistant…"})
                 last_q = next((m.get("content") or "" for m in reversed(msgs[:-1]) if m.get("role") == "assistant"), "")
                 ha_args = {"auftrag": text, **({"bestaetigt": "ja"} if last_q.rstrip().endswith("?") else {})}
@@ -52741,7 +52751,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Aktualisiere alle
 
 # ---------------- KI-Reihenfolge (Einstellungen > Alle Geraete und per Sprache) ----------------
 _AI_ALIAS = {"claude": "anthropic", "anthropic": "anthropic", "gemini": "gemini", "google": "gemini", "chatgpt": "openai", "openai": "openai",
-             "gpt": "openai", "openrouter": "openrouter", "apinex": "apinex", "ionos": "ionos", "eigene": "custom", "eigen": "custom", "custom": "custom", "lokal": "lokal",
+             "gpt": "openai", "openrouter": "openrouter", "ionos": "ionos", "eigene": "custom", "eigen": "custom", "custom": "custom", "lokal": "lokal",
              "lokale": "lokal", "lokales": "lokal", "lokaler": "lokal", "agent": "lokal", "qwen": "lokal", "ollama": "lokal", "server": "lokal"}
 
 
@@ -52845,7 +52855,7 @@ async def _t_ki_reihenfolge(a, ctx):
             if k and k not in want:
                 want.append(k)
         if not want:
-            return {"fehler": "Keine KI erkannt. Möglich: Claude, Gemini, ChatGPT, OpenRouter, eigene, lokal, Nemotron."}
+            return {"fehler": "Keine KI erkannt. Möglich: Claude, Gemini, ChatGPT, OpenRouter, IONOS, eigene, lokal, Nemotron."}
         s["ai_order"] = ",".join(want + [p for p in _ai_order_full(s) if p not in want])
         _secrets_save(s)
         if _ki_modus() != "lokal":  # wer die Internet-KI nach vorne stellt, will „Beste Antwort“, sonst „Lokal zuerst“
@@ -95699,14 +95709,18 @@ async def _sx_setup_watch(jid: str) -> None:
 def _sx_llm(s: dict | None = None) -> dict:
     """Welcher KI-Anbieter für Strix (STRIX_LLM / LLM_API_KEY), aus Svens KI-Zugängen. Claude zuerst."""
     s = s if s is not None else _secrets_load()
-    lit = {"anthropic": "anthropic", "openai": "openai", "gemini": "gemini", "openrouter": "openrouter", "custom": "openai"}
+    lit = {"anthropic": "anthropic", "openai": "openai", "gemini": "gemini", "openrouter": "openrouter", "ionos": "openai", "custom": "openai"}
     reihe = [p for p in ["anthropic", *_ai_order(s)] if p in lit]
     for prov in dict.fromkeys(reihe):
         key = str(s.get(f"ai_{prov}_key") or "").strip()
         if not key:
             continue
-        model = str(s.get(f"ai_{prov}_model") or "").strip() or ({"anthropic": "claude-sonnet-4-5", "openai": "gpt-4.1", "gemini": "gemini-2.5-pro", "openrouter": "openrouter/auto"}.get(prov, ""))
+        model = str(s.get(f"ai_{prov}_model") or "").strip() or ({"anthropic": "claude-sonnet-4-5", "openai": "gpt-4.1", "gemini": "gemini-2.5-pro", "openrouter": "openrouter/auto"}.get(prov) or AI_PRESETS[prov]["model"])
         env = {"STRIX_LLM": f"{lit[prov]}/{model}" if "/" not in model else model, "LLM_API_KEY": key}
+        if prov == "ionos":   # sonst ginge der Schlüssel an OpenAI
+            if not model:
+                continue
+            env["STRIX_LLM"], env["LLM_API_BASE"] = f"openai/{model}", AI_PRESETS[prov]["url"]
         if prov == "custom" and str(s.get("ai_custom_url") or "").strip():
             env["LLM_API_BASE"] = str(s.get("ai_custom_url")).strip()
         return {"provider": prov, "model": model, "env": env, "ok": True}
@@ -122223,8 +122237,6 @@ _KIA_EXTERN = {
                "kurz": "schnell, sehr gut bei Bildern, Übersetzen und langen Texten"},
     "openrouter": {"hersteller": "OpenRouter (verschiedene)", "e": {"chat": 4, "code": 4, "denken": 4, "text": 4, "uebersetzen": 4, "bild": 3, "hintergrund": 3, "schnell": 3, "frei": 2},
                    "kurz": "Vermittler, die Stärke hängt vom gewählten Modell ab"},
-    "apinex": {"hersteller": "APInex (verschiedene)", "e": {"chat": 4, "code": 4, "denken": 4, "text": 4, "uebersetzen": 4, "bild": 2, "hintergrund": 3, "schnell": 3, "frei": 2},
-               "kurz": "Vermittler ohne Impressum, keine privaten Daten schicken"},
     "ionos": {"hersteller": "IONOS (offene Modelle)", "e": {"chat": 3, "code": 3, "denken": 3, "text": 3, "uebersetzen": 4, "bild": 3, "hintergrund": 4, "schnell": 4, "frei": 1},
               "kurz": "Rechenzentrum in Deutschland, offene Modelle, Abrechnung in Euro"},
     "custom": {"hersteller": "eigene Adresse", "e": {k: 3 for k in _KIA_IDS} | {"frei": 2},
@@ -131438,7 +131450,7 @@ def _kc_modell_name(prov: str, m: str) -> str:
     return m if prov in _KC_VERMITTLER else kurz
 
 
-_KC_VERMITTLER = ("openrouter", "apinex", "ionos", "custom")   # Modellnamen dort so zeigen, wie der Anbieter sie nennt
+_KC_VERMITTLER = ("openrouter", "ionos", "custom")   # Modellnamen dort so zeigen, wie der Anbieter sie nennt
 
 
 def _kc_name(w: str) -> str:
@@ -140501,11 +140513,12 @@ def _kik_uebernehmen(keys: dict) -> list[str]:
     habe, neu = dict(_kv_get("kik_habe", {}) or {}), []
     s = _secrets_load()
     for p, x in keys.items():
-        if p not in AI_PRESETS or not isinstance(x, dict) or float(x.get("t") or 0) <= float(habe.get(p) or 0):
+        if p not in AI_PRESETS and p != "apinex" or not isinstance(x, dict) or float(x.get("t") or 0) <= float(habe.get(p) or 0):
             continue
         k = str(x.get("key") or "").strip()
         # OpenRouter, APInex und IONOS trägt Sven nur auf devsven.de ein: dort auch ohne alten Schlüssel. IONOS-Tokens sind lang
         if (s.get(f"ai_{p}_key") or p in ("openrouter", "apinex", "ionos")) and _re.fullmatch(r"[\w.\-]{20,4000}", k):
+            _ai_erst_aus(s, p)
             s[f"ai_{p}_key"] = k
             neu.append(p)
         habe[p] = float(x["t"])
@@ -140792,8 +140805,8 @@ async def _zgp_ki(p: str) -> tuple:
     if not conf:
         return name, False, "Es fehlt noch etwas (Adresse oder Modell)."
     try:
-        if p in ("openrouter", "apinex"):   # die Modell-Liste geht dort auch ohne Schlüssel
-            return await _zgp_http(name, conf["url"] + ("/key" if p == "openrouter" else "/balance"), _ai_headers(conf))
+        if p == "openrouter":   # die Modell-Liste geht dort auch ohne Schlüssel
+            return await _zgp_http(name, conf["url"] + "/key", _ai_headers(conf))
         await _ai_models(conf)
         return name, True, "Schlüssel gilt."
     except httpx.HTTPStatusError as exc:
@@ -143862,7 +143875,7 @@ KIS_STELLEN = [   # (id, Name, wofür, Gruppe, KIs)
     ("code", "Programmieren", "Code schreiben und Fehler finden", "Programmieren", AI_PRESETS),
     ("werkstatt", "Werkstatt", "Neue Funktionen für Jarvis bauen", "Programmieren", AI_PRESETS),
     ("claude_auftraege", "Claude-Aufträge", "Claude arbeitet selbstständig, mit Kostengrenze je Auftrag", "Programmieren", ("anthropic",)),
-    ("strix", "Sicherheitstest", "Prüft Webseiten und Code auf Lücken", "Programmieren", ("anthropic", "gemini", "openrouter", "openai")),
+    ("strix", "Sicherheitstest", "Prüft Webseiten und Code auf Lücken", "Programmieren", ("anthropic", "gemini", "openrouter", "openai", "ionos")),
     ("briefing", "Begrüßung und Briefing", "Tagesüberblick und Nachrichten", "Läuft von selbst", AI_PRESETS),
     ("mails", "Mails einordnen", "Neue Mails lesen und sortieren", "Läuft von selbst", AI_PRESETS),
     ("amazon", "Amazon-Pakete", "Liefermails auswerten", "Läuft von selbst", AI_PRESETS),
@@ -143919,6 +143932,10 @@ def kis_wahl_setzen(sid: str, wahl: list, t: float = 0) -> bool:
     if not _kis_wahl_ok(sid) or not isinstance(wahl, list) or any(p not in AI_PRESETS for p in wahl):
         return False
     w = list(dict.fromkeys(wahl))[:KIS_WAHL_MAX]
+    s = _secrets_load()
+    if (neu := AI_ERST_AUS & set(w) & _ai_off_gespeichert(s)) and set(w) != set(kis_wahl(sid)):   # hier ausgewählt heißt eingeschaltet
+        s["ai_off"] = ",".join(sorted(_ai_off_gespeichert(s) - neu))
+        _secrets_save(s)
     _kv_set("ki_schalter", {**_kis_kv(), sid: _kis_eintrag(sid, an=kis_an(sid), wahl=w, t=int(t or time.time()))})
     if w and sid in _KIA_IDS and _kia_wahl().get(sid, "auto") not in ("auto", "") and not _ai_local_model(_kia_wahl()[sid]):
         _kv_set("ki_aufgaben", {**(_kv_get("ki_aufgaben", {}) or {}), sid: "auto"})   # es gilt nur noch eine Wahl
@@ -146197,6 +146214,932 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Zusammenhang zuers
     elif isinstance(r, dict) and r.get("handled") and not r.get("confirm") and not t.endswith("?") and not _EG_STAND.match(t) and not _re.match(r"\W*(?:zeig|was|wer|wie|wo|wann|welche)", t, _re.I):
         _eg_getan[dev] = {"t": time.time(), "frage": t[:200], "say": " ".join(str(r.get("say") or r.get("display") or "").split())[:400], "ids": []}
     return r
+
+
+# =====================================================================
+# Gratis-KIs aus dem Internet: APInex und OpenRouter (Sven, 31.12.)
+#  - Nur kostenlose Modelle: APInex „free/…“, OpenRouter „…:free“. Andere Modelle ruft dieser Weg nie auf, es kostet nichts.
+#  - APInex steht deshalb bewusst nicht in AI_PRESETS und ist bei „Wo bezahlte KI helfen darf“ nicht wählbar.
+#  - Eigener Weg neben AI_PRESETS: Keine andere Stelle in Jarvis kann diese Anbieter versehentlich mit privaten Daten fragen.
+#  - Nur allgemeine Fragen, Rechnen und Programmieren. Gesundheit, Mails, Termine, Zugangsdaten, Gedächtnis, Namen und alles
+#    Persönliche bleiben auf dem Server (_gk_privat, dazu _gk_geheim vor jedem Absenden). Im Zweifel antwortet der Server.
+#  - Mit geht nur die Frage, nie der System-Text mit Gedächtnis, Profil und Dateien.
+#  - Jedes Modell wird gemessen (3 kurze Fragen) und nur für das benutzt, was es richtig gelöst hat.
+#  - Limit oder Ausfall: Pause, die nächste Gratis-KI oder das Modell auf dem Server übernimmt.
+# Speicher: kv gratis_ki (Einstellungen), kv gratis_ki_stand (Modelle, Messwerte, Pausen).
+# =====================================================================
+GK_QUELLEN = {
+    "apinex": {"name": "APInex", "url": "https://api.apinex.bond/v1", "key": "ai_apinex_key", "frei": _re.compile(r"free/[\w./:+-]+", _re.I)},
+    "openrouter": {"name": "OpenRouter", "url": "https://openrouter.ai/api/v1", "key": "ai_openrouter_key", "frei": _re.compile(r"[\w./+-]+:free", _re.I)},
+}
+SECRET_FIELDS |= {"ai_apinex_key"}
+PLAIN_FIELDS |= {"ai_apinex_url"}
+ZGP_FELDER["ai_apinex_key"] = ("ki", "APInex")
+_PROV_NAMES["apinex"] = "APInex (gratis)"
+_PROV_NAMES["openrouter_gratis"] = "OpenRouter (gratis)"
+GK_AUFGABEN = ("chat", "denken", "code")
+_GK_KEIN_CHAT = _re.compile(r"image|flux|diffusion|video|audio|tts|speech|whisper|embed|rerank|guard|moderation|safety|ocr|lyria|music|\bjev\b|toolcall", _re.I)
+_GK_DEF = {"an": True, "reihe": "zuerst", "projekte": False, "quellen": {}, "aufgaben": {}, "aus": []}
+_GK_NOTE = 4              # ab dieser Note wird ein Modell für die Aufgabe benutzt
+_GK_JE_RUNDE = 5          # so viele neue Modelle je Anbieter auf einmal messen (OpenRouter: 50 Gratis-Anfragen am Tag)
+_gk_lauf = {"messen": False, "task": None, "schluessel": {}, "geheim": (0.0, ())}
+_gk_eigene: list[str] = []  # Antworten der Gratis-KIs: nur solche Verläufe dürfen bei einer Nachfrage wieder mit
+
+
+def gk_cfg() -> dict:
+    s = _kv_get("gratis_ki", {}) or {}
+    c = {**_GK_DEF, **{k: v for k, v in s.items() if k in _GK_DEF}}
+    c["reihe"] = c["reihe"] if c["reihe"] in ("zuerst", "ersatz") else "zuerst"
+    return c
+
+
+def _gk_stand() -> dict:
+    s = _kv_get("gratis_ki_stand", {}) or {}
+    return {k: s.get(k) or {} for k in ("modelle", "werte", "pause")}
+
+
+def _gk_stand_setzen(**kw) -> None:
+    _kv_set("gratis_ki_stand", {**_gk_stand(), **kw})
+
+
+def _gk_conf(q: str) -> dict | None:
+    """Zugang eines Anbieters, None = nicht eingerichtet oder die Adresse ist nicht sicher."""
+    s, x = _secrets_load(), GK_QUELLEN[q]
+    url = str((s.get("ai_apinex_url") if q == "apinex" else "") or x["url"]).strip().rstrip("/")
+    key = str(s.get(x["key"]) or "")
+    if not key or not _re.match(r"https://[^\s/@]+|http://(?:127\.0\.0\.1|localhost)(?::\d+)?(?:/|$)", url):
+        return None
+    return {"quelle": q, "url": url, "key": key}
+
+
+def _gk_erlaubt() -> str:
+    """"" = Gratis-KIs dürfen gerade antworten, sonst der Grund."""
+    if IS_PC or PREFS_UPSTREAM:
+        return "läuft nur auf dem Server"
+    if not gk_cfg()["an"]:
+        return "ausgeschaltet"
+    if _ki_modus() == "lokal":
+        return "„Nur lokal“ ist eingestellt"
+    if not _flag(_secrets_load(), "chat_external", True):
+        return "Internet-KI ist im Chat ausgeschaltet"
+    if _KI_KEIN_NETZ.get() or _KI_NUR_LOKAL.get():
+        return "diese Arbeit bleibt auf dem Server"
+    nie = regel_ki_verboten()
+    if "lokal" in nie or set(AI_PRESETS) <= nie:
+        return "eine deiner festen Anweisungen verbietet es"
+    return ""
+
+
+def _gk_quelle_an(q: str) -> bool:
+    return gk_cfg()["quellen"].get(q, True) is not False and q not in regel_ki_verboten() and _gk_conf(q) is not None
+
+
+# ---- Sperre für Privates ----
+_GK_THEMEN = [(n, _re.compile(rx, _re.I)) for n, rx in (
+    ("Gesundheit", r"gesundheit\w*|krank\w*|\w*arzt\w*|\w*ärzt\w*|\w*aerzt\w*|doktor|klinik\w*|medikament\w*|medizin\w*|tablette\w*|pille\w*|dosis|dosier\w*|\w*schmerz\w*|symptom\w*|diagnos\w*|therap\w*"
+     r"|blutdruck\w*|blutzucker\w*|blutwert\w*|laborwert\w*|\bpuls\b|\w*fieber\w*|allergi\w*|diabet\w*|krebs\w*|tumor\w*|depress\w*|psych\w*|angstst\w*|panikatt\w*|schwanger\w*|verh(?:ü|ue)tung\w*|\w*pilz\b|entz(?:ü|ue)nd\w*"
+     r"|impf\w*|infekt\w*|grippe|erk(?:ä|ae)lt\w*|husten\w*|(?:ü|ue)belkeit|schlafst\w*|\bbmi\b|kalorien|abnehmen|gewicht verlier\w*|verletz\w*|\bop\b|operation\w*|pflegegrad\w*|befund\w*|rezeptpflicht\w*|ibuprofen|paracetamol|insulin"
+     r"|migr(?:ä|ae)ne|warzen?|h(?:ä|ae)morr\w*|durchfall|erbrech\w*|\w*ausschlag|juck\w*|schwindel\w*|fehlgeburt\w*|menstruation|periode|cholesterin\w*|thrombose\w*|\w*arthr\w*|asthma\w*|herz(?:infarkt|rhythm|rasen|fehler|schw)\w*|rheuma\w*"
+     r"|nebenwirk\w*|behandl\w*|geheilt|heilung|wunde[n]?|adhs|autis\w*|demenz|alzheimer|parkinson|\bhiv\b|\baids\b|corona|covid\w*|neurodermitis|schilddr\w*|leber\w*|niere\w*|prostata\w*|hormon\w*|vitamin\w*|zahnfleisch\w*"
+     r"|suizid\w*|selbstmord\w*|umbringen|sterben|\w*sucht\b|s(?:ü|ue)chtig|sex\w*|behinder\w*"),
+    ("Mails und Nachrichten", r"\be-?mails?\b|\bmails?\b|postfach\w*|posteingang\w*|\binbox\b|newsletter\w*|whatsapp|\bsms\b|anruf\w*|nachricht(?:en)?\b|\bbriefe?\b|absender\w*|betreff"),
+    ("Termine und Kontakte", r"termin\w*|kalender\w*|geburtstag\w*|erinner\w*|kontakt\w*|adressbuch|telefonnummer\w*|handynummer\w*|adresse\w*|anschrift\w*|einkaufsliste\w*|\baufgaben?liste\w*|\bnotiz\w*"),
+    ("Zugangsdaten", r"passw(?:o|ö|oe)rt\w*|kennw(?:o|ö|oe)rt\w*|\bpin\b|\btan\b|zugangsdaten|\blogin\w*|anmeldedaten|api[- ]?(?:key|schl(?:ü|ue)ssel)\w*|\btokens?\b|keystore\w*|\biban\b|kreditkarte\w*|konto\w*|personalausweis\w*|steuer(?:nummer|-id|id)"),
+    ("Gedächtnis", r"ged(?:ä|ae)chtnis\w*|wei(?:ß|ss)t du noch|merk\w*\s+dir|gestern|vorgestern|letzte\w*\s+(?:woche|monat|jahr|mal|nacht)|neulich|vorhin|damals|was wei(?:ß|ss)t du|(?:ü|ue)ber mich|hast du (?:dir|schon)|habe? ich|hatte ich"),
+    ("Geld und Verträge", r"geh(?:a|ä|ae)lt\w*|schulden|\bkredit\w*|versicherung\w*|vertrag\w*|rechnung(?:en)?\b|\bmiete\b|rente\b|anwalt\w*|scheidung\w*|finanzamt|steuererkl\w*"),
+    ("dein Zuhause und deine Geräte", r"zuhause|zu hause|wohnung|wohnzimmer|schlafzimmer|kinderzimmer|\bkeller\b|alarmanlage|kamera\w*|haust(?:ü|ue)r|standort\w*|\bwlan\b|\bamp\b|jarvis|\bhud\b|kachel\w*|widget\w*|fenster|einstellung\w*"
+     r"|devsven\w*|challengeme|weathernow|regalblick|thinkkira\w*|gesundheitplus|kiraportal"),
+    ("Dateien und Projekte", r"\bdateien?\b(?!\s*(?:format|system|endung))|\bdokument\w*|\bpdfs?\b|\bfotos?\b|\bbild(?:er|ern)?\b|screenshot\w*|\banhang\b|onedrive|\bprojekte?s?\b|\brepos?\b|repository|\bcommit\w*|pull request|\bbranch\w*|auftrag\w*"),
+    ("Aktuelles", r"\bheute\b|\bmorgen\b|\bjetzt\b|gerade|aktuell\w*|neueste\w*|neuste\w*|nachrichtenlage|schlagzeile\w*|\bnews\b|wetter\w*|\bpreise?\b|kostet|kurs\b|aktie\w*|\bpro7\b|spielstand|ergebnis(?:se)? von|wie sp(?:ä|ae)t|uhrzeit|welcher tag"),
+)]
+_GK_HARMLOS = _re.compile(
+    r"\b(?:erkl(?:ä|ae)r\w*|sag\w*|zeig\w*|schreib\w*|gib|hilf|nenn\w*|rechne\w*|berechne\w*|bau\w*|programmier\w*|erstell\w*|mach\w*|kannst\s+du|k(?:ö|oe)nntest\s+du|kannste)\s+(?:bitte\s+)?mir\b"
+    r"|\bwie\s+(?:kann|muss|soll|installiere?|schreibe?|berechne|programmiere?|erstelle?|sortiere?|konvertiere?|formatiere?|kompiliere?|teste|rechne|l(?:ö|oe)se|benutze|nutze|verwende)\s+(?:ich|wir)\b", _re.I)
+_GK_ICH = _re.compile(r"\b(?:ich|mich|mir|mein(?:e|en|em|er|es|s)?|wir|uns|unser\w*|dein(?:e|en|em|er|es)?|dich|dir)\b", _re.I)
+_GK_NAME = _re.compile(r"\b(?:Frau|Herrn?|Familie|Dr\.|Prof\.)\s+[A-ZÄÖÜ]\w+|\b(?:[Ww]er ist|[Ww]o (?:wohnt|lebt|arbeitet|ist)|[Ww]as macht|[Ww]ie alt ist|[Kk]ennst du)\s+(?:der |die )?[A-ZÄÖÜ]\w+")
+_GK_ZWEI = _re.compile(r"(?<=\s)(?:hat|ist|war|wird|will|kann|macht|arbeitet|wohnt|lebt|von|mit|f(?:ü|ue)r|bei|gegen|(?:ü|ue)ber|und|namens)\s[A-ZÄÖÜ][a-zäöüß]+ [A-ZÄÖÜ][a-zäöüß]+")   # „Thomas Becker“: könnte jemand aus Svens Umfeld sein
+_GK_VORNAME = _re.compile(r"\b(?:Alexander|Andrea|Andreas|Angelika|Anja|Anna|Anne|Ben|Bernd|Birgit|Brigitte|Christian|Christina|Claudia|Daniel|David|Dennis|Dirk|Emma|Felix|Florian|Frank|Gabi|Hannah|Hans|Heike|Ina|Jan|Jana|Jens|Jonas|Julia|Jürgen|Karin|Katja|Katrin|Kevin"
+                         r"|Klaus|Lara|Laura|Lea|Lena|Leon|Lisa|Lukas|Manfred|Manuela|Marcel|Maria|Marie|Mario|Markus|Martin|Max|Melanie|Mia|Michael|Monika|Nicole|Nina|Noah|Oliver|Patrick|Paul|Peter|Petra|Philipp|Ralf|Sabine|Sandra|Sarah|Sebastian|Silke|Simon|Sophie|Stefan|Stefanie"
+                         r"|Susanne|Sven|Tanja|Thomas|Tim|Tobias|Tom|Torsten|Ursula|Ute|Uwe|Vanessa|Wolfgang)s?\b")
+_GK_SPRACHE = _re.compile(r"\b(?:python|javascript|typescript|java|php|sql|bash|powershell|kotlin|rust|golang|html|css|regex)\b|\bc(?:\+\+|#)", _re.I)
+_GK_FAMILIE = _re.compile(r"\b(?:ehe(?:frau|mann)|freundin|kollegin?|chefin?|nachbar\w*|mama|papa|oma|opa|schwester|bruder|sohn|tochter|schwieger\w+)\b", _re.I)
+_GK_FOLGE = _re.compile(r"^\W*(?:und|aber|oder|also|warum\s*\W*$|wieso\s*\W*$|ja|nein|genau|ok(?:ay)?|weiter|mehr|noch|nochmal|k(?:ü|ue)rzer|l(?:ä|ae)nger|genauer|einfacher|danke)\b"
+                        r"|\b(?:das|dies|diese[rsnm]?|davon|dar(?:ü|ue)ber|dazu|damit|dabei|daf(?:ü|ue)r|dagegen|daran|darin|deren|dessen|er|sie|ihn|ihm|ihnen|erste[rn]?|zweite[rn]?|letzte[rn]?|oben|eben)\b(?!\s+[A-ZÄÖÜ]\w)", _re.I)
+_GK_WISSEN = _re.compile(r"^\W*(?:(?:hey|hallo|bitte|sag mal|du)\W+)*(?:was\s+(?:ist|sind|war|waren|bedeutet|hei(?:ß|ss)t|passiert|unterscheidet|macht\s+(?:ein|der|die|das))|wie\s+(?:funktionier\w*|entsteh\w*|gro(?:ß|ss)|hoch|weit|schnell|lang|schwer|tief|alt|viele?|nennt|hei(?:ß|ss)t|kann|muss|soll|kommt|geht|wird|werden|berechne\w*|\w+\s+(?:man|ich))"
+                         r"|warum|weshalb|wieso|wozu|woraus|woher\s+(?:kommt|stammt)|wann\s+(?:war|wurde|begann|endete|starb)|wer\s+(?:hat|war|erfand|schrieb|malte|entdeckte)|wo\s+(?:liegt|entspringt)|welche[rsn]?\s|worin|womit"
+                         r"|(?:kannst\s+du\s+|k(?:ö|oe)nntest\s+du\s+)?(?:mir\s+)?(?:erkl(?:ä|ae)r\w*|nenne?\w*|beschreib\w*|vergleiche?\w*|definier\w*)\b)", _re.I)
+_GK_KENNUNG = [(n, _re.compile(rx, _re.I if n != "Anschrift" else 0)) for n, rx in (
+    ("E-Mail-Adresse", r"[\w.+-]+@(?!example\.)[\w-]+\.[a-z]{2,}"),
+    ("IBAN", r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}"),
+    ("Schlüssel", r"\bsk-[\w-]{12,}|\beyJ[\w-]{10,}\.[\w-]{10,}|://[^\s/:@]+:[^\s/@]+@|\bBearer\s+[\w.~+/-]{16,}"),
+)]
+_GK_KENNUNG_CHAT = [(n, _re.compile(rx)) for n, rx in (
+    ("Adresse im Internet", r"https?://|www\.|\b\d{1,3}(?:\.\d{1,3}){3}\b"),
+    ("Telefonnummer oder lange Nummer", r"(?<!\w)\+?\d[\d ()/-]{7,}\d(?!\w)"),
+    ("Datum", r"\b\d{1,2}\.\s?\d{1,2}\.\s?\d{2,4}\b"),
+    ("Anschrift", r"[A-ZÄÖÜ][\wäöüß-]*(?:stra(?:ß|ss)e|str\.|weg|platz|allee|gasse)\s*\d+|\b\d{5}\s+[A-ZÄÖÜ]"),
+)]
+
+
+def gk_reiner_code(text: str) -> bool:
+    """„Schreib ein Python-Skript …“ meint Programmieren, nicht ein Skript in Home Assistant."""
+    return bool(_GK_SPRACHE.search(text)) and not _re.search(r"home ?assistant|\bha\b|yaml|automation", text, _re.I)
+
+
+def _gk_werte() -> tuple:
+    """Alle in Jarvis gespeicherten Schlüssel und Passwörter (kurz gemerkt)."""
+    if time.time() - _gk_lauf["geheim"][0] > 60:
+        s = _secrets_load()
+        w = {str(s.get(k) or "").strip() for k in SECRET_FIELDS} | {str(x["wert"]) for x in _zgp_geheimnisse()} | {str(PASSWORD or "")}
+        _gk_lauf["geheim"] = (time.time(), tuple(x for x in w if len(x) >= 6))
+    return _gk_lauf["geheim"][1]
+
+
+def _gk_geheim(text: str) -> str:
+    """Letzte Prüfung vor jedem Absenden: Schlüssel, Passwörter, Kontodaten. Klappt die Prüfung nicht, geht nichts hinaus."""
+    try:
+        if any(w in text for w in _gk_werte()):
+            return "gespeicherte Zugangsdaten"
+        if _CODE_SECRET_RE.search(text) or _ZG_WEBHOOK.search(text) or any(m.search(text) for m, _n, _f in _ZG_MUSTER):
+            return "Schlüssel oder Passwort"
+        return next((n for n, rx in _GK_KENNUNG if rx.search(text)), "")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Gratis-KI] Prüfung: {exc!r}"[:200], flush=True)
+        return "Prüfung nicht möglich"
+
+
+def _gk_bekannt(text: str) -> bool:
+    """Kommt jemand vor, den Jarvis kennt (eingetragene Personen oder Personen im Gedächtnis)?"""
+    namen = [str(n) for n in _people()] + [str(r["name"] or "") for r in _q("SELECT name FROM topic_rubrik WHERE rubrik IN ('person', 'tier')")]
+    worte = set(_re.findall(r"\w+", text.lower()))
+    return any(t in worte for n in namen for t in _re.findall(r"\w{3,}", n.lower()))
+
+
+def _gk_privat(text: str) -> str:
+    """"" = allgemeine Frage, darf an eine Gratis-KI. Sonst der Grund, warum sie auf dem Server bleibt."""
+    t = " ".join(str(text or "").split())
+    if not t or len(t) > 3000:
+        return "langer Text"
+    if (g := _gk_geheim(text)):
+        return g
+    for n, rx in _GK_KENNUNG_CHAT:
+        if rx.search(t):
+            return n
+    for n, rx in _GK_THEMEN:
+        if _re.search(rf"(?<!\w)(?:{rx.pattern})(?!\w)", t, _re.I):
+            return n
+    if _GK_ICH.search(_GK_HARMLOS.sub(" ", t)) or _GK_FAMILIE.search(t) or _GK_NAME.search(t) or _GK_ZWEI.search(t) or _GK_VORNAME.search(t):
+        return "Persönliches"
+    if _HA_LIKELY.search(t) and not gk_reiner_code(t):
+        return "dein Zuhause und deine Geräte"
+    try:
+        _brain_rub_table()
+        if _gk_bekannt(t):
+            return "Personen, die ich kenne"
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Gratis-KI] Personen: {exc!r}"[:200], flush=True)
+        return "Prüfung nicht möglich"
+    return ""
+
+
+# ---- Modelle ----
+def _gk_frei(q: str, mid: str) -> bool:
+    return bool(GK_QUELLEN[q]["frei"].fullmatch(str(mid or "")))
+
+
+def _gk_name(mid: str) -> str:
+    n = _re.sub(r"^free/|:free$", "", mid.partition(":")[2] if mid.partition(":")[0] in GK_QUELLEN else mid, flags=_re.I).split("/")[-1]
+    return " ".join(w if any(c.isdigit() for c in w) and len(w) <= 5 else w[:1].upper() + w[1:] for w in _re.split(r"[-_]", n) if w)[:60]
+
+
+def _gk_vorab(m: dict) -> tuple:
+    """Welche Modelle zuerst messen: große und bekannte vor kleinen."""
+    n = m["id"].lower()
+    gr = max([float(x) for x in _re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)b\b", n)] or [60.0 if _re.search(r"coder|deepseek|glm|qwen|kimi|gpt|gemini|llama|mistral|nemotron", n) else 20.0])
+    return (min(gr, 400.0) + (80 if "cod" in n else 0) - (60 if _re.search(r"mini|nano|lite|tiny|uncensored|preview", n) else 0), m.get("ctx") or 0)
+
+
+async def gk_laden(q: str) -> list[dict]:
+    """Liste der kostenlosen Modelle holen und merken."""
+    c = _gk_conf(q)
+    if not c:
+        return []
+    async with httpx.AsyncClient(timeout=20.0) as cl:
+        r = await cl.get(c["url"] + "/models", headers={"Authorization": f"Bearer {c['key']}"})
+        r.raise_for_status()
+        roh = r.json()
+    roh = roh.get("data") or roh.get("models") or [] if isinstance(roh, dict) else roh
+    out = []
+    for m in roh if isinstance(roh, list) else []:
+        mid = str((m or {}).get("id") or "") if isinstance(m, dict) else ""
+        if not _gk_frei(q, mid) or _GK_KEIN_CHAT.search(mid) or len(mid) > 120:
+            continue
+        try:
+            if any(float(v or 0) != 0 for v in (m.get("pricing") or {}).values() if isinstance(v, (int, float, str))):
+                continue  # kostet laut Liste doch etwas
+        except (ValueError, AttributeError):
+            continue
+        out.append({"id": f"{q}:{mid}", "ctx": int(m["context_length"]) if str(m.get("context_length") or "").isdigit() else 0})
+    st = _gk_stand()
+    st["modelle"][q] = {"t": int(time.time()), "liste": out[:120]}
+    _gk_stand_setzen(modelle=st["modelle"])
+    return out
+
+
+def _gk_modelle() -> list[dict]:
+    st = _gk_stand()
+    return [{**m, "quelle": q} for q in GK_QUELLEN for m in (st["modelle"].get(q) or {}).get("liste", [])]
+
+
+def _gk_pause(schl: str, sek: float, grund: str, verdoppeln: bool = False) -> None:
+    p = {k: v for k, v in _gk_stand()["pause"].items() if v["bis"] > time.time() - 86400}
+    alt = p.get(schl) or {}
+    if verdoppeln and alt:
+        sek = min(6 * 3600.0, max(sek, 2 * float(alt.get("sek") or 0)))
+    p[schl] = {"bis": time.time() + sek, "sek": sek, "grund": grund[:160]}
+    _gk_stand_setzen(pause=p)
+
+
+def _gk_pausiert(schl: str) -> str:
+    p = _gk_stand()["pause"].get(schl)
+    return p["grund"] if p and p["bis"] > time.time() else ""
+
+
+class _GkFehler(RuntimeError):
+    def __init__(self, status: int, text: str):
+        super().__init__(f"HTTP {status}: {text}" if status else text)
+        self.status, self.text = status, text
+
+
+def _gk_abgewiesen(t: str) -> bool:
+    """403 als Webseite: der Schutz vor dem Anbieter (z. B. Cloudflare) lässt die Anfrage nicht durch, am Schlüssel liegt es nicht."""
+    return bool(_re.match(r"\s*<(?:!doctype|html)", t or "", _re.I))
+
+
+def _gk_nein(q: str, r) -> str:
+    """Satz für „Testen“, wenn der Anbieter nicht mit seiner Liste antwortet."""
+    name, n = GK_QUELLEN[q]["name"], r.status_code
+    if n == 403 and _gk_abgewiesen(r.text):
+        return f"{name} weist deinen Server ab, bevor der Schlüssel geprüft wird. Das kann Jarvis nicht umgehen. Nimm so lange OpenRouter."
+    return "Schlüssel ungültig oder gelöscht." if n in (401, 403) else f"{name} antwortet mit HTTP {n}. Stimmt die Adresse?"
+
+
+def _gk_fehler(mid: str, exc: Exception) -> str:
+    """Fehler einordnen und passend lange Pause machen. Rückgabe: was los ist, in einfachen Worten."""
+    q = mid.partition(":")[0]
+    name, st, t = GK_QUELLEN[q]["name"], getattr(exc, "status", 0), str(getattr(exc, "text", "") or exc)
+    if st == 403 and _gk_abgewiesen(t):
+        g = f"{name} weist deinen Server ab"
+        _gk_pause(q, 6 * 3600, g)
+    elif st in (402, 403) and _re.search(r"limit|credit|budget|quota|balance|subscription|check-?in", t, _re.I):
+        g = f"{name}: Gratis-Kontingent aufgebraucht oder nicht freigeschaltet"
+        _gk_pause(q, 6 * 3600, g)
+    elif st in (401, 403) and not _re.search(r"moderat|flagged", t, _re.I):
+        g = f"{name} nimmt den Schlüssel nicht an"
+        _gk_pause(q, 30 * 86400, g)  # bis ein neuer Schlüssel eingetragen wird
+    elif st == 402:
+        g = f"{name}: Gratis-Kontingent aufgebraucht"
+        _gk_pause(q, 6 * 3600, g)
+    elif st == 429 and _re.search(r"per[- ]?day|daily|day\b|tag", t, _re.I):
+        g = f"{name}: Tageslimit erreicht"
+        _gk_pause(q, 86400 - time.time() % 86400 + 60, g)
+    elif st == 429:
+        g = "Limit erreicht"
+        _gk_pause(mid, 900, g, True)
+    elif st in (400, 404, 410):
+        g = "Modell gibt es dort gerade nicht"
+        _gk_pause(mid, 86400, g)
+    elif st == -1:
+        g = "keine brauchbare Antwort"
+        _gk_pause(mid, 600, g, True)
+    else:
+        g = f"{name} antwortet gerade nicht"
+        _gk_pause(mid if st else q, 300, g, True)
+    print(f"[Gratis-KI] {mid}: {str(exc)[:160]}", flush=True)
+    return g
+
+
+async def _gk_strom(mid: str, msgs: list, max_tokens: int, temperature: float, erst: float, gesamt: float):
+    """Der einzige Weg zu den Gratis-Anbietern. Prüft vor dem Absenden noch einmal alles, was hinausgeht."""
+    q, _, modell = mid.partition(":")
+    c = _gk_conf(q) if q in GK_QUELLEN else None
+    if not c or not _gk_quelle_an(q) or not _gk_frei(q, modell):
+        raise _GkFehler(-2, "nicht erlaubt")
+    if any(not isinstance(m.get("content"), str) for m in msgs):
+        raise _GkFehler(-2, "nur Text erlaubt")
+    if (g := _gk_erlaubt() or _gk_geheim("\n".join(m["content"] for m in msgs))):
+        raise _GkFehler(-2, g)
+    body = {"model": modell, "messages": [{"role": m["role"], "content": m["content"]} for m in msgs], "max_tokens": max_tokens, "temperature": temperature, "stream": True}
+    t0, denkt, da, ende = time.time(), False, 0, ""
+    async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=erst)) as cl:
+        async with cl.stream("POST", c["url"] + "/chat/completions", json=body, headers={"Authorization": f"Bearer {c['key']}", "Content-Type": "application/json"}) as r:
+            if r.status_code != 200:
+                raise _GkFehler(r.status_code, (await r.aread()).decode("utf-8", "replace")[:300])
+            async for line in r.aiter_lines():
+                if time.time() - t0 > (gesamt if da else erst):
+                    raise _GkFehler(0, "dauert zu lange")
+                if not line.startswith("data:"):
+                    if line.startswith("{") and '"error"' in line:
+                        raise _GkFehler(502, line[:300])
+                    continue
+                if line[5:].strip() == "[DONE]":
+                    break
+                try:
+                    d = _json.loads(line[5:])
+                    if d.get("error"):
+                        e = d["error"] if isinstance(d["error"], dict) else {"message": d["error"]}
+                        raise _GkFehler(int(e["code"]) if str(e.get("code") or "").isdigit() else 502, str(e.get("message") or "")[:300])
+                    wahl = (d.get("choices") or [{}])[0]
+                    ende = str(wahl.get("finish_reason") or "") or ende
+                    s = (wahl.get("delta") or {}).get("content") or ""
+                except (ValueError, AttributeError, IndexError, TypeError):
+                    continue
+                if not isinstance(s, str) or not s:
+                    continue
+                if "<think>" in s:
+                    denkt = True
+                if denkt:
+                    if "</think>" not in s:
+                        continue
+                    denkt, s = False, s.split("</think>", 1)[1]
+                if s:
+                    da += len(s)
+                    yield s
+                if da > 200_000:
+                    break
+    if ende == "length":
+        raise _GkFehler(-1, "Antwort abgeschnitten")
+    if not da:
+        raise _GkFehler(-1, "leere Antwort")
+
+
+async def _gk_frage(mid: str, msgs: list, max_tokens: int, temperature: float, erst: float, gesamt: float) -> str:
+    return "".join([s async for s in _gk_strom(mid, msgs, max_tokens, temperature, erst, gesamt)]).strip()
+
+
+# ---- Messen ----
+_GK_PROBEN = {
+    "code": ("Was gibt dieses Python-Programm aus?\n\nd = {}\nfor i, w in enumerate(\"a b a c b a\".split()):\n    d[w] = d.get(w, 0) + i\nprint(d[\"a\"] * 10 + d[\"b\"])\n\n"
+             "Antworte nur mit einem JSON-Objekt der Form {\"ausgabe\": Zahl}, ohne weiteren Text.",
+             lambda t: _agent_json(t).get("ausgabe") in (75, "75")),
+    "denken": ("Ein Zug fährt um 9:40 Uhr ab und kommt um 12:10 Uhr an. Er fährt im Schnitt 84 km/h. Wie viele Kilometer fährt er? Nenne am Ende nur die Zahl.",
+               lambda t: bool(_re.search(r"(?<!\d)210(?!\d)", t))),
+    "chat": ("Warum ist der Himmel am Tag blau? Antworte in genau einem deutschen Satz.",
+             lambda t: bool(_re.search(r"streu|rayleigh", t, _re.I) and _re.search(r"\b(?:das|der|die|weil|wird)\b", t)) and len(t) < 700),
+}
+
+
+def _gk_note(ok: bool, sek: float) -> int:
+    return 2 if not ok else 5 if sek < 8 else 4 if sek < 25 else 3
+
+
+async def _gk_modell_messen(mid: str) -> str:
+    """Drei kurze Fragen. Rückgabe "" oder warum abgebrochen wurde. Antworten werden nur verglichen, nie ausgeführt."""
+    w = {"t": int(time.time()), "note": {}, "sek": 0.0}
+    for a, (frage, pruef) in _GK_PROBEN.items():
+        t0 = time.time()
+        try:
+            t = await _gk_frage(mid, [{"role": "user", "content": frage}], 3000, 0.1, 40.0, 60.0)
+            ok = bool(pruef(t))
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "status", 0) != -1:
+                return _gk_fehler(mid, exc) if getattr(exc, "status", 0) != -2 else str(exc)
+            ok = False
+        sek = time.time() - t0
+        w["note"][a] = max(_gk_note(ok, sek), 4 if ok and a == "code" else 0)  # beim Programmieren zählt richtig mehr als schnell
+        w["sek"] += sek / len(_GK_PROBEN)
+        await asyncio.sleep(0.05 if mid.startswith("apinex:") else float(os.environ.get("JARVIS_GRATIS_ABSTAND", "3.2")))  # OpenRouter: 20 Anfragen in der Minute
+    w["sek"] = round(w["sek"], 1)
+    st = _gk_stand()
+    st["werte"][mid] = w
+    _gk_stand_setzen(werte=st["werte"])
+    return ""
+
+
+async def gk_messen(neu: bool = False) -> str:
+    """Neue Modelle holen und die besten ungemessenen testen. neu = auch schon gemessene noch einmal."""
+    if (g := _gk_erlaubt()):
+        return "Gratis-KIs: " + g + "."
+    if _gk_lauf["messen"]:
+        return "Die Messung läuft schon."
+    _gk_lauf["messen"], n, warum = True, 0, []
+    try:
+        for q, x in GK_QUELLEN.items():
+            if not _gk_quelle_an(q) or _gk_pausiert(q):
+                continue
+            try:
+                await gk_laden(q)
+            except Exception as exc:  # noqa: BLE001
+                st = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 0
+                warum.append(_gk_fehler(q + ":", _GkFehler(st, exc.response.text if st else str(exc))) if st in (401, 402, 403) or not st else f"{x['name']}: HTTP {st}")
+                continue
+            c, werte = gk_cfg(), _gk_stand()["werte"]
+            offen = [m for m in _gk_modelle() if m["quelle"] == q and m["id"] not in c["aus"] and not _gk_pausiert(m["id"]) and (neu or m["id"] not in werte)]
+            if neu:  # zuerst die, die gerade benutzt werden
+                offen.sort(key=lambda m: (m["id"] in werte, _gk_vorab(m)), reverse=True)
+            else:
+                offen.sort(key=_gk_vorab, reverse=True)
+            for m in offen[:_GK_JE_RUNDE]:
+                if _gk_pausiert(q) or not _gk_quelle_an(q) or _gk_erlaubt():
+                    break
+                bg_note(f"Teste {_gk_name(m['id'])} ({x['name']})")
+                g = await _gk_modell_messen(m["id"])
+                n += not g
+                if g:
+                    warum.append(f"{_gk_name(m['id'])}: {g}")
+            if _gk_pausiert(q):
+                warum.append(_gk_pausiert(q))
+    finally:
+        _gk_lauf["messen"] = False
+    gut = {a: _gk_kette(a) for a in GK_AUFGABEN}
+    if n:
+        event(f"Gratis-KIs gemessen: {n}")
+    if any(gut.values()):
+        return f"{n} Gratis-Modelle getestet. " + " ".join(f"{_KIA_NAME[a]}: {_gk_name(k[0])}." for a, k in gut.items() if k)
+    return ("Noch kein Gratis-Modell ist gut genug." if n else "Keine neuen Gratis-Modelle zu testen.") + (" " + "; ".join(dict.fromkeys(warum))[:300] if warum else "")
+
+
+def gk_messen_start(neu: bool = False, still: bool = True) -> bool:
+    t = _gk_lauf["task"]
+    if _gk_lauf["messen"] or (t and not t.done()):
+        return False
+    _gk_lauf["task"] = asyncio.create_task(gk_messen(neu)) if still else _bg_spawn("Gratis-KIs testen", lambda: gk_messen(neu))
+    return True
+
+
+def _gk_schluessel_neu() -> None:
+    """Nach dem Speichern: Hat sich ein Schlüssel oder die Adresse geändert, gelten alte Pausen nicht mehr."""
+    _gk_lauf["geheim"] = (0.0, ())
+    for q in GK_QUELLEN:
+        c = _gk_conf(q)
+        h = hashlib.sha256(f"{c['url']} {c['key']}".encode()).hexdigest() if c else ""
+        if _gk_lauf["schluessel"].get(q, h) != h:
+            _gk_stand_setzen(pause={k: v for k, v in _gk_stand()["pause"].items() if k.partition(":")[0] != q})
+        _gk_lauf["schluessel"][q] = h
+
+
+_SECRETS_HOOKS.append(_gk_schluessel_neu)
+
+
+# ---- Auswahl ----
+def _gk_kette(aufgabe: str) -> list[str]:
+    """Modelle für eine Aufgabe, das beste zuerst. Leer = der Server macht es."""
+    c = gk_cfg()
+    w = c["aufgaben"].get(aufgabe, "auto")
+    if aufgabe not in GK_AUFGABEN or w == "aus" or _gk_erlaubt():
+        return []
+    st, out = _gk_stand(), []
+    an = {q for q in GK_QUELLEN if _gk_quelle_an(q) and not _gk_pausiert(q)}
+    for m in _gk_modelle():
+        x = st["werte"].get(m["id"]) or {}
+        n = int((x.get("note") or {}).get(aufgabe) or 0)
+        if m["quelle"] in an and m["id"] not in c["aus"] and not _gk_pausiert(m["id"]) and (n >= _GK_NOTE or m["id"] == w):
+            gross = _gk_vorab(m)[0]
+            out.append((m["id"] == w, n, gross if aufgabe == "code" else -float(x.get("sek") or 99), m["id"]))
+    return [x[3] for x in sorted(out, reverse=True)]
+
+
+def _gk_verlauf(convo: list) -> list:
+    """Vorherige Fragen und Antworten, aber nur wenn alle davon schon bei einer Gratis-KI waren."""
+    v = [m for m in convo if m.get("role") in ("user", "assistant")][:-1][-6:]
+    out: list = []
+    while len(v) >= 2 and v[-1]["role"] == "assistant" and v[-2]["role"] == "user":
+        a, f = str(v[-1]["content"]), str(v[-2]["content"])
+        if hashlib.sha256(a.strip().encode()).hexdigest() not in _gk_eigene or _gk_privat(f):
+            break
+        out = [{"role": "user", "content": f}, {"role": "assistant", "content": a}] + out
+        v = v[:-2]
+    return out
+
+
+def gk_chat_weg(text: str, convo: list, ctx: dict) -> tuple[str, list, str]:
+    """(Aufgabe, Nachrichten, "") oder ("", [], Grund). Entscheidet, ob eine Frage im Gespräch an eine Gratis-KI darf."""
+    dev = str(ctx.get("dev") or "?")
+    if ctx.get("origin") != "gespräch" or _kc_ort(dev) or dev == "discord":
+        return "", [], "dieser Ort bleibt auf dem Server"
+    if (g := _gk_erlaubt()):
+        return "", [], g
+    if _kc_wahl()[0] or _ki_einmal_erkennen(text):
+        return "", [], "KI ist fest gewählt"
+    letzte = next((m for m in reversed(convo) if m.get("role") == "user"), {})
+    if not isinstance(letzte.get("content"), str) or " ".join(letzte["content"].split()) != " ".join(text.split()):
+        return "", [], "mit Bild oder Datei"
+    if (g := _gk_privat(text)):
+        return "", [], g
+    a = ki_aufgabe_erkennen(text)
+    if a not in GK_AUFGABEN:
+        return "", [], "keine passende Aufgabe"
+    folge = bool(_GK_FOLGE.search(text))
+    v = _gk_verlauf(convo) if folge else []
+    if folge and not v:
+        return "", [], "Nachfrage zu einem Gespräch auf dem Server"
+    if a == "chat" and not v and not _GK_WISSEN.search(text):
+        return "", [], "keine Wissensfrage"
+    sy = ("Du bist ein hilfreicher Assistent und antwortest immer auf Deutsch, freundlich, richtig und direkt. " +
+          ("Code vollständig und lauffähig in einem Code-Block, danach eine kurze Erklärung." if a == "code" else
+           "Rechne Schritt für Schritt und nenne am Ende das Ergebnis deutlich, ohne LaTeX." if a == "denken" else
+           "Knapp in zwei bis fünf Sätzen, in Worten zum Vorlesen, ohne Aufzählungen und ohne Sonderzeichen.") +
+          " Wenn du etwas nicht sicher weißt, sag es. Du hast keinen Zugriff auf Geräte, Dateien oder das Internet.")
+    return a, [{"role": "system", "content": sy}, *v, {"role": "user", "content": text}], ""
+
+
+_gk_prev_agent_events = agent_events
+
+
+async def _gk_antworten(a: str, msgs: list, text: str, dev: str, stand: dict):
+    for mid in _gk_kette(a)[:2]:
+        voll = ""
+        try:
+            async for s in _gk_strom(mid, msgs, 6000 if a == "code" else 3000, 0.3 if a != "chat" else 0.5, 15.0, 120.0 if a == "code" else 60.0):
+                voll += s
+                if not stand["gezeigt"]:
+                    yield {"t": "delta", "text": s}
+            stand["gezeigt"] = stand["gezeigt"] or bool(voll)
+        except Exception as exc:  # noqa: BLE001
+            stand["gezeigt"] = stand["gezeigt"] or bool(voll)
+            if getattr(exc, "status", 0) == -2:
+                return
+            _gk_fehler(mid, exc)
+            continue
+        fertig = eg_ende(regeln_text(rules_apply_text(wahr_text(voll.strip(), text, dev), text), text))
+        _gk_eigene.append(hashlib.sha256(fertig.strip().encode()).hexdigest())
+        del _gk_eigene[:-300]
+        q = mid.partition(":")[0]
+        _kia_merken(a, "", "apinex" if q == "apinex" else "openrouter_gratis", "gespräch")
+        stand["fertig"] = True
+        yield {"t": "done", "text": fertig, **({"replace": True} if fertig != voll or stand["mehrfach"] else {}), "client": {}, "via": f"{GK_QUELLEN[q]['name']} gratis: {_gk_name(mid)}", "tools": []}
+        return
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811 - allgemeine Fragen an eine Gratis-KI, sonst wie bisher
+    text = str(ctx.get("text") or "")
+    try:
+        a, msgs, _g = gk_chat_weg(text, convo, ctx)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Gratis-KI] Auswahl: {exc!r}"[:200], flush=True)
+        a, msgs = "", []
+    stand = {"gezeigt": False, "fertig": False, "mehrfach": False}
+
+    async def gratis():
+        async for ev in _gk_antworten(a, msgs, text, str(ctx.get("dev") or "?"), stand):
+            if ev["t"] == "done" or stream:
+                yield ev
+    if a and gk_cfg()["reihe"] == "zuerst":
+        async for ev in gratis():
+            yield ev
+        if stand["fertig"]:
+            return
+    async for ev in _gk_prev_agent_events(convo, ctx, stream):
+        if a and gk_cfg()["reihe"] == "ersatz" and ev.get("t") == "local":  # der Server hat keine Antwort
+            async for e2 in gratis():
+                yield e2
+            if stand["fertig"]:
+                return
+        if stand["gezeigt"]:  # angefangene Antwort einer Gratis-KI durch die richtige ersetzen
+            if ev.get("t") == "delta":
+                continue
+            if ev.get("t") == "done":
+                ev = {**ev, "replace": True}
+        yield ev
+
+
+# ---- Programmier-Aufträge ----
+_GK_CODE_DATEI = _re.compile(r"(?:^|[\s\"'/])(?:\.env[\w.]*|config\.php|token\.php|secrets?\.\w+|[\w-]+\.(?:csv|sql|sqlite|db|pem|jks|keystore|log))\b", _re.I)
+_GK_CODE_DATEN = _re.compile(r"Werte Betriebsdaten|(?m:^(?:From|Von|Subject|Betreff|To|An):\s\S)|INSERT INTO ", _re.I)
+
+
+def _gk_code_msgs(msgs: list) -> tuple[list, str]:
+    """Nachrichten der Programmier-KI ohne Gedächtnis-Zeile. Grund gesetzt = bleibt auf dem Server."""
+    if any(not isinstance(m.get("content"), str) for m in msgs):
+        return [], "Bilder"
+    out = [{"role": m["role"], "content": _re.sub(r"(?m)^Früher gelernt: .*$", "", m["content"])} for m in msgs]
+    t = "\n".join(m["content"] for m in out)
+    if len(t) > 120_000:
+        return [], "zu lang"
+    auftrag = next((m["content"] for m in out if m["role"] == "user"), "")
+    if _re.search(rf"(?<!\w)(?:{_GK_THEMEN[0][1].pattern})(?!\w)", auftrag, _re.I):
+        return [], "Gesundheit"
+    if _GK_CODE_DATEN.search(t) or _GK_CODE_DATEI.search(auftrag) or _re.search(r'"pfad"\s*:\s*"[^"]*\.(?:csv|sql|sqlite|db|log|env)\b', t):
+        return [], "Daten statt Programm-Text"
+    return out, _gk_geheim(t)
+
+
+async def _gk_code(msgs: list, max_tokens: int, temperature: float, timeout: float, json_mode: bool) -> dict:
+    if not gk_cfg()["projekte"] or _gk_erlaubt():
+        return {}
+    kette = _gk_kette("code")[:2]
+    if not kette:
+        return {}
+    m, grund = _gk_code_msgs(msgs)
+    if grund or not m:
+        return {}
+    for mid in kette:
+        try:
+            t = await _gk_frage(mid, m, max(4000, max_tokens + 2000), temperature, 60.0, max(120.0, min(timeout, 300.0)))
+            if json_mode and not _ki_json_ok(t):
+                raise _GkFehler(-1, "kein gültiges JSON")
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "status", 0) == -2:
+                return {}
+            _gk_fehler(mid, exc)
+            continue
+        _code_zaehlen("gratis", _gk_name(mid))
+        return {"text": t, "source": "gratis", "model": mid}
+    return {}
+
+
+_gk_prev_code_ki, _gk_prev_code_gratis = _code_ki, _code_gratis
+
+
+async def _code_gratis(msgs: list, max_tokens: int, temperature: float, timeout: float) -> str:  # noqa: F811 - gleiche Sperre für den alten OpenRouter-Weg
+    if not code_cfg()["gratis_online"]:
+        return ""
+    m, grund = _gk_code_msgs(msgs)
+    return "" if grund or not m else await _gk_prev_code_gratis(m, max_tokens, temperature, timeout)
+
+
+async def _code_ki(msgs: list, max_tokens: int = 1500, temperature: float = 0.2, timeout: float = 240, json_mode: bool = False,  # noqa: F811
+                   streng: bool = True) -> dict:
+    a = _CODE_JOB.get()
+    darf = not IS_PC and code_cfg()["ki"] != "lokal" and not _lw_nur_lokal(a) and not (a or {}).get("bezahl_ok")
+    reihe = gk_cfg()["reihe"] if darf else ""
+    if reihe == "zuerst" and (r := await _gk_code(msgs, max_tokens, temperature, timeout, json_mode)):
+        return r
+    try:
+        r = await _gk_prev_code_ki(msgs, max_tokens, temperature, timeout, json_mode, streng)
+    except RuntimeError as exc:
+        if reihe == "ersatz" and not isinstance(exc, CodeStopp) and (g := await _gk_code(msgs, max_tokens, temperature, timeout, json_mode)):
+            return g
+        raise
+    if reihe == "ersatz" and not (r or {}).get("text") and (g := await _gk_code(msgs, max_tokens, temperature, timeout, json_mode)):
+        return g
+    return r
+
+
+# ---- Einstellen: Fenster, Sprache, Werkzeug ----
+def gk_status() -> dict:
+    c, st, zu = gk_cfg(), _gk_stand(), _gk_erlaubt()
+    alle, jetzt = _gk_modelle(), time.time()
+    quellen = []
+    for q, x in GK_QUELLEN.items():
+        da, an, p = _gk_conf(q) is not None, c["quellen"].get(q, True) is not False, _gk_pausiert(q)
+        n = sum(m["quelle"] == q for m in alle)
+        bis = (st["pause"].get(q) or {}).get("bis", 0)
+        t = ("Schlüssel fehlt" if not da else "ausgeschaltet" if not an else "per Anweisung verboten" if q in regel_ki_verboten() else
+             p + ("" if bis - jetzt > 7 * 86400 else f", weiter ab {_dt.datetime.fromtimestamp(bis, _tz()):%H:%M} Uhr") if p else
+             f"{n} Gratis-Modelle" if n else "noch keine Modelle geladen")
+        quellen.append({"id": q, "name": x["name"], "schluessel": da, "an": an, "ok": da and an and not p and n > 0, "text": t,
+                        "knopf": "zugang" if not da or (p and "Schlüssel" in p) else "weiter" if p else ""})
+    mod = []
+    for m in alle:
+        w, p = st["werte"].get(m["id"]) or {}, _gk_pausiert(m["id"])
+        mod.append({"id": m["id"], "name": _gk_name(m["id"]), "quelle": m["quelle"], "an": m["id"] not in c["aus"], "note": w.get("note") or {}, "sek": w.get("sek"),
+                    "gut": [_KIA_NAME[a] for a in GK_AUFGABEN if (w.get("note") or {}).get(a, 0) >= _GK_NOTE], "pause": p})
+    mod.sort(key=lambda m: (-len(m["gut"]), -sum(m["note"].values()), not m["note"], m["sek"] or 99, m["name"]))
+    return {"an": bool(c["an"]), "reihe": c["reihe"], "projekte": bool(c["projekte"]), "gesperrt": zu if c["an"] else "", "messen": _gk_lauf["messen"], "quellen": quellen, "modelle": mod,
+            "aufgaben": [{"id": a, "name": _KIA_NAME[a], "wahl": c["aufgaben"].get(a, "auto"), "jetzt": next((_gk_name(x) for x in _gk_kette(a)[:1]), "")} for a in GK_AUFGABEN]}
+
+
+def gk_setzen(b: dict) -> str:
+    """Einstellungen ändern. Rückgabe: Fehlertext oder ""."""
+    c = gk_cfg()
+    ids = {m["id"] for m in _gk_modelle()}
+    for k in ("an", "projekte"):
+        if k in b:
+            if not isinstance(b[k], bool):
+                return "Nur an oder aus."
+            c[k] = b[k]
+    if "reihe" in b:
+        if b["reihe"] not in ("zuerst", "ersatz"):
+            return "Diese Reihenfolge kenne ich nicht."
+        c["reihe"] = b["reihe"]
+    if "quelle" in b:
+        if b["quelle"] not in GK_QUELLEN:
+            return "Diesen Anbieter kenne ich nicht."
+        c["quellen"] = {**c["quellen"], b["quelle"]: b.get("quelle_an") is True}
+    if "modell" in b:
+        if b["modell"] not in ids:
+            return "Dieses Gratis-Modell kenne ich nicht."
+        c["aus"] = [x for x in c["aus"] if x != b["modell"]] + ([] if b.get("modell_an") is True else [b["modell"]])
+        if b.get("modell_an") is not True:
+            c["aufgaben"] = {k: v for k, v in c["aufgaben"].items() if v != b["modell"]}
+    if "aufgabe" in b:
+        if b["aufgabe"] not in GK_AUFGABEN or (b.get("ki") not in ("auto", "aus") and b.get("ki") not in ids):
+            return "Gratis-KIs gibt es nur für Gespräch, Rechnen und Programmieren."
+        c["aufgaben"] = {**c["aufgaben"], b["aufgabe"]: b["ki"]}
+        c["aus"] = [x for x in c["aus"] if x != b["ki"]]
+    _kv_set("gratis_ki", c)
+    return ""
+
+
+@app.get("/j/ki/gratis")
+async def j_ki_gratis():
+    return JSONResponse(gk_status(), headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/ki/gratis")
+async def j_ki_gratis_put(request: Request):
+    try:
+        b = await request.json()
+        assert isinstance(b, dict)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    if (f := gk_setzen(b)):
+        return JSONResponse({"detail": f}, status_code=400)
+    return JSONResponse(gk_status())
+
+
+@app.post("/j/ki/gratis/messen")
+async def j_ki_gratis_messen(request: Request):
+    if (g := _gk_erlaubt()):
+        return JSONResponse({"detail": f"Geht gerade nicht: {g}."}, status_code=400)
+    try:
+        weiter = str((await request.json() or {}).get("weiter") or "")
+    except Exception:  # noqa: BLE001
+        weiter = ""
+    if weiter:  # Pause von Hand beenden
+        _gk_stand_setzen(pause={k: v for k, v in _gk_stand()["pause"].items() if k.partition(":")[0] != weiter})
+    if not any(_gk_quelle_an(q) for q in GK_QUELLEN):
+        return JSONResponse({"detail": "Es fehlt noch ein Schlüssel (Zugangsdaten → Externe KI)."}, status_code=400)
+    gk_messen_start(neu=not weiter, still=False)
+    await asyncio.sleep(0)
+    return JSONResponse({**gk_status(), "messen": True})
+
+
+async def gk_test(q: str) -> dict:
+    """Schlüssel prüfen: Liste holen und ein Gratis-Modell kurz fragen. Danach beginnt das Messen von selbst."""
+    name, c = GK_QUELLEN[q]["name"], _gk_conf(q)
+    if not c:
+        s = _secrets_load()
+        return {"ok": False, "msg": "Kein Schlüssel eingetragen." if not s.get(GK_QUELLEN[q]["key"]) else "Die Adresse muss mit https:// anfangen."}
+    if q in regel_ki_verboten():
+        return {"ok": False, "msg": f"Eine deiner festen Anweisungen verbietet {name}."}
+    try:
+        liste = await gk_laden(q)
+    except httpx.HTTPStatusError as exc:
+        return {"ok": False, "msg": _gk_nein(q, exc.response)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "msg": f"{name} ist nicht erreichbar ({type(exc).__name__}). Stimmt die Adresse?"}
+    if not liste:
+        return {"ok": False, "msg": f"{name} bietet mit diesem Schlüssel gerade keine Gratis-Modelle an."}
+    if (g := _gk_erlaubt()) or not _gk_quelle_an(q):
+        return {"ok": True, "msg": f"Verbunden, {len(liste)} Gratis-Modelle. Benutzt werden sie gerade nicht: {g or 'ausgeschaltet'}."}
+    _gk_stand_setzen(pause={k: v for k, v in _gk_stand()["pause"].items() if k != q})
+    grund = ""
+    for m in sorted(liste, key=_gk_vorab, reverse=True)[:3]:
+        try:
+            await _gk_frage(m["id"], [{"role": "user", "content": "Antworte nur mit: Verbindung steht."}], 1500, 0, 20.0, 25.0)
+            gk_messen_start()
+            return {"ok": True, "msg": f"Verbunden mit {_gk_name(m['id'])}, {len(liste)} Gratis-Modelle. Jarvis testet jetzt, welche gut genug sind (ein paar Minuten)."}
+        except Exception as exc:  # noqa: BLE001
+            grund = _gk_fehler(m["id"], exc)
+            if _gk_pausiert(q):
+                break
+    return {"ok": False, "msg": f"Die Liste kommt an, aber kein Modell antwortet: {grund}."}
+
+
+_gk_prev_zgp_tests = _zgp_tests
+
+
+def _zgp_tests() -> dict[str, list]:  # noqa: F811 - tägliche Prüfung: nur die Modell-Liste, keine Frage
+    t = _gk_prev_zgp_tests()
+    c = _gk_conf("apinex")
+    if c and "apinex" not in regel_ki_verboten():
+        t.setdefault("ki", []).append(("APInex", _gk_zgp, ("apinex",)))
+    return t
+
+
+async def _gk_zgp(q: str) -> tuple:
+    """Zugangsdaten prüfen: nur die Modell-Liste holen."""
+    name = GK_QUELLEN[q]["name"]
+    c = _gk_conf(q)
+    if not c:
+        return name, False, "Die Adresse muss mit https:// anfangen."
+    async with httpx.AsyncClient(timeout=20.0) as cl:   # die Modell-Liste geht dort auch ohne Schlüssel
+        r = await cl.get(c["url"] + "/balance", headers={"Authorization": f"Bearer {c['key']}"})
+    return (name, True, "Schlüssel gilt.") if r.status_code < 300 else (name, False, _gk_nein(q, r))
+
+
+_gk_prev_kik_stand = kik_stand
+
+
+async def kik_stand() -> list[dict]:  # noqa: F811 - APInex steht auf devsven.de bei den Schlüsseln, ist hier aber keine der wählbaren KIs
+    r, k = await _gk_prev_kik_stand(), str(_secrets_load().get("ai_apinex_key") or "")
+    if not k or IS_PC:
+        return r
+    try:
+        _n, ok, text = await _gk_zgp("apinex")
+    except Exception as exc:  # noqa: BLE001
+        ok, text = False, f"nicht erreichbar ({type(exc).__name__})"
+    return [*r, {"anbieter": "apinex", "modell": "", "ok": bool(ok), "text": text[:200], "fp": hashlib.sha256(k.encode()).hexdigest()[:12], "ende": k[-3:]}]
+
+
+_RG_KIS["apinex"] = r"api ?nex"
+_RG_KI_WORT = _re.compile(_RG_KI_WORT.pattern.replace("|openrouter|", "|openrouter|apinex|"), _re.I)
+
+
+def _gk_find(name: str) -> str:
+    """Modell nach gesprochenem Namen: alle Wörter müssen vorkommen."""
+    w = [x for x in _pc_norm(name).split() if x not in ("das", "modell", "die", "ki", "gratis", "bitte", "von", "bei")]
+    tr = [m["id"] for m in _gk_modelle() if w and all(x in _pc_norm(m["id"]).split() or x in _pc_norm(m["id"]).replace(" ", "") for x in w)]
+    return min(tr, key=len) if tr else ""
+
+
+def gk_satz() -> str:
+    d = gk_status()
+    if not d["an"]:
+        return "Die Gratis-KIs sind ausgeschaltet."
+    if d["gesperrt"]:
+        return f"Die Gratis-KIs machen gerade nichts: {d['gesperrt']}."
+    t = " ".join(f"{x['name']}: {x['text']}." for x in d["quellen"])
+    j = [f"{x['name']}: {x['jetzt']}" for x in d["aufgaben"] if x["jetzt"]]
+    return t + (" Gerade im Einsatz: " + ", ".join(j) + "." if j else " Im Einsatz ist gerade keine, es antwortet dein Server.")
+
+
+@_tool("gratis_ki", "Kostenlose Internet-KIs von APInex und OpenRouter: Stand zeigen, ein- und ausschalten (alle, ein Anbieter oder ein Modell), Modell für eine Aufgabe wählen, neu messen, Reihenfolge. "
+       "Nur für allgemeine Fragen, Rechnen und Programmieren, Privates geht nie hin. aktion = zeigen | an | aus | setzen | messen | zuerst | ersatz",
+       {"aktion": ("text", True, "zeigen, an, aus, setzen, messen, zuerst (vor dem Server) oder ersatz (nur wenn der Server nicht antwortet)"),
+        "was": ("text", False, "apinex, openrouter oder Name des Modells, leer = alle"), "aufgabe": ("text", False, "bei setzen: Gespräch, Rechnen oder Programmieren")}, "normal", group="Jarvis selbst")
+async def _t_gratis_ki(a, ctx):
+    akt, was = _pc_norm(a.get("aktion") or "zeigen"), _pc_norm(a.get("was") or "")
+    if akt.startswith(("zeig", "stand", "status")):
+        return {"meldung": gk_satz()}
+    if akt.startswith(("mess", "test", "neu")):
+        if (g := _gk_erlaubt()) or not any(_gk_quelle_an(q) for q in GK_QUELLEN):
+            return {"fehler": f"Geht gerade nicht: {g or 'es fehlt noch ein Schlüssel (Zugangsdaten, Externe KI)'}."}
+        return {"meldung": "Ich teste die Gratis-KIs neu und zeige es als Gedanke." if gk_messen_start(True, still=False) else "Die Messung läuft schon."}
+    if akt in ("zuerst", "ersatz"):
+        gk_setzen({"reihe": akt})
+        return {"meldung": "Gratis-KIs antworten jetzt vor deinem Server." if akt == "zuerst" else "Gratis-KIs springen jetzt nur ein, wenn dein Server nicht antwortet."}
+    if akt.startswith("setz"):
+        auf = _kia_find_aufgabe(str(a.get("aufgabe") or ""))
+        mid = "auto" if was in ("auto", "automatisch") else _gk_find(was)
+        if not mid:
+            return {"fehler": f"Ein Gratis-Modell „{a.get('was') or ''}“ finde ich nicht."}
+        if (f := gk_setzen({"aufgabe": auf, "ki": mid})):
+            return {"fehler": f}
+        return {"meldung": f"{_KIA_NAME[auf]}: " + ("Ich wähle die Gratis-KI wieder selbst." if mid == "auto" else f"{_gk_name(mid)} (gratis).")}
+    if akt not in ("an", "aus", "ein"):
+        return {"fehler": "Möglich: zeigen, an, aus, setzen, messen, zuerst, ersatz."}
+    an, q = akt != "aus", next((q for q in GK_QUELLEN if q in was.replace(" ", "")), "")
+    if not was or was in ("alle", "gratis", "gratis ki", "gratis kis"):
+        gk_setzen({"an": an})
+        return {"meldung": f"Gratis-KIs sind {'an' if an else 'aus'}."}
+    if q:
+        gk_setzen({"quelle": q, "quelle_an": an, **({"an": True} if an else {})})
+        return {"meldung": f"{GK_QUELLEN[q]['name']} gratis ist {'an' if an else 'aus'}." + (" Es fehlt noch der Schlüssel in den Zugangsdaten." if an and not _gk_conf(q) else "")}
+    mid = _gk_find(was)
+    if not mid:
+        return {"fehler": f"Ein Gratis-Modell „{a.get('was')}“ finde ich nicht."}
+    gk_setzen({"modell": mid, "modell_an": an})
+    return {"meldung": f"{_gk_name(mid)} ist {'an' if an else 'aus'}."}
+
+
+for _i, _b in enumerate(TOOL_BEREICHE):
+    if _b[0] == "kimodelle":
+        TOOL_BEREICHE[_i] = (_b[0], _b[1], (*_b[2], "gratis_ki"), (*_b[3], "apinex", "gratis-ki", "gratis ki", "openrouter", "gratis modell"), *_b[4:])
+
+_GK_WORT = r"(?:die |das |den )?(?P<was>gratis[- ]?(?:ki|kis|modelle|k i)|api ?nex(?: gratis)?|openrouter[- ]gratis|gratis[- ]openrouter)"
+_GK_R_AN = _re.compile(rf"^\W*(?:jarvis\W+)?(?:bitte\W+)?(?:schalt\w*|mach\w*|stell\w*)\s+(?:bitte\s+)?{_GK_WORT}\s+(?:bitte\s+)?(?:wieder\s+)?(?P<an>an|ein|aus|ab)\W*$", _re.I)
+_GK_R_STAND = _re.compile(rf"^\W*(?:jarvis\W+)?(?:welche\s+gratis[- ]?(?:kis?|modelle)\b.*|(?:was|wie)\s+(?:machen|macht|l(?:ä|ae)uft|laufen|ist|steht)\s+(?:es\s+(?:um|mit)\s+)?{_GK_WORT}\b.*|stand\s+(?:der|von)\s+(?:gratis[- ]?kis?|api ?nex))\W*$", _re.I)
+_GK_R_MESS = _re.compile(rf"^\W*(?:jarvis\W+)?(?:miss|teste?|pr(?:ü|ue)fe?)\s+(?:bitte\s+)?{_GK_WORT}(?:\s+(?:neu|noch\s*mal))?\W*$", _re.I)
+
+_gk_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Gratis-KIs per Sprache, ohne Fenster
+    t = " ".join(str(text or "").split())
+    if PREFS_UPSTREAM or IS_PC or dev == "discord" or not t or len(t) > 120 or _listen_active(dev) or _pending.get(dev):
+        return await _gk_prev_phase2(text, dev)
+    m = _GK_R_AN.match(t)
+    arg = {"aktion": "an" if m.group("an").lower() in ("an", "ein") else "aus", "was": "" if "openrouter" not in m.group("was").lower() and "nex" not in m.group("was").lower() else m.group("was")} if m else \
+        {"aktion": "messen"} if _GK_R_MESS.match(t) else {"aktion": "zeigen"} if _GK_R_STAND.match(t) else None
+    if arg is None:
+        return await _gk_prev_phase2(text, dev)
+    r = await tool_run("gratis_ki", arg, {"dev": dev, "origin": "sprachbefehl"})
+    return {"handled": True, "say": str(r.get("meldung") or r.get("fehler") or "Das hat nicht geklappt.")}
+
+
+@app.on_event("startup")
+async def _gk_start():
+    if IS_PC or PREFS_UPSTREAM or os.environ.get("JARVIS_GRATIS_AUTO", "1") == "0":
+        return
+
+    async def lauf():
+        await asyncio.sleep(240)
+        while True:
+            try:
+                if not _gk_erlaubt() and any(_gk_quelle_an(q) for q in GK_QUELLEN):
+                    gk_messen_start()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Gratis-KI] {exc!r}"[:200], flush=True)
+            await asyncio.sleep(12 * 3600)
+    asyncio.create_task(lauf())
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
 
 
 if __name__ == "__main__":

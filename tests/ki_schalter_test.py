@@ -164,7 +164,7 @@ async def main():
     h._dsv_call = echt_dsv
 
     # Haupt-KI und Ausfall-KIs je Stelle (Sven 31.12.)
-    check({"apinex", "ionos"} <= set(h.AI_PRESETS) and list(h.AI_PRESETS)[-1] == "custom", "APInex und IONOS sind Anbieter")
+    check("ionos" in h.AI_PRESETS and "apinex" not in h.AI_PRESETS and list(h.AI_PRESETS)[-1] == "custom", "IONOS ist wählbar, APInex nur über die Gratis-KIs mit Sperre für Privates")
     s = h._secrets_load()
     s.update(ai_openrouter_key="sk-or-" + "b" * 30, ai_openrouter_model="or-test", ai_ionos_key="eyJ" + "c" * 60, ai_ionos_model="ionos-test")
     h._secrets_save(s)
@@ -174,6 +174,7 @@ async def main():
     e = {x["id"]: x for x in h.kis_liste()}
     check(e["chat"]["wahl"] == [] and "wahl" not in e["stimme"] and "wahl" not in e["websuche"], "Wahl nur, wo jede KI antworten kann")
     check(h.kis_wahl_setzen("chat", ["ionos", "openrouter", "ionos"]) and h.kis_wahl("chat") == ["ionos", "openrouter"], "Wahl gespeichert, doppelte fallen weg")
+    check(not h.kis_wahl_setzen("mails", ["apinex"]), "APInex ist für keine Stelle wählbar, Mails & Co. gehen nie dorthin")
     check(not h.kis_wahl_setzen("chat", ["quatsch"]) and not h.kis_wahl_setzen("stimme", ["gemini"]), "unbekannte KI oder Stelle abgelehnt")
     check(h.kis_an("chat"), "Wählen lässt den Schalter, wie er ist")
     r = await h.ai_chat(frage)
