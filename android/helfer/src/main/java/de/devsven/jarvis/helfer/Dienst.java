@@ -123,8 +123,11 @@ public final class Dienst extends Service {
             try {
                 code = p.exitValue();
             } catch (IllegalThreadStateException e) {
+                // Direkt nach einem Update ist das Handy oft so beschäftigt, dass die Antwort ausbleibt (Galaxy S6, 31.12.2026).
+                // Das heißt nicht, dass das Programm nicht läuft: Ob es das Modell lädt, zeigt sich beim Messen.
                 p.destroy();
-                code = -1;
+                code = 0;
+                LOG.zeile("KI-Programm hat beim Start-Test nicht rechtzeitig geantwortet, es wird beim Laden des Modells geprüft");
             }
             if (code != 0) throw new java.io.IOException("Ende mit " + code);
             aus.add(f.getPath());

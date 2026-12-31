@@ -19,13 +19,21 @@ final class Modelle {
     static final class Modell {
         final String datei, sha;
         final long bytes;
-        final int ramMb;
+        final int ramMb, sparMb;
+        final String quelle;
 
         Modell(String datei, long bytes, int ramMb, String sha) {
+            this(datei, bytes, ramMb, ramMb, sha, null);
+        }
+
+        /** sparMb = so viel freier Arbeitsspeicher reicht, wenn das Modell sparsam geladen wird (etwas langsamer). quelle = eigene Adresse, sonst basis/basisKi. */
+        Modell(String datei, long bytes, int ramMb, int sparMb, String sha, String quelle) {
             this.datei = datei;
             this.bytes = bytes;
             this.ramMb = ramMb;
+            this.sparMb = sparMb;
             this.sha = sha;
+            this.quelle = quelle;
         }
     }
 
@@ -39,12 +47,15 @@ final class Modelle {
         ALLE.put("large-v3-turbo", new Modell("ggml-large-v3-turbo-q5_0.bin", 574_041_195L, 1600, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"));
     }
 
-    /** Sprachmodelle (GGUF). Gleiche Datei und Prüfsumme wie am PC (assets/jarvis_cluster.py, SCHNELL). ramMb = so viel muss frei sein. */
+    /** Sprachmodelle (GGUF), das größere zuerst. 4B: gleiche Datei und Prüfsumme wie am PC (assets/jarvis_cluster.py, SCHNELL).
+     *  Arbeitsspeicher gemessen mit llama.cpp b13699 (31.12.2026): 4B 4,3 GB, sparsam 3,1 GB; 2B 1,9 GB, sparsam 1,4 GB. */
     static String basisKi = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/";
     static final Map<String, Modell> KI = new LinkedHashMap<>();
 
     static {
-        KI.put("qwen3.5:4b", new Modell("Qwen3.5-4B-Q4_K_M.gguf", 2_740_937_888L, 3600, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"));
+        KI.put("qwen3.5:4b", new Modell("Qwen3.5-4B-Q4_K_M.gguf", 2_740_937_888L, 4600, 3300, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", null));
+        KI.put("qwen3.5:2b", new Modell("Qwen3.5-2B-Q4_K_M.gguf", 1_280_835_840L, 2100, 1500, "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+                "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/"));
     }
 
     private final File ordner;
@@ -87,7 +98,7 @@ final class Modelle {
         }
         log.zeile("Lade " + was + " „" + name + "“ (" + m.bytes / 1_000_000 + " MB)" + (da > 0 ? ", " + 100 * da / m.bytes + " % sind schon da" : ""));
         if (da < m.bytes) {
-            HttpURLConnection c = (HttpURLConnection) new URL((KI.containsKey(name) ? basisKi : basis) + m.datei).openConnection();
+            HttpURLConnection c = (HttpURLConnection) new URL((m.quelle != null ? m.quelle : KI.containsKey(name) ? basisKi : basis) + m.datei).openConnection();
             c.setConnectTimeout(20_000);
             c.setReadTimeout(60_000);
             c.setRequestProperty("User-Agent", "Mozilla/5.0");

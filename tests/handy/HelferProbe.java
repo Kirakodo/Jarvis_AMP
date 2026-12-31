@@ -16,7 +16,8 @@ public final class HelferProbe {
         Modelle.basis = a[4];
         for (String n : new String[]{"base", "small", "medium", "large-v3-turbo"}) Modelle.ALLE.put(n, new Modelle.Modell("probe.bin", Long.parseLong(a[5]), 1, a[6]));
         Modelle.basisKi = a[4];
-        Modelle.KI.put("qwen3.5:4b", new Modelle.Modell("ki.bin", Long.parseLong(a[5]), 3600, a[6]));
+        Modelle.KI.put("qwen3.5:4b", new Modelle.Modell("ki.bin", Long.parseLong(a[5]), 4600, 3600, a[6], null));
+        Modelle.KI.put("qwen3.5:2b", new Modelle.Modell("ki2.bin", Long.parseLong(a[5]), 2400, 1800, a[6], null));
         Kern.kiRuheMs = 4000;
         Kern.kiPauseMs = 2000;
         final Map<String, String> m = new ConcurrentHashMap<>();

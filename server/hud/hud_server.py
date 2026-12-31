@@ -126850,20 +126850,132 @@ def _clu_ersetzbar(m: str) -> bool:
 CLU_HANDY_MAX_S = 240.0   # länger soll ein Auftrag auf dem Handy nicht dauern, sonst hat ihn der Server längst selbst fertig
 
 
+_MDL_KLEIN = "qwen3.5:2b"                        # für Handys, in deren Arbeitsspeicher das Modell darüber nicht passt (Galaxy S6)
+CLU_PRUEF_STAND = 1                              # hochzählen, wenn sich die Prüfung ändert: dann legt sie jedes Handy neu ab
+_CLU_PR_GESPR = ("Sven: Morgen um 10 Uhr kommt der Elektriker wegen der Steckdose im Flur. Jarvis: Notiert. Sven: Bestell bitte AA-Batterien für die Fernbedienung. "
+                 "Außerdem mag ich es nicht, wenn Antworten Quellen am Ende haben, lass die immer weg. Meine Schwester Anna hat am 14. März Geburtstag.")
+_CLU_PR_ART = 'Ordne die Bitte ein. Antworte nur mit JSON: {"art": "licht"} oder "wetter", "musik", "sonstiges".'
+
+
+def _clu_pr_json(t: str) -> dict:
+    m = _re.search(r"\{.*\}", t, _re.S)
+    try:
+        d = _json.loads(m.group(0)) if m else {}
+    except ValueError:
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def _clu_pr_fakten(t: str) -> bool:
+    f = _clu_pr_json(t).get("fakten")
+    f = [str(x) for x in f] if isinstance(f, list) else []
+    s = " ".join(f).lower()
+    return 1 <= len(f) <= 6 and len(set(f)) == len(f) and "anna" in s and "14" in s and "quellen" in s and "batterie" not in s and "elektriker" not in s
+
+
+def _clu_pr_ordnen(t: str) -> bool:
+    d = {k: " ".join(map(str, v)).lower() if isinstance(v, list) else "" for k, v in _clu_pr_json(t).items()}
+    gruppen = (("einkauf", ("milch", "brot")), ("auto", ("reifen", "ölstand")), ("papiere", ("steuer", "belege")))
+    return all(w in d.get(k, "") and all(w not in d.get(x, "") for x, _w in gruppen if x != k) for k, ws in gruppen for w in ws)
+
+
+# Kleine Prüfung je Aufgaben-Art: Ein Handy bekommt eine Art nur, wenn sein Modell dort jede Aufgabe richtig löst. Gemessen 31.12.2026 mit llama.cpp:
+# Qwen 3.5 4B besteht alles, 2B besteht „schnell“ und „uebersetzen“ und erfindet bei „hintergrund“ Fakten („Sven ist ein Elektriker“).
+_CLU_PRUEFUNG: dict[str, list[tuple]] = {
+    "schnell": [
+        (_CLU_PR_ART, "Mach bitte das Licht im Flur an.", lambda t: _clu_pr_json(t).get("art") == "licht"),
+        (_CLU_PR_ART, "Brauche ich morgen in Köln einen Regenschirm?", lambda t: _clu_pr_json(t).get("art") == "wetter"),
+        ("Antworte nur mit ja oder nein.", "Ist der Satz „Erinnere mich morgen um 9 an den Zahnarzt“ eine Bitte um eine Erinnerung?", lambda t: t.strip().lower().startswith("ja")),
+        ("Antworte nur mit ja oder nein.", "Ist der Satz „Wie hoch ist der Eiffelturm?“ eine Bitte um eine Erinnerung?", lambda t: t.strip().lower().startswith("nein")),
+    ],
+    "uebersetzen": [
+        ("Übersetze ins Englische. Gib nur die Übersetzung aus.", "Wo ist der nächste Bahnhof?", lambda t: "station" in t.lower() and "where" in t.lower()),
+        ("Übersetze ins Deutsche. Gib nur die Übersetzung aus.", "The meeting was moved to Thursday at 3 pm.", lambda t: "donnerstag" in t.lower() and ("15" in t or "3" in t)),
+        ("Übersetze ins Englische. Gib nur die Übersetzung aus.", "Ich habe meine Schlüssel im Auto vergessen.", lambda t: "keys" in t.lower() and "car" in t.lower()),
+    ],
+    "hintergrund": [
+        ('Nenne nur dauerhafte Fakten und Vorlieben über Sven, keine Termine und keine Aufträge. Antworte nur mit JSON: {"fakten": ["..."]}', _CLU_PR_GESPR, _clu_pr_fakten),
+        ('Ordne jede Notiz genau einer Gruppe zu. Antworte nur mit JSON: {"einkauf": [], "auto": [], "papiere": []}',
+         "Milch kaufen; Reifen wechseln; Steuererklärung bis 31.7.; Brot; Ölstand prüfen; Belege sortieren", _clu_pr_ordnen),
+        ("Beantworte die Frage nur aus dem Gespräch, in einem kurzen Satz.", _CLU_PR_GESPR + "\n\nFrage: Wann kommt der Elektriker und weshalb?",
+         lambda t: "10" in t and "steckdose" in t.lower() and "14" not in t),
+    ],
+    "chat": [
+        ("Antworte kurz auf Deutsch.", "Was ist die Hauptstadt von Österreich? Antworte in einem Wort.", lambda t: "wien" in t.lower()),
+        ("Antworte kurz auf Deutsch.", "Wie viele Tage hat eine Woche? Antworte nur mit der Zahl.", lambda t: t.strip().strip(".").lower() in ("7", "sieben")),
+        ("Antworte kurz auf Deutsch.", "Ein Zug fährt um 14:40 Uhr ab und braucht 35 Minuten. Wann kommt er an? Antworte nur mit der Uhrzeit.", lambda t: "15:15" in t or "15.15" in t),
+    ],
+}
+
+
+def _clu_handy_modell(h: dict) -> str:
+    """Das Sprachmodell, das dieses Handy geladen und gemessen hat."""
+    md = h["status"].get("modelle") or {}
+    return next((m for m in (_MDL_SCHNELL, _MDL_KLEIN) if m in md), "")
+
+
+def _clu_eignung(h: dict, hm: str) -> dict:
+    """{Aufgaben-Art: bestanden} für dieses Handy und Modell. Leer = Prüfung noch nicht abgelegt."""
+    e = (h.get("eignung") or {}).get(hm) or {}
+    return dict(e.get("arten") or {}) if e.get("stand") == CLU_PRUEF_STAND else {}
+
+
+async def _clu_pruefen(h: dict, hm: str) -> None:
+    """Das Handy legt die Prüfung ab. Bricht es ab (zu warm, Stecker weg), fängt es später von vorn an."""
+    h.setdefault("pruef_t", {})[hm] = time.time()
+    punkte = {}
+    try:
+        for art, fragen in _CLU_PRUEFUNG.items():
+            ok = 0
+            for system, frage, richtig in fragen:
+                for versuch in range(8):
+                    for _ in range(120):   # das Handy meldet erst mit seinem nächsten Abholen, dass es wieder frei ist
+                        if _clu_platz(h, "ki") > 0 or not _clu_da(h):
+                            break
+                        await asyncio.sleep(0.5)
+                    job = _CluJob(h, "ki", {"pfad": "/api/chat", "body": _clu_body({"model": hm, "think": False, "options": {"temperature": 0, "num_predict": 200},
+                                                                                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": frage}]})}, live=False)
+                    text = []
+                    try:
+                        async for a, d in job.ereignisse():
+                            for z in d if a == "teile" else ():
+                                text.append(str((_json.loads(z).get("message") or {}).get("content") or ""))
+                        break
+                    except _CluWeg as exc:   # die Frage kam an, bevor das Handy mit der vorigen ganz fertig war
+                        if "beschäftigt" not in str(exc) or versuch == 7:
+                            raise
+                        await asyncio.sleep(1.5)
+                    finally:
+                        job.ende()
+                ok += bool(richtig("".join(text)))
+            punkte[art] = [ok, len(fragen)]
+    except (_CluWeg, ValueError) as exc:
+        print(f"[Cluster] {h['name']}: Prüfung von {hm} unterbrochen ({str(exc)[:120]}), später noch einmal", flush=True)
+        h["pruef_t"][hm] = time.time() - 480   # in zwei Minuten wieder
+        return
+    h.setdefault("eignung", {})[hm] = {"stand": CLU_PRUEF_STAND, "arten": {a: p[0] == p[1] for a, p in punkte.items()}, "punkte": punkte, "t": int(time.time())}
+    _kv_set("cluster_eignung", {**(_kv_get("cluster_eignung", {}) or {}), h["id"]: h["eignung"]})
+    print(f"[Cluster] {h['name']}: {hm} Prüfung " + ", ".join(f"{_KIA_NAME.get(a, a)} {p[0]}/{p[1]}" for a, p in punkte.items()), flush=True)
+
+
 def _clu_handy_ki(h: dict, m: str, body: dict | None, aufgabe: str) -> str:
-    st = h["status"]
-    if _MDL_SCHNELL not in (st.get("modelle") or {}) or aufgabe == "bild" or (m != _MDL_SCHNELL and (not clu_cfg()["schnell"] or not _clu_ersetzbar(m) or _clu_braucht_gross(aufgabe))):
+    st, hm = h["status"], _clu_handy_modell(h)
+    if not hm or aufgabe == "bild":
+        return ""
+    # Dasselbe Modell wie gefragt: gleiche Qualität. Als Ersatz für ein größeres nur Arten, die das Handy in der Prüfung bestanden hat.
+    if m != hm and (not clu_cfg()["schnell"] or _clu_braucht_gross(aufgabe) or not (_clu_ersetzbar(m) or (m == _MDL_SCHNELL and hm == _MDL_KLEIN))
+                    or not _clu_eignung(h, hm).get(aufgabe or "chat")):
         return ""
     msgs = (body or {}).get("messages") or []
     if any(x.get("images") for x in msgs) or int(((body or {}).get("options") or {}).get("num_ctx") or 0) > int(st.get("ki_ctx") or 8192):
         return ""
-    lesen, schreiben = float(st.get("ki_lesen") or 0), _clu_tps(h, _MDL_SCHNELL) or float(st.get("ki_tempo") or 0)
+    lesen, schreiben = float(st.get("ki_lesen") or 0), _clu_tps(h, hm) or float(st.get("ki_tempo") or 0)
     if body is not None and lesen > 0 and schreiben > 0:   # Deutsch: etwa 3 Zeichen je Token
         tok = sum(len(str(x.get("content") or "")) for x in msgs) / 3 + len(_json.dumps(body.get("tools") or "", ensure_ascii=False)) / 3
         n = int((body.get("options") or {}).get("num_predict") or 0)
         if tok > int(st.get("ki_ctx") or 8192) * 0.8 or tok / lesen + (n if n > 0 else 300) / schreiben > CLU_HANDY_MAX_S:
             return ""
-    return _MDL_SCHNELL
+    return hm
 
 
 def _clu_welches(h: dict, m: str, body: dict | None = None, aufgabe: str | None = None) -> str:
@@ -127476,7 +127588,7 @@ async def _clu_wunsch(handy: bool = False) -> dict:
             print(f"[Cluster] Modellliste: {exc}", flush=True)
     # Alte Handys laden die Spracherkennung gleich nach dem Einrichten, sonst käme sie für die erste lange Aufnahme zu spät
     return {**_clu["wunsch"], "schnell": clu_cfg()["schnell"], "whisper": _stt_wanted() if handy or time.time() - _clu["whisper_t"] < 3600 else "",
-            **({"ki": _MDL_SCHNELL if clu_cfg()["schnell"] else ""} if handy else {})}
+            **({"ki": _MDL_SCHNELL if clu_cfg()["schnell"] else "", "ki_klein": _MDL_KLEIN if clu_cfg()["schnell"] else ""} if handy else {})}
 
 
 def _clu_darf(request: Request, hid: str) -> bool:
@@ -127505,14 +127617,15 @@ async def j_cluster_holen(request: Request):
     if h is None:
         h = _clu_helfer[hid] = {"id": hid, "seit": time.time(), "warte": [], "ev": asyncio.Event(), "zurueck": 0,
                                 "tempo": dict((_kv_get("cluster_tempo", {}) or {}).get(hid) or {}),
-                                "zahl": dict((_kv_get("cluster_zahl", {}) or {}).get(hid) or {})}
+                                "zahl": dict((_kv_get("cluster_zahl", {}) or {}).get(hid) or {}),
+                                "eignung": dict((_kv_get("cluster_eignung", {}) or {}).get(hid) or {})}
         event(f"Cluster: {str(st.get('name'))[:40]} rechnet mit ({st.get('kerne')} Kerne)")
     pf = (st.get("turbo") or {}).get("programm_fehler") or {}
     if pf.get("version") and (pf["version"], pf.get("auftrag")) == ((e := _bst_eigen("llamacpp")).get("version"), e.get("t")):   # die neue llama.cpp-Version läuft dort nicht
         _bst_eigen_weg("llamacpp", f"{str(st.get('name'))[:40]}: {str(pf.get('text') or '')[:240]}")
     h.update(t=time.time(), status=st, annehmen=b.get("annehmen") or {}, name=cfg.get("name") or str(st.get("name") or "PC")[:40])
-    if hid.startswith("hd-") and st.get("ki") and float(st.get("ki_tempo") or 0) > 0 and _MDL_SCHNELL not in h["tempo"]:   # eigene Messung des Handys
-        h["tempo"][_MDL_SCHNELL] = round(float(st["ki_tempo"]), 1)
+    if hid.startswith("hd-") and st.get("ki") and float(st.get("ki_tempo") or 0) > 0 and (hm := _clu_handy_modell(h)) and hm not in h["tempo"]:   # eigene Messung des Handys
+        h["tempo"][hm] = round(float(st["ki_tempo"]), 1)
         _clu["dirty"] = True
     if int(st.get("ts") or 0) > int(cfg.get("ts") or 0) or not cfg:   # am Gerät umgestellt: gilt
         cfg = _clu_cfg_geraet(hid, an=bool(st.get("an")), anteil=int(st.get("anteil") or 50), ts=int(st.get("ts") or 0), art=st.get("art"),
@@ -127592,6 +127705,7 @@ def clu_uebersicht() -> dict:
                                               "disk_belegt_gb", "gpus", "gpu", "gpu_jarvis", "vram_gb", "vram_belegt_gb", "ki", "ki_eigen", "ocr", "whisper", "setup", "turbo", "schutz", "geheilt",
                                               "akku", "strom", "app", "geraet", "ki_tempo", "ki_lesen", "ki_grund", "whisper_probe")},
                     "konsole": [str(z)[:240] for z in (st.get("konsole") or [])[-40:]] if hid.startswith("hd-") else [],
+                    **({"ki_modell": _clu_handy_modell(h), "eignung": (h.get("eignung") or {}).get(_clu_handy_modell(h), {}).get("punkte") or {}} if h and an_netz and hid.startswith("hd-") else {}),
                     "id": hid, "name": g.get("name") or "Gerät", "art": g.get("art") or ("handy" if hid.startswith("hd-") else hid[:2]), "online": an_netz, "an": g.get("an", True), "anteil": g.get("anteil", 50),
                     "tempo": _clu_tps(h, _clu_welches(h, LOCAL_MODEL, None, "chat")) if h else 0, "tempo_qwen4": h["tempo"].get(_MDL_QWEN4, 0) if h else 0, "tempo_schnell": h["tempo"].get(_MDL_SCHNELL, 0) if h and _MDL_SCHNELL in _clu_turbo(h) else 0, "zahl": h["zahl"] if h else (_kv_get("cluster_zahl", {}) or {}).get(hid) or {},
                     "nur_hintergrund": bool(h and an_netz and (z := _clu_welches(h, LOCAL_MODEL, None, "chat")) in _clu_turbo(h) and _clu_tps(h, z) and not _clu_lohnt(h, z, LOCAL_MODEL)),
@@ -127686,6 +127800,8 @@ async def _clu_loop() -> None:
                               and _clu_modell(x["name"]) in h["status"].get("modelle", {}) and not h["tempo"].get(_clu_modell(x["name"]))), "")
                     if m:
                         _bg_wrap_clu(_clu_messen(h, m))
+                    elif h["id"].startswith("hd-") and (hm := _clu_handy_modell(h)) and not _clu_eignung(h, hm) and time.time() - (h.get("pruef_t") or {}).get(hm, 0) > 600:
+                        _bg_wrap_clu(_clu_pruefen(h, hm))
             if n % 12 == 0:
                 await _clu_turbo_auto()
             if n % 12 == 0 and _clu_helfer:
@@ -127943,7 +128059,7 @@ button:disabled{opacity:.5}select{background:#0b1624;color:var(--txt);border:1px
 Raspberry Pi und alte Handys helfen bei Texterkennung und Aufnahmen, für das Sprachmodell sind sie zu langsam.</li></ul>
 <div class="mut">Deine Programme gehen immer vor: Brauchen sie den Rechner, läuft ein Spiel oder ist der Laptop auf Akku, hört Jarvis nach spätestens 3 Sekunden auf, und der Server macht weiter. Spiele erkennt er auch im Fenster.</div></div>
 <div class="k"><h2>SCHUTZ</h2><ul><li><b>Temperatur:</b> Ab 85 °C an der CPU (Raspberry Pi 80 °C) oder 80 °C an der Grafikkarte macht Jarvis Pause, bis es 10 °C kühler ist. Ist eine Temperatur nicht lesbar, nimmt er höchstens die halbe CPU und macht auf der Grafikkarte regelmäßig Pausen.</li>
-<li><b>Handy:</b> Es rechnet nur am Ladegerät und ab 20 % Ladung. Wird der Akku 40 °C warm, macht es Pause, bis er bei 36 °C ist. Texterkennung dauert dort unter einer Sekunde, darum steht die CPU meist bei 0 %. Handys mit genug Arbeitsspeicher laden zusätzlich ein kleines Sprachmodell und schreiben Hintergrund-Arbeit, wenn der Server beschäftigt ist. Auf Antworten, auf die du wartest, sind sie zu langsam.</li>
+<li><b>Handy:</b> Es rechnet nur am Ladegerät und ab 20 % Ladung. Wird der Akku 40 °C warm, macht es Pause, bis er bei 36 °C ist. Texterkennung dauert dort unter einer Sekunde, darum steht die CPU meist bei 0 %. Jedes Handy lädt zusätzlich das Sprachmodell, das in seinen Arbeitsspeicher passt, und legt damit eine kleine Prüfung ab. Es bekommt nur die Arten von Aufgaben, die es dort richtig gelöst hat, und nur, wenn der Server beschäftigt ist. Auf Antworten, auf die du wartest, sind sie zu langsam.</li>
 <li><b>Speicher:</b> Ein Teil von RAM und Grafikspeicher bleibt immer frei. Übrig gebliebene KI-Prozesse beendet Jarvis selbst, und braucht er selbst immer mehr Speicher, startet er den Teil neu.</li>
 <li><b>Kleine Grafikkarte (unter 8 GB):</b> Solange du am PC sitzt, rechnet er dort nur Antworten, auf die du wartest. Einfache Fragen beantwortet dort ein kleines, schnelles Modell, schwierige Qwen 4. Der Wechsel dauert ein paar Sekunden.</li></ul></div>
 <script>
@@ -127959,9 +128075,11 @@ function qwen(g){const t=g.turbo;if(!t||g.art!=="pc")return"";const n="Qwen 4 (3
  return `<div class="mut"><b>${n}</b>: ${z}${g.tempo_qwen4?`, ${R(g.tempo_qwen4)} Wörter/s`:""}${t.bild?", sieht auch Bilder":""}</div>`+(kl||U.schnell===false?`<div class="mut"><b>Qwen 3.5 (4B)</b>: ${U.schnell===false?"aus, Qwen 4 beantwortet alles":`beantwortet einfache Fragen${g.tempo_schnell?`, ${R(g.tempo_schnell)} Wörter/s`:""}`}</div><div class="row" style="margin:6px 0"><button data-s="${U.schnell===false?1:0}">${U.schnell===false?"Einfache Fragen schneller beantworten":"Immer Qwen 4 nehmen"}</button></div>`:"")+(g.nur_hintergrund?`<div class="mut">Schreibt langsamer als der Server, hilft darum nur im Hintergrund.</div>`:"")+(da<2?`<div class="mut">Ohne Filter: ${t.ohne_filter?E(t.ohne_filter)+", macht der Server":"noch nicht geladen"}</div>`:"")+(t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:"");}
 function schutz(g){const x=g.schutz;if(!x)return"";if(x.akku)return `<div class="mut">Akku: ${R(g.akku)} %${g.strom?", lädt":""} · ${x.akku.grad} °C (Pause ab ${x.akku.grenze} °C)</div>`;const T=(n,w)=>w.grad===null?`${n} nicht lesbar`:`${n} ${w.grad} °C (Pause ab ${w.grenze} °C)`;
  return `<div class="mut">Temperatur: ${T("CPU",x.cpu)}${(g.gpus||[]).length?" · "+T("Grafik",x.gpu):""}</div>`+(g.geheilt||[]).map(h=>`<div class="mut">🔧 ${new Date(h[0]*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})} ${E(h[1])}</div>`).join("");}
-function handy(g){if(g.art!=="handy")return"";const n="<b>Qwen 3.5 (4B)</b>: ",k=(g.zahl||{}).ki||0;
- return g.ki_tempo>0&&!g.ki_grund?`<div class="mut">${n}hilft bei Hintergrund-Arbeit, wenn der Server beschäftigt ist, ${String(Math.round(g.ki_tempo*10)/10).replace(".",",")} Wörter/s${k?`, ${k} Antworten geschrieben`:""}</div>`:
-  g.ki_grund?`<div class="mut">${n}läuft hier nicht, ${E(g.ki_grund)}</div>`:U.schnell===false?"":g.ki_tempo===undefined||g.ki_tempo===null?"":`<div class="mut">${n}wird eingerichtet und gemessen</div>`;}
+const HM={"qwen3.5:4b":"Qwen 3.5 (4B)","qwen3.5:2b":"Qwen 3.5 (2B)"},HA={schnell:"kurze Entscheidungen",uebersetzen:"Übersetzen",hintergrund:"Hintergrund-Arbeit",chat:"Gespräche im Hintergrund"};
+function handy(g){if(g.art!=="handy")return"";const n=`<b>${HM[g.ki_modell]||"Sprachmodell"}</b>: `,k=(g.zahl||{}).ki||0,e=Object.entries(g.eignung||{}),ja=e.filter(x=>x[1][0]===x[1][1]).map(x=>HA[x[0]]||x[0]),nein=e.filter(x=>x[1][0]!==x[1][1]).map(x=>`${HA[x[0]]||x[0]} (${x[1][0]} von ${x[1][1]} richtig)`);
+ return g.ki_tempo>0&&!g.ki_grund?`<div class="mut">${n}${String(Math.round(g.ki_tempo*10)/10).replace(".",",")} Wörter/s, hilft, wenn der Server beschäftigt ist${k?`, ${k} Antworten geschrieben`:""}</div>`+
+   (e.length?`<div class="mut">Prüfung bestanden: ${ja.join(", ")||"nichts"}${nein.length?`. Nicht bestanden, macht der Server: ${nein.join(", ")}`:""}</div>`:g.ki_modell?`<div class="mut">Legt gerade die Prüfung ab, danach bekommt es Aufgaben</div>`:""):
+  g.ki_grund?`<div class="mut"><b>Sprachmodell</b>: läuft hier nicht, ${E(g.ki_grund)}</div>`:U.schnell===false?"":g.ki_tempo===undefined||g.ki_tempo===null?"":`<div class="mut"><b>Sprachmodell</b>: wird eingerichtet und gemessen</div>`;}
 const kauf=new Set();document.addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)e.target.open?kauf.add(k):kauf.delete(k)},true);
 const kons=g=>(g.konsole||[]).length?`<details data-k="${E(g.id)}" ${kauf.has(g.id)?"open":""} style="margin-top:6px"><summary class="mut" style="cursor:pointer">Konsole vom Handy (Neuestes oben)</summary><pre class="mut" style="margin:6px 0 0;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">${E(g.konsole.slice().reverse().join("\n"))}</pre></details>`:"";
 function karte(g){const s=g.id==="server",z=!g.online?["offline","aus"]:!g.an?Z.aus:Z[g.zustand]||Z.bereit,u=g.setup||{},n=(g.zahl||{}).n||0;
