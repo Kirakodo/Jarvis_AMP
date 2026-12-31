@@ -1972,7 +1972,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Modell. Das gilt auch für die normale Unterhaltung im Chat. Unter jeder Antwort steht, wer geantwortet hat
   (z. B. „21:37 · Claude“ oder „· lokal“).
   APInex steht als eigener Eintrag darunter und wird nur für kostenlose Modelle und nie für Privates benutzt (siehe „Gratis-KIs aus dem Internet“).
-  IONOS AI Model Hub (Server in Berlin) kostet nach Verbrauch und bleibt nach dem Eintragen aus, bis du es unter **Meine KIs** und **Wo bezahlte KI helfen darf** einschaltest.
+  IONOS AI Model Hub (Server in Berlin) kostet nach Verbrauch und bleibt nach dem Eintragen aus, bis du es unter **Wo bezahlte KI helfen darf** auswählst (oder unter **Meine KIs** einschaltest).
 - **WhatsApp:** über den kostenlosen Dienst CallMeBot, nur an die eigene Nummer.
 - **Kalender:** private iCal-Links (nur lesen), einer pro Zeile.
 - **Benachrichtigungen:** Kanal wählbar (Home-Assistant-App, WhatsApp oder beide) und eine Ruhezeit des Servers: nachts nur Push,

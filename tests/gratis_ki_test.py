@@ -309,6 +309,9 @@ async def main():
     check("weist deinen Server ab" in p and "nimmt den Schlüssel nicht an" not in p, f"403-Webseite: ehrlicher Grund: {p[:160]}")
     check(all(h._GK_KEIN_CHAT.search(x) for x in ("free/jev-1.13", "scaledown/toolcall:free")) and not h._GK_KEIN_CHAT.search("free/kimi-k3"), "Spezialmodelle werden nicht gemessen")
 
+    st = [x for x in await h.kik_stand() if x["anbieter"] == "apinex"]
+    check(len(st) == 1 and st[0]["ok"] and "sk-" not in json.dumps(st), f"Stand des APInex-Schlüssels für devsven.de: {st}")
+
     # IONOS: bezahlte KI, bleibt nach dem Eintragen aus
     class Anfrage:
         def __init__(self, d):
@@ -327,6 +330,13 @@ async def main():
     check("ionos" in h._ki_gesperrt(), "auch eingeschaltet gelten die Schalter „Wo bezahlte KI helfen darf“ (Anfang: alles aus)")
     await h.secrets_put(Anfrage({"ai_ionos_key": "eyJ-ionos-neu-1234567890"}))
     check("ionos" not in h._ai_off_gespeichert(h._secrets_load()), "neuer Token ändert den Schalter nicht")
+    s = h._secrets_load()
+    s.pop("ai_ionos_key")
+    h._secrets_save(s)
+    h._kik_uebernehmen({"ionos": {"key": "eyJ" + "e" * 60, "t": time.time()}})
+    check("ionos" in h._ai_off_gespeichert(h._secrets_load()), "auch ein Token von devsven.de lässt IONOS erst aus")
+    h.kis_wahl_setzen("text", ["ionos"])
+    check("ionos" not in h._ai_off_gespeichert(h._secrets_load()), "für eine Stelle ausgewählt heißt eingeschaltet")
     pfade = [getattr(r, "path", "") for r in h.app.router.routes]
     check(pfade.index("/j/ki/gratis") < pfade.index("/{path:path}"), "Endpunkte erreichbar")
 

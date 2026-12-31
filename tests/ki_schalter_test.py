@@ -51,6 +51,8 @@ class Attrappe(BaseHTTPRequestHandler):
             ollama.append(d)
             return self._send({"message": {"content": "<think>x</think>" + ('{"ok": true}' if d.get("format") else "lokal")}, "done": True, "done_reason": "stop", "prompt_eval_count": 7, "eval_count": 3})
         netz.append(self.path)
+        if "kaputt" in (self.headers.get("Authorization") or ""):
+            return self._send({"error": {"message": "weg"}}, 500)
         self._send({"choices": [{"message": {"content": "aus dem Netz, lang genug"}}]})
 
 
@@ -161,6 +163,75 @@ async def main():
     check(await h.kis_abgleich() is False and h.kis_an("mails"), "devsven.de weg: Schalter bleiben")
     h._dsv_call = echt_dsv
 
+    # Haupt-KI und Ausfall-KIs je Stelle (Sven 31.12.)
+    check("ionos" in h.AI_PRESETS and "apinex" not in h.AI_PRESETS and list(h.AI_PRESETS)[-1] == "custom", "IONOS ist wählbar, APInex nur über die Gratis-KIs mit Sperre für Privates")
+    s = h._secrets_load()
+    s.update(ai_openrouter_key="sk-or-" + "b" * 30, ai_openrouter_model="or-test", ai_ionos_key="eyJ" + "c" * 60, ai_ionos_model="ionos-test")
+    h._secrets_save(s)
+    h.kis_alles_aus()
+    h.kis_setzen("chat", True)
+    check([k["id"] for k in h.kis_kis()] == ["gemini", "openrouter", "ionos"], f"Auswahl zeigt nur eingerichtete KIs: {h.kis_kis()}")
+    e = {x["id"]: x for x in h.kis_liste()}
+    check(e["chat"]["wahl"] == [] and "wahl" not in e["stimme"] and "wahl" not in e["websuche"], "Wahl nur, wo jede KI antworten kann")
+    check(h.kis_wahl_setzen("chat", ["ionos", "openrouter", "ionos"]) and h.kis_wahl("chat") == ["ionos", "openrouter"], "Wahl gespeichert, doppelte fallen weg")
+    check(not h.kis_wahl_setzen("mails", ["apinex"]), "APInex ist für keine Stelle wählbar, Mails & Co. gehen nie dorthin")
+    check(not h.kis_wahl_setzen("chat", ["quatsch"]) and not h.kis_wahl_setzen("stimme", ["gemini"]), "unbekannte KI oder Stelle abgelehnt")
+    check(h.kis_an("chat"), "Wählen lässt den Schalter, wie er ist")
+    r = await h.ai_chat(frage)
+    check(r.get("provider") == "ionos", f"Haupt-KI antwortet: {r.get('provider')}")
+    p = h.ki_aufgabe_pick("chat")
+    check(p.get("id") == "ionos" and p.get("ersatz", {}).get("id") == "openrouter" and p.get("wie") == "fest", f"Anzeige nennt Wahl und Ersatz: {p}")
+    s = h._secrets_load()
+    s["ai_ionos_key"] = "kaputt" + "c" * 60
+    h._secrets_save(s)
+    r = await h.ai_chat(frage)
+    check(r.get("provider") == "openrouter", f"Haupt-KI fällt aus, Ausfall-KI antwortet: {r.get('provider')}")
+    s = h._secrets_load()
+    s["ai_openrouter_key"] = "kaputt" + "b" * 30
+    h._secrets_save(s)
+    netz.clear()
+    r = await h.ai_chat(frage)
+    check(r.get("text") == "lokal" and len(netz) == 2, f"alle gewählten aus: der Server antwortet, Gemini wird nicht gefragt: {r.get('provider')} {netz}")
+    s = h._secrets_load()
+    s.update(ai_ionos_key="eyJ" + "c" * 60, ai_openrouter_key="sk-or-" + "b" * 30)
+    h._secrets_save(s)
+    h.kis_wahl_setzen("mails", ["openrouter"])
+    h.kis_setzen("mails", True)
+    gesehen = {}
+
+    async def spion2(m, acc=None):
+        gesehen["mail"] = [c["provider"] for c in h._ai_confs()]
+        return {}
+    alt = h._mail_classify
+    h._mail_classify = spion2
+    h._kis_tor("_mail_classify", "mails")
+    await h._mail_classify({})
+    h._mail_classify = alt
+    check(gesehen["mail"] == ["openrouter"], f"Automatik nimmt nur die gewählte KI: {gesehen}")
+    h.kis_setzen("chat", False)
+    check((await h.ai_chat(frage)).get("text") == "lokal", "Schalter aus gilt weiter, auch mit Wahl")
+    h.kis_alles_aus()
+    check(h.kis_wahl("chat") == ["ionos", "openrouter"] and not h.kis_an("chat"), "Alles aus behält die Auswahl")
+    h.kis_setzen("chat", True)
+    check(h.kis_wahl("chat") == ["ionos", "openrouter"], "Schalten behält die Auswahl")
+    post.clear()
+    antwort.clear()
+    antwort.update(chat={"an": True, "t": int(time.time()) + 9, "wahl": ["gemini", "quatsch", "ionos"]}, text={"an": False, "t": 3, "wahl": ["gemini"]})
+    h._dsv_call = dsv
+    await h.kis_abgleich()
+    h._dsv_call = echt_dsv
+    kw = post[-1][1]
+    check([k["id"] for k in kw["kis"]] == ["gemini", "openrouter", "ionos"] and next(x for x in kw["liste"] if x["id"] == "chat")["wahl"] == ["ionos", "openrouter"], "Abgleich meldet KIs und Wahl")
+    check(h.kis_wahl("chat") == ["gemini", "ionos"] and h.kis_wahl("text") == [], f"neuere Wahl von devsven.de gilt, ältere nicht: {h.kis_wahl('chat')}")
+    h.kis_wahl_setzen("chat", [])
+    check((await h.ai_chat(frage)).get("provider") == "gemini", "ohne Wahl entscheidet Jarvis wie bisher")
+    n = h._kik_uebernehmen({"apinex": {"key": "sk-apx-" + "d" * 30, "t": 9.0}, "ionos": {"key": "eyJ" + "e" * 900, "t": 9.0}, "openai": {"key": "sk-" + "f" * 30, "t": 9.0}})
+    s = h._secrets_load()
+    check(sorted(n) == ["apinex", "ionos"] and s["ai_apinex_key"].startswith("sk-apx-") and len(s["ai_ionos_key"]) == 903 and not s.get("ai_openai_key"), f"neue Anbieter bekommen ihren Schlüssel von devsven.de: {n}")
+    s.pop("ai_apinex_key")
+    h._secrets_save(s)
+    h.kis_alles_aus()
+
     # HTTP + Schlüssel
     tr = h.httpx.ASGITransport(app=h.app)
     async with h.httpx.AsyncClient(transport=tr, base_url="http://127.0.0.1", auth=("jarvis", "geheimes-passwort-123")) as c, h.httpx.AsyncClient(transport=tr, base_url="http://127.0.0.1") as fremd:
@@ -169,6 +240,9 @@ async def main():
         j = (await c.put("/j/ki/schalter", json={"id": "bild", "an": True})).json()
         check([x["id"] for x in j["stellen"] if x["an"]] == ["bild"], "ein Schalter über HTTP")
         check((await c.put("/j/ki/schalter", json={"id": "gibtsnicht", "an": True})).status_code == 400, "unbekannter Schalter abgelehnt")
+        j = (await c.put("/j/ki/schalter", json={"id": "bild", "wahl": ["ionos", "gemini"]})).json()
+        check(next(x for x in j["stellen"] if x["id"] == "bild")["wahl"] == ["ionos", "gemini"] and j["kis"], "Wahl über HTTP")
+        check((await c.put("/j/ki/schalter", json={"id": "bild", "wahl": ["nix"]})).status_code == 400, "unbekannte KI über HTTP abgelehnt")
         check((await fremd.get("/j/ki/schalter")).status_code == 401 and (await fremd.get("/j/ki/keys")).status_code == 401, "Einstellungen nur mit HUD-Passwort")
         h.kis_alles_aus()
         check((await c.get("/j/status")).json()["ai"]["configured"], "Stand zeigt weiter, was eingerichtet ist")
