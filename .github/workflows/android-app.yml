@@ -86,7 +86,7 @@ jobs:
           APP_ALT="$(nummer Jarvis-App)"
           for T in handy spot r1 uhr helfer; do
             case $T in
-              handy) NAME=Jarvis-App;  MK=app;  PFADE="android/app/src/main android/app/src/handy android/app/build.gradle" ;;
+              handy) NAME=Jarvis-App;  MK=app;  PFADE="android/app/src/main android/app/src/handy android/app/build.gradle android/helfer/ki_bauen.sh" ;;
               spot)  NAME=Jarvis-Spot; MK=spot; PFADE="android/app/src/main android/app/src/spot android/app/build.gradle" ;;
               r1)    NAME=Jarvis-R1;   MK=r1;   PFADE="android/app/src/main android/app/src/r1 android/app/build.gradle" ;;
               uhr)   NAME=Jarvis-Uhr;  MK=uhr;  PFADE="android/wear" ;;
@@ -135,17 +135,24 @@ jobs:
           fi
           echo "JARVIS_KEYSTORE=$RUNNER_TEMP/jarvis.jks" >> "$GITHUB_ENV"
 
-      - name: KI-Programm für alte Handys (llama.cpp) aus dem Zwischenspeicher
-        if: env.BAU_HELFER == '1'
+      - name: KI-Programm für Handys (llama.cpp) aus dem Zwischenspeicher
+        if: env.BAU_HELFER == '1' || env.BAU_HANDY == '1'
         id: ki
         uses: actions/cache@v5
         with:
           path: android/helfer/src/main/jniLibs
           key: helfer-ki-arm64-${{ hashFiles('android/helfer/ki_bauen.sh') }}
 
-      - name: KI-Programm für alte Handys bauen
-        if: env.BAU_HELFER == '1' && steps.ki.outputs.cache-hit != 'true'
+      - name: KI-Programm für Handys bauen
+        if: (env.BAU_HELFER == '1' || env.BAU_HANDY == '1') && steps.ki.outputs.cache-hit != 'true'
         run: android/helfer/ki_bauen.sh arm64-v8a
+
+      - name: KI-Programm aufteilen (Jarvis-App ab ARMv8.2 und die neue Fassung, Helfer-App ab ARMv8.2 und die alte)
+        if: env.BAU_HELFER == '1' || env.BAU_HANDY == '1'
+        run: |
+          VON=android/helfer/src/main/jniLibs/arm64-v8a; NACH=android/app/src/handy/jniLibs/arm64-v8a
+          mkdir -p "$NACH"
+          cp "$VON/libjarvis_ki.so" "$VON/libjarvis_ki_neu.so" "$NACH/"
 
       - name: APK bauen (nur geänderte Geräte)
         if: env.BAU_ETWAS == '1'
@@ -164,7 +171,14 @@ jobs:
           # shellcheck disable=SC2086
           gradle --no-daemon $TASKS
           mkdir -p "$RUNNER_TEMP/apk"
-          [ "$BAU_HANDY" = 1 ] && cp app/build/outputs/apk/handy/release/app-handy-release.apk "$RUNNER_TEMP/apk/jarvis.apk"
+          if [ "$BAU_HANDY" = 1 ]; then
+            cp app/build/outputs/apk/handy/release/app-handy-release.apk "$RUNNER_TEMP/apk/jarvis.apk"
+            # Ohne diese Programme gäbe es auf dem Handy keine eigene KI (HandyKi.java)
+            unzip -l "$RUNNER_TEMP/apk/jarvis.apk" > /tmp/handy.txt
+            for l in libjarvis_ki.so libjarvis_ki_neu.so; do
+              grep -q "lib/arm64-v8a/$l" /tmp/handy.txt || { echo "::error::$l fehlt in jarvis.apk"; exit 1; }
+            done
+          fi
           if [ "$BAU_SPOT" = 1 ]; then
             cp app/build/outputs/apk/spot/release/app-spot-release.apk "$RUNNER_TEMP/apk/jarvis_echo.apk"
             cp "$RUNNER_TEMP/apk/jarvis_echo.apk" "$RUNNER_TEMP/apk/jarvis-spot.apk"  # alter Name, Übergang

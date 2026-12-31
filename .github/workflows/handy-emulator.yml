@@ -68,7 +68,7 @@ jobs:
         run: android/helfer/ki_bauen.sh arm64-v8a
       - name: Prüfen
         run: |
-          for n in jarvis_ki jarvis_ki_alt; do
+          for n in jarvis_ki jarvis_ki_alt jarvis_ki_neu; do
             f=android/helfer/src/main/jniLibs/arm64-v8a/lib$n.so
             file "$f" | tee /tmp/f.txt
             grep -q "ELF 64-bit LSB pie executable, ARM aarch64" /tmp/f.txt || { echo "::error::$f ist kein startbares Programm für arm64"; exit 1; }

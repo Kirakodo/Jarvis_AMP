@@ -30,6 +30,7 @@ android {
     }
     packaging {
         jniLibs { useLegacyPackaging = true }  // entpackt ablegen: whisper.cpp sucht die passende Rechen-Bibliothek im Ordner
+        jniLibs { excludes += "**/libjarvis_ki_neu.so" }  // nur für die Jarvis-App
     }
     signingConfigs {
         release {

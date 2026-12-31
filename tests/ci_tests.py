@@ -196,6 +196,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/knoten_flashen_test.py"]], s=60),
     dict(name="Alte Handys (erkennen, als Cluster-Helfer einrichten, umflashen am nachgebauten Samsung, echter App-Kern gegen den Server)", on="linux",
          cmd=[["py", "tests/handy_test.py"]], s=60),
+    dict(name="KI direkt in der Handy-App (Programm starten, Antwort, Stopp, Speicher frei, Modell laden, Chat ohne und mit Verbindung)", on="linux",
+         cmd=[["py", "tests/app_ki_test.py"], ["node", "tests/app_ki_hud_test.js"]], s=60),
     dict(name="Rundes Display (ESP32-S3): prüfen, sichern, flashen, WLAN/Server, Seiten, Sprache, Update (nachgebautes Display)",
          cmd=[["py", "tests/rund_test.py"]], s=70),
     dict(name="Echo Spot am Windows-PC: Werkzeuge + USB-Treiber wirklich einrichten (adb/fastboot, UsbDk, Fastboot/MediaTek, libusb, firebreak)",

@@ -8,12 +8,13 @@ if (a < 0 || e < 0) { console.log("Modul VORLESEN fehlt"); process.exit(1); }
 var history = [], abortCtl = null, status = 200, post = [];
 const histContent = m => m.content;
 globalThis.fetch = async (u, o) => { post.push([u, JSON.parse(o.body)]); return { status }; };
-var VORLESEN; eval(s.slice(a, e).replace("const chatVerlauf =", "globalThis.chatVerlauf =").replace("const VORLESEN =", "VORLESEN ="));
+var HKI = { n: 0, warm() { this.n++; } }, VORLESEN; eval(s.slice(a, e).replace("const chatVerlauf =", "globalThis.chatVerlauf =").replace("const VORLESEN =", "VORLESEN ="));
 (async () => {
   history = [{ role: "assistant", content: "Hallo", greet: true }, { role: "user", content: "Frage" }, { role: "assistant", content: "Antwort" }, { role: "assistant", content: "x", error: true }];
   VORLESEN.los(); VORLESEN.los();
   ok(post.length === 1 && post[0][0] === "/j/chat/vorlesen", "einmal je Gesprächsstand, nicht bei jedem Buchstaben: " + post.length);
   ok(JSON.stringify(post[0][1].messages.map(m => m.content)) === '["Frage","Antwort"]', "ohne Begrüßung und Fehler: " + JSON.stringify(post[0][1]));
+  ok(HKI.n === 2, "die KI auf dem Handy wärmt sich dabei auch auf");
   history.push({ role: "user", content: "Weiter" }, { role: "assistant", content: "Gut" });
   abortCtl = {}; VORLESEN.los(); ok(post.length === 1, "nicht, während Jarvis antwortet"); abortCtl = null;
   status = 405; VORLESEN.los(); ok(post.length === 2, "neue Antwort: wieder vorlesen");

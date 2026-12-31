@@ -1,0 +1,92 @@
+# Handy-App (jarvis.apk) im echten Android-Emulator: startet sie, und läuft die KI direkt auf dem Handy (HandyKi.java)?
+# Läuft nur, wenn sich an der App etwas ändert. Test: tests/app_ki_emulator_test.py (mit winzigem Test-Modell)
+name: Android-App-Emulator
+
+on:
+  pull_request:
+    paths:
+      - "android/app/**"
+      - "android/helfer/ki_bauen.sh"
+      - "tests/app_ki_emulator_test.py"
+      - ".github/workflows/app-emulator.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Handy-App für den Emulator bauen
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: KI-Programm (llama.cpp) aus dem Zwischenspeicher
+        id: ki
+        uses: actions/cache@v5
+        with:
+          path: android/helfer/src/main/jniLibs
+          key: helfer-ki-x86_64-${{ hashFiles('android/helfer/ki_bauen.sh') }}
+      - name: KI-Programm bauen
+        if: steps.ki.outputs.cache-hit != 'true'
+        run: android/helfer/ki_bauen.sh x86_64
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: "9.9.4"
+      - name: App bauen
+        run: |
+          mkdir -p android/app/src/handy/jniLibs/x86_64
+          cp android/helfer/src/main/jniLibs/x86_64/libjarvis_ki.so android/app/src/handy/jniLibs/x86_64/
+          cd android && gradle --no-daemon :app:assembleHandyDebug
+      - uses: actions/upload-artifact@v6
+        with:
+          name: app-emulator
+          path: android/app/build/outputs/apk/handy/debug/app-handy-debug.apk
+          retention-days: 1
+
+  emulator:
+    name: Handy-App auf Android ${{ matrix.android }}
+    needs: app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { android: "11", api: 30 }
+          - { android: "14", api: 34 }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v6
+        with:
+          name: app-emulator
+          path: apk
+      - name: Emulator starten
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          BILD="system-images;android-${{ matrix.api }};default;x86_64"
+          PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          (yes || true) | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "$BILD" emulator platform-tools >/dev/null
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n handy -k "$BILD" --force
+          # 4 GB RAM und 6 GB Platz: die App lädt ihre KI nur mit genug freiem Speicher
+          nohup emulator -avd handy -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -partition-size 6144 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          sleep 5; kill -0 $! || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 180 adb -s emulator-5554 wait-for-device || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 300 sh -c 'until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+      - name: App starten und die KI auf dem Handy fragen
+        run: python tests/app_ki_emulator_test.py apk/app-handy-debug.apk

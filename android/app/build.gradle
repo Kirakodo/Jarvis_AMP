@@ -34,6 +34,9 @@ android {
             }
         }
     }
+    packaging {
+        jniLibs { useLegacyPackaging = true }  // entpackt ablegen: nur von dort darf die App das KI-Programm starten (HandyKi.java)
+    }
     buildTypes {
         release {
             minifyEnabled = false

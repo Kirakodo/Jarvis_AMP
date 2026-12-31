@@ -4,6 +4,7 @@
 # und nur von dort darf eine App ein Programm starten. Gestartet wird es von Ki.java.
 #   arm64-v8a  libjarvis_ki.so      für Prozessoren ab 2018 (ARMv8.2 mit dotprod und fp16, z. B. Galaxy S10)
 #              libjarvis_ki_alt.so  für ältere (z. B. Galaxy S6)
+#              libjarvis_ki_neu.so  für neue ab etwa 2022 (dazu i8mm: liest Fragen deutlich schneller ein), nur in der Jarvis-App
 #   x86_64     libjarvis_ki.so      für den Emulator-Test
 # Aufruf: ki_bauen.sh arm64-v8a [x86_64]   (braucht ANDROID_NDK_HOME oder ANDROID_NDK_LATEST_HOME, cmake, make)
 set -eu
@@ -35,7 +36,8 @@ for abi in "$@"; do
   case "$abi" in
     arm64-v8a)
       bau arm64-v8a jarvis_ki -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16
-      bau arm64-v8a jarvis_ki_alt -DGGML_CPU_ARM_ARCH=armv8-a ;;
+      bau arm64-v8a jarvis_ki_alt -DGGML_CPU_ARM_ARCH=armv8-a
+      bau arm64-v8a jarvis_ki_neu -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16+i8mm ;;
     x86_64)   # der Emulator kennt nicht jede Erweiterung des Rechners, auf dem er läuft
       bau x86_64 jarvis_ki -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF ;;
     *) echo "Unbekannte Bauart: $abi" >&2; exit 1 ;;
