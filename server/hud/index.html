@@ -11870,6 +11870,18 @@ function audioReady(timeoutMs = 45000) {
 
 /* ================= Server-Abfrage alle 2,5 Sekunden ================= */
 const J = { last: 0, items: [], alarms: [], devices: [], ok: false, skew: 0, polled: false, why: null, downSince: 0 };
+/* Handy-App ab api 30: War der Server beim Öffnen nicht da, kommt die Oberfläche aus der Kopie auf dem Handy (Kopie.java, ?offline=1).
+   Ist er wieder da, einmal frisch laden, sobald gerade nichts läuft. Das Gespräch von unterwegs geht vorher auf den Server. */
+const KOPIE = {
+  an: /[?&]offline=1/.test(location.search) && !!window.JarvisApp, laeuft: false, stand: "",
+  async zurueck() {
+    if (this.laeuft) return; this.laeuft = true;
+    while (!J.ok || uiBusy() && !document.hidden) await new Promise(r => setTimeout(r, 1500));
+    try { await HKI.nachreichen(); if (localStorage.getItem("jarvis.history") !== this.stand) { pushPrefs(); await new Promise(r => setTimeout(r, 2500)); } } catch {}
+    location.replace("/?app=1&leise=1");
+  },
+};
+if (KOPIE.an) { KOPIE.stand = localStorage.getItem("jarvis.history"); setTimeout(() => { if (!J.ok) toast("Keine Verbindung zum Server. Jarvis läuft gerade vom Handy, sobald der Server da ist, geht es normal weiter.", "info", true, 7000); }, 1500); }
 async function poll() {
   try {
     const q = new URLSearchParams({ since: J.last, wake: wake.on && !wake.quiet ? 1 : 0, name: settings.deviceName || "", mode: MODE, aud: typeof APPAUD !== "undefined" && APPAUD.ok() ? 1 : 0 });
@@ -11879,7 +11891,8 @@ async function poll() {
     const d = await r.json(); const first = !J.polled;
     if (J.downSince) { J.backFrom = J.downSince; J.downSince = 0; } J.why = null; J.wartung = 0;
     const blk = $("#dev-blocked"); if (blk) blk.remove();
-    J.ok = true; J.polled = true; J.last = d.last; J.items = d.items || []; J.alarms = d.alarms || []; J.devices = d.devices || []; J.quiet = !!d.quiet;
+    J.ok = true; if (KOPIE.an) KOPIE.zurueck();
+    J.polled = true; J.last = d.last; J.items = d.items || []; J.alarms = d.alarms || []; J.devices = d.devices || []; J.quiet = !!d.quiet;
     J.skew = d.now * 1000 - Date.now();
     if (!first) for (const e of d.events || []) {
       if (d.now - e.ts > 180) {   // nach Schlaf/Netzausfall nachgeholt: Altes nicht mehr klingeln, vorlesen oder öffnen
@@ -17888,7 +17901,7 @@ const STATUS = {
     const t = jTheme(L.theme); if (t.id !== "cyan" && ["idle", "wake", "speaking"].includes(k)) return (k === "speaking" ? t.accent : t.ring || t.accent).toLowerCase();
     return this.DEF[k][1]; },
   rgb(hex) { const n = parseInt(hex.slice(1), 16); return `${n >> 16}, ${(n >> 8) & 255}, ${n & 255}`; },
-  offline() { return !navigator.onLine || (Date.now() - this.since > 12000 && !J.ok); },
+  offline() { return !navigator.onLine || (!J.ok && (KOPIE.an || Date.now() - this.since > 12000)); },
   limited() { const c = $("#conn"); return !!c && c.classList.contains("off"); },
   compute() {
     if (this.preview) return this.preview;

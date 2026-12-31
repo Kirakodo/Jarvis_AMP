@@ -522,9 +522,23 @@ public class MainActivity extends Activity {
                 return true;
             }
 
+            /** Server beim Öffnen nicht da: die Oberfläche kommt aus der Kopie auf dem Handy, unter derselben Adresse (Einstellungen und Verlauf bleiben). */
+            @Override
+            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (!r.isForMainFrame() || !"/".equals(u.getPath()) || !"1".equals(u.getQueryParameter("offline")) || !Pin.sameHost(u.toString(), base)) return null;
+                InputStream i = Kopie.lesen(MainActivity.this);
+                return i == null ? null : new android.webkit.WebResourceResponse("text/html", "utf-8", i);
+            }
+
             @Override
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                 if (r.isForMainFrame()) {
+                    if (!geraet() && !errorShown && e.getErrorCode() != ERROR_FAILED_SSL_HANDSHAKE && !"1".equals(r.getUrl().getQueryParameter("offline"))
+                            && "/".equals(r.getUrl().getPath()) && Kopie.da(MainActivity.this)) {
+                        ui.post(() -> { if (v == web) v.loadUrl(base + Kopie.FRAGE); });
+                        return;
+                    }
                     showError("Jarvis ist gerade nicht erreichbar.\n\n" + base + "\n" + e.getDescription()
                             + (geraet() ? "\n\nIch versuche es von selbst weiter." : "\n\nLäuft die Jarvis-Instanz in AMP?"));
                     if (geraet()) selbstWeiter();
@@ -534,10 +548,12 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView v, String url) {
                 errorShown = false;
-                if (url == null || !Pin.sameHost(url, base) || url.contains("/login")) return;
+                if (url != null && Pin.sameHost(url, base) && url.contains("/login")) Kopie.weg(MainActivity.this);
+                if (url == null || !Pin.sameHost(url, base) || url.contains("/login") || url.contains("offline=1")) return;
                 // Für den Hintergrund-Dienst merken: Geräte-Kennung des HUD und Anmelde-Cookie
                 String ck = CookieManager.getInstance().getCookie(base);
                 if (ck != null) Pin.prefs(MainActivity.this).edit().putString("cookie", ck).apply();
+                if (!geraet()) Kopie.auffrischen(MainActivity.this);
                 v.evaluateJavascript("localStorage.getItem('jarvis.device')", id -> {
                     String d = id == null ? "" : id.replace("\"", "");
                     if (d.matches("[A-Za-z0-9_-]{3,40}") && !d.equals("null") && !d.equals("undefined")) Pin.prefs(MainActivity.this).edit().putString("device", d).apply();

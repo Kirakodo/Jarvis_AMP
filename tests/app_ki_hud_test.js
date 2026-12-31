@@ -33,7 +33,10 @@ const PASST = ["Ich empfehle dir Pasta mit Pesto.", "Eine Wärmepumpe ist eine A
     await bis(async () => (await fetch(`http://127.0.0.1:${port}/`)).ok, 90000, "HUD-Server");
     const ws = new WebSocket(`ws://127.0.0.1:${zeile[0]}${zeile[1]}`); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
     let nr = 0; const offen = new Map();
-    ws.onmessage = m => { const d = JSON.parse(m.data), p = offen.get(d.id); if (p) { offen.delete(d.id); d.error ? p[1](new Error(d.error.message)) : p[0](d.result); } };
+    let sperre = false;
+    ws.onmessage = m => { const d = JSON.parse(m.data); if (d.method === "Fetch.requestPaused") { const u = new URL(d.params.request.url); const s = d.sessionId, id = d.params.requestId;
+        return void (sperre && u.pathname !== "/" ? cdp("Fetch.failRequest", { requestId: id, errorReason: "ConnectionRefused" }, s) : cdp("Fetch.continueRequest", { requestId: id }, s)).catch(() => {}); }
+      const p = offen.get(d.id); if (p) { offen.delete(d.id); d.error ? p[1](new Error(d.error.message)) : p[0](d.result); } };
     const cdp = (method, params = {}, sessionId) => new Promise((r, j) => { const id = ++nr; offen.set(id, [r, j]); ws.send(JSON.stringify({ id, method, params, sessionId })); });
     const { targetId } = await cdp("Target.createTarget", { url: "about:blank" }), { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true }), c = (m, p) => cdp(m, p, sessionId);
     const js = async (f, ...a) => { const r = await c("Runtime.evaluate", { expression: `(${f})(...${JSON.stringify(a)})`, awaitPromise: true, returnByValue: true });
@@ -124,6 +127,19 @@ const PASST = ["Ich empfehle dir Pasta mit Pesto.", "Eine Wärmepumpe ist eine A
       ok(sicht.every(i => m.felder.some(f => f[0] === i)) && m.felder.every(f => f[1] >= 0 && f[2] <= 384 && f[3] >= 36), `Einstellungen (${name}) am Handy bedienbar: ${m.text} ${JSON.stringify(m.felder)}`);
       await bild("handyki_einstellungen_" + name);
     }
+    // Server beim Öffnen nicht da: Oberfläche aus der Kopie auf dem Handy (Kopie.java), alles andere scheitert
+    await js(() => { settings.voice = false; settings.handyKi = "auto"; history.push({ role: "user", content: "Alte Frage von gestern" }); saveHistory(); }); await warte(1500);
+    await c("Fetch.enable", { patterns: [{ urlPattern: "*" }] }); sperre = true;
+    await c("Page.navigate", { url: `http://127.0.0.1:${port}/?app=1&leise=1&offline=1` });
+    await bis(() => js(() => /offline=1/.test(location.search) && typeof HKI !== "undefined" && typeof NOSCROLL !== "undefined" && typeof KOPIE !== "undefined" && KOPIE.an && J.why), 40000, "Oberfläche ohne Server");
+    await warte(2500);
+    ok(await js(() => !J.ok && HKI.offline() && history.some(m => m.content === "Alte Frage von gestern")), "Server nicht da: Jarvis geht auf, mit dem alten Verlauf");
+    await js(() => { setMobileTab("chat"); __K.antwort = "Lockere zuerst die äußeren Schlaufen und zieh dann vorsichtig."; return send("Wie bekomme ich einen Knoten auf?"); });
+    ok(await js(() => /Schlaufen/.test(history.at(-1).content) && history.at(-1).via === "KI auf dem Handy"), "und die KI auf dem Handy antwortet");
+    await bild("handyki_start_ohne_server");
+    sperre = false;
+    await bis(() => js(() => !/offline=1/.test(location.search) && typeof J !== "undefined" && J.ok), 40000, "zurück am Server");
+    ok(await js(() => history.some(m => /Schlaufen/.test(m.content)) && !HKI.offen().length), "Server wieder da: normale Oberfläche von selbst, Gespräch bleibt");
     console.log(fehl ? `${fehl} FEHLER` : "ALLES OK"); ende(fehl ? 1 : 0);
   } catch (e) { console.log("::error::" + (e.stack || e)); try { console.log(fs.readFileSync(path.join(tmp, "hud.log"), "utf8").slice(-1500)); } catch {} ende(1); }
 })();

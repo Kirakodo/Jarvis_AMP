@@ -20,6 +20,9 @@ TEST = {"url": "https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/s
 tmp, fehler, post = Path(tempfile.mkdtemp(prefix="app-ki-emu-")), [], {}
 
 SEITE = """<!doctype html><meta charset=utf-8><title>Jarvis</title><body>Test<script>
+if (/offline=1/.test(location.search)) fetch("/ergebnis/kopie", { method: "POST", body: JSON.stringify({ merk: localStorage.getItem("merk"), da: !!window.JarvisApp }) });
+else { localStorage.setItem("merk", "ja"); los(); }
+function los() {
 const st = () => JSON.parse(JarvisApp.kiStand()), warte = ms => new Promise(r => setTimeout(r, ms)), W = {};
 const melde = (n, d) => fetch("/ergebnis/" + n, { method: "POST", body: JSON.stringify(d) });
 window.__kiTeil = (i, t) => W[i].teile.push(t); window.__kiEnde = (i, j) => W[i].zu(JSON.parse(j));
@@ -37,7 +40,8 @@ const frage = (i, t, n) => new Promise(zu => { W[i] = { teile: [], zu: r => zu({
     await melde("danach", { r: await frage("c", "Once upon a time", 10), stand: st() });
   } catch (e) { melde("fehler", String(e)); }
 })();
-</script>"""
+}
+</script></body></html>"""
 
 
 def check(ok, was):
@@ -60,6 +64,9 @@ def bis(f, dauer):
     return f()
 
 
+aus = False
+
+
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -71,7 +78,10 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):  # noqa: N802
-        print("     GET", self.path, flush=True)
+        print("     GET", self.path, "(Server aus)" if aus else "", flush=True)
+        if aus:   # wie ein gestoppter Server: Verbindung zu, keine Antwort
+            self.close_connection = True
+            return
         self.antwort(200, SEITE.encode(), "text/html") if self.path.split("?")[0] == "/" else self.antwort(404, b"{}")
 
     def do_POST(self):  # noqa: N802
@@ -129,6 +139,12 @@ check(bis(lambda: not laeuft(), 90), "1 Minute im Hintergrund: Programm beendet,
 print(adb("shell", "am", "start", "-W", "-n", f"{PAKET}/.MainActivity"))
 time.sleep(5)
 check(PAKET in adb("shell", "dumpsys activity activities | grep -i resumedactivity"), "App geht wieder auf")
+# Server beim Öffnen nicht da: die Oberfläche kommt aus der Kopie auf dem Handy, unter derselben Adresse
+aus = True
+adb("shell", "am", "force-stop", PAKET)
+print(adb("shell", "am", "start", "-W", "-n", f"{PAKET}/.MainActivity"))
+check(bis(lambda: "kopie" in post, 60) and post["kopie"] == {"merk": "ja", "da": True}, f"Server aus: Jarvis geht trotzdem auf, mit denselben Daten: {post.get('kopie')}")
+aus = False
 log = adb("logcat", "-d", "-b", "crash")
 check(PAKET not in log, "kein Absturz " + log[-1500:] if PAKET in log else "kein Absturz")
 if fehler:
