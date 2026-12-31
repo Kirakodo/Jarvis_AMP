@@ -482,6 +482,15 @@ async def main():
     for satz in ("Bau mir eine Galerie für meine Webseite", "Mach die Webseite auf", "Erstell mir eine Liste der besten Webseiten"):
         check(await h._eg_bauen(satz, DEV) is None, f"„{satz}“ legt kein neues Projekt an")
     check(len(starts) == 1, "Kein zweiter Start")
+    for satz, soll, neu in (("Programmiere mir einen Taschenrechner", "eigenes Projekt", 1), ("Kannst du mir ein Skript schreiben, das Fotos nach Datum sortiert?", "eigenes Projekt", 1),
+                            ("ich will eine app die meine tomaten zählt", "Soll ich das selbst bauen", 0), ("ja", "eigenes Projekt", 1), ("Ich hätte gern eine App, mit der ich Vokabeln übe", "Soll ich", 0), ("nein", "baue nichts", 0),
+                            ("Bau mir eine Android-App, die Schritte zählt", "Web-App", 0), ("ja", "eigenes Projekt", 1)):
+        vor = len(starts)
+        s = await frag(satz) or ""
+        check(soll in s and len(starts) - vor == neu, f"„{satz}“ -> {s} ({starts[vor:]})")
+    for satz in ("Bau mir einen Gaming-Rechner", "Erstell mir eine Liste der besten Apps", "Schreib mir ein Programm für die Feier", "Programmier dir einen Befehl für das Wetter", "Bau mir einen GPS-Tracker"):
+        check(await h._eg_bauen(satz, DEV) is None, f"„{satz}“ legt kein Projekt an")
+    check(not h._wk_will_bauen("bau mir einen gaming-rechner"), "Ein echter Rechner ist keine Jarvis-Fähigkeit")
     h.code_auftrag_start_async = alt_start
 
     # ---- Gescheiterte Gedanken stehen im Stand ----
@@ -723,14 +732,53 @@ async def main():
     check("stumm" in (await frag("Halt die Klappe") or ""), "„Halt die Klappe“ macht stumm")
     check("Kapitän" in (await frag("Nenn mich Kapitän") or "") and "Kapitän" in (await frag("Danke") or "") and h._kv_get("user_title") == "Kapitän", "Die neue Anrede gilt sofort überall und bleibt")
     check("Wie soll ich" in (await frag("Nenn mich nicht Sir") or ""), "Ohne neuen Namen fragt Jarvis nach")
+    for satz, soll in (("nenn mich chef", "Gern, Chef"), ("wie nennst du mich", "Ich nenne Sie Chef"), ("sag nicht mehr chef", "stattdessen"), ("Ich bin wieder da", "Chef"),
+                       ("antworte kürzer", "Ab jetzt antworte ich kurz"), ("antworte wieder normal", "wieder wie vorher"), ("neuer Chat", "neue Unterhaltung"), ("Abbrechen", "läuft nichts"),
+                       ("merk dir mein fahrrad steht im keller", "Notiert"), ("Wo steht mein Fahrrad?", "Mein fahrrad steht im keller"), ("Weißt du noch, wo mein Fahrrad steht?", "im keller"),
+                       ("Merk dir, dass der Ersatzschlüssel bei Oma liegt", "Notiert"), ("Wo ist der Ersatzschlüssel?", "bei Oma")):
+        s = await frag(satz) or ""
+        check(soll in s, f"„{satz}“ -> {s}")
+    await leer()
+    h._q("UPDATE notes SET done=1")
+    for satz, soll in (("Merk dir, dass ich keine Nüsse vertrage", "Notiert"), ("schreib auf dass die waschmaschine kaputt ist", "Notiert"), ("Was habe ich mir notiert?", "Die waschmaschine ist kaputt"),
+                       ("Erinnere mich jedes Jahr am 3. Mai an Toms Geburtstag", "Toms Geburtstag"), ("Wann hat Tom Geburtstag?", "3. Mai"), ("Merk dir, Lisa hat am 4. Juni Geburtstag", "Notiert"), ("Wann hat Lisa Geburtstag?", "4. Juni"),
+                       ("Lösche alle Notizen", "alle 3 Notizen"), ("Nein", "bleiben"), ("Lösch alle Notizen", "alle 3"), ("Ja", "3 Notizen sind weggeräumt")):
+        s = await frag(satz) or ""
+        check(soll in s, f"„{satz}“ -> {s}")
+        if satz.startswith("schreib"):
+            alt_ma, gesehen = h.mem_answer, []
+
+            async def ma(q, probe="", hits=None):
+                gesehen.extend(x["text"] for x in hits or [])
+                return {"text": "ok", "sources": []}
+            h.mem_answer = ma
+            await frag("Was weißt du über mich?")
+            h.mem_answer = alt_ma
+            check(any("Nüsse" in x for x in gesehen) and not any("waschmaschine" in x for x in gesehen), f"„Was weißt du über mich?“ kennt auch eigene Notizen: {gesehen}")
+    check(h.eg_geburtstag("Wann hat Max Geburtstag?") is None and len(h._q("SELECT id FROM notes WHERE kind='note' AND done=1") or []) >= 3, "Unbekannte Geburtstage werden nicht geraten, weggeräumte Notizen nicht gelöscht")
+    for satz, akt in (("Sprich langsamer", "sprich_langsamer"), ("Du redest zu langsam", "sprich_schneller"), ("Mach dich etwas leiser", "stimme_leiser"), ("Sprich bitte lauter", "stimme_lauter"), ("Sei leise", "stumm_an"),
+                      ("Mach die Musik lauter", ""), ("Leiser", ""), ("Mach schneller", "")):
+        check(h._hud_match(satz) == akt, f"„{satz}“ -> {h._hud_match(satz)}")
+    check([bool(h._R_VOL.search(x)) for x in ("Lautstärke auf 50", "Stell die Lautstärke auf 30 Prozent", "Welche Lautstärke ist gut?")] == [True, True, False] and h._R_MEDIA.match("Mach die Musik lauter") and not h._R_MEDIA.match("Mach das Licht aus"), "Lautstärke auch ohne das Wort Prozent")
+    for satz, soll in (("Wie viel Gramm hat ein Pfund?", "500 Gramm"), ("Wie viel ml sind 3 Esslöffel?", "45 ml"), ("Ist 2028 ein Schaltjahr?", "Ja, 2028"), ("Ist 2100 ein Schaltjahr?", "Nein, 2100"), ("Welches Jahr haben wir?", "Wir haben 20"),
+                       ("Wie buchstabiert man Rhythmus?", "R, H, Y, T, H, M, U, S"), ("Wo bin ich?", "noch kein Standort"), ("Was läuft gerade?", "läuft")):
+        s = await frag(satz) or ""
+        check(soll in s, f"„{satz}“ -> {s}")
+    check([h.eg_feiertag(h._dt.date(2027, *x)) for x in ((1, 1), (3, 26), (12, 26), (11, 1), (7, 14))] == [("Neujahr", True), ("Karfreitag", True), ("2. Weihnachtstag", True), ("Allerheiligen", False), ("", False)], "Feiertage kommen aus dem Kalender, nicht von der KI")
+    check(not [x for x in h.rules_all() if "stil_laenge" in (x.get("flags") or [])], "„Wieder normal“ hebt die Vorgabe zur Länge auf")
+    check(h.eg_aus_notiz("Wo ist der Bahnhof?") is None and h.eg_aus_notiz("Wo steht mein Roller?") is None, "Ohne passende Notiz wird nichts behauptet")
+    h._q("UPDATE notes SET done=1")
     h.eg_anrede("Sir")
     for satz, soll in (("Timer 3 Minuten Tee", "Timer für Tee"), ("Pausiere den Timer", "Tee angehalten bei 2 Minuten"), ("Timer weiter", "Tee läuft weiter"), ("Halt den Tee-Timer an", "angehalten"),
                        ("Stopp den Timer", "angehaltene Timer ist gelöscht"), ("Timer weiter", "kein Timer angehalten"), ("Timer 5 Minuten bitte", "Timer über 5"),
                        ("In 10 Minuten Pizza rausholen", "Pizza rausholen."), ("Morgen um 9 Reifen wechseln", "morgen um 09:00 Uhr: Reifen wechseln.")):
         s = await frag(satz) or ""
         check(soll in s, f"„{satz}“ -> {s}")
-    for satz in ("In 10 Minuten das Licht ausschalten", "Um 8 Uhr Rolladen öffnen", "In drei Jahren will ich reich werden", "In 10 Minuten kann man nicht viel machen", "Welches Modell benutzt du?"):
+    for satz in ("In 10 Minuten das Licht ausschalten", "Um 8 Uhr Rolladen öffnen", "In drei Jahren will ich reich werden", "In 10 Minuten kann man nicht viel machen"):
         check(not await frag(satz), f"Kein fester Befehl: {satz}")
+    n = len(offen())
+    s = await frag("Welches Modell benutzt du?") or ""
+    check("Einstellungen → KI" in s and len(offen()) == n, f"Das Modell wird genannt, nichts gestellt: {s}")
     h._kv_set("user_title", "")
     h._rules_save([])
     await leer()
@@ -893,6 +941,184 @@ async def main():
     s = h.eg_entdoppeln("Gewiss, Sir. Wien hat zwei Millionen Einwohner.\n\nWien hat zwei Millionen Einwohner. Es wurden keine Werkzeuge ausgeführt. Soll ich Ihnen noch weitere Informationen geben?")
     check(s.count("Millionen") == 1 and "Werkzeuge" not in s and "Soll ich" not in s, f"Doppelte Sätze, Beichten und Floskeln fallen weg: {s}")
     check(h.eg_entdoppeln("Soll ich den Termin am Freitag eintragen?") == "Soll ich den Termin am Freitag eintragen?" and h.eg_entdoppeln("- Milch\n- Milch\n") == "- Milch\n- Milch", "Konkrete Angebote und Listen bleiben")
+
+    # ---- Folgesätze zu Einträgen, Reihen im Monat, offene Ja/Nein-Frage ----
+    h._eg_antwort.clear()
+    h._q("UPDATE items SET state='cancelled'")
+    await frag("Weck mich morgen um 8")
+    s = await frag("um 7") or ""
+    check("07:00" in s and len(offen()) == 1, f"„um 7“ berichtigt den Wecker: {s}")
+    s = await frag("Und übermorgen auch") or ""
+    check("übermorgen um 07:00" in s and len(offen()) == 2, f"Noch ein Tag: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    await frag("Stell einen Wecker für werktags um 6:30")
+    s = await frag("Am Wochenende um 9") or ""
+    check("jedes Wochenende" in s and len(offen()) == 2, f"Zweite Reihe: {s}")
+    s = await frag("Mach den Wecker am Mittwoch aus") or ""
+    check("klingelt kein Wecker" in s and len(offen()) == 2, f"Nur dieser Tag fällt aus, die Reihe bleibt: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    await frag("Erinnere mich alle 3 Stunden ans Lüften")
+    s = await frag("Hör auf mich ans Lüften zu erinnern") or ""
+    check("Gelöscht" in s and not offen(), f"„Hör auf, mich … zu erinnern“: {s}")
+    s = [await frag(q) or "" for q in ("Timer für Tee", "4 Minuten")]
+    check("Wie lange" in s[0] and "für Tee über 4 Minuten" in s[1], f"Timer mit Zweck fragt nach der Dauer: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    await frag("Zwei Timer: 5 und 10 Minuten")
+    s = [await frag(q) or "" for q in ("Lösch den kürzeren", "Noch 3 Minuten länger", "Wie lange noch?")]
+    check("4 Minuten" in s[0] and "12 Minuten" in s[1] and "12 Minuten" in s[2] and len(offen()) == 1, f"Der längere bleibt und lässt sich verlängern: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    for q, z in (("Erinnere mich jeden ersten im Monat um 8 an die Miete", ("m", 1, 0)), ("Erinnere mich jeden letzten Freitag im Monat ans Backup", ("o:0:4", 0, 4)), ("Erinnere mich jeden zweiten Dienstag im Monat um 19 Uhr an den Verein", ("o:2:1", 0, 1))):
+        s = await frag(q) or ""
+        i = offen()[-1]
+        x, w = h._eg_wdh_alle()[str(i["id"])], dt.datetime.fromtimestamp(i["due"], tz)
+        n = dt.datetime.fromtimestamp(h.eg_naechstes(i["due"], x["r"], i["due"], x.get("tag") or 0), tz)
+        ok = w.day == n.day == 1 if z[1] else w.weekday() == n.weekday() == z[2] and (n.year * 12 + n.month) - (w.year * 12 + w.month) == 1 and (w.day > 21 if z[0] == "o:0:4" else 8 <= w.day <= 14 and 8 <= n.day <= 14)
+        check(x["r"] == z[0] and ok and w.hour == n.hour, f"„{q}“: {s} danach {n:%d.%m.%Y %H:%M}")
+        h._q("UPDATE items SET state='cancelled'")
+    h._ask(DEV, "mem_forget", {"ids": []}, "Soll ich das vergessen?")
+    await frag("Weck mich morgen um 8")
+    s = await frag("um 7") or ""
+    check("07:00" in s, f"Eine offene Ja/Nein-Frage hält klare Sätze nicht auf: {s}")
+    h._pending[DEV]["ts"] -= 600
+    s = await frag("Bist du da?") or ""
+    check(s.startswith("Ja") and not h.eg_frage_offen(DEV), f"Eine alte Frage zählt nicht mehr: {s}")
+    h._pending.pop(DEV, None)
+    h._q("UPDATE items SET state='cancelled'")
+    check(h.eg_nebensatz("mein Roller grün ist", "Merk dir, dass mein Roller grün ist") == "mein Roller ist grün" and h.eg_nebensatz("Milch kaufen", "Notiere: Milch kaufen") == "Milch kaufen", "Notizen stehen in richtiger Wortstellung da")
+    await frag("Notiere: Zündkerzen bestellen")
+    s = [await frag(q) or "" for q in ("Was steht in meinen Notizen?", "Lösch die Notiz mit den Zündkerzen", "Lösch die Notiz mit den Zündkerzen")]
+    check("Zündkerzen" in s[0] and "ist weg" in s[1] and "finde ich nicht" in s[2], f"Notizen zeigen und beim Namen löschen: {s}")
+    h._q("INSERT INTO messages(ts,device,role,content) VALUES(?,?,'user','Wie hoch ist der Turm?')", (time.time(), DEV))
+    h._q("INSERT INTO messages(ts,device,role,content) VALUES(?,?,'assistant','Der Turm ist 100 Meter hoch.')", (time.time(), DEV))
+    s = [await frag(q) or "" for q in ("Sag das nochmal", "Was habe ich dich zuletzt gefragt?", "Wie viele Tage hat der Februar 2028?")]
+    check("100 Meter" in s[0] and "Turm?" in s[1] and "29 Tage" in s[2], f"Noch einmal, letzte Frage, Monatslänge: {s}")
+    # ---- Es klingelt ----
+    for q, z in (("Stopp", "done"), ("Ich bin wach", "done"), ("Noch 10 Minuten", "active"), ("Erinner mich in 20 Minuten nochmal", "active"), ("Später", "active")):
+        h._q("UPDATE items SET state='cancelled'")
+        i = h._item_new("reminder", time.time() - 2, "Blumen", DEV)
+        h._q("UPDATE items SET state='fired', fired=? WHERE id=?", (time.time(), i["id"]))
+        s = await frag(q) or ""
+        x = h._q("SELECT * FROM items WHERE id=?", (i["id"],), one=True)
+        rest = x["due"] - time.time()
+        check(bool(s) and x["state"] == z and (z == "done" or abs(rest - (600 if "10" in q else 1200 if "20" in q else 300)) < 5) and len(offen()) == (z == "active"), f"Es klingelt, „{q}“: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    check(await frag("Noch 10 Minuten") is None, "Klingelt nichts, bedeutet der Satz etwas anderes")
+    s = await frag("Was machst du gerade?") or ""
+    check("bereit" in s, f"Läuft nichts, sagt Jarvis das sofort: {s}")
+
+    # ---- Gesprochene Uhrzeiten und Umgangssprache ----
+    jetzt = dt.datetime(2027, 3, 10, 13, 0, tzinfo=tz)   # ein Mittwoch
+    for q, z in (("Weck mich um zehn vor sieben", "11.03. 06:50"), ("Weck mich fünf nach halb acht", "11.03. 07:35"), ("Wecker sieben uhr dreißig", "11.03. 07:30"), ("Wecker 0615", "11.03. 06:15"), ("Weck mich in ner Stunde", "10.03. 14:00"),
+                 ("Stell den Wecker auf dreiviertel sieben", "11.03. 06:45"), ("Erinnere mich in einer halben Stunde ans Lüften", "10.03. 13:30"), ("Erinnere mich in einer dreiviertelstunde ans Lüften", "10.03. 13:45"), ("Erinner mich am Wochenende an die Wäsche", "13.03. 09:00"),
+                 ("Erinner mich Ende des Monats an die Miete", "31.03. 09:00"), ("Erinner mich in einem Monat an den Reifen", "10.04. 09:00"), ("Erinnere mich nächsten Monat an den Beitrag", "01.04. 09:00"), ("Erinnere mich 2 Tage vor Ostern an die Eier", "26.03. 09:00"),
+                 ("Erinnere mich in zwei Wochen Freitag um 10 an die Prüfung", "26.03. 10:00"), ("Erinnere mich um 3 an den Kaffee", "10.03. 15:00"), ("Erinnere mich um 3 Uhr an den Kaffee", "11.03. 03:00"), ("Weck mich um 6", "11.03. 06:00")):
+        low = h.eg_zeitsprache(q, jetzt).lower()
+        w = h.eg_naechste_uhr(h._parse_when(low, jetzt), low, jetzt, "erinner" in low)
+        check(bool(w) and f"{w:%d.%m. %H:%M}" == z, f"„{q}“: {w} soll {z}")
+    check(h._parse_duration(h.eg_zeitsprache("Timer 1 Stunde 30", jetzt)) == 5400 and h._parse_duration(h.eg_zeitsprache("Timer auf ne Viertelstunde", jetzt)) == 900, "„1 Stunde 30“ und „ne Viertelstunde“ als Dauer")
+    for q, z in (("Weck mich um 25 Uhr", "gibt es nicht"), ("Weck mich um 7 oder 8", "Um 7 oder um 8"), ("Erinnere mich am 30.2. an die Steuer", "gibt es nicht"), ("Weck mich wenn es regnet", "nur auf eine Zeit"), ("Erinnere mich gestern an den Müll", "schon vorbei")):
+        s = await frag(q) or ""
+        check(z in s and not offen(), f"„{q}“ fragt nach statt zu raten: {s}")
+    s = [await frag(q) or "" for q in ("Weck mich um 7 oder 8", "um 8 Uhr")]
+    check("08:00" in s[1] and len(offen()) == 1, f"Die Antwort darauf zählt: {s}")
+    s = await frag("Was hab ich für Wecker") or ""
+    check("08:00" in s, f"„Was hab ich für Wecker“: {s}")
+    s = await frag("Mach den Wecker weg") or ""
+    check(not offen(), f"„Mach den Wecker weg“: {s}")
+    s = [await frag(q) or "" for q in ("Sag mir in 20 Minuten Bescheid", "Noch 5 Minuten drauf", "Wie viel ist noch übrig?", "Mach alle Timer weg")]
+    check("20 Minuten" in s[0] and ("25 Minuten" in s[1] or "24 Minuten" in s[1]) and "24 Minuten" in s[2] and not offen(), f"Bescheid sagen, verlängern, Rest, weg: {s}")
+    s = [await frag(q) or "" for q in ("Timer für die Pizza 12 Minuten", "Wie lange braucht die Pizza noch?", "Und noch einen Timer", "8 Minuten")]
+    check("Pizza" in s[1] and "11 Minuten" in s[1] and "Wie lange" in s[2] and "8 Minuten" in s[3] and len(offen()) == 2, f"Pizza und noch ein Timer: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = await frag("Kannst du mich dran erinnern den Herd auszumachen in 10 Minuten") or ""
+    check("Herd ausmachen" in s and len(offen()) == 1, f"Umgestellter Satz: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Erinnere mich täglich um 8 Uhr an die Tabletten", "Ab übermorgen", "Lass das mit den Tabletten")]
+    check("übermorgen um 08:00" in s[1] and "Gelöscht" in s[2] and not offen(), f"Reihe später beginnen und beenden: {s}")
+    s = [await frag(q) or "" for q in ("Erinnere mich morgen um 9 an den Müll", "Und auch an die Katze", "Was hast du gerade gestellt?")]
+    check("Katze" in s[1] and "09:00" in s[1] and "Katze" in s[2] and len(offen()) == 2, f"„Und auch an …“ zur gleichen Zeit: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+
+    # ---- Einkaufsliste, Notizen und Aufgaben in Alltagsworten ----
+    check(await frag("Lass das mit der Musik") is None, "Ohne Erinnerung dazu ist „Lass das mit …“ etwas anderes")
+    n0 = len(h._q("SELECT id FROM notes") or [])
+    s = await frag("Schreib auf die Einkaufsliste Milch und Brot") or ""
+    check("keine Einkaufsliste verbunden" in s and len(h._q("SELECT id FROM notes") or []) == n0, f"Ohne Liste ehrlich, nicht als Notiz: {s}")
+    zettel, alt_ek = [], (h.ek_da, h.ek_machen)
+
+    async def ek_da():
+        return True
+
+    async def ek_machen(aktion, was=None):
+        namen = [h._ek_name(x) for x in was or []]
+        weg = [x for x in zettel if h._ek_name(x) in namen]
+        if aktion == "hinzufuegen":
+            zettel.extend(was)
+        elif aktion in ("abhaken", "entfernen"):
+            zettel[:] = [x for x in zettel if x not in weg]
+        return {"offen": list(zettel), "geaendert": was or [], "fehlt": []}
+    h.ek_da, h.ek_machen = ek_da, ek_machen
+    for q, soll in (("Schreib auf die Einkaufsliste milch und brot", ["Milch", "Brot"]), ("Setz Butter dazu", ["Milch", "Brot", "Butter"]), ("Und noch fünf äpfel", ["Milch", "Brot", "Butter", "5 Äpfel"]), ("Streich die Milch", ["Brot", "Butter", "5 Äpfel"]),
+                    ("Ich hab Brot gekauft", ["Butter", "5 Äpfel"]), ("Butter brauchen wir doch nicht", ["5 Äpfel"]), ("Und mach das Licht aus", ["5 Äpfel"]), ("Leer die Einkaufsliste", [])):
+        s = await frag(q)
+        check(zettel == soll, f"„{q}“: {s} {zettel}")
+    await frag("Einkaufsliste Nudeln")
+    s = [await frag(q) or "" for q in ("Sind Nudeln auf der Liste?", "Ist Käse auf der Liste?", "Und was steht jetzt drauf?")]
+    check(s[0].startswith("Ja") and s[1].startswith("Nein") and "Nudeln" in s[2], f"Fragen zur Liste: {s}")
+    h.ek_da, h.ek_machen = alt_ek
+    h._eg_einkauf_t.clear()
+    s = [await frag(q) or "" for q in ("Mach mir eine Notiz Reifen wechseln", "Zeig meine Notizen", "Aufgabe Dachboden aufräumen", "Was muss ich noch machen?")]
+    check("Notiert" in s[0] and "Reifen wechseln" in s[1] and "Aufgabe notiert" in s[2] and "Dachboden" in s[3], f"Notiz und Aufgabe ohne Doppelpunkt: {s}")
+
+    # ---- Einträge beim Namen ----
+    for q in ("Erinnere mich morgen um 9 an den Braten", "Erinnere mich morgen um 14 Uhr an den Anruf", "Erinnere mich alle zwei Wochen montags an den Papiermüll"):
+        await frag(q)
+    i = next(x for x in offen() if x["text"] == "Papiermüll")
+    w = dt.datetime.fromtimestamp(i["due"], tz)
+    n = dt.datetime.fromtimestamp(h.eg_naechstes(i["due"], "s:1209600", i["due"]), tz)
+    check(w.weekday() == 0 and w.hour == 9 and (n.date() - w.date()).days == 14 and n.hour == 9, f"Alle zwei Wochen montags: {w} dann {n}")
+    sommer = dt.datetime(2027, 3, 22, 9, 0, tzinfo=tz).timestamp()
+    check(dt.datetime.fromtimestamp(h.eg_naechstes(sommer, "s:1209600", sommer), tz).hour == 9, "Zeitumstellung verschiebt die Reihe nicht")
+    s = [await frag(q) or "" for q in ("Lösch die vom Braten", "Den Papiermüll brauch ich nicht mehr", "Schieb den Anruf um 10 Minuten nach hinten", "Schieb den Anruf eine Stunde nach vorne", "Benenn den Anruf in Werkstatt anrufen um", "Wann erinnerst du mich an die Werkstatt?")]
+    check("Braten" in s[0] and "Papiermüll" in s[1] and "14:10" in s[2] and "13:10" in s[3] and "Werkstatt anrufen" in s[4] and "13:10" in s[5] and len(offen()) == 1, f"Löschen, schieben, umbenennen, nachfragen: {s}")
+    check(await frag("Den Schrank brauch ich nicht mehr") is None, "Ohne passenden Eintrag geht der Satz an die KI")
+    await frag("Weck mich in 8 Stunden")
+    s = await frag("Wie lange kann ich noch schlafen?") or ""
+    check("7 Stunden und 59 Minuten" in s or "8 Stunden" in s, f"Restschlaf: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = await frag("Mach das Quiz blau")
+    check(not s or "eigenes Projekt" not in s, f"„Mach das Quiz blau“ legt kein neues Projekt an: {s}")
+
+    # ---- Das Modell dreht sich im Kreis ----
+    block = "".join(f"- 1 Päckchen {x}\n" for x in ("Salz", "Pfeffer", "Zucker", "Curry", "Senf", "Honig", "Öl", "Butter"))
+    t = "- 400 g Mehl\n" + block * 6 + "- 1 P"
+    n = h.ki_schleife(t)
+    check(0 < n < len("- 400 g Mehl\n" + block * 3) and h.eg_liste_sauber(t).count("Senf") == 1, f"Wiederholte Liste endet früh ({n} von {len(t)} Zeichen)")
+    check(h.ki_schleife("Das ist gut. " * 30) < 200 and h.ki_schleife("Das ist gut. " * 30) > 0, "Derselbe Satz immer wieder")
+    normal = "Zutaten:\n- 250 g Mehl\n- 4 Eier\n\nSo geht es:\n1. Mehl und Eier verrühren.\n2. Backen.\n"
+    check(not h.ki_schleife(normal) and not h.ki_schleife("<ul>\n" + "  <li class='karte'></li>\n" * 12 + "</ul>\n", True), "Normale Listen und Code bleiben unangetastet")
+
+    class Strom:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def aiter_lines(self):
+            for _i in range(400):
+                self.n = _i
+                yield __import__("json").dumps({"message": {"content": block}})
+            yield __import__("json").dumps({"done": True, "done_reason": "length"})
+    strom, alt_strom = Strom(), h._ollama_strom
+    h._ollama_strom = lambda *a, **k: strom
+    r = await h._ai_local_once([{"role": "user", "content": "x"}], 900, 0.5, model="test")
+    check(strom.n < 10 and r["text"].count("Senf") <= 2, f"Das Schreiben hört auf, statt bis zur Grenze weiterzulaufen: nach {strom.n + 1} Stücken")
+    r = await h._code_lokal([{"role": "user", "content": "x"}], 900, 0.5, modell="test")
+    check(strom.n < 40 and bool(r["text"]), f"Auch beim Programmieren: nach {strom.n + 1} Stücken")
+    h._ollama_strom = alt_strom
 
     # ---- Inhalt verlangt: liefern statt ankündigen ----
     check(not h._wahr_art("Ich habe dir eine Checkliste zusammengestellt.", "Mach mir eine Checkliste"), "Eine Liste in der Antwort braucht kein Werkzeug als Beleg")
