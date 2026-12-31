@@ -130,6 +130,7 @@ import json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 a = sys.argv[1:]
 w = lambda k: a[a.index(k) + 1]
+anteil = w("--moe-cache-cpu-share") if "--moe-cache-cpu-share" in a else "0"
 name, ab, merk = w("--alias"), time.time() + 0.8, os.environ["TEST_MERK"]
 if os.path.exists(merk + ".kaputt"):
     print("ggml_cuda_init: failed to initialize CUDA"); sys.exit(3)
@@ -163,7 +164,7 @@ class H(BaseHTTPRequestHandler):
         lang = "LANGSAM" in str(b["messages"])
         for i in range(n):
             s({"choices": [{"index": 0, "delta": {"content": f"{t}{i} "}, "finish_reason": None}]}); time.sleep(0.5 if lang else 0.01)
-        s({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "timings": {"predicted_n": n, "predicted_ms": n * 25, "prompt_n": 5, "prompt_ms": 9}})
+        s({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "timings": {"predicted_n": n, "predicted_ms": n * 25 / {"0.5": 1.4, "0.8": 1.2}.get(anteil, 1), "prompt_n": 5, "prompt_ms": 9}})
         s(b"[DONE]"); self.wfile.write(b"0\r\n\r\n")
 srv = ThreadingHTTPServer(("127.0.0.1", int(w("--port"))), H); srv.daemon_threads = True; srv.serve_forever()
 ''', encoding="utf-8")
@@ -467,6 +468,48 @@ tu.stopp()
 tu.sicher(jc.QWEN4)
 tu.fertig()
 
+# ---- Prozessor hilft beim Schreiben: einmal messen, wenn niemand am PC ist, und das Schnellste nehmen ----
+echt_u, ruhe = jc.untaetig, [5.0]
+jc.untaetig = lambda: ruhe[0]
+hp.gpus = [{**g, "vram_gb": 6.0} for g in hp.gpus]
+tu.pflege, tu.mess_t, tu.mess_n = lambda: None, 0.0, 0
+bis(lambda: not tu.aktiv and not tu.laedt and not hp.gpu_grund and not hp.grund, 30)
+tu.zuletzt = tu.gestoppt = time.time() - 100
+check(not tu._mess_faellig() and "--moe-cache-cpu-share" not in tu.argumente(jc.QWEN4), "jemand am PC: es wird nicht gemessen, nichts ist umgestellt")
+ruhe[0] = 9999.0
+check(tu._mess_faellig(), "niemand am PC: jetzt wird gemessen")
+tu.anteil_messen()
+t = tu.anteil_tempo()
+check(set(t) == {"0", "0.5", "0.8"} and t["0.5"] > t["0.8"] > t["0"] and tu.anteil() == "0.5" and not tu.misst, f"schnellster Anteil gewählt: {t}")
+x = tu.argumente(jc.QWEN4)
+check(x[x.index("--moe-cache-cpu-share") + 1] == "0.5" and not tu._mess_faellig(), "Qwen 4 startet damit, gemessen wird nur einmal")
+tu.eng = 2
+check("--moe-cache-cpu-share" not in tu.argumente(jc.QWEN4), "ohne Zwischenspeicher auf der Karte bleibt er weg")
+tu.eng = 0
+vorher, tu.zuletzt = (tu.laeuft(), tu.mit_anteil), time.time() - 100
+_pflege()
+check(vorher == (True, "0.8") and not tu.laeuft(), "der letzte Probe-Wert bleibt nicht stehen")
+tu.merken(anteil={"key": tu._mess_schluessel(), "tempo": {"0": 10.0, "0.5": 10.3, "0.8": 9.0}})
+check(tu.anteil() == "0", "unter 5 % Gewinn bleibt alles wie bisher")
+tu.merken(anteil={"key": "andere Karte", "tempo": {"0": 1.0, "0.5": 9.0, "0.8": 1.0}})
+check(tu.anteil() == "0" and tu.anteil_tempo() == {}, "Werte einer anderen Karte zählen nicht")
+echt_lauf, tu.mess_n = tu._mess_lauf, 0
+
+
+def gestoert():
+    tu.mess_halt = True
+    return echt_lauf()
+
+
+tu._mess_lauf = gestoert
+tu.anteil_messen()
+check(tu.anteil_tempo() == {} and not tu.misst and not tu.aktiv and tu.mess_n == 1, "fragt jemand etwas, bricht die Messung ab und merkt sich nichts Falsches")
+del tu._mess_lauf
+jc.untaetig, hp.gpus, tu.pflege, tu.mess_n = echt_u, gpus, _pflege, 0
+tu.stopp()
+tu.sicher(jc.QWEN4)
+tu.fertig()
+
 # ---- Kleine Karte: einfache Fragen an das kleine Modell, schwierige an Qwen 4 (am PC gemessen: 38 statt 15 Wörter/s) ----
 dateien["/k-1.gguf"] = os.urandom(4000)
 for q in ("Q4", "Q2"):
@@ -481,7 +524,7 @@ tu.zuletzt -= 400
 tu.pflege()
 check(bis(lambda: tu.geladen == jc.SCHNELL, 15), "in Ruhe liegt das kleine Modell bereit")
 x = starts()[-1]
-check(x[x.index("--gpu-layers") + 1] == "all" and "--moe-cache-fit" not in x and "--mmproj" not in x, "es liegt ganz auf der Grafikkarte")
+check(x[x.index("--gpu-layers") + 1] == "all" and not {"--moe-cache-fit", "--moe-cache-cpu-share", "--mmproj"} & set(x), "es liegt ganz auf der Grafikkarte")
 H2 = h._clu_helfer[hid]
 bis(lambda: H2["status"]["turbo"].get("geladen") == jc.SCHNELL and jc.SCHNELL in h._clu_turbo(H2), 15)
 

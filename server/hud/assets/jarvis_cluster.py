@@ -57,7 +57,7 @@ _LL_DATEIEN = {
     ("linux", "vulkan"): [("llama-b13699-bin-ubuntu-vulkan-x64.tar.gz", "3dcbb616e87cbca4d4c49e7e5879c3b483b7327d0c5214b9c188491157e81ba8")],
 }
 # Diese Schalter gibt Jarvis llama-server mit. Kennt eine neue Version einen davon nicht, wird sie nicht benutzt.
-_LL_SCHALTER = ("--mmproj", "--no-mmproj-offload", "--alias", "--host", "--port", "--kv-unified", "--moe-cache-fit", "--fit-target", "--no-ui",
+_LL_SCHALTER = ("--mmproj", "--no-mmproj-offload", "--alias", "--host", "--port", "--kv-unified", "--moe-cache-fit", "--fit-target", "--moe-cache-cpu-share", "--no-ui",
                 "--sleep-idle-seconds", "--cache-ram", "--ctx-checkpoints", "--ubatch-size", "--gpu-layers")
 _LL_MUSTER = {("win", "cuda13"): (r"llama-{v}-bin-win-cuda-(13\.\d+)-x64\.zip", "cudart-llama-bin-win-cuda-{c}-x64.zip"),
               ("win", "cuda12"): (r"llama-{v}-bin-win-cuda-(12\.\d+)-x64\.zip", "cudart-llama-bin-win-cuda-{c}-x64.zip"),
@@ -145,6 +145,10 @@ DAUER_MAX, DAUER_PAUSE = 600.0, 120.0      # ohne lesbare Temperatur der Grafikk
 # MB, die auf einer kleinen Karte frei bleiben. GTX 980 Ti (30.12., 250 Token Antwort): mit 1400 greift --moe-cache-fit und Qwen 4 schreibt 15,1
 # statt 10,3 Token/s und liest 204 statt 146. 1200 ist fast so schnell. Mit 2048 „does not fit … nothing is changed“, das ist nur der Notnagel.
 _KLEIN_FREI = (1400, 1200, 2048)
+# Fehlen beim Schreiben Modellteile auf der Karte, lädt llama.cpp sie nach (0) oder der Prozessor rechnet einen Teil davon mit. Was schneller ist,
+# hängt vom PC ab, llama.cpp wählt es nicht selbst. Jarvis misst es einmal, wenn niemand am PC ist, und nimmt mehr als 0 nur ab 5 % Gewinn.
+_ANTEILE, _ANTEIL_GEWINN = ("0", "0.5", "0.8"), 1.05
+MESS_RUHE_S, MESS_PAUSE_S = 600.0, 1800.0  # so lange keine Maus/Tastatur vor dem Messen / so lange warten nach einem abgebrochenen Versuch
 KARTE_KLEIN = 8.0                          # GB: darunter teilen sich Windows, Browser und Jarvis eine schon volle Karte
 UNTAETIG_S = 180.0                         # so lange keine Maus/Tastatur: Jarvis darf auch auf kleinen Karten Hintergrund-Arbeit rechnen
 SPIEL_WEG_S = 60.0                         # so lange muss ein Spiel im Hintergrund liegen, bevor Jarvis wieder mitrechnet (kurz umschalten zählt nicht)
@@ -827,6 +831,8 @@ class Turbo:
         self.versuche, self.versuch_t = 0, 0.0
         self.neuer: dict = {}   # neuere llama.cpp-Version vom Server (Fenster Updates), geprüft mit llama_gueltig
         self.eng, self.eng_t = 0, 0.0   # Stelle in _KLEIN_FREI: so viel Reserve war auf der kleinen Karte zuletzt nötig, und seit wann
+        self.misst, self.mess_halt, self.mess_t, self.mess_n = "", False, 0.0, 0   # Anteil, der gerade gemessen wird / jemand fragt etwas / letzter Versuch, vergebliche
+        self.mit_anteil = "0"   # damit läuft Qwen 4 gerade
         self.mehr_frei = 0   # MB, die zusätzlich frei bleiben, nachdem der Grafikspeicher einmal voll war
 
     # ---- passt es auf dieses Gerät? ----
@@ -1046,6 +1052,73 @@ class Turbo:
         gross = (self.laeuft() and self.geladen != SCHNELL) or self.platz()
         return [n for n in self.da() if gross or n == SCHNELL]
 
+    # ---- Wie viel soll der Prozessor beim Schreiben mithelfen? ----
+    def _mess_schluessel(self) -> str:
+        k = self.karte()
+        return "|".join(map(str, (self.merken().get("programm"), k.get("name"), k.get("vram_gb"), self.merken().get("stufe"), self.klein(), self.h.einst["anteil"])))
+
+    def anteil_tempo(self) -> dict:
+        """Gemessene Wörter/s je Anteil auf genau diesem PC mit genau dieser Version, sonst {}."""
+        x = self.merken().get("anteil") or {}
+        return x.get("tempo") or {} if x.get("key") == self._mess_schluessel() else {}
+
+    def anteil(self) -> str:
+        if self.misst:
+            return self.misst
+        t = self.anteil_tempo()
+        if any(a not in t for a in _ANTEILE):
+            return "0"
+        best = max(_ANTEILE, key=lambda a: t[a])
+        return best if t[best] >= t["0"] * _ANTEIL_GEWINN else "0"
+
+    def _mess_faellig(self) -> bool:
+        k = self.karte()
+        return (QWEN4 in self.da() and not self.laedt and not self.aktiv and not self.mehr_frei and time.time() - max(self.zuletzt, self.gestoppt) > 60
+                and time.time() - self.mess_t > min(86400, MESS_PAUSE_S * 2 ** self.mess_n) and k.get("vram_gb", 0) < _TURBO_RAM.get(self.merken().get("stufe") or "Q4", 24.0) + 2
+                and (untaetig() or 0) >= MESS_RUHE_S and QWEN4 in self.nutzbar() and any(a not in self.anteil_tempo() for a in _ANTEILE))
+
+    def _mess_lauf(self) -> float:
+        """Ein Text von 256 Token, liefert Token/s. Bricht ab, sobald jemand etwas fragt."""
+        import httpx  # noqa: PLC0415
+        body = {"model": QWEN4, "stream": True, "temperature": 0, "max_tokens": 256, "ignore_eos": True, "chat_template_kwargs": {"enable_thinking": False},
+                "messages": [{"role": "user", "content": "Erzähle eine lange Geschichte über einen Leuchtturmwärter, der jeden Tag ein Logbuch schreibt."}]}
+        with httpx.Client(timeout=httpx.Timeout(10, read=120), trust_env=False, headers={"Authorization": f"Bearer {self.key}"}) as c, \
+                c.stream("POST", self.url + "/v1/chat/completions", json=body) as r:
+            if r.status_code != 200:
+                raise RuntimeError(f"HTTP {r.status_code}")
+            for z in r.iter_lines():
+                if self.mess_halt or self.h.aktiv_da():
+                    raise Abbruch("jemand braucht den PC")
+                if z.startswith("data: {") and (t := json.loads(z[6:]).get("timings")):
+                    return float(t.get("predicted_per_second") or 1000 * t["predicted_n"] / max(1.0, t["predicted_ms"]))
+        raise RuntimeError("keine Zeiten bekommen")
+
+    def anteil_messen(self) -> None:
+        """Misst die noch fehlenden Anteile. Jeder fertige Wert ist gespeichert, nach einer Störung geht es später mit dem nächsten weiter."""
+        self.mess_t, self.mess_halt, self.mess_n = time.time(), False, self.mess_n + 1
+        try:
+            for a in [a for a in _ANTEILE if a not in self.anteil_tempo()]:
+                self.misst = a
+                self.stopp()
+                self.sicher(QWEN4, lambda: "jemand fragt etwas" if self.mess_halt else "")
+                try:
+                    if self._passt_nicht(self.ordner / "llama.log"):
+                        return   # gerade zu wenig Platz auf der Karte, das ergäbe falsche Werte
+                    self._mess_lauf()   # erst danach liegen die oft gebrauchten Teile auf der Karte
+                    w = sorted(self._mess_lauf() for _ in range(2))
+                finally:
+                    self.fertig()
+                if self.mess_halt or self.h.grund or self.h.gpu_grund:
+                    return   # nebenbei lief etwas anderes: der Wert zählt nicht
+                self.merken(anteil={"key": self._mess_schluessel(), "tempo": {**self.anteil_tempo(), a: round(sum(w) / 2, 1)}, "t": int(time.time())})
+                self.mess_n = 0
+            self.misst = ""
+            self.h.log(f"Qwen 4 Tempo je Prozessor-Anteil: {self.anteil_tempo()}, benutzt wird {self.anteil()}")
+        except Exception as e:  # noqa: BLE001 - nächster Versuch später
+            self.h.log(f"Qwen 4 Messung unterbrochen: {str(e)[:120]}")
+        finally:
+            self.misst = ""   # läuft noch der Probe-Wert, startet pflege() neu
+
     def argumente(self, name: str) -> list:
         # Die Bild-Datei liegt mit auf der Grafikkarte: entsprechend mehr Platz frei lassen. Auf kleinen Karten rechnet die CPU die Bilder.
         if name == SCHNELL:
@@ -1059,7 +1132,8 @@ class Turbo:
         # Greift --moe-cache-fit, wählt es die Lesegröße selbst. Sonst liest 1024 schneller als die Vorgabe 512 (212 statt 150 Token/s).
         # Größere Karten sind nicht gemessen und bleiben bei der Vorgabe.
         lesen = ["--ubatch-size", "1024"] if klein and stelle == 2 else []
-        return [*auge, *lesen, "-m", str(self.dateien(name)[0]), "--alias", name, "--host", "127.0.0.1", "--port", str(TURBO_PORT), "-c", str(self.ctx), "-np", "2",
+        helfen = ["--moe-cache-cpu-share", a] if (a := self.anteil()) != "0" and not (klein and stelle == 2) else []
+        return [*auge, *lesen, *helfen, "-m", str(self.dateien(name)[0]), "--alias", name, "--host", "127.0.0.1", "--port", str(TURBO_PORT), "-c", str(self.ctx), "-np", "2",
                 "--kv-unified", "--moe-cache-fit", "--fit-target", str(frei), "-t", str(max(2, self.h.threads)), "--no-ui", "--sleep-idle-seconds", "1800",
                 "--cache-ram", "2048", "--ctx-checkpoints", "8"]   # Merkspeicher für alte Gespräche: höchstens 2 GB (Vorgabe wären 8)
 
@@ -1097,6 +1171,7 @@ class Turbo:
             except OSError:
                 probe = False
             self.sieht = "--mmproj" in arg
+            self.mit_anteil = self.anteil()
             self.p = _start([sys.executable, "-I", os.path.abspath(__file__), "--kind", str(self.exe), *arg], sanft=True,
                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             env={**_llama_umgebung(), "LLAMA_API_KEY": self.key, "JARVIS_KIND_LOG": str(log)})
@@ -1167,7 +1242,7 @@ class Turbo:
     def pflege(self) -> None:
         """Einmal je Minute: abgebrochene Einrichtung fortsetzen, Modell bereithalten, nach „ohne Filter“ zurückwechseln."""
         h = self.h
-        if not h.einst["an"] or h.setup["laeuft"]:
+        if not h.einst["an"] or h.setup["laeuft"] or self.misst:
             return
         if self.merken().get("soll") and QWEN4 not in self.da() and self.versuche < 3 and time.time() - self.versuch_t > 1800:
             h.einrichten("turbo")
@@ -1183,6 +1258,13 @@ class Turbo:
         if self.schnell_an() and QWEN4 in self.da() and SCHNELL not in self.da() and (SCHNELL, self.merken().get("stufe")) in _GGUF and not self.aktiv and self.versuche < 3 \
                 and time.time() - self.versuch_t > 1800 and h.ps.disk_usage(str(self.ordner)).free > 8e9:   # vor dem 30.12. eingerichtet: 2,7 GB nachladen
             h.einrichten("turbo")
+            return
+        if self._mess_faellig():
+            self.misst = _ANTEILE[0]
+            threading.Thread(target=self.anteil_messen, daemon=True, name="turbo-messen").start()
+            return
+        if self.laeuft() and not self.laedt and not self.aktiv and self.geladen != SCHNELL and self.mit_anteil != self.anteil() and time.time() - self.zuletzt > 60:
+            self.stopp()   # wurde mit einem anderen Anteil gestartet
             return
         ziel = self.zuerst()
         zurueck = self.laeuft() and self.geladen != ziel and not self.aktiv and time.time() - self.zuletzt > (300 if ziel == SCHNELL else 600)
@@ -1200,6 +1282,7 @@ class Turbo:
         """Eine Chat-Frage, liefert Zeilen wie Ollama."""
         import httpx  # noqa: PLC0415
         name = body["model"]
+        self.mess_halt = True   # eine Messung macht sofort Platz
         self.sicher(name, lambda: j.get("abbruch") or "")
         try:
             with httpx.Client(timeout=httpx.Timeout(10, read=600), trust_env=False, headers={"Authorization": f"Bearer {self.key}"}) as o, \
@@ -1214,7 +1297,7 @@ class Turbo:
     def status(self) -> dict:
         q, grund = self.stufe()
         da = self.da()
-        return {"programm": self.merken().get("programm") or "", "programm_fehler": self.merken().get("programm_fehler") or {}, "passt": bool(q), "grund": grund, "stufe": self.merken().get("stufe") or q, "da": da, "modelle": self.nutzbar(), "geladen": self.geladen,
+        return {"programm": self.merken().get("programm") or "", "programm_fehler": self.merken().get("programm_fehler") or {}, "passt": bool(q), "grund": grund, "stufe": self.merken().get("stufe") or q, "da": da, "modelle": self.nutzbar(), "geladen": self.geladen, "anteil": {"wert": self.anteil(), "tempo": self.anteil_tempo()},
                 "laedt": self.laedt, "fehler": self.fehler, "bild": self.bild_da() and (self.sieht or not self.laeuft() or self.geladen == SCHNELL), "ohne_filter": self.merken().get("ohne_filter", "") if QWEN4_FREI not in da else ""}
 
 
