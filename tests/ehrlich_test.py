@@ -520,7 +520,7 @@ async def main():
     check(gestoppt == [lauf], f"Ein Gedanke lässt sich mit Namen stoppen: {gestoppt}")
     h.tasks_stop = alt_stop
     alt_auf, alt_pro, alt_start = h._kv_get("code_auftraege", []), h._code_projekte, h.code_auftrag_start_async
-    h._code_projekte = lambda *a, **k: {"vogel-seite": {}}
+    h._code_projekte = lambda *a, **k: {"vogel-seite": {"pfad": str(tmp / "vogel-leer")}}
     vogel = {"id": "cv", "projekt": "vogel-seite", "ziel": "Bau eine Vogelseite", "name": "Vogelseite", "status": "fertig", "start": jetzt - 500, "ende": jetzt - 200, "schritte": [], "modus": "direkt", "dev": DEV}
     h._kv_set("code_auftraege", [vogel])
     starts = []
@@ -617,6 +617,31 @@ async def main():
         check(len(starts) == n + 1 and starts[-1][0].startswith(z) and starts[-1][1] == "vogel-seite", f"„{q}“ nach dem Ansehen: {starts[-1]}")
     check("Was soll ich" in (await nach_ansehen("Gefällt mir nicht") or ""), "Unzufrieden ohne Wunsch: Jarvis fragt nach")
     check("Link zu „Vogelseite“" in (await nach_ansehen("Schick mir den Link") or "") and "Jarvis-Server" in (await nach_ansehen("Wo ist das gespeichert?") or ""), "Link und Ablageort ohne Namen")
+    for q, z in (("Da kommt ein Fehler", "Fehler beheben"), ("Gefällt mir nicht, mach es bunter", "Ändere Vogelseite: mach es bunter"), ("Füg noch eine Seite mit Fotos dazu", "Ändere Vogelseite")):
+        n = len(starts)
+        await nach_ansehen(q)
+        check(len(starts) == n + 1 and starts[-1][0].startswith(z), f"„{q}“ nach dem Ansehen: {starts[-1]}")
+    n = len(starts)
+    for q, z in (("Das sieht langweilig aus", "Was soll ich"), ("Kann ich das schon sehen?", "Ich öffne"), ("Schick mir das als Datei", "Hier ist „Vogelseite“"), ("Lade es hoch", "Jarvis-Server"), ("Mach weiter", "ist fertig"), ("Teste das mal", "im Hintergrund"),
+                 ("Wo finde ich das Projekt?", "Jarvis-Server"), ("Pausier das Programmieren", "läuft gerade nicht")):
+        s = await nach_ansehen(q) or ""
+        check(z in s, f"„{q}“ ohne Namen: {s}")
+    cp = [{"schritt": 1, "projekt": "vogel-seite", "pfad": "index.html", "alt": "vorher", "t": 1.0}]
+    alt_cp, alt_rw, gedreht = h._code_cp_load, h.code_rewind, []
+    h._code_cp_load, h.code_rewind = lambda sid: list(cp), lambda sid, k: gedreht.append((sid, k)) or ""
+    s = await nach_ansehen("Mach das rückgängig") or ""
+    check(gedreht == [("cv", 1)] and "Stand von vorher" in s and h._code_auftraege()[0].get("eg_zurueck") == 2, f"„Mach das rückgängig“ dreht die letzte Änderung zurück: {s}")
+    h._eg_letzt[DEV] = ("cv", time.time())
+    await frag("Mach das rückgängig")
+    check(gedreht[-1] == ("cv", 2), "Noch einmal „rückgängig“ holt sie wieder")
+    cp[0]["alt"] = None
+    check("erste Bau" in (await nach_ansehen("Mach das rückgängig") or "") and len(gedreht) == 2, "Der erste Bau wird nicht aus Versehen gelöscht")
+    h._code_cp_load, h.code_rewind = alt_cp, alt_rw
+    h._kv_set("code_auftraege", [dict(vogel)])
+    h._eg_letzt[DEV] = ("cv", time.time() - 60)
+    h._eg_getan[DEV] = {"t": time.time(), "frage": "", "say": "", "ids": []}
+    check(not (await h._eg_benannt("Mach das rückgängig", DEV)) and len(starts) == n, "Ging es seitdem um etwas anderes, ist nicht das Projekt gemeint")
+    h._eg_getan.clear()
     check("noch nicht" in (await frag("Stell die Vogelseite online") or ""), "Online stellen wird nicht vorgetäuscht")
     n = len(starts)
     for q in ("Mach das Licht aus", "Mach mir einen Kaffee", "Das Licht soll heller sein", "Ich sehe das anders", "Mach die Musik lauter"):
@@ -769,6 +794,24 @@ async def main():
                        ("Weck mich von Montag bis Mittwoch um 7", "jeden Montag, Dienstag und Mittwoch"), ("Erinnere mich an jedem Ersten des Monats an die Miete", "„Miete“")):
         s = await frag(satz) or ""
         check(soll in s, f"„{satz}“ -> {s}")
+    for satz, soll in (("der Strom am 5. abgelesen wird", "der Strom wird am 5. abgelesen"), ("der Zug um 8 abfährt", "der Zug fährt um 8 ab"), ("Tom nie antwortet", "Tom antwortet nie"), ("wir uns um 8 treffen", "wir treffen uns um 8"),
+                       ("Mama kommt um sieben", "Mama kommt um sieben"), ("der Schlüssel unter der Matte", "der Schlüssel unter der Matte"), ("die Heizung gewartet werden muss", "die Heizung muss gewartet werden")):
+        check(h.eg_nebensatz(satz, "Merk dir, dass " + satz) == soll, f"dass-Satz als Notiz: {h.eg_nebensatz(satz, 'dass ' + satz)}")
+    for satz, soll in (("Was ist 3 hoch 4?", "81"), ("2 hoch 10", "1.024")):
+        check(soll in (await frag(satz) or ""), f"„{satz}“ wird gerechnet")
+    check(h._EL_KEIN_PRODUKT.search("einen") and not h._EL_KEIN_PRODUKT.search("einen Kürbis"), "„Noch einen“ nach einem Witz ist kein Einkauf")
+    await leer()
+    await frag("Timer 10 Minuten")
+    await frag("Timer weg")
+    check(not aktiv("timer"), "„Timer weg“ stoppt ihn")
+    for satz, soll in (("Nicht vergessen: morgen Müll rausbringen", "Müll rausbringen"), ("Denk dran, morgen um 5 die Pflanzen zu gießen", "Pflanzen gießen"), ("Erinnere mich morgen um 6 die Fische zu füttern", "Fische füttern")):
+        s = await frag(satz) or ""
+        check("morgen" in s and s.endswith(f": {soll}."), f"„{satz}“ -> {s}")
+    n = h._q("SELECT COUNT(*) n FROM notes", one=True)["n"]
+    await frag("Vergiss nicht, dass ich keine Nüsse mag")
+    check(h._q("SELECT COUNT(*) n FROM notes", one=True)["n"] == n + 1 and len(aktiv("reminder")) == 3, "„Vergiss nicht, dass …“ wird notiert")
+    s = await frag("Habe ich morgen was vor?") or ""
+    check("Müll rausbringen" in s and "Pflanzen gießen" in s, f"„Habe ich morgen was vor“ nennt auch Erinnerungen, ohne Kalender: {s}")
     # ---- Wecker und Termine absagen, mehrere Tage ----
     for satz in ("Mach den Samstagswecker weg", "Den Wecker am Samstag brauch ich nicht", "lösch den samstag wecker", "Kannst du den Wecker am Samstag ausmachen?"):
         await leer()
@@ -822,6 +865,40 @@ async def main():
     check("Einstellungen → KI" in s and len(offen()) == n, f"Das Modell wird genannt, nichts gestellt: {s}")
     h._kv_set("user_title", "")
     h._rules_save([])
+    await leer()
+
+    # ---- Folgesätze: Wecker ausfallen lassen, halbieren, weiterrechnen, Tage im Kalender ----
+    async def folge(*paare):
+        await leer()
+        for q, z in paare:
+            s = await frag(q) or ""
+            check(z in s if z else not s, f"„{q}“ -> {s}")
+    await folge(("Stell einen Timer auf 10 Minuten", "10 Minuten"), ("Halbier den Timer", "noch 4 Minuten"), ("Verdoppel ihn", "noch 9 Minuten"), ("Doch nicht", "Gelöscht"))
+    await folge(("Weck mich an Werktagen um 6", "jeden Werktag"), ("Am Wochenende um 9", "jedes Wochenende"))
+    check(len(offen()) == 2 and all(h._eg_wdh_alle().get(str(i["id"])) for i in offen()), "Werktage und Wochenende sind zwei Reihen")
+    for q in ("Lass den Wecker morgen ausfallen", "Ich hab morgen frei, mach den Wecker aus", "Morgen soll der Wecker nicht klingeln"):
+        await folge(("Weck mich jeden Tag um 6", "jeden Tag"), ("Weck mich morgen um 7", "morgen um 07:00"), (q, "morgen klingelt kein Wecker"), ("Hab ich morgen einen Wecker?", "Nein"))
+        check(len(offen()) == 1, f"„{q}“: die Reihe bleibt, stellt nichts Neues")
+    await folge(("Erinnere mich alle zwei Stunden ans Trinken", "alle 2 Stunden"), ("Hör auf damit", "Gelöscht"))
+    check(not offen(), "„Hör auf damit“ beendet die Reihe")
+    await folge(("Erinnere mich in 3 Stunden an den Ofen", "Ofen"), ("Schieb das um 10 Minuten nach hinten", "Geändert"), ("Und jetzt 10 Minuten nach vorne", "Geändert"))
+    await folge(("Erinnere mich nächsten Freitag um 9 an den Müll", "Müll"), ("Eigentlich doch Donnerstag", "Geändert"))
+    check(dt.datetime.fromtimestamp(offen()[0]["due"], h._eg_jetzt().tzinfo).weekday() == 3, "„Eigentlich doch Donnerstag“ ändert den Tag")
+    n = len(offen())
+    await folge(("Erinnere mich übermorgen um 9 an die Post", "Post"), ("Was steht morgen an?", "Kalender"), ("Und übermorgen?", "Post"))
+    check(len(offen()) == n, "„Und übermorgen?“ fragt nach dem Kalender und stellt keine Erinnerung")
+    await folge(("Erinnere mich morgen um 9 an die Post", "Post"), ("Erinnere mich morgen um 11 an die Bank", "Bank"), ("Erinnere mich übermorgen um 9 ans Lüften", "Lüften"), ("Lösch alle Erinnerungen für morgen", "Bank"))
+    check(len(offen()) == 1, "Nur die von morgen sind weg")
+    await folge(("Stell einen Nudeltimer auf 8 Minuten", "Nudel"), ("Pizzatimer 12 Minuten", "Pizza"), ("Welcher ist zuerst fertig?", "Nudel"), ("Sind die Nudeln fertig?", "Noch nicht"), ("Wie lange läuft der Pizzatimer noch?", "Pizza"), ("Stopp den Nudeltimer", "Gelöscht: Timer Nudel"),
+                ("Küchentimer 5 Minuten", "Timer über 5 Minuten"))
+    check(len(offen()) == 2, "Nur der genannte Timer stoppt")
+    await folge(("Wie viel sind 15 % von 80", "12"), ("Und davon die Hälfte", "ergibt 6."), ("Mal drei", "ergibt 18."), ("plus 50 Prozent", "ergibt 27."), ("Wie viel sind 20 Prozent Rabatt auf 60 Euro", "bleiben 48"), ("Und auf 80 Euro?", "bleiben 64"),
+                ("Was kosten 3 Stück à 4,50 Euro", "13,50 Euro"), ("Sag das nochmal", "13,50 Euro"))
+    check(h._EL_KEIN_PRODUKT.search("davon die Hälfte") and h._EL_KEIN_PRODUKT.search("mal drei"), "Rechnen landet nicht auf der Einkaufsliste")
+    await folge(("Notiz: Garagentor ölen", "Notiert"), ("Mach daraus eine Aufgabe", "Aufgabenliste"), ("Garagentor ist geölt", "Abgehakt"), ("Hab ich noch was offen?", "leer"), ("Notiz: Paket zur Post", "Notiert"), ("Mach daraus eine Erinnerung für morgen um 10", "10:00 Uhr: Paket zur Post"),
+                ("Welche Notizen hab ich?", "Paket"), ("Lösch die letzte", "ist weg"), ("Mein Nachbar hat am 3. Mai Geburtstag", ""), ("Notiz: Mein Nachbar hat am 3. Mai Geburtstag", "Notiert"), ("Erinnere mich jedes Jahr daran", "am 03.05."))
+    check(not await frag("Setz das Handy auf lautlos"), "„Lautlos“ ist kein Ort für die Standort-Simulation")
+    h._q("UPDATE notes SET done=1")
     await leer()
 
     # ---- Der Programmier-Agent vergisst nichts und merkt, was fehlt ----
