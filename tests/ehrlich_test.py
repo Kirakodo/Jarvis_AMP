@@ -1222,6 +1222,40 @@ async def main():
     s = [await dazu(q, "fertig") for q in ("Bist du sicher, dass es funktioniert?", "Zeig mir den Code", "Wo finde ich die Dateien?")]
     check("Ballonfahrt" in s[0] and "Programmier-Fenster" in s[1] and "Jarvis-Server" in s[2], f"Sicher? Code? Dateien? ohne Namen: {s}")
     check(not await dazu("Nimm das weg", "fertig"), "„Nimm das weg“ sagt nicht, was: das klärt die KI")
+    s = await dazu("Wie starte ich das?", "fertig")
+    check("Browser" in s and "Doppelklick" in s, f"Starten: eine Seite läuft im Browser: {s}")
+    ps = tmp / "skripte"
+    ps.mkdir()
+    (ps / "kleiner.py").write_text("print(1)\n", encoding="utf-8")
+    (ps / "README.md").write_text("# Kleiner\n\n```\npython kleiner.py bilder\n```\n", encoding="utf-8")
+    h._kv_set("code_projekte", {**h._code_projekte(), "skripte": {"pfad": str(ps), "ort": str(ps), "t": time.time()}})
+    s = h._eg_starten({"projekt": "skripte", "name": "Kleiner"})
+    check("python kleiner.py bilder" in s and "Windows" in s and "1." in s, f"Starten: Schritte für ein Skript, Befehl aus der README: {s}")
+    for q, z in (("Kommentiere den Code", "Kommentare"), ("Ballonfahrt rechnet falsch", "Fehler beheben")):
+        neu.clear()
+        h.code_auftrag_start_async = merke
+        s = await dazu(q, "fertig")
+        h.code_auftrag_start_async = alt_st
+        check(len(neu) == 1 and z in neu[0][0], f"„{q}“: {s} {neu}")
+    for q, z in (("Schreib Tests dafür", "Tests"), ("Übersetz die Seite auf Englisch", "auf Englisch"), ("Mach es für Kinder einfacher", "für Kinder einfacher")):
+        neu.clear()
+        h.code_auftrag_start_async = merke
+        s = await dazu(q, "fertig")
+        h.code_auftrag_start_async = alt_st
+        check(len(neu) == 1 and neu[0][1] == "bediene" and z in neu[0][0], f"„{q}“ ändert das Projekt: {s} {neu}")
+    for q, z in (("Wie viele Zeilen Code sind das?", "Code in"), ("Welches Modell benutzt du dafür?", "lokale Modell"), ("Mach ein Backup davon", "als ZIP"), ("Kann ich das online stellen?", "Webspace"), ("Hör auf zu programmieren", "programmiere ich nichts")):
+        s = await dazu(q, "fertig")
+        check(z in s, f"„{q}“: {s}")
+    for q, ja in (("Programmier mir eine Zitateseite", True), ("Bau mir eine bunte Vereinsseite", True), ("Bau mir eine Rückseite für das Regal", False), ("Welche Buchseite war das?", False)):
+        check(bool(h._EG_BAU_WEB.search(q)) == ja, f"„{q}“: {'eigene Seite' if ja else 'keine Webseite'}")
+    s = await dazu("Das war nicht das, was ich wollte", "fertig")
+    check("anders machen" in s, f"Nicht das Gewünschte: {s}")
+    alt_zi = h._code_auftraege()
+    for i, z in enumerate(("Bau mir eine Ballonfahrt mit Wind", "Ändere Ballonfahrt: Mach die Wolken rosa", "Fehler beheben: Es ruckelt")):
+        h._code_auftrag_save({**ba, "id": f"zi{i}", "projekt": "skripte", "ziel": z, "start": time.time() - 50 + i})
+    s = h._eg_ganzes_ziel({"projekt": "skripte", "ziel": "Fehler beheben: Es ruckelt"})
+    check(s.startswith("Bau mir eine Ballonfahrt mit Wind") and "- Mach die Wolken rosa" in s and "ruckelt" not in s, f"„Von vorne“ baut das Ganze mit allen Wünschen, nicht nur die letzte Änderung: {s!r}")
+    h._kv_set("code_auftraege", alt_zi)
     s = await dazu("Kann ich das auf dem Handy spielen?", "fertig")
     check("Handy" in s, f"Am Handy: {s}")
     alt_stopp = dict(h._code_runs)
@@ -1419,6 +1453,17 @@ async def main():
     s = await frag(f"Wie lange ist es noch bis {tag} 18 Uhr?") or ""
     std = int(re.search(r"(\d+) Stunden", s).group(1)) if "Stunden" in s else 0
     check(48 < std < 91, f"„bis {tag} 18 Uhr“ ist nicht heute 18 Uhr: {s}")
+    s = [await frag(q) or "" for q in ("Merk dir, dass ich keinen Rosenkohl mag", "Was mag ich nicht?", "Schreib eine Aufgabe auf: Winterreifen holen", "Was muss ich noch erledigen?", "Winterreifen holen ist erledigt", "Was muss ich heute noch machen?")]
+    check("Rosenkohl" in s[1] and "Winterreifen" in s[3] and "Abgehakt" in s[4] and "Winterreifen" not in s[5], f"Vorlieben und Aufgaben: {s}")
+    s = [await frag(q) or "" for q in ("Erinnere mich jeden Abend um 21 Uhr an die Vitamine", "Pausiere die Erinnerung bis Montag", "Stell die Vitamine auf 22 Uhr")]
+    w = dt.datetime.fromtimestamp(offen()[0]["due"], tz)
+    check("Montag" in s[1] or w.weekday() == 0, f"Reihe pausieren: {s}")
+    check(len(offen()) == 1 and w.weekday() == 0 and w.hour == 22, f"… ohne eine neue Erinnerung, danach andere Uhrzeit: {s} {w}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Weck mich in 5 Stunden", "Nein warte, doch nicht")]
+    check(not offen(), f"„Nein warte, doch nicht“: {s}")
+    s = await frag("Wann muss ich los, wenn ich um 9 da sein muss und 40 Minuten fahre?") or ""
+    check("08:20" in s, f"Losfahren ausrechnen: {s}")
     s = [await frag(q) or "" for q in ("Timer 7 Minuten", "Pausier ihn", "Lass ihn weiterlaufen", "Halt ihn kurz an", "Weiter")]
     check("angehalten" in s[1] and "läuft weiter" in s[2] and "angehalten" in s[3] and "läuft weiter" in s[4] and len(offen()) == 1, f"Timer mit „ihn“ anhalten: {s}")
     h._q("UPDATE items SET state='cancelled'")
