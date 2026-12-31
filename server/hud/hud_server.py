@@ -10341,13 +10341,18 @@ async def learn_once() -> dict:
     return out
 
 
+def _ki_baut() -> bool:
+    """Ein Programmier-Auftrag, Spiel oder Modell ist in Arbeit und braucht das lokale Modell ganz."""
+    return bool(_code_runs) or any(not x.get("fertig") for x in list(_sp_runs.values()))
+
+
 async def _learn_loop(start: float = 45) -> None:
     await asyncio.sleep(start)
     # Niemand wartet darauf. Als JSON-Frage galt das Ordnen sonst als dringend und belegte die Grafikkarte im Cluster neben deinem Chat.
     _KI_NEBENBEI.set(True)
     warten = 0
     while True:
-        if _code_runs and warten < 180:   # Ein Programmier-Auftrag braucht das lokale Modell ganz. Lernen holt nach, spätestens nach drei Stunden
+        if _ki_baut() and warten < 180:   # Ein Programmier-Auftrag braucht das lokale Modell ganz. Lernen holt nach, spätestens nach drei Stunden
             warten += 1
             await asyncio.sleep(60)
             continue
@@ -120279,7 +120284,7 @@ async def _geist_verbessern_loop() -> None:
     while True:
         try:
             c = geist_cfg()
-            if c["verbessern"] and c["verbessern_auto"] and not _code_runs and geist_verbessern_faellig():
+            if c["verbessern"] and c["verbessern_auto"] and not _ki_baut() and geist_verbessern_faellig():
                 _kv_set("geist_verbessern_ts", time.time())
                 _bg_spawn("Selbst verbessern: Vorschläge suchen", lambda: geist_verbessern_analyse("jarvis"))
         except Exception as exc:  # noqa: BLE001
@@ -136221,11 +136226,12 @@ FACT_KINDS.setdefault("3d-modell", "3D-Modell")
 _sp_runs: dict = {}  # id -> {"stop": bool, "fertig": bool}
 _SP_VERSUCHE = 4
 _SP_VORLAGEN = {  # Name -> (Titel, Wörter im Auftrag)
+    "verlies": ("Das alte Verlies", r"\brpg|rollenspiel|verlies|dungeon|\bheld|ritter|\bmagier|zauber|fantasy|quest|stufe|abenteuer"),
     "rennen": ("Nachtrennen", r"renn|auto|fahr|strecke|runde|race|car|drift|motorrad|kart"),
     "seeschlacht": ("Seeschlacht", r"schiff|boot|pirat|meer|see\b|ozean|wasser|segel|hafen|kanone"),
     "flug": ("Ringflieger", r"flieg|flug|drache|pilot|himmel|rakete|raumschiff|weltraum|ballon|vogel"),
     "abwehr": ("Turmwacht", r"schie(?:ß|ss)|baller|verteidig|turm|welle|zombie|alien|monster|gegner|schuss|burg|angriff"),
-    "sammeln": ("Kristalljagd", r"sammel|lauf|hüpf|spring|jump|insel|wald|abenteuer|schatz|finde"),
+    "sammeln": ("Kristalljagd", r"sammel|lauf|hüpf|spring|jump|insel|wald|schatz|finde"),
 }
 
 
@@ -136277,6 +136283,7 @@ class _Ablage:
     def neu(self, beschreibung: str, titel: str, kopf: str) -> dict:
         s = {"id": time.strftime("%Y%m%d-%H%M%S") + "-" + _cr_uuid.uuid4().hex[:4], "titel": (titel or kopf)[:70].strip(), "beschreibung": beschreibung.strip()[:3000],
              "erstellt": time.time(), "status": "baut", "version": 0, "versionen": [], "schritte": []}
+        _sp_runs[s["id"]] = {"stop": False}   # gilt ab hier als in Arbeit, nicht erst wenn der Gedanke dran ist
         self.save(s)
         _kv_set(self.kv + "_aktiv", s["id"])
         return s
@@ -136317,7 +136324,7 @@ class _Ablage:
         self.save(s)
 
     def laeuft(self, s: dict) -> bool:
-        return s.get("status") == "baut" and not _sp_runs.get(s["id"], {}).get("fertig", True)
+        return s.get("status") == "baut" and not _sp_runs.get(s["id"], {"fertig": True}).get("fertig")
 
     def archiv(self, ref: str, weg: bool) -> dict:
         s = self.get(ref, archiv=not weg)
@@ -136330,6 +136337,13 @@ class _Ablage:
 
 SPIELE = _Ablage("spiele_liste", SP_DATA, ".js", "spiele")
 MODELLE = _Ablage("blender_liste", BL_DATA, ".py", "spiele")
+
+
+def _sp_los(ab: _Ablage, s: dict) -> None:
+    """Vor dem Start eines Gedankens: ein zweiter Wunsch in derselben Sekunde startet keinen zweiten Bau."""
+    _sp_runs[s["id"]] = {"stop": False}
+    s["status"], s["start_t"] = "baut", time.time()
+    ab.save(s)
 
 
 def _sp_stopp(sid: str) -> None:
@@ -136505,6 +136519,8 @@ def _sp_modell_datei(ordner: Path | None, name: str) -> Path | None:
 # ---------------- Spiel schreiben lassen ----------------
 def _sp_vorlage(text: str) -> str:
     t = text.lower()
+    if _re.search(r"\brpg\b|rollenspiel|dungeon|verlies", t):
+        return "verlies"
     punkte = {k: len(_re.findall(w, t)) for k, (_n, w) in _SP_VORLAGEN.items()}
     best = max(punkte, key=lambda k: punkte[k])
     return best if punkte[best] else "sammeln"
@@ -136530,11 +136546,59 @@ def _sp_code_aus(text: str) -> str:
     return code
 
 
+_SP_PAUSEN = (20, 90, 300, 900)
+
+
 async def _sp_ki(system: str, user: str, max_tokens: int = 9000) -> str:
-    r = await _code_ki([{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens=max_tokens, temperature=0.3, timeout=600)
+    for pause in (*_SP_PAUSEN, 0):   # Das lokale Modell lädt gerade oder ist kurz weg: warten, statt gleich aufzugeben
+        try:
+            r = await _code_ki([{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens=max_tokens, temperature=0.3, timeout=1800)
+            break
+        except RuntimeError as exc:
+            if not pause or not _EG_KURZ.search(str(exc)):
+                raise
+            bg_note(f"Das lokale Modell antwortet gerade nicht. Neuer Versuch in {_fmt_dur(pause)}")
+            await asyncio.sleep(pause)
     if not (r or {}).get("text"):
         raise RuntimeError("Die KI hat nicht geantwortet" + (f": {str(r.get('error'))[:150]}" if (r or {}).get("error") else "."))
     return r["text"]
+
+
+_SP_MUSS = (  # wie _SPIEL_MUSS, aber für den 3D-Baukasten: Bewegung und „Nochmal“ bringt er selbst mit
+    (r"\brpg\b|rollenspiel|dungeon|verlies|abenteuer", ("Der Held (s.figur) läuft durch eine Welt mit Wänden oder Hindernissen", "Mindestens drei Monster kommen auf den Helden zu und teilen Schaden aus, Kampf mit eigenem Knopf",
+        "Leben, Stufe und Schätze stehen in der Anzeige und ändern sich im Spiel", "Mindestens drei Schätze zum Einsammeln", "Gewonnen am Ziel, verloren bei 0 Leben, beides mit s.ende")),
+    (r"", ("Man steuert wirklich etwas, und jede Taste und jeder Knopf tut das, was dransteht", "Gegner, Hindernisse oder Aufgaben tun von selbst etwas", "Punkte oder Fortschritt stehen in der Anzeige", "Man kann gewinnen und verlieren, beides mit s.ende")),
+)
+
+
+def _sp_muss_text(auftrag: str) -> str:
+    l = next(v for k, v in _SP_MUSS if _re.search(k, auftrag, _re.I))
+    return "\n\nAm Ende müssen alle diese Punkte wirklich funktionieren:\n" + "\n".join(f"{i + 1}. {x}" for i, x in enumerate(l))
+
+
+def _sp_halb(text: str) -> str:
+    """Der Anfang eines Spiels, dessen Block nie zu Ende ging, bis zur letzten ganzen Zeile. '' = nicht abgeschnitten oder zu wenig."""
+    t = _strip_think(text or "")
+    if _re.search(r"```(?:js|javascript|mjs)?[ \t]*\n.*?```", t, _re.S | _re.I):
+        return ""
+    teil = _re.split(r"```(?:js|javascript|mjs)?[ \t]*\n", t, maxsplit=1, flags=_re.I)
+    code = teil[1].rsplit("\n", 1)[0].rstrip() if len(teil) > 1 and "\n" in teil[1] else ""
+    return code if len(code) > 1500 and "jarvis-spiel" in code and not _re.search(r"\.los\s*\(", code) else ""
+
+
+def _sp_kleben(halb: str, rest: str) -> str:
+    """Anfang und Rest zusammensetzen. Fing die KI doch von vorn an, zählt die neue Antwort; wiederholte Zeilen am Übergang fallen weg."""
+    t = _strip_think(rest or "")
+    bl = _re.findall(r"```(?:js|javascript|mjs)?[ \t]*\n(.*?)```", t, _re.S | _re.I)
+    neu = max(bl, key=len) if bl else _re.sub(r"^.*?```(?:js|javascript|mjs)?[ \t]*\n", "", t, count=1, flags=_re.S | _re.I)
+    if "jarvis-spiel" in neu:
+        return rest
+    a, b = halb.split("\n"), neu.strip("\n").split("\n")
+    for n in range(min(len(a), len(b), 40), 0, -1):
+        if [z.strip() for z in a[-n:]] == [z.strip() for z in b[:n]]:
+            b = b[n:]
+            break
+    return "```js\n" + "\n".join(a + b) + "\n```" if bl or _re.search(r"\.los\s*\(", neu) else "```js\n" + "\n".join(a + b)
 
 
 async def _sp_schreiben(auftrag: str, alt: str, fehler: str, modelle: dict) -> str:
@@ -136549,10 +136613,17 @@ async def _sp_schreiben(auftrag: str, alt: str, fehler: str, modelle: dict) -> s
     else:
         v = _sp_vorlage(auftrag)
         user = (f"Ein fertiges Beispiel im richtigen Stil:\n```js\n{_sp_lies(SP_ASSETS / 'vorlagen' / (v + '.js'))}\n```\n\n"
-                f"Schreibe jetzt ein eigenes Spiel zu diesem Auftrag: {auftrag}\nÜbernimm nur, was passt. Der Auftrag zählt, nicht das Beispiel.")
+                f"Schreibe jetzt ein eigenes Spiel zu diesem Auftrag: {auftrag}\nÜbernimm nur, was passt. Der Auftrag zählt, nicht das Beispiel." + _sp_muss_text(auftrag))
     if fehler:
         user += f"\n\nBeim Ausprobieren gab es diese Fehler. Behebe genau das:\n{fehler[:3500]}"
-    return _sp_code_aus(await _sp_ki(leit, user))
+    text = await _sp_ki(leit, user)
+    if (halb := _sp_halb(text)):  # abgeschnitten: den Rest holen statt alles wegzuwerfen
+        try:
+            text = _sp_kleben(halb, await _sp_ki(leit, f"{user}\n\nDu hast schon angefangen, deine Antwort war aber zu lang. Das steht schon da:\n```js\n{halb}\n```\n\n"
+                                                 "Schreibe jetzt NUR den Rest ab der nächsten Zeile, nichts davon noch einmal, kurz und mit s.los(); am Ende. Antworte mit einem ```js-Block."))
+        except RuntimeError:
+            pass
+    return _sp_code_aus(text)
 
 
 async def _sp_bild_pruefen(bild: bytes, auftrag: str, was: str) -> str:
@@ -136595,7 +136666,7 @@ async def _sp_bauen(sid: str, aenderung: str = "") -> dict:
     if not s:
         return {"fehler": "Spiel nicht gefunden"}
     _sp_runs[sid] = {"stop": False}
-    s["status"] = "baut"
+    s["status"], s["start_t"], s["auftrag"] = "baut", time.time(), aenderung[:1500]
     s.pop("fehler", None)
     SPIELE.log(s, f"Ändere: {aenderung[:200]}" if aenderung else f"Schreibe das Spiel: {s['beschreibung'][:200]}")
     alt, auftrag, gut, fehler, blick = SPIELE.code(s) if aenderung else "", aenderung or s["beschreibung"], None, "", False
@@ -136664,6 +136735,38 @@ async def _sp_bauen(sid: str, aenderung: str = "") -> dict:
         _sp_runs.setdefault(sid, {})["fertig"] = True
 
 
+def _sp_danach(sid: str, dazu: str = "", weg: bool = False) -> list[str]:
+    """Wünsche, die während des Baus kamen. Eigener Speicher: der laufende Bau schreibt seinen Eintrag immer wieder ganz."""
+    d = _kv_get("spiele_danach", {}) or {}
+    l = d.get(sid) or []
+    if dazu:
+        d[sid] = l = [*l, dazu][-20:]
+    if weg:
+        d.pop(sid, None)
+    if dazu or weg and l:
+        _kv_set("spiele_danach", d)
+    return l
+
+
+_sp_bauen_einmal = _sp_bauen
+
+
+async def _sp_bauen(sid: str, aenderung: str = "") -> dict:  # noqa: F811 - was währenddessen gewünscht wurde, kommt direkt danach
+    r = await _sp_bauen_einmal(sid, aenderung)
+    for _ in range(5):
+        s = next((x for x in SPIELE.alle() if x["id"] == sid), None)
+        if not s:
+            break
+        s["fertig_t"] = time.time()
+        s.pop("neustarts", None)
+        SPIELE.save(s)
+        dazu = [] if _sp_runs.get(sid, {}).get("stop") or not s.get("version") else _sp_danach(sid, weg=True)
+        if not dazu:
+            break
+        r = await _sp_bauen_einmal(sid, ". ".join(str(x).strip(" .") for x in dazu)[:1500])
+    return r
+
+
 def _sp_voraus() -> None:
     if IS_PC:
         raise RuntimeError("Spiele baut der Jarvis-Server, nicht der PC.")
@@ -136695,6 +136798,7 @@ def spiel_aendern(ref: str, text: str) -> dict:
         s["beschreibung"] = f"{s['beschreibung']}. {text}"[:3000]
         text = ""
     _kv_set("spiele_liste_aktiv", s["id"])
+    _sp_los(SPIELE, s)
     _bg_spawn(f"Spiel ändern: {s['titel'][:50]}", lambda: _sp_bauen(s["id"], text), stop=lambda: _sp_stopp(s["id"]))
     return s
 
@@ -136925,6 +137029,7 @@ def blender_aendern(ref: str, text: str) -> dict:
     if MODELLE.laeuft(s):
         raise RuntimeError(f"An „{s['titel']}“ arbeite ich gerade noch.")
     _kv_set("blender_liste_aktiv", s["id"])
+    _sp_los(MODELLE, s)
     _bg_spawn(f"3D-Modell ändern: {s['titel'][:50]}", lambda: _bl_bauen(s["id"], text), stop=lambda: _sp_stopp(s["id"]))
     return s
 
@@ -136994,7 +137099,20 @@ async def _sp_start() -> None:
             for x in lst:
                 if x.get("status") == "baut":
                     x["status"] = "fertig" if x.get("version") else "unterbrochen"
+                    if ab is SPIELE and int(x.get("neustarts") or 0) < 3 and time.time() - float(x.get("start_t") or 0) < 86400:   # Neustart oder Update mitten im Bau: von selbst weiter
+                        x["neustarts"] = int(x.get("neustarts") or 0) + 1
+                        asyncio.create_task(_sp_wieder(x["id"], str(x.get("auftrag") or "")))
             _kv_set(ab.kv, lst)
+
+
+async def _sp_wieder(sid: str, auftrag: str, warten: float = 90) -> None:
+    await asyncio.sleep(warten)   # erst muss das lokale Modell wieder da sein
+    s = next((x for x in SPIELE.alle() if x["id"] == sid), None)
+    if not s or s.get("status") not in ("fertig", "unterbrochen") or not _sp_bereit():
+        return
+    SPIELE.log(s, "Jarvis wurde neu gestartet, ich mache weiter.")
+    _sp_los(SPIELE, s)
+    _bg_spawn(f"Spiel: {s['titel'][:60]}", lambda: _sp_bauen(sid, auftrag), stop=lambda: _sp_stopp(sid))
 
 
 # ---------------- Bausteine-Fenster ----------------
@@ -137017,7 +137135,7 @@ def _sp_paket(lib: Path, name: str = "postprocessing") -> str:
 
 
 async def _bst_up_spiele() -> None:
-    """Neueste zueinander passende Versionen laden, alle fünf Vorlagen damit spielen und erst dann umschalten."""
+    """Neueste zueinander passende Versionen laden, alle Vorlagen damit spielen und erst dann umschalten."""
     if not _br_pfad():
         raise RuntimeError("Zum Ausprobieren fehlt der Browser auf dem Server.")
     neu, lib = SPIELE_DIR / "lib.probe", SPIELE_DIR / "lib"
@@ -137107,7 +137225,7 @@ def _sp_geprueft(bid: str) -> str:
 globals().setdefault("BAUSTEINE_EXTRA", []).extend([
     {"id": "spiele", "name": "Spiele-Baukasten (three.js, Rapier …)", "gruppe": "3D", "info": "Spiele aus einem Satz. Die Nummer gehört zu postprocessing: Es legt fest, welches three.js passt.",
      "installiert": lambda: _sp_paket(SPIELE_DIR / "lib") if _sp_bereit() else "", "quelle": {"art": "npm", "paket": "postprocessing"}, "update": _bst_up_spiele,
-     "probe": "Jarvis spielt vorher alle fünf Vorlagen damit.", "umbau": "server/hud/assets/spiele/jarvis-spiel.js, rahmen.js, server/spiele_install.sh; tests/spiele_test.py"},
+     "probe": "Jarvis spielt vorher alle Vorlagen damit.", "umbau": "server/hud/assets/spiele/jarvis-spiel.js, rahmen.js, server/spiele_install.sh; tests/spiele_test.py"},
     {"id": "blender", "name": "Blender", "gruppe": "3D", "info": "3D-Modelle aus einem Satz (über MCP for Blender)", "installiert": _bl_version, "quelle": {"art": "pypi", "paket": "bpy"},
      "update": _bst_up_blender, "probe": "Baut vorher ein kleines Modell, macht ein Bild davon und gibt es aus.",
      "umbau": "server/hud/assets/jarvis_blender_host.py, jarvis_blender_bild.py, server/blender/requirements.txt, Klasse _BlenderMCP in hud_server.py; tests/spiele_test.py"}])
@@ -137267,13 +137385,14 @@ async def _ecc_auftrag(n: str, info: dict, a: dict) -> str:  # noqa: F811
 _SP_NICHT = _re.compile(r"\b(?:minecraft|server|discord|velocity|bukkit|paper|plugin|spielplan|spielzeug|spielstand|fußball|fussball|beispiel)\b", _re.I)
 _SP_J = r"^\s*(?:(?:hey\s+)?jarvis[\s,]*)?(?:bitte\s+|kannst\s+du\s+(?:mir\s+)?)?"
 _R_SP_BAU = _re.compile(_SP_J + r"(?:bau|baue|erstell\w*|mach\w*|programmier\w*|entwickl\w*|schreib\w*)\s+(?:mir\s+|uns\s+)?(?:bitte\s+|mal\s+)?(?:ein(?:en)?\s+)?"
-                        r"(?P<vor>(?:[\w-]+\s+){0,3}?)(?:3\s?d-?)?(?P<wort>[\w-]*(?:spiel|game))\b\s*(?P<was>.{0,800})$", _re.I | _re.S)
+                        r"(?P<vor>(?:[\w-]+\s+){0,3}?)(?:3\s?d-?)?(?P<wort>[\w-]*(?:spiel|game|rpg|shooter|dungeon|dungeon-?crawler|autorennen|jump\s?(?:&|and|und|n)\s?run))\b\s*(?P<was>.{0,800})$", _re.I | _re.S)
 _R_SP_SPIELEN = _re.compile(_SP_J + r"(?:starte|öffne|oeffne|zeig\w*(?:\s+mir)?|spiel\w*(?:\s+wir)?)\s+(?:das\s+spiel|mein\s+spiel|unser\s+spiel)\s*(?P<n>.{0,60}?)\s*[.!]?$", _re.I)
 _R_SP_LISTE = _re.compile(_SP_J + r"(?:öffne|oeffne|zeig\w*(?:\s+mir)?|welche)\s+(?:die\s+|meine\s+|unsere\s+|eigene[n]?\s+)?spiele(?:\s+(?:fenster|gibt\s+es|habe\s+ich|haben\s+wir))?\s*[?.!]?$", _re.I)
 _R_SP_AENDERN = _re.compile(_SP_J + r"(?:ändere|aendere|änder|verbessere|erweitere)\s+(?:das|mein|unser)\s+spiel\s*(?:„(?P<n>[^“]{1,60})“)?\s*(?:so\s*,?\s*(?:dass)?|:|,|und)?\s*(?P<t>.{4,800})$", _re.I | _re.S)
 _R_BL_BAU = _re.compile(_SP_J + r"(?:modellier\w*|(?:bau|baue|erstell\w*|mach\w*)\s+(?:mir\s+)?(?:(?:in|mit)\s+blender|ein\s+(?:3\s?d-?|blender-?)modell\s+(?:von|vom)))\s+(?:mir\s+)?(?P<was>.{3,600})$", _re.I | _re.S)
 _R_BL_INST = _re.compile(_SP_J + r"(?:installier\w*|richte|lade)\s+(?:mir\s+)?(?:bitte\s+)?blender(?:\s+(?:ein|herunter|runter|auf\s+dem\s+server))?\s*[.!]?$", _re.I)
 _spl_prev_phase2 = phase2_intent
+_sp_letzt: dict = {}   # Gerät -> (Spiel, wann zuletzt davon die Rede war)
 
 
 async def phase2_intent(text: str, dev: str):  # noqa: F811 - Spiele und Blender per Sprache
@@ -137284,13 +137403,18 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Spiele und Blender
     try:
         if _R_SP_LISTE.match(t):
             r = {**await _sp_aktion(SPIELE, {"aktion": "liste"}, ""), "_show": _sp_show()}
+        elif _R_SP_SPIELEN.match(t) and not SPIELE.get():   # vielleicht ein Programmier-Projekt oder eine eigene Funktion
+            if v := await _spl_prev_phase2(text, dev):
+                return v
+            r = {"meldung": "Es gibt noch kein Spiel. Sag „Bau mir ein Spiel, in dem …“, dann lege ich los."}
         elif m := _R_SP_SPIELEN.match(t):
             r = await _sp_aktion(SPIELE, {"aktion": "spielen"}, m["n"].strip(" „“\""))
         elif m := _R_SP_AENDERN.match(t):
             r = await _sp_aktion(SPIELE, {"aktion": "aendern", "text": m["t"]}, m["n"] or "") if SPIELE.alle() else None
-        elif (m := _R_SP_BAU.match(t)) and len(m["vor"] + m["was"]) + len(m["wort"]) > 9:
+        elif (m := _R_SP_BAU.match(t)) and not _re.search(r"\b(?:foto|bild|video|screenshot|link|termin|plan|vom|beim|zum|aus|f(?:ü|ue)r)\b", m["vor"], _re.I) and (len(m["vor"] + m["was"]) + len(m["wort"]) > 9 or _pc_norm(m["wort"]) not in ("spiel", "game")):
             wort = m["wort"] if _pc_norm(m["wort"]) not in ("spiel", "game") else ""
             s = spiel_bauen(" ".join(x for x in (m["vor"].strip(), wort, m["was"].strip()) if x))
+            _sp_letzt[dev] = (s["id"], time.time())
             r = {"meldung": f"Ich baue das Spiel „{s['titel']}“, {USER_TITLE}. Ich probiere es selbst aus und sage Bescheid, wenn es fertig ist."}
         elif _R_BL_INST.match(t):  # ausdrücklich verlangt = Svens Ja
             r = {"meldung": blender_einrichten()}
@@ -145022,7 +145146,7 @@ def _kt_body(body: dict) -> dict:  # noqa: F811
 
 
 def _kt_belegt() -> bool:
-    return bool(_ki_live["n"] or _clu["lokal"] or _schutz["grund"] or _code_runs or _mdl_lock.locked())
+    return bool(_ki_live["n"] or _clu["lokal"] or _schutz["grund"] or _ki_baut() or _mdl_lock.locked())
 
 
 async def _kt_probe(c, modell: str, kerne: int, nr: str) -> dict:
@@ -146761,7 +146885,12 @@ async def _eg_zusammenhang(t: str, dev: str) -> dict | None | bool:
         if _re.search(r"\b(?:egal|irgend\w*|(?:ü|ue)berrasch\w*|such\s+du|entscheid\w*)\b", t, _re.I):
             t = "ein kleines Geschicklichkeitsspiel mit Punkten und Bestenliste" if eben["bau"] == "Spiel" else ""
         if t:
-            return await _eg_bauen(f"Bau mir {t.strip(' .!')} als Webseite", dev, thema=eben["bau"])
+            nackt = _re.sub(r"^\W*(?:bau|programmier|entwickl|erstell|mach|schreib)\w*\s+(?:(?:mir|uns|bitte|mal)\s+)*", "", t, flags=_re.I).strip(" .!")
+            if eben["bau"] == "Spiel" and _sp_bereit() and not _re.search(r"\b" + _SW_KLASSIKER + r"(?![\w-])", nackt, _re.I) and not _EG_BAU_WEB.search(nackt):
+                s = spiel_bauen(nackt)
+                _sp_letzt[dev] = (s["id"], time.time())
+                return sag(f"Ich baue das Spiel „{s['titel']}“, {USER_TITLE}. Ich probiere es selbst aus und sage Bescheid, wenn es fertig ist.")
+            return await _eg_bauen(f"Bau mir {nackt.removesuffix(' als Webseite')} als Webseite", dev, thema=eben["bau"])
     if m := _EG_BAU_VAGE.match(t):
         was = m.group("was").capitalize()
         _eg_getan[dev] = {"t": time.time(), "frage": "", "say": "", "ids": [], "bau": was}
@@ -149881,6 +150010,136 @@ async def _ha_intent(text: str, low: str, dev: str) -> dict | None:  # noqa: F81
     return r
 
 
+# ---------------- Gespräch über ein Spiel aus dem Baukasten: Stand, öffnen, ändern, zurück, stoppen ----------------
+_SF_VOR = r"^\W*(?:(?:hey|jarvis|und|ok(?:ay)?|bitte|nein|aber|so|jetzt|gut)\W+)*"
+_SF_STAND = _re.compile(_SF_VOR + r"(?:wie\s+weit\s+(?:bist\s+du|ist)\b.*|wie\s+(?:lange|lang)\s+(?:dauert|brauchst|noch)\b.*|wann\s+(?:ist|wird|kommt)\s+das\b.{0,20}|(?:ist|l(?:ä|ae)uft)\s+das\b.{0,30}\b(?:fertig|soweit|noch)|(?:wie\s+ist\s+der\s+)?(?:stand|status)\b.*|was\s+(?:ist\s+mit|macht)\s+das\b.*|hast\s+du\s+das\b.{0,30}\b(?:fertig|gebaut|gemacht))\W*$", _re.I)
+_SF_START = _re.compile(_SF_VOR + r"(?:(?:starte?|(?:ö|oe)ffne|zeig\w*(?:\s+mir)?|spiele?n?(?:\s+wir)?|(?:ich\s+(?:will|m(?:ö|oe)chte)|lass\s+(?:uns|mich)|(?:kann|darf)\s+(?:ich|man)))\s+(?:(?:mal|bitte|jetzt|schon)\s+)*das(?:\s+(?:mal|jetzt|schon|bitte))*(?:\s+(?:spielen|starten|sehen|ansehen|testen|ausprobieren|(?:ö|oe)ffnen))?|das\s+(?:bitte\s+)?(?:starten|spielen|(?:ö|oe)ffnen)|wo\s+(?:finde\s+ich|ist|liegt)\s+das(?:\s+(?:jetzt|denn))?)\W*$", _re.I)
+_SF_STOPP = _re.compile(_SF_VOR + r"(?:(?:stopp?e?|brich|beende|halte?)\s+(?:bitte\s+)?(?:das|den\s+bau)(?:\s+(?:ab|an|bitte))*|h(?:ö|oe)r\s+(?:damit\s+|mit\s+dem\s+bauen\s+)?auf(?:\s+damit)?)\W*$", _re.I)
+_SF_WEG = _re.compile(_SF_VOR + r"(?:l(?:ö|oe)sch\w*|entfern\w*|archivier\w*|wirf|schmei(?:ß|ss)\w*)\s+(?:bitte\s+)?das(?:\s+(?:wieder|bitte|weg))*\W*$", _re.I)
+_SF_NEU = _re.compile(_SF_VOR + r"(?:versuche?\s+(?:es|das)\s+(?:bitte\s+)?(?:noch\s?mal|noch\s+ein\s?mal|neu|erneut)|noch\s?mal\s+versuchen|(?:bau|mach|fang)\w*\s+(?:das|es)?\s*(?:bitte\s+)?(?:noch\s?mal\s+)?(?:(?:komplett|ganz)\s+)?(?:neu|von\s+vorne?)(?:\s+an)?)\W*$", _re.I)
+_SF_SOLL = _re.compile(_SF_VOR + r"(?:(?:der|die|das|alle|alles|man|ich)\s+(?:[\w-]+\s+){0,3}?(?:soll(?:te|ten|en|st)?|muss|m(?:ü|ue)ssen|k(?:ö|oe)nnte)\s+.{3,200}|(?:der|die|das)\s+[\w-]+\s+(?:l(?:ä|ae)uft|laufen|ist|sind|geht|f(?:ä|ae)hrt|fliegt|springt|bewegt\s+sich)\s+(?:(?:mir|viel|noch|etwas|ein\s+bisschen)\s+)*zu\s+\w+)\W*$", _re.I)
+_SF_HAKT = _re.compile(_SF_VOR + r"(?:es|das)\s+(?:ruckelt|h(?:ä|ae)ngt|stockt|flackert|st(?:ü|ue)rzt\s+ab|startet\s+nicht|geht\s+nicht|l(?:ä|ae)uft\s+nicht|funktioniert\s+nicht|l(?:ä|ae)dt\s+nicht)\b.{0,60}$", _re.I)
+_SF_ANDERES = _re.compile(r"\b(?:licht\w*|lampe\w*|heizung\w*|roll?l(?:a|ä)den|fernseher|wecker|timer|termin\w*|erinner\w*|einkaufs\w*|notiz\w*|musik|kalender|wetter|webseite|homepage|projekt|minecraft|server|neues\s+spiel|(?:ein|eine|einen)\s+(?:neue[sn]?|andere[sn]?)\s+(?:spiel|app|seite))\b", _re.I)
+
+
+_SW_KLASSIKER = (r"(?:snake|tetris|memory|quiz|tic\W?tac\W?toe|vier\s+gewinnt|schach(?:spiel)?|m(?:ü|ue)hle-?spiel|dame-?spiel|pong|breakout|sudoku|solit(?:ä|ae)r|solitaire|minesweeper|"
+                 r"galgenm(?:ä|ae)nnchen|hangman|2048|kreuzwortr(?:ä|ae)tsel|flappy\s?bird|space\s+invaders|pac-?\s?man)")
+_SW_GROSS = r"(?:[\w-]*(?:spiel|game|rpg)|rpg|(?:ego-?)?shooter|dungeon(?:[\s-]?crawler)?|autorennen|jump\s?(?:&|and|und|n)\s?run)"
+_SW_ART = r"(?:eine?n?\s+|nen?\s+)"
+_SW_WAS = r"(?P<adj>(?:(?!web|discord)[a-zäöüß]+e[nsr]?\s+){0,2})(?P<n>" + _SW_KLASSIKER + "|" + _SW_GROSS + r")(?![\w-])(?P<r>.{0,400}?)"
+_SW_BAU = _re.compile(r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:bitte\s+)?(?P<v>bau|programmier|entwickl|erstell|schreib)\w*\s+(?:(?:mir|uns|bitte|mal)\s+)*" + _SW_ART + r"?" + _SW_WAS + r"\W*$", _re.I | _re.S)
+_SW_KANNST = _re.compile(r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:kannst|k(?:ö|oe)nntest|w(?:ü|ue)rdest)\s+du\s+(?:(?:mir|uns|bitte|mal|auch)\s+)*" + _SW_ART + _SW_WAS + r"\s+(?P<v>bauen|programmieren|entwickeln|erstellen|schreiben|machen)\W*$", _re.I | _re.S)
+_SW_WILL = _re.compile(r"^\W*(?:(?:hey\s+)?jarvis\W+)?ich\s+(?:will|m(?:ö|oe)chte|h(?:ä|ae)tte\s+gerne?|w(?:ü|ue)nsche\s+mir)\s+(?:gerne?\s+|mal\s+)?" + _SW_ART + _SW_WAS + r"(?:\s+(?P<v>haben|programmieren|bauen|programmiert\s+haben))?\W*$", _re.I | _re.S)
+
+
+def sp_wunsch(t: str) -> str:
+    """„Bau mir ein Snake“, „Kannst du mir ein RPG bauen?“ -> klarer Bauauftrag. Klassiker werden eine Seite, große Spiele kommen aus dem Baukasten."""
+    if IS_PC or len(t) > 500 or _SP_NICHT.search(t) or _EG_BAU_NICHT.search(t) or _EG_BAU_WEB.search(t) or _re.search(r"\bmit\s+mir\b|\bspielen\b|\bkaufen\b|\bprojekt\b|\bjarvis-?(?:funktion|befehl)|\bdiscord", t, _re.I):
+        return ""
+    m, will = _SW_BAU.match(t) or _SW_KANNST.match(t), None
+    if not m:
+        m = will = _SW_WILL.match(t)
+    if not m:
+        return ""
+    n, rest = m.group("n"), m.group("r").strip(" ,.!?")
+    klein = bool(_re.fullmatch(_SW_KLASSIKER, n, _re.I))
+    if _pc_norm(n) in ("spiel", "game") and (will or not rest and not m.group("adj").strip() or _SW_BAU.match(t)):   # dafür gibt es schon eine Rückfrage oder einen Bauauftrag
+        return ""
+    if klein and _re.match(r"quiz|kreuzwort", n, _re.I) and (will or not _re.match(r"bau|programmier|entwickl", m.group("v"), _re.I)):   # kann auch ein Text oder ein Quiz im Gespräch sein
+        return ""
+    if will and not m.group("v") and rest and not _re.match(r"(?:mit|in\s+dem|wo|das|der|die|über|für|wie)\b", rest, _re.I):
+        return ""
+    u = f"Bau mir ein {m.group('adj')}{n}" + (f"{',' if _re.match(r'(?:in|bei)\s+dem|wo|das|der|die', rest, _re.I) else ''} {rest}" if rest else "")
+    return u + (" als Webseite" if klein or not _sp_bereit() else "")
+
+
+def _sp_zeile(s: dict) -> str:
+    n, letzt = f"„{s['titel']}“", str((s.get("schritte") or [{}])[-1].get("text") or "").rstrip(".")
+    if SPIELE.laeuft(s):
+        ab = float(s.get("start_t") or s.get("erstellt") or time.time())
+        return f"{n} ist noch in Arbeit, seit {_fmt_dur(max(60, int((time.time() - ab) // 60 * 60)))}. Gerade: {letzt}." + (f" Danach kommt noch dran: {'; '.join(d)[:200]}." if (d := _sp_danach(s["id"])) else "") \
+            + (" Version " + str(s["version"]) + " kannst du solange spielen." if s.get("version") else " Ich melde mich, sobald du spielen kannst.")
+    if s.get("vorlage"):
+        return f"Mein eigenes Spiel {n} hat nicht geklappt. Dort liegt meine fertige Vorlage „{s['vorlage']}“, die kannst du spielen und ändern lassen. Sag „Versuch es neu“, dann schreibe ich es noch einmal."
+    if s.get("version"):
+        return f"{n} ist fertig (Version {s['version']}). Sag „Starte das Spiel“, dann öffne ich es."
+    return f"{n} ist nicht fertig geworden" + (f": {str(s['fehler'])[:200]}" if s.get("fehler") else "") + ". Sag „Versuch es neu“, dann gehe ich es noch einmal an."
+
+
+async def _sp_folge(t: str, dev: str) -> dict | None:
+    """„Wie weit ist das Spiel?“, „Der Held soll schneller laufen“, „Es ruckelt“: meint das Spiel, um das es gerade geht."""
+    if IS_PC or PREFS_UPSTREAM or len(t) > 300 or not _sp_an() or _SF_ANDERES.search(t):
+        return None
+    lst = [x for x in SPIELE.alle() if x.get("status") != "archiv"]
+    if not lst:
+        return None
+    s = max(lst, key=lambda x: max(float(x.get("fertig_t") or 0), float(x.get("erstellt") or 0), _sp_letzt[dev][1] if (_sp_letzt.get(dev) or ("",))[0] == x["id"] else 0.0))
+    ab = max(float(s.get("fertig_t") or 0), _sp_letzt[dev][1] if (_sp_letzt.get(dev) or ("",))[0] == s["id"] else float(s.get("erstellt") or 0))
+    if _R_SP_BAU.match(t) or _EG_BAU_VAGE.match(t) or _SW_BAU.match(t) or _re.search(r"\b(?:foto|screenshot|bild\s+vo[nm]|gegen|bundesliga|wm|em)\b", t, _re.I):
+        return None
+    ding = _re.compile(r"\b(?:(?:mit|an|in|f(?:ü|ue)r|bei|von)\s+)?(?:das|dem|mein|unser)\s+(?:neue\s+|kleine\s+)?(?:spiel|game|rpg|rollenspiel|„?" + _re.escape(s["titel"]) + r"“?)(?!\w)", _re.I)
+    genannt, code = bool(ding.search(t)), (_eg_letzt.get(dev) or ("", 0.0))[1]
+    if code > ab or genannt and _lw_treffer(t):   # es geht um ein Programmier-Projekt
+        return None
+    nah = time.time() - ab < 3600 and max((_eg_antwort.get(dev) or ("", 0.0))[1], (_eg_getan.get(dev) or {}).get("t", 0.0)) <= ab + 5
+    if not (genannt or nah):
+        return None
+    u = " ".join(ding.sub(" das ", t).split())
+    frage = t.rstrip().endswith("?")
+
+    def sag(x: str, **mehr) -> dict:
+        _sp_letzt[dev] = (s["id"], time.time())
+        return {"handled": True, "say": x, "display": x, **mehr}
+    laeuft = SPIELE.laeuft(s)
+    if (_SF_STAND.match(u) or _EG_BEZUG.match(u)) and (laeuft or nah or _re.search(r"\b(?:fertig|weit|gebaut|gemacht|stand|status)\b", u, _re.I)) or laeuft and (_ES_LAHM.match(u) or _ES_WEITER.match(u)):
+        return sag(_sp_zeile(s))
+    if _SF_START.match(u) or _ES_SEHEN.match(u) or _ES_LINK.match(u):
+        return sag(f"Ich öffne „{s['titel']}“, viel Spaß." + (" Die Änderung ist noch in Arbeit." if laeuft else ""), show=_sp_show("spiel", s["id"])) if s.get("version") else sag(_sp_zeile(s))
+    if not frage and _SF_STOPP.match(u):
+        if not laeuft:
+            return sag(f"An „{s['titel']}“ arbeite ich gerade nicht.") if genannt else None
+        _sp_stopp(s["id"])
+        return sag(f"Ich höre nach dem laufenden Schritt mit „{s['titel']}“ auf." + (" Die letzte Version bleibt." if s.get("version") else ""))
+    if not frage and genannt and _SF_WEG.match(u):
+        if laeuft:
+            return sag(f"An „{s['titel']}“ arbeite ich gerade noch. Sag erst „Stopp das Spiel“, dann räume ich es weg.")
+        SPIELE.archiv(s["id"], True)
+        return sag(f"„{s['titel']}“ ist weggeräumt. Es bleibt im Archiv, im Fenster Spiele holst du es zurück.")
+    if not frage and _SF_NEU.match(u) and not laeuft:
+        _sp_voraus()
+        _sp_los(SPIELE, s)
+        _bg_spawn(f"Spiel: {s['titel'][:60]}", lambda: _sp_bauen(s["id"]), stop=lambda: _sp_stopp(s["id"]))
+        return sag(f"Ich schreibe „{s['titel']}“ noch einmal neu und melde mich." + (" Die bisherige Version bleibt erhalten." if s.get("version") else ""))
+    if not frage and _ES_ZURUECK.match(u) and s.get("version") and not laeuft:
+        if s["version"] < 2:
+            return sag(f"Das ist die erste Version von „{s['titel']}“, davor gab es noch nichts.")
+        nr = int(s.get("zurueck_auf") or s["version"]) - 1
+        if nr < 1:
+            return sag("Weiter zurück geht es nicht, das war schon die erste Version.")
+        r = await _sp_aktion(SPIELE, {"aktion": "version", "nr": nr}, s["id"])
+        s = next(x for x in SPIELE.alle() if x["id"] == s["id"])
+        s["zurueck_auf"] = nr
+        SPIELE.save(s)
+        return sag(str(r.get("meldung") or r.get("fehler")))
+    if _ES_MAG_NICHT.match(u) or _re.match(_SF_VOR + r"das\s+ist\s+(?:\w+\s+)?(?:langweilig|doof|schlecht|bl(?:ö|oe)d|mist)\W*$", u, _re.I):
+        return sag(f"Was soll ich an „{s['titel']}“ anders machen? Sag es einfach frei heraus, zum Beispiel „Mehr Monster“ oder „Der Held soll schneller laufen“.")
+    if _ES_LOB.match(u):
+        return sag("Das freut mich. Wenn etwas anders werden soll, sag es einfach.")
+    falsch = bool(_SF_HAKT.match(u) or _ES_FEHLT2.match(t) or _ES_FEHLT2.match(u) or _ES_KAPUTT.match(t) or _ES_KAPUTT.match(u))
+    if frage or not (falsch or _SF_SOLL.match(t) or _SF_SOLL.match(u) or _ES_WUNSCH2.match(t) or _ES_WUNSCH2.match(u) or _ES_AENDERN.match(t) or genannt and _ES_AENDERN.match(u)):
+        return None
+    if laeuft:
+        _sp_danach(s["id"], t[:300])
+        return sag(f"Notiert. Ich baue gerade noch an „{s['titel']}“ und mache das direkt danach: „{t[:120]}“.")
+    s.pop("zurueck_auf", None)
+    SPIELE.save(s)
+    if not s.get("version"):
+        spiel_aendern(s["id"], t)
+        return sag(f"Ich baue „{s['titel']}“ noch einmal und nehme das gleich mit.")
+    spiel_aendern(s["id"], ("Behebe diesen Fehler im Spiel: " if falsch else "") + t)
+    return sag(f"Ich {'suche den Fehler in' if falsch else 'ändere'} „{s['titel']}“ und melde mich. Bis dahin kannst du die jetzige Version weiterspielen.")
+
+
 _eg_zus_prev_phase2 = phase2_intent
 
 
@@ -149900,6 +150159,12 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Zusammenhang zuers
             return {"handled": True, "say": str(exc)[:600], "display": str(exc)[:600]}
         except Exception as exc:  # noqa: BLE001
             print(f"Einkaufsliste: {exc!r}", flush=True)
+        try:
+            t = text = sp_wunsch(t) or t
+            if r := await _sp_folge(t, dev):
+                return r
+        except Exception as exc:  # noqa: BLE001
+            print(f"Spiel im Gespräch: {exc!r}", flush=True)
         try:
             u = eg_umformen(t, dev)
             if isinstance(u, dict):
