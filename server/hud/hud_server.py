@@ -40950,6 +40950,9 @@ def _ek_name(text: str) -> str:
     return _re.sub(r"^\d+(?:[.,]\d+)?\s*(?:[x×]\s+)?(?=\D)", "", t).casefold()
 
 
+_EK_MEHRZAHL = _re.compile(r"^(?:[2-9]|\d\d|zwei|drei|vier|f(?:ü|ue)nf|sechs|ein\s+paar)\b|(?:eier|(?:ä|ae)pfel|eln|aten|anen|chips|pommes|gurken|m(?:ö|oe)hren|karotten|br(?:ö|oe)tchen|erbsen|bohnen|beeren|pilze|champignons|linsen|kekse|orangen|zitronen|birnen|trauben|batterien|t(?:ü|ue)cher|t(?:ü|ue)ten|n(?:ü|ue)sse|oliven|w(?:ü|ue)rstchen)$", _re.I)
+
+
 def _ek_und(xs: list[str]) -> str:
     return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " und " + xs[-1]
 
@@ -41032,7 +41035,7 @@ async def ek_answer(text: str) -> str | None:
         return f"Auf der Einkaufsliste {'steht' if len(n) == 1 else 'stehen'}: {_ek_und(n)}." if n else "Die Einkaufsliste ist leer."
     satz = []
     if r["geaendert"]:
-        g, viele = _ek_und(r["geaendert"]), len(r["geaendert"]) > 1
+        g, viele = _ek_und(r["geaendert"]), len(r["geaendert"]) > 1 or bool(_EK_MEHRZAHL.search(str(r["geaendert"][0]).strip()))
         satz.append({"hinzufuegen": f"{g} {'stehen' if viele else 'steht'} auf der Einkaufsliste.",
                      "abhaken": f"{g} {'sind' if viele else 'ist'} abgehakt.",
                      "entfernen": f"{g} {'sind' if viele else 'ist'} von der Einkaufsliste gestrichen."}[aktion])
@@ -73862,7 +73865,7 @@ _CLIENT_KEYS = (*_CLIENT_KEYS, "re")
 
 
 # --- Per Sprache ohne Fenster ---
-_RE_WORT = r"(?:re-?\s*labor|reverse[\s-]*engineering|reverse[\s-]*engineer\w*|rückwärts\w*)"
+_RE_WORT = r"(?:re-?\s*labor|reverse[\s-]*engineering|reverse[\s-]*engineer\w*|rückwärts-?(?:analy|entwick|engineer)\w*)"
 _RE_OPEN = _re.compile(rf"\b(?:öffne|zeig\w*|starte?)\b.*\b{_RE_WORT}|^\s*(?:jarvis[\s,]*)?{_RE_WORT}\s*$", _re.I)
 _RE_METH = _re.compile(rf"\bwie\s+(?:geht|funktioniert|mache\s+ich|macht\s+man)\s+(?:das\s+)?{_RE_WORT}(?:\s+(?:bei|für|von)\s+(\w+))?", _re.I)
 _RE_LIST = _re.compile(r"\bwelche\s+dateien\s+(?:liegen\s+)?im\s+re-?\s*labor\b|\bwas\s+liegt\s+im\s+re-?\s*labor\b", _re.I)
@@ -136337,6 +136340,8 @@ class _Ablage:
     def save(self, s: dict) -> None:
         lst = self.alle()
         s["geaendert"] = time.time()
+        if n := (_kv_get("spiele_name", {}) or {}).get(s["id"]):   # während des Baus umbenannt: Der Bau schreibt seinen Eintrag sonst mit dem alten Namen zurück
+            s["titel"] = n
         for i, x in enumerate(lst):
             if x.get("id") == s["id"]:
                 lst[i] = s
@@ -146494,7 +146499,7 @@ _eg_prev_item_new = _item_new
 
 def _item_new(kind: str, due: float, text: str, dev: str) -> dict:  # noqa: F811
     it = _eg_prev_item_new(kind, due, text, dev)
-    _eg_getan[dev] = {"t": time.time(), "frage": "", "say": "", "ids": [it["id"]]}
+    _eg_getan[dev] = {"t": time.time(), "frage": "", "say": "", "ids": [it["id"]], "sek": due - time.time()}
     return it
 
 
@@ -146571,9 +146576,15 @@ def eg_eintrag_aendern(text: str, dev: str, now: _dt.datetime) -> dict | None:
         _eg_getan[dev] = {"t": time.time(), "frage": t, "say": "", "ids": [neu["id"]]}
         return {"handled": True, "say": f"Geändert: {_eg_eintrag(neu, now)}.", "item": neu}
     frisch = eben.get("ids") and time.time() - eben["t"] < 900 and (_eg_antwort.get(dev) or ("", 0.0))[1] < eben["t"] + 240
-    if nein and frisch and (m := _re.match(r"^\W*(?:(?:nein|nee|ne|doch|halt|sorry|ups|besser|lieber|ach|ich\s+meinte?|falsch|sondern|mach|auf)\W+)+" + _NUMW + r"(?:\s*uhr)?\W*$", t, _re.I)):   # „Doch lieber sieben“
+    if nein and frisch and (m := _re.match(r"^\W*(?:(?:nein|nee|ne|doch|halt|sorry|ups|besser|lieber|ach|ich\s+meinte?|falsch|sondern|mach|auf|erst|in)\W+)+" + _NUMW + r"(?:\s*uhr)?\W*$", t, _re.I)):   # „Doch lieber sieben“
         art = (_q("SELECT kind FROM items WHERE id=?", (eben["ids"][-1],), one=True) or {}).get("kind")
-        t = f"nein {m.group(1)} Minuten" if art == "timer" else f"nein um {m.group(1)} Uhr"
+        if art != "timer" and _re.search(r"\bin\s+\S+\W*$", t, _re.I):   # „Weck mich in 20 Minuten“ – „Doch erst in 30“
+            t = f"nein in {m.group(1)} {'Stunden' if _num(m.group(1)) <= 12 and float(eben.get('sek') or 0) > 3600 else 'Minuten'}"
+            art = ""
+        if art != "":
+            t = f"nein {m.group(1)} Minuten" if art == "timer" else f"nein um {m.group(1)} Uhr"
+    elif nein and frisch and (m := _re.match(r"^\W*(?:(?:nein|nee|ne|doch|halt|sorry|ups|besser|lieber|ach|ich\s+meinte?|falsch|sondern|erst|mach)\W+)+(?P<d>" + _NUMW + r"\s*" + _UNIT + r")\W*$", t, _re.I)) and (_q("SELECT kind FROM items WHERE id=?", (eben["ids"][-1],), one=True) or {}).get("kind") != "timer":
+        t = f"nein in {m.group('d')}"   # „Erinnere mich in einer Stunde“ – „Mach zwei Stunden draus“
     if not klar and not (nein and frisch):
         return None
     akt = _q("SELECT * FROM items WHERE state='active' ORDER BY due") or []
@@ -146589,7 +146600,8 @@ def eg_eintrag_aendern(text: str, dev: str, now: _dt.datetime) -> dict | None:
     else:
         hit = [i for i in akt if i["id"] in eben["ids"]]
         if (m := _re.match(r"^\W*(?:nein|nee|falsch|ich\s+meinte?)\W+(?:sondern\s+)?an\s+(.{3,80}?)[.!\s]*$", t, _re.I)) and len(hit) == 1 and hit[0]["kind"] == "reminder" and not _EG_ZEIT.search(t):
-            neu = m.group(1)[0].upper() + m.group(1)[1:]
+            neu = _re.sub(r"^(?:die|den|das|der|dem|meinen?|meine)\s+(?=\S+$)", "", m.group(1), flags=_re.I)
+            neu = neu[0].upper() + neu[1:]
             _q("UPDATE items SET text=? WHERE id=?", (neu, hit[0]["id"]))
             emit("item-new", _q("SELECT * FROM items WHERE id=?", (hit[0]["id"],), one=True))
             return {"handled": True, "say": f"Geändert: {_eg_eintrag({**hit[0], 'text': neu}, now)}."}
@@ -146620,7 +146632,7 @@ _EG_GETAN_FRAGE = _re.compile(r"^\W*(?:jarvis\W+)?(?:und\W+)?(?:hast\s+du\s+(?:d
                               r"|(?:hat\s+(?:das|es)\s+geklappt|ist\s+(?:das|es)\s+" + _EG_NOCH + r"(?:erledigt|eingetragen|gespeichert|gestellt))|(?:wirklich|sicher|echt))\W*$", _re.I)
 _EG_DANKE = _re.compile(r"^\W*(?:(?:ok(?:ay)?|super|prima|toll|perfekt|sehr\s+gut|alles\s+klar|gut|cool)\W+)*(?:(?:vielen|besten|herzlichen|1000|tausend)\s+)?dank(?:e)?(?:\s+(?:dir|ihnen|sch(?:ö|oe)n|sehr|jarvis|daf(?:ü|ue)r|f(?:ü|ue)r\s+(?:die|deine)\s+hilfe))*\W*$", _re.I)
 _EG_MISS = _re.compile(r"\b(?:(?:es\s+gibt|gibt\s+es)\s+kein\w*|nicht\s+(?:geklappt|gefunden|erreichbar|m(?:ö|oe)glich|verbunden|eingerichtet|offen)|(?:konnte|kann)\b[^.!?]{0,80}\bnicht|ging\s+nicht|fehlgeschlagen|finde\b[^.!?]{0,60}\bnicht|fehlt\b)", _re.I)
-_EG_LASS = _re.compile(r"^\W*(?:(?:ach|ok(?:ay)?|na\s+gut|nein|nee|jarvis)\W+)*(?:vergiss\s+(?:es|das)|(?:schon\s+)?gut|lass\s+(?:es|gut\s+sein|mal)|(?:ist\s+)?(?:schon\s+)?egal|(?:ist\s+)?nicht\s+so\s+wichtig|passt\s+schon|hat\s+sich\s+erledigt)(?:\s+(?:einfach|jarvis))*\W*$", _re.I)
+_EG_LASS = _re.compile(r"^\W*(?:(?:ach|ok(?:ay)?|na\s+gut|nein|nee|jarvis)\W+)*(?:vergiss\s+(?:es|das)|(?:schon\s+)?gut|lass\s+(?:es|gut\s+sein|mal)|(?:ist\s+)?(?:schon\s+)?egal|(?:ist\s+)?nicht\s+so\s+wichtig|passt\s+schon|hat\s+sich\s+erledigt|(?<=nein\s)danke)(?:\s+(?:einfach|jarvis))*\W*$", _re.I)
 _EG_DAS = _re.compile(r"^(?:das|die|den|es|sie|alles|das\s+alles|die\s+(?:zutaten|sachen|liste|punkte|dinge)|diese(?:\s+(?:zutaten|sachen|liste|dinge))?)$", _re.I)
 _EG_BAU = _re.compile(r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:bitte\s+)?(?:bau\w*|programmier\w*|erstell\w*|entwick\w*|mach\w*|schreib\w*)\s+(?:(?:mir|uns|bitte|mal|jetzt|lokal|kostenlos)\s+)*(?=\S)(?P<was>.{4,900})$", _re.I | _re.S)
 _EG_BAU_WEB = _re.compile(r"\b(?:web-?(?:seite|app|site)|website|webanwendung|homepage|landing-?\s?page|internetseite|browser-?spiel|html(?:-?(?:seite|datei|spiel))?)\b", _re.I)
@@ -146829,7 +146841,7 @@ def eg_nebensatz(note: str, satz: str) -> str:
 
 _EF_NOTIZ_WEG = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:l(?:ö|oe)sch|streich|entfern|vergiss)\w*\s+(?:bitte\s+)?(?:die|meine)\s+notiz(?:en)?\s+(?:mit|(?:ü|ue)ber|zu[rm]?|von|vom|f(?:ü|ue)r|an)\s+(?:de[rmn]\s+|die\s+|das\s+)?(?P<n>.{3,60}?)\W*$", _re.I)
 _EF_NOCHMAL = _re.compile(r"^\W*(?:jarvis\W+)?(?:(?:ich\s+)?habe?\s+(?:ich\s+)?dich\s+(?:leider\s+|jetzt\s+|akustisch\s+)*nicht\s+(?:verstanden|geh(?:ö|oe)rt)|(?:sag|wiederhol|lies)\w*\s+(?:mir\s+)?(?:das|es|den\s+satz|deine\s+(?:letzte\s+)?antwort)?\s*(?:bitte\s*)?(?:noch\s?(?:ein)?mal|erneut)?\s*(?:bitte|vor)?|(?:noch\s?mal|wie)\s+bitte|was\s+hast\s+du\s+(?:gerade\s+|eben\s+|zuletzt\s+)?gesagt|(?:das\s+)?(?:habe?\s+)?(?:ich\s+)?(?:das\s+)?nicht\s+(?:verstanden|geh(?:ö|oe)rt)\W+(?:sag|wiederhol)\w*(?:\s+(?:das|es|bitte|noch\s?mal))*)\W*$", _re.I)
-_EF_DA = _re.compile(r"^\W*(?:(?:hey|hallo)\W+)?(?:jarvis\W+)?(?:bist\s+du\s+(?:noch\s+)?(?:da|wach)|h(?:ö|oe)rst\s+du(?:\s+mich)?(?:\s+noch)?|kannst\s+du\s+mich\s+h(?:ö|oe)ren)\W*(?:jarvis\W*)?$", _re.I)
+_EF_DA = _re.compile(r"^\W*(?:(?:hey|hallo)\W+)?(?:jarvis\W+)?(?:bist\s+du\s+(?:noch\s+|jetzt\s+|wieder\s+)?(?:da|wach|online|bereit|erreichbar)|h(?:ö|oe)rst\s+du(?:\s+mich)?(?:\s+noch)?|kannst\s+du\s+mich\s+h(?:ö|oe)ren)\W*(?:jarvis\W*)?$", _re.I)
 _EF_REDEN = _re.compile(r"^\W*(?:jarvis\W+)?(?:du\s+(?:darfst|kannst|sollst)\s+(?:jetzt\s+)?wieder\s+(?:mit\s+mir\s+)?(?:reden|sprechen|laut\s+antworten)|(?:rede|sprich)\s+(?:bitte\s+)?wieder(?:\s+mit\s+mir)?)\W*$", _re.I)
 _EF_GEFRAGT = _re.compile(r"^\W*(?:jarvis\W+)?was\s+(?:habe?|war)\s+(?:ich\s+)?(?:(?:dich|gerade|eben|zuletzt|vorhin|als\s+letztes|meine\s+letzte\s+frage)\s*)+(?:gefragt|gesagt)?\W*$", _re.I)
 
@@ -147092,8 +147104,12 @@ async def _eg_zusammenhang(t: str, dev: str) -> dict | None | bool:
         _eg_getan[dev] = {"t": time.time(), "frage": t, "say": s, "ids": []}
         return sag(s)
     if m := _EG_MERK.match(t):
+        lz = _eg_letzt.get(dev) or ("", 0.0)
+        if _re.search(r"\bspeicher", t, _re.I) and time.time() - lz[1] < 1800 and max((_eg_antwort.get(dev) or ("", 0.0))[1], eben.get("t", 0.0)) <= lz[1] + 5 \
+                and (x := next((a for a in _code_auftraege() if a["id"] == lz[0]), None)):   # „Speicher das“ nach dem Bau meint das Projekt
+            return sag(f"„{_eg_name(x)}“ ist schon gespeichert, " + ("alles Fertige liegt auf deinem Jarvis-Server." if x.get("status") == "laeuft" else "es liegt auf deinem Jarvis-Server.") + " Mit „Gib es mir als ZIP“ bekommst du die Dateien.")
         inhalt = eg_gemeint(t, dev, lieber_antwort=bool(_re.search(r"\bdaraus\b", t, _re.I)))
-        if not inhalt:
+        if not inhalt or _RK_KLAR.match(inhalt) or _RK_DOCH.match(inhalt):   # ein Befehl ist keine Notiz
             return sag(f"Was soll ich notieren, {USER_TITLE}?")
         n = note_add("note", inhalt)
         _eg_getan[dev] = {"t": time.time(), "frage": t, "say": f"Notiert: {inhalt[:200]}", "ids": [], "note": n["id"]}
@@ -147268,13 +147284,13 @@ _ES_KAPUTT = _re.compile(r"^\W*(?:(?:nein|aber|hm+|ne|nee|oh)\W+)*(?:(?:da|es|je
 _ES_AENDERN = _re.compile(r"^\W*(?:(?:ok(?:ay)?|gut|aber|und|jetzt|nein|sch(?:ö|oe)n)\W+)*(?:bitte\s+)?(?:f(?:ü|ue)ge?|bau|setz|nimm|pack)\w*\s+(?:bitte\s+|da\s+|noch\s+)*(?:eine?n?|mehr|ein\s+paar|zwei|drei|den|die|das)\s+.{3,160}\s+(?:dazu|hinzu|ein|rein)\W*$|^\W*(?:(?:ok(?:ay)?|gut|aber|und|jetzt|nein|sch(?:ö|oe)n)\W+)*(?:bitte\s+)?(?:mach|gestalte|f(?:ä|ae)rb|(?:ä|ae)nder|vergr(?:ö|oe)(?:ß|ss)er|verkleiner)\w*\s+(?:es|(?:sie|ihn)(?!\s+(?:bitte\s+)?(?:an|aus|auf|zu|ein|lauter|leiser|heller|dunkler|w(?:ä|ae)rmer|k(?:ä|ae)lter|weg|fertig|wach)\b)(?=\s+\w)|das\s+ganze|(?:die|den|das|alle)\s+(?:seite|spiel|schrift\w*|farben?|kn(?:ö|oe)pfe?|knopf|hintergrund|(?:ü|ue)berschrift\w*|buttons?|karten|text\w*|bilder|figur\w*|punkte\w*))\b.{0,160}$"
                          r"|^\W*(?:die|der|das|alles)\s+(?:(?!licht|lampe|heizung|musik)[\w-]+\s+)?soll(?:te|ten|en)?\s+.{2,120}\b(?:sein|werden|haben|stehen|kommen|bleiben|bewegen|zeigen)\W*$", _re.I)
 # Wovon ein Spiel oder eine Seite handelt: nur dann ist „Ich hätte gern mehr …“ ein Wunsch an das Projekt und kein Kaffee
-_ES_DING = (r"(?:gegner\w*|monster\w*|level\w*|kn(?:ö|oe)pfe?\w*|\w*knopf|buttons?|farben?|t(?:ö|oe)ne|ton|sounds?|soundeffekte?|punkte\w*|waffen?|sch(?:ä|ae)tze?|schatz|karten?|r(?:ä|ae)ume?|raum|helden?|figur\w*|men(?:ü|ue)|"
+_ES_DING = (r"(?:gegner\w*|monster\w*|level\w*|kn(?:ö|oe)pfe?\w*|\w*knopf|buttons?|farben?|t(?:ö|oe)ne|ton|sounds?|soundeffekte?|punkte\w*|waffen?|sch(?:ä|ae)tze?|schatz|karten?|r(?:ä|ae)ume?|raum|held(?:en)?|autos?|figur\w*|men(?:ü|ue)|"
             r"bild(?:er)?|seiten?|schrift\w*|leben\w*|gegenst(?:ä|ae)nde?|animation\w*|hintergrund\w*|highscore|bestenliste|zauber\w*|boss\w*|endgegner|anzeige\w*|anleitung|spielfeld|hindernisse?|fragen|w(?:ü|ue)rfel|steine?|spieler|gold|tr(?:ä|ae)nke?|inventar|(?:ü|ue)berschrift\w*|spiel|steuerung|geschwindigkeit)")
 _ES_FEHLT2 = _re.compile(r"^\W*(?:(?:nein|aber|also|hm+|ne|nee|oh|und|jetzt)\W+)*(?:man\s+(?:kann|sieht|kommt|hat)\b.{0,80}\b(?:nicht|nichts|kein\w*)\b.{0,60}|ich\s+(?:kann|komme)\b.{0,60}\b(?:nicht|nichts|nirgends)\b.{0,30}\b(?:laufen|springen|klicken|tippen|steuern|bewegen|starten|angreifen|k(?:ä|ae)mpfen|spielen|gewinnen|dr(?:ü|ue)cken|scrollen|weiter|raus)|"
-                         r"(?:beim|wenn\s+(?:ich|man))\s+.{3,70}\b(?:passiert|geht|kommt|reagiert)\b.{0,30}\b(?:nicht|nichts|nix)\b.{0,20}|(?:am|auf\s+dem)\s+(?:handy|tablet)\s+(?:sieh\w*|sehe|geht|gehen|ist|sind|kann|passt|fehl\w*|wird|werden)\b.{3,90}|(?:der|die|das)\s+" + _ES_DING + r"\s+(?:fehlt|fehlen|verschwinde\w*|h(?:ä|ae)ng\w*|bleib\w*|ruckel\w*)\b.{0,60})$", _re.I)
+                         r"(?:beim|wenn\s+(?:ich|man))\s+.{3,70}\b(?:passiert|geht|kommt|reagiert)\b.{0,30}\b(?:nicht|nichts|nix)\b.{0,20}|(?:am|auf\s+dem)\s+(?:handy|tablet)\s+(?:sieh\w*|sehe|geht|gehen|ist|sind|kann|passt|fehl\w*|wird|werden)\b.{3,90}|(?:der|die|das)\s+" + _ES_DING + r"\s+(?:fehlt|fehlen|verschwinde\w*|h(?:ä|ae)ng\w*|bleib\w*|ruckel\w*|(?:l(?:ä|ae)uft|bewegt|springt|reagiert|geht|funktioniert|schie(?:ß|ss)t|f(?:ä|ae)hrt|gehen|bewegen|reagieren)\b.{0,20}\bnicht)\b.{0,60})$", _re.I)
 _ES_WUNSCH2 = _re.compile(r"^\W*(?:(?:nein|aber|also|hm+|ok(?:ay)?|gut|und|sch(?:ö|oe)n|super|jetzt|bitte|jarvis)\W+)*(?:(?:es|da)\s+fehl(?:t|en)\s+(?:(?:noch|mir|nur|auch)\s+)*(?:eine?n?|die|der|das|mehr)\s+.{3,120}|(?:ich|wir)\s+(?:h(?:ä|ae)tten?\s+(?:gerne?|lieber)|will|wollen|m(?:ö|oe)chten?|w(?:ü|ue)nsche?n?\s+mir)\s+.{0,40}\b" + _ES_DING + r"\b.{0,80}|"
                           r"(?:der|die|das|alle)\s+(?:[\w-]+\s+)?" + _ES_DING + r"\s+(?:ist|sind|geht|gehen|l(?:ä|ae)uft|laufen)\s+(?:(?:mir|viel|noch|etwas|ein\s+bisschen)\s+)*zu\s+\w+|(?:es|das)\s+ist\s+(?:(?:mir|viel|noch|etwas|ein\s+bisschen)\s+)*zu\s+(?:schwer|leicht|einfach|schwierig|schnell|langsam|langweilig|kurz|bunt|dunkel|hell|klein|gro(?:ß|ss))|"
-                          r"(?:f(?:ü|ue)ge?|bau|setz|pack|mach|gib(?=\s+de[mnr]\b))\w*\s+(?:(?:mir|bitte|da|noch|mal|dem\s+\w+)\s+)*(?:eine?n?|mehr|ein\s+paar|zwei|drei|vier|f(?:ü|ue)nf|den|die|das)?\s*.{0,40}\b" + _ES_DING + r"(?:\s+.{1,60})?|mehr\s+" + _ES_DING + r"(?:\s+bitte)?)\W*$", _re.I)
+                          r"(?:f(?:ü|ue)ge?|bau|setz|pack|mach|gib(?=\s+de[mnr]\b))\w*\s+(?:(?:mir|bitte|da|noch|mal|dem\s+\w+)\s+)*(?:eine?n?|mehr|ein\s+paar|zwei|drei|vier|f(?:ü|ue)nf|den|die|das)?\s*.{0,40}\b" + _ES_DING + r"(?:\s+.{1,60})?|(?:(?:mit\s+)?(?:mehr|weniger)|mit\s+(?:einem?|einer|ein\s+paar|gr(?:ö|oe)(?:ß|ss)eren|kleineren|sch(?:ö|oe)neren)|ohne)\s+(?:[\w-]+\s+)?" + _ES_DING + r"(?:\s+bitte)?)\W*$", _re.I)
 _ES_LOB = _re.compile(r"^\W*(?:(?:ja|oh|wow|ok(?:ay)?)\W+)*(?:(?:das|es)\s+)?(?:gef(?:ä|ae)llt\s+mir(?:\s+(?:sehr|gut|echt|richtig|super|so))*|sieht\s+(?:(?:sehr|echt|richtig|schon|ja)\s+)*(?:gut|super|toll|sch(?:ö|oe)n|klasse|cool)\s+aus|macht\s+(?:echt\s+|richtig\s+)?spa(?:ß|ss)|passt\s+(?:so|perfekt))\W*$", _re.I)
 _ES_LINK = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:schick|gib|sende|zeig)\w*\s+(?:mir\s+)?(?:mal\s+|bitte\s+)*(?:das\s+spiel(?=\W*$)|(?:den|einen)\s+(?:link|adresse))(?:\s+(?:dazu|daf(?:ü|ue)r|davon|zum\s+\w+|zur\s+\w+))?\W*$", _re.I)
 _ES_WO = _re.compile(r"^\W*(?:jarvis\W+)?(?:und\s+)?wo\s+(?:(?:ist|liegt|finde\s+ich|hast\s+du)\s+(?:das(?:\s+(?:projekt|spiel|programm|ganze))?|es|die\s+(?:web)?seite|die\s+app)(?:\s+(?:jetzt|gespeichert|abgelegt|hin))*)\W*$", _re.I)
@@ -147354,6 +147370,7 @@ _EH_HAENGT = _re.compile(r"^\W*(?:(?:jarvis|hey|hallo|na|aber)\W+)*(?:(?:bist|ha
 _EH_KOSTEN = _re.compile(r"^\W*(?:und\s+)?(?:(?:kostet|kosten)\s+(?:das|es|mich\s+das)\s*(?:mich\s+)?(?:was|etwas|geld|extra)?|was\s+kostet\s+(?:mich\s+)?(?:das|der\s+bau)|(?:benutzt|nutzt|nimmst|verwendest)\s+du\s+(?:daf(?:ü|ue)r\s+|dazu\s+|gerade\s+)?(?:claude|chatgpt|gemini|eine?\s+bezahl\S*(?:\s+ki)?|das\s+internet)|ist\s+das\s+(?:kostenlos|umsonst|gratis))\W*$", _re.I)
 _EH_OFFLINE = _re.compile(r"^\W*(?:und\s+)?(?:kann\s+ich\s+(?:das|es)\s+(?:auch\s+)?(?:am|auf\s+(?:dem|meinem))\s+(?:handy|tablet)\s+(?:spielen|benutzen|nutzen|(?:ö|oe)ffnen|ansehen)|(?:geht|l(?:ä|ae)uft|funktioniert)\s+(?:das|es|die\s+seite|das\s+spiel)\s+(?:auch\s+|sp(?:ä|ae)ter\s+)*(?:offline|ohne\s+(?:internet|netz)|am\s+handy|auf\s+dem\s+handy)|braucht\s+(?:das|es)\s+internet)\W*$", _re.I)
 _EH_WUNSCH = _re.compile(r"^\W*(?:(?:und|ach|aber|bitte|jarvis|ok(?:ay)?)\W+)*(?:(?:kannst|k(?:ö|oe)nntest|w(?:ü|ue)rdest)\s+du\s+(?:da\s+|dann\s+|bitte\s+|auch\s+|noch\s+|mir\s+)*(?P<a>(?:eine?n?|mehr|den|die|das|ein\s+paar|zwei|drei)\s+.{2,120}?)\s+(?P<av>einbauen|hinzuf(?:ü|ue)gen|dazubauen|reinmachen|erg(?:ä|ae)nzen|weglassen|(?:ä|ae)ndern)"
+                         r"|(?:kannst|k(?:ö|oe)nntest|w(?:ü|ue)rdest)\s+du\s+(?:da\s+|dann\s+|bitte\s+|auch\s+|noch\s+|mir\s+)*(?P<e>[\w-]{3,40}(?:\s+(?:und|oder)\s+[\w-]{3,40})?\s+(?:einbauen|dazubauen|reinmachen))"
                          r"|(?P<b>mach\s+(?:zuerst|erst\s?mal|erst|als\s+(?:erstes|n(?:ä|ae)chstes))\s+.{3,120})|(?:vergiss|streich|lass)\s+(?:das\s+mit\s+|bitte\s+)*(?P<c>(?:de[mnr]|die|das)\s+.{3,60}?)(?:\s+(?:weg|raus|einfach|wieder))*|(?P<d>(?:es\s+|das\s+|das\s+spiel\s+|die\s+seite\s+)?soll(?:te)?\s+(?:auch\s+|au(?:ß|ss)erdem\s+|noch\s+)*(?:am|auf|im|mit|ohne|f(?:ü|ue)r|man|einen?|mehr)\s+.{3,120}))\W*$", _re.I)
 _EH_BEHEBE = _re.compile(r"^\W*(?:(?:dann|ja|bitte|na)\W+)*(?:behebe?|reparier\w*|fix\w*|korrigier\w*|l(?:ö|oe)se?)\s+(?:es|das|den\s+fehler|das\s+problem)(?:\s+(?:bitte|jetzt|einfach|doch))*\W*$", _re.I)
 _EH_NICHT = _re.compile(r"\b(?:licht\w*|lampe\w*|heizung\w*|roll?laden|fernseher|musik|wecker|timer|termin\w*|erinner\w*|einkaufs\w*|notiz\w*|kalender|mail\w*|gedanken?)\b", _re.I)
@@ -147361,7 +147378,7 @@ _EH_NICHT = _re.compile(r"\b(?:licht\w*|lampe\w*|heizung\w*|roll?laden|fernseher
 
 def _eg_bau_folge(t: str, x: dict, dev: str) -> str:
     """Kurze Sätze zu dem Auftrag, um den es gerade geht. Leer = nicht gemeint."""
-    if len(t) > 160 or _EH_NICHT.search(t):
+    if len(t) > 160 or _EH_NICHT.search(t) and not _re.search(r"\beinbauen\W*$", t, _re.I):
         return ""
     st = x.get("status")
     zeile = eg_auftrag_zeile(x)
@@ -147388,7 +147405,7 @@ def _eg_bau_folge(t: str, x: dict, dev: str) -> str:
     if _EH_OFFLINE.match(t):
         return f"„{_eg_name(x)}“ baue ich so, dass es im Browser läuft, auch am Handy und ohne Internet. Du musst nur deinen Jarvis-Server erreichen oder die Dateien als ZIP haben."
     if st == "laeuft" and (m := _EH_WUNSCH.match(t)):
-        w = f"{m.group('a')} {m.group('av')}" if m.group("a") else m.group("b") or ("Ohne " + _re.sub(r"^(?:de[mnr]|die|das)\s+", "", m.group("c"), flags=_re.I) if m.group("c") else m.group("d"))
+        w = f"{m.group('a')} {m.group('av')}" if m.group("a") else m.group("b") or m.group("e") or ("Ohne " + _re.sub(r"^(?:de[mnr]|die|das)\s+", "", m.group("c"), flags=_re.I) if m.group("c") else m.group("d"))
         x.setdefault("danach", []).append(w[:300])
         _code_auftrag_save(x)
         return f"Notiert für „{_eg_name(x)}“: „{w[:120]}“. Das mache ich direkt nach dem, was gerade läuft."
@@ -147609,10 +147626,13 @@ async def _eg_benannt(t: str, dev: str) -> dict | None:
             return sag(f"Ich {'suche den Fehler in' if falsch else 'ändere'} „{_eg_name(nah)}“ jetzt und melde mich, wenn es fertig ist.")
     kaputt = (bool(_EG_B_KAPUTT.search(t)) or bool(nah and _ES_KAPUTT.match(t))) and not t.endswith("?")
     m = _EG_B_AENDERN.match(t)
+    if not kaputt and nah and nah.get("status") == "fertig" and (wu := _EH_WUNSCH.match(t)) and (not _EH_NICHT.search(t) or _re.search(r"\beinbauen\W*$", t, _re.I)):   # „Kannst du noch Töne einbauen?“ nach dem Bau
+        t = f"Ändere {_eg_name(nah)}: " + (f"{wu.group('a')} {wu.group('av')}" if wu.group("a") else wu.group("b") or wu.group("e") or ("Ohne " + _re.sub(r"^(?:de[mnr]|die|das)\s+", "", wu.group("c"), flags=_re.I) if wu.group("c") else wu.group("d")))
+        m = _EG_B_AENDERN.match(t)
     if not kaputt and nah and not t.endswith("?") and not _EG_B_NICHT.search(t) and _ES_AENDERN.match(t) and not any(all(y in set(_eg_stamm(t)) for y in k) for a in _code_auftraege() if (k := _eg_stamm(_eg_name(a)[:60]))):
         t = f"Ändere {_eg_name(nah)}: {t}"   # „Mach es bunter“ direkt nach dem Ansehen
         m = _EG_B_AENDERN.match(t)
-    if kaputt or m and not t.endswith("?") and not _EG_B_NICHT.search(t) and not _EG_BAU_VAGE.match(t):
+    if kaputt or m and not t.endswith("?") and (not _EG_B_NICHT.search(t) or _re.search(r"\beinbauen\W*$", t, _re.I)) and not _EG_BAU_VAGE.match(t):
         # Nur wenn der Name des Projekts wirklich im Satz steht, nicht bei bloßer Ähnlichkeit
         w = set(_eg_stamm(t if kaputt else m.group("n")))
         x = next((a for a in reversed(_code_auftraege()) if a.get("projekt") in _code_projekte() and (k := _eg_stamm(_eg_name(a)[:60])) and all(y in w for y in k)), None)
@@ -147730,7 +147750,7 @@ def eg_mehrere(text: str, dev: str, now: _dt.datetime, art: str) -> dict | None:
     return _em_anlegen("reminder", aus, dev, now)
 
 
-_EM_NICHTWECKEN = _re.compile(r"\bweck\w*\s+(?:mich|uns)\b(?:[^.!?]|(?<=\d)\.){0,40}\b(?:nicht|nie)\b|\b(?:brauche?n?|will|m(?:ö|oe)chte)\b[^.!?]{0,30}\bkeinen?\s+wecker\b|\bkeinen?\s+wecker\b", _re.I)
+_EM_NICHTWECKEN = _re.compile(r"\bweck\w*\s+(?:mich|uns)\b(?:[^.!?]|(?<=\d)\.){0,40}\b(?:nicht|nie)\b|\b(?:brauche?n?|will|m(?:ö|oe)chte)\b[^.!?]{0,30}\bkeinen?\s+wecker\b|\b(?:kein(?:en?)?|ohne)\s+wecker\b", _re.I)
 
 
 def eg_nicht_wecken(text: str, dev: str, now: _dt.datetime) -> dict | None:
@@ -147792,7 +147812,7 @@ def note_add(kind: str, text: str, due: float | None = None) -> dict:  # noqa: F
 _EM_VERSCHIEB = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:verschieb|verleg)\w*\s+(?:bitte\s+)?(?P<n>.{3,60}?)\s+(?P<z>(?:um\s+(?:" + _EM_DAU + r"|(?:eine\s+)?(?:halbe\s+|viertel)stunde)|auf\s+.{2,40}))\W*$", _re.I)
 _EM_FERTIG = _re.compile(r"^\W*(?:jarvis\W+)?(?:(?P<n>.{3,50}?)\s+(?:ist|sind|hab(?:e)?\s+ich)\s+(?:schon\s+|jetzt\s+|bereits\s+)*|(?:ich\s+)?hab(?:e)?\s+(?:ich\s+)?(?P<n2>.{3,50}?)\s+(?:schon\s+|jetzt\s+|bereits\s+)*)(?:erledigt|gemacht|fertig|raus|abgehakt)\W*$", _re.I)
 _EM_GETAN = _re.compile(r"^\W*(?:jarvis\W+)?(?:(?P<n>.{3,50}?)\s+(?:ist|sind|hab(?:e)?\s+ich)|(?:ich\s+)?hab(?:e)?\s+(?:ich\s+)?(?P<n2>.{3,50}?))\s+(?:schon\s+|jetzt\s+|bereits\s+)*(?P<v>\w*ge\w{2,}(?:t|en))\W*$", _re.I)
-_EM_NOCH = _re.compile(r"^\W*(?:jarvis\W+)?(?:und\s+)?(?:wie\s+lange?|wie\s?viel(?:\s+zeit)?)\s+(?:(?:noch|dauer(?:n|t)?|brauch(?:en|t)?|bleib(?:en|t)|ist|sind|hab(?:e|en)?|ich|wir|es|muss|m(?:ü|ue)ssen|l(?:ä|ae)uft|laufen)\s+)*(?P<n>.{3,40}?)?(?:\s+(?:noch|(?:ü|ue)brig|zeit|drin|rein|kochen|backen|ziehen))*\W*$", _re.I)
+_EM_NOCH = _re.compile(r"^\W*(?:jarvis\W+)?(?:und\s+)?(?:wie\s+lange?|wie\s?viel(?:\s+zeit)?)\s+(?:(?:noch|dauer(?:n|t)?|brauch(?:en|t)?|bleib(?:en|t)|ist|sind|hab(?:e|en)?|ich|wir|es|muss|m(?:ü|ue)ssen|l(?:ä|ae)uft|laufen)\s+)*(?P<n>.{3,40}?)?(?:\s+(?:noch|(?:ü|ue)brig|zeit|drin|drauf|rein|kochen|backen|ziehen))*\W*$", _re.I)
 _EM_UND = _re.compile(r"^\W*(?:und|au(?:ß|ss)erdem|auch|zus(?:ä|ae)tzlich)\s+(?:noch\s+|auch\s+|dann\s+|zus(?:ä|ae)tzlich\s+)*(?P<z>.{3,60}?)\W*$", _re.I)
 _EM_NOTIZ = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?mach\w*\s+(?:mir\s+)?aus\s+(?:der|dieser|meiner)\s+(?:letzten\s+)?notiz\s+(?:eine\s+)?erinnerung\s*(?P<z>.*?)\W*$", _re.I)
 _EM_WEG = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:l(?:ö|oe)sch|streich|entfern|stopp)\w*\s+(?:bitte\s+)?(?:den|die|das)\s+(?:(?:wecker|timer|erinnerung)\s+)?(?:am|f(?:ü|ue)r|um|von)\s+(?P<z>.{3,40}?)\W*$", _re.I)
@@ -147886,6 +147906,7 @@ _EF_AUSFALL = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:(?:lass|setz)\w*\s
                           r"|(?P<b>" + _EF_TAGW + r")\s+(?:soll|darf|muss|braucht)\s+(?:der|mein)\s+wecker\s+(?:mal\s+)?nicht\s+(?:zu\s+)?klingeln"
                           r"|(?:ich\s+hab\w*|wir\s+haben)\s+(?P<c>" + _EF_TAGW + r")\s+(?:frei|urlaub)\b\W*(?:(?:also|und|dann|bitte|da|darum|deshalb)\s+)*(?:(?:mach|schalt|stell|l(?:ö|oe)sch|lass)\w*\s+(?:bitte\s+)?(?:den|meinen)\s+wecker(?:\s+(?:aus(?:fallen)?|ab|weg|bitte))*|(?:brauch\w*\s+(?:ich\s+)?keinen\s+wecker|(?:kein|ohne)\s+wecker)))\W*$", _re.I)
 _EF_DAMIT = _re.compile(r"^\W*(?:jarvis\W+)?(?:(?:ach|nein|nee|ok|okay|bitte|doch)\W+)*(?:(?:doch|lieber)\s+(?:lieber\s+)?nicht|h(?:ö|oe)r\s+(?:bitte\s+)?(?:auf\s+damit|damit\s+(?:wieder\s+)?auf)|(?:doch\s+)?nicht\s+mehr|lass\s+(?:das|es)\s+(?:doch\s+|lieber\s+|wieder\s+)*(?:sein|bleiben)?|(?:brauch\w*\s+ich|das\s+brauch\w*\s+ich)\s+(?:doch\s+)?nicht(?:\s+mehr)?)\W*$", _re.I)
+_EF_ANDERER_TAG = _re.compile(r"^\W*(?:(?:nein|nee|doch|lieber|besser|ach|sondern|ich\s+meinte?)\W+)+(?:immer\s+|jeden\s+|am\s+)*(?P<d>(?:" + "|".join(_WD) + r")s?(?:\s*(?:,|und)\s*(?:" + "|".join(_WD) + r")s?)*)\W*$", _re.I)
 _EF_FAKTOR = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?P<v>halbier|verdoppel|verdreifach)\w*\s+(?:bitte\s+)?(?:den\s+timer|die\s+(?:zeit|dauer)|(?:ihn|das|es)|den\s+(?P<n>[\w-]+?)-?\s?timer)\W*$", _re.I)
 
 
@@ -147982,6 +148003,16 @@ def eg_eintrag_folge(t: str, dev: str, now: _dt.datetime) -> dict | None:
         return {"handled": True, "say": s, "display": s, "item": letzter}
     if letzter and (m := _EF_AUCH_AN.match(t)) and letzter["kind"] == "reminder" and not _eg_wdh_alle().get(str(letzter["id"])) and not _EG_ZEITWORT.search(t):   # „Und auch an die Katze“: gleiche Zeit
         return _em_anlegen("reminder", [f"Erinnere mich am {_dt.datetime.fromtimestamp(letzter['due'], now.tzinfo):%d.%m.%Y um %H:%M} Uhr an {m.group('w')}"], dev, now)
+    if letzter and (m := _EF_ANDERER_TAG.match(t)) and (x := (alle := _eg_wdh_alle()).get(str(letzter["id"]))) and x["r"].startswith("t:"):   # „jeden Montag …“ – „Nein, dienstags“
+        x["r"] = eg_wdh("jeden " + " und ".join(_re.findall("|".join(_WD), m.group("d"), _re.I)))
+        _kv_set("items_wdh", alle)
+        due = eg_naechstes(letzter["due"] - 7 * 86400, x["r"], time.time())
+        _q("UPDATE items SET due=? WHERE id=?", (due, letzter["id"]))
+        letzter = _q("SELECT * FROM items WHERE id=?", (letzter["id"],), one=True)
+        emit("item-new", letzter)
+        _eg_getan[dev] = {**eben, "t": time.time()}
+        s = f"Geändert: {_eg_eintrag(letzter, now)}."
+        return {"handled": True, "say": s, "display": s, "item": letzter}
     if letzter and (x := _eg_wdh_alle().get(str(letzter["id"]))) and not x["r"].startswith("s:") and (m := _EF_ERST_AB.match(t)):   # „Heute nicht“, „Erst ab Montag“
         w = _parse_when(m.group("a") or m.group("b"), now)
         if w:
@@ -148129,7 +148160,7 @@ def eg_eintrag_name(t: str, dev: str, now: _dt.datetime) -> dict | None:
             return eg_eintrag_name(f"{merk[0]['text']} ist erledigt", dev, now)
     if m := _EM_NOCH.match(t):
         akt = [i for i in _q("SELECT * FROM items WHERE state='active' AND kind='timer' ORDER BY due") or []]
-        n = "" if (m.group("n") or "").lower() in ("noch", "dauert", "denn", "übrig", "uebrig", "zeit") else m.group("n") or ""
+        n = "" if (m.group("n") or "").lower() in ("noch", "dauert", "denn", "übrig", "uebrig", "zeit", "drauf", "drin") else m.group("n") or ""
         eben = _eg_getan.get(dev) or {}
         hit = [i for i in _em_nennt(n) if i["kind"] == "timer"] if _eg_stamm(n) else [i for i in akt if i["id"] in (eben.get("ids") or [])] if time.time() - eben.get("t", 0) < 3600 and (_eg_letzt.get(dev) or ("", 0.0))[1] < eben.get("t", 0) and not n else []
         return sag("; ".join(_eg_eintrag(i, now) for i in hit[:4]) + ".") if hit else None
@@ -148600,6 +148631,7 @@ _ER_STUECK = _re.compile(r"^\W*(?:jarvis\W+)?(?:(?:was|wie\s?viel)\s+(?:kosten?|
 
 
 _ER_MOND = _re.compile(r"^\W*(?:jarvis\W+)?(?:und\s+)?(?:wann\s+(?:ist|haben\s+wir|kommt|war)\s+(?:(?:denn|wieder|der|das|n(?:ä|ae)chste[rsn]?|mal)\s+)*(?P<a>voll|neu)mond|ist\s+(?:heute\s+)?(?P<b>voll|neu)mond(?:\s+heute)?|(?P<c>welche\s+mondphase|wie\s+steht\s+der\s+mond|nimmt\s+der\s+mond).{0,30})\W*$", _re.I)
+_er_gezaehlt: dict[str, tuple[int, int, float]] = {}
 _ER_ZAEHL = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?z(?:ä|ae)hl\w*\s+(?:bitte\s+|mal\s+)*(?:von\s+(?P<a>\d{1,3}|" + _NUMW.strip("()") + r")\s+)?(?:bis|auf|zu|r(?:ü|ue)ckw(?:ä|ae)rts\s+(?:bis|auf))\s+(?P<b>\d{1,3}|" + _NUMW.strip("()") + r")\W*$", _re.I)
 _ER_NOCHMAL = _re.compile(r"^\W*(?:und\s+)?(?:noch\s?(?:ein)?mal|noch\s+eine[rns]?|wieder|erneut)(?:\s+bitte)?\W*$", _re.I)
 _ER_UNDZAHL = _re.compile(r"^\W*und\s+(?:bei\s+|f(?:ü|ue)r\s+|von\s+)?(?P<z>" + _ER_ZAHL + r")\W*$", _re.I)
@@ -148655,8 +148687,9 @@ def eg_rechnen(t: str, dev: str, now: _dt.datetime) -> dict | None:
             s = f"Der Mond nimmt gerade {'zu' if voll < neu else 'ab'}. {'Vollmond' if voll < neu else 'Neumond'} ist {am(min(voll, neu))}."
         _eg_getan[dev] = {"t": time.time(), "frage": t, "say": s, "ids": []}
         return {"handled": True, "say": s, "display": s}
-    if len(t) < 60 and (m := _ER_ZAEHL.match(t)):
-        a, b = (int(_num(x)) if x else 1 for x in (m.group("a"), m.group("b")))
+    if len(t) < 60 and ((m := _ER_ZAEHL.match(t)) or _re.match(r"^\W*(?:und\s+)?(?:jetzt\s+|nun\s+|das\s+)*r(?:ü|ue)ckw(?:ä|ae)rts\W*$", t, _re.I) and time.time() - _er_gezaehlt.get(dev, (0, 0, 0.0))[2] < 300):
+        a, b = (int(_num(x)) if x else 1 for x in (m.group("a"), m.group("b"))) if m else (_er_gezaehlt[dev][1], _er_gezaehlt[dev][0])   # „Und rückwärts?“
+        _er_gezaehlt[dev] = (a, b, time.time())
         if a != b and abs(a - b) <= 60:
             s = ", ".join(str(x) for x in range(a, b + (1 if b > a else -1), 1 if b > a else -1)) + "."
             return {"handled": True, "say": s, "display": s}
@@ -148730,6 +148763,8 @@ def eg_rechnen(t: str, dev: str, now: _dt.datetime) -> dict | None:
         return sag(f"Es ist {now:%H:%M} Uhr.", "zeit")
     if (m := _ER_PROZ_WIE.match(t)) and _er_num(m.group("b")):
         return sag(f"{_er_sag(_er_num(m.group('a')))} von {_er_sag(_er_num(m.group('b')))} sind {_er_sag(100 * _er_num(m.group('a')) / _er_num(m.group('b')))} Prozent.")
+    if _re.search(r"(?i)\bwie\s?viel\w*\s+(?:grad\s+)?(?:fahrenheit|celsius)\b.*\d\s*grad\W*$|\d\s*grad\s+in\s+(?:grad\s+)?(?:fahrenheit|celsius)\W*$", t):   # „Wie viel Fahrenheit sind 20 Grad?“
+        t = _re.sub(r"(?i)(\d\s*grad)(?!\s*(?:fahrenheit|celsius))", r"\1 " + ("Celsius" if "fahrenheit" in t.lower() else "Fahrenheit"), t)
     if m := _ER_UM.match(_re.sub(r"\bein(?:e[mnrs]?)?\s+halbe[srn]?\s+", "0,5 ", _re.sub(r"\bein(?:e[mnrs]?)?\s+(?=(?:" + _ER_M + r")\b)", "1 ", t, flags=_re.I), flags=_re.I)):
         a, b, n = (m.group("a") or m.group("a2")).lower(), (m.group("b") or m.group("b2")).lower(), _er_num(m.group("n") or m.group("n2"))
         if a in _ER_GRAD and b in _ER_GRAD:
@@ -149045,7 +149080,7 @@ def eg_zeitsprache(t: str, now: _dt.datetime) -> str:
 
     def z(x: str) -> int:
         return int(_num(x.replace("ue", "ü")))
-    for a, b in ((r"\bnen\b", "einen"), (r"\bne\b(?=\s+\w)", "eine"), (r"\bner\b", "einer"), (r"\bnem\b", "einem"), (r"\bma\b", "mal"), (r"\bhab\s+ich\b", "habe ich"), (r"\bwie\s+lang\b", "wie lange"), (r"\b(?:anhalb|ein\s+einhalb)\b", "eineinhalb"),
+    for a, b in ((r"^\W*(den|die|das)\s+((?:erste|zweite|dritte|vierte|letzte)[ns]?)\s+(l(?:ö|oe)sch|stopp|streich|entfern)en\W*$", r"\3 \1 \2"), (r"\bnen\b", "einen"), (r"\bne\b(?=\s+\w)", "eine"), (r"\bner\b", "einer"), (r"\bnem\b", "einem"), (r"\bma\b", "mal"), (r"\bhab\s+ich\b", "habe ich"), (r"\bwie\s+lang\b", "wie lange"), (r"\b(?:anhalb|ein\s+einhalb)\b", "eineinhalb"),
                  (r"\bfunf(?=\w*\b)", "fünf"), (r"\bzwolf\b", "zwölf"), (r"\bubermorgen\b", "übermorgen"), (r"\b(?:morgn|mogen)\b", "morgen"), (r"\b(?:minutn|minutten|miunten|mintuen)\b", "minuten"), (r"\b(?:stundn|studnen|studen)\b", "stunden")):
         sub(a, b)
     # „jeden zweiten Montag“ stellte sonst nur einen einzelnen Termin
@@ -149194,7 +149229,7 @@ def eg_aus_antwort(t: str, dev: str, now: _dt.datetime) -> str | dict | None:
             s = f"Welche Zeit, {USER_TITLE}: {' oder '.join(_fmt_dur(x) for x in list(d)[:4])}?"
             return {"handled": True, "say": s, "display": s}
         return None
-    if (m := _EA_VORHER.match(t)) and (sek := _parse_duration(m.group("d").lower()) or 1800 * bool(_re.search(r"halbe\s+stunde", m.group("d"), _re.I))):
+    if (m := _EA_VORHER.match(t)) and (sek := _parse_duration(m.group("d").lower()) or 604800 * int(_num(x.group(1)) if (x := _re.search(_NUMW + r"\s*wochen?\b", m.group("d"), _re.I)) else 0) or 1800 * bool(_re.search(r"halbe\s+stunde", m.group("d"), _re.I))):
         g = _eg_getan.get(dev) or {}
         i = _q("SELECT * FROM items WHERE id=? AND state='active' AND kind='reminder'", (g["ids"][-1],), one=True) if g.get("ids") and time.time() - g["t"] < 900 and g["t"] > zeit else None
         if i and i["due"] - sek > time.time():   # gerade eingetragen: „Erinnere mich auch eine Stunde vorher“
@@ -149204,7 +149239,20 @@ def eg_aus_antwort(t: str, dev: str, now: _dt.datetime) -> str | dict | None:
             it = _item_new("reminder", v.timestamp(), i["text"], dev)
             return {"handled": True, "item": it, "say": f"Ich erinnere Sie auch {_eg_am(_fmt_when(v, now))}: {i['text']}."}
         l = [antwort] if antwort else []
+        if g.get("note") and time.time() - g["t"] < 900 and g["t"] > zeit and (n := _q("SELECT text FROM notes WHERE id=?", (g["note"],), one=True)):
+            l.insert(0, str(n["text"]))   # gerade erst notiert
         l += [str(x["content"]) for x in _q("SELECT content FROM messages WHERE device=? AND role='user' AND ts>? ORDER BY id DESC LIMIT 3", (dev, time.time() - 1800)) or [] if " ".join(str(x["content"]).split()).lower() != " ".join(t.split()).lower()]
+        for text in l if sek >= 86400 else ():   # „Tom hat am 3. Mai Geburtstag“ – „Erinnere mich eine Woche vorher“
+            tage = list(_re.finditer(r"\b\d{1,2}\.\s*(?:\d{1,2}\.(?:\s?\d{4})?|[A-Za-zäÄ]{3,9}(?:\s+\d{4})?)", text))
+            d = eg_datum(tage[0].group(0), now.date()) if len(tage) == 1 and not _re.search(r"\d\s*uhr|\d:\d\d", text, _re.I) else None
+            if d and m.group("a").lower() != "weck":
+                w = _dt.datetime.combine(d[0], _dt.time(9, 0), tzinfo=now.tzinfo) - _dt.timedelta(seconds=sek)
+                if w <= now:
+                    s = f"{_eg_gross(_fmt_when(w, now))} ist schon vorbei, {USER_TITLE}."
+                    return {"handled": True, "say": s, "display": s}
+                was = _re.sub(r"^\W*(?:merk\w*\s+(?:dir\s+)?|notier\w*|(?:heute\s+)?notiert(?:\s+ist)?)\W*(?:dass\s+)?", "", " ".join(next((z for z in text.split("\n") if tage[0].group(0) in z), text).split()), flags=_re.I).strip(" .*-")
+                it = _item_new("reminder", w.timestamp(), _eg_gross(eg_nebensatz(was, text))[:140], dev)
+                return {"handled": True, "item": it, "say": f"Ich erinnere Sie {_eg_am(_fmt_when(w, now))}: {it['text']}."}
         for text in l:
             saetze = [z for z in _re.split(r"(?<=[a-zäöüß)][.!?])\s+|\n", text) if _re.search(r"\b\d{1,2}[:.]\d\d\b|\b\d{1,2}\s*uhr\b|\bum\s+(?:halb\s+)?(?:\d|" + _NUMW.strip("()") + r")", z, _re.I)]
             if len(saetze) != 1:
@@ -149290,7 +149338,7 @@ def eg_daran(text: str, dev: str) -> str:
         c = " ".join(str(m["content"]).split())
         if c.lower() != gleich and len(c) > 5 and not any(x.match(c) for x in (_EG_MERK, _EG_MIT_DAS, _EG_DANKE, _EG_LASS)) and not _re.search(r"\berinner\w*\s+mich\b|\bweck\w*\s+mich\b|\b(?:timer|wecker)\b", c, _re.I):
             c = _re.sub(r"^(?:ich|wir)\s+(?:muss|m(?:ü|ue)ssen|soll|sollte|will|wollte|darf)\s+(?:(?:noch|heute|morgen|unbedingt|mal|nicht\s+vergessen)\s+)*", "", c.strip(" .!?"), flags=_re.I)
-            c = eg_kern(_re.sub(r"^(?:nicht\s+vergessen\W+)", "", c, flags=_re.I))
+            c = eg_kern(_re.sub(r"^(?:nicht\s+vergessen\W+|(?:neue\s+)?(?:notiz|aufgabe)\s*:\s*)", "", c, flags=_re.I))
             return (c[:1].upper() + c[1:])[:160]
     return ""
 
@@ -149352,6 +149400,9 @@ def eg_wann_antwort(t: str, dev: str, eben: dict) -> dict | None:
     if len(t) > 60 or t.endswith("?"):
         return None
     now, low = _eg_jetzt(), t.lower().strip(" .!")
+    if _re.match(r"(?:jarvis\W+)?(?:bitte\s+)?(?:ruf|schalt|spiel|zeig|(?:ö|oe)ffne|schlie(?:ß|ss)|such|fahr|schreib|schick|buch|trag|notier|start|lies)\w*\b", low):
+        _eg_getan.pop(dev, None)   # „Ruf mich in 10 Minuten an“ ist ein neuer Wunsch, nicht die Zeit für die Erinnerung davor
+        return None
     if eben.get("woran"):
         wann = _parse_when(low, now)
         t = (eg_ohne_zeit(t) if wann else t).strip(" .,!")
@@ -149769,9 +149820,9 @@ _EL_LISTE = r"(?:(?:die|der|den|meine[rn]?|unsere[rn]?)\s+)?(?:einkaufs?(?:liste
 _EL_VERB = r"(?:setz|schreib|pack|tu|f(?:ü|ue)g|trag|notier|mach|nimm)\w*"
 _EL_ADD = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?" + _EL_VERB + r"\s+(?:mir\s+|uns\s+|bitte\s+|mal\s+|noch\s+)*(?:auf|zu|in)\s+" + _EL_LISTE + r"\s*[:,]?\s+(?:noch\s+|bitte\s+)*(?P<w>.{2,160}?)(?:\s+(?:hinzu|dazu|drauf|auf|ein))?\W*$", _re.I)
 _EL_ADD2 = _re.compile(r"^\W*(?:jarvis\W+)?einkaufs?(?:liste|zettel)\s*[:,]?\s+(?P<w>(?!f(?:ü|ue)r\b|leer|l(?:ö|oe)sch|zeig|an\b|auf\b|von\b|vor|bitte\W*$).{2,120}?)(?:\s+(?:hinzuf(?:ü|ue)gen|dazu|drauf|eintragen))?\W*$", _re.I)
-_EL_LEER = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:(?:leer|l(?:ö|oe)sch|r(?:ä|ae)um|hak)\w*\s+(?:bitte\s+)?(?:die\s+(?:ganze|komplette)\s+|alles\s+(?:auf|von)\s+)?" + _EL_LISTE + r"(?:\s+(?:leer|ab|aus|auf))?|mach\s+" + _EL_LISTE + r"\s+leer|" + _EL_LISTE + r"\s+(?:leeren|l(?:ö|oe)schen)|ich\s+habe?\s+alles\s+(?:ein)?gekauft)\W*$", _re.I)
+_EL_LEER = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:(?:leer|l(?:ö|oe)sch|r(?:ä|ae)um|hak)\w*\s+(?:bitte\s+)?(?:die\s+(?:ganze|komplette)\s+|alles\s+(?:auf|von)\s+)?" + _EL_LISTE + r"(?:\s+(?:leer|ab|aus|auf))?|mach\s+" + _EL_LISTE + r"\s+leer|" + _EL_LISTE + r"\s+(?:leeren|l(?:ö|oe)schen)|(?:ich\s+habe?\s+|wir\s+haben\s+)?(?:schon\s+)?alles\s+(?:ein)?gekauft)\W*$", _re.I)
 _EL_IST = _re.compile(r"^\W*(?:jarvis\W+)?(?:ist|sind|steht|stehen|habe?\s+(?:ich|wir))\s+(?:schon\s+|noch\s+|auch\s+)*(?P<w>.{2,40}?)\s+(?:schon\s+|noch\s+|auch\s+)*(?:auf\s+(?:" + _EL_LISTE + r"|der\s+liste)|drauf)\W*$", _re.I)
-_EL_FOLGE_ADD = _re.compile(r"^\W*(?:ach\s+|(?:ja|ok|okay)\W+)?(?:(?:und|auch|noch)\s+)*(?:(?:setz|schreib|pack|tu|f(?:ü|ue)g|trag|nimm)\w*\s+(?:auch\s+|noch\s+|bitte\s+)*(?P<a>.{2,60}?)\s+(?:dazu|drauf|hinzu|mit\s+(?:dazu|drauf)|auch)|(?:und|auch|noch)\s+(?:noch\s+|auch\s+)*(?P<b>[^\W\d_].{1,40}?|(?:\d+|zwei|drei|vier|f(?:ü|ue)nf|sechs)\s+.{2,40}?)|(?:wir|ich)\s+brauch\w*\s+(?:auch\s+|noch\s+)+(?P<c>.{2,60}?))\W*$", _re.I)
+_EL_FOLGE_ADD = _re.compile(r"^\W*(?:(?:ach|doch|ja|ok|okay)\W+)*(?:(?:und|auch|noch)\s+)*(?:(?:setz|schreib|pack|tu|f(?:ü|ue)g|trag|nimm)\w*\s+(?:auch\s+|noch\s+|bitte\s+)*(?P<a>.{2,60}?)\s+(?:dazu|drauf|hinzu|mit\s+(?:dazu|drauf)|auch)|(?:und|auch|noch)\s+(?:noch\s+|auch\s+)*(?P<b>[^\W\d_].{1,40}?|(?:\d+|zwei|drei|vier|f(?:ü|ue)nf|sechs)\s+.{2,40}?)|(?:wir|ich)\s+brauch\w*\s+(?:auch\s+|noch\s+)+(?P<c>.{2,60}?))\W*$", _re.I)
 _EL_FOLGE_ZEIG = _re.compile(r"^\W*(?:(?:und|ok|okay|gut|so)\W+)*(?:was\s+(?:steht|ist|haben\s+wir)\s+(?:(?:jetzt|noch|alles|da|denn)\s+)*(?:drauf|auf\s+der\s+liste)|was\s+(?:fehlt|brauch\w*\s+(?:ich|wir))\s+(?:(?:jetzt|noch|alles|denn|uns|mir)\s*)+|(?:zeig|lies)\w*\s+(?:mir\s+)?(?:mal\s+)?(?:die\s+(?:ganze\s+)?liste)(?:\s+vor)?)(?:\s+jetzt)?\W*$", _re.I)
 _EL_FOLGE_WEG = _re.compile(r"^\W*(?:(?:nein|ach|doch)\W+)*(?:(?:streich|l(?:ö|oe)sch|nimm|entfern)\w*\s+(?:bitte\s+)?(?:die|den|das)?\s*(?P<a>.{2,40}?)(?:\s+(?:wieder|runter|raus|weg|davon))*|(?P<b>[^\W\d_].{1,40}?)\s+(?:doch\s+nicht|brauch\w*\s+(?:ich|wir)\s+(?:doch\s+)?nicht(?:\s+mehr)?))\W*$", _re.I)
 _EL_FOLGE_AB = _re.compile(r"^\W*(?:(?:ich\s+)?habe?\s+(?:ich\s+)?(?:die\s+|den\s+|das\s+)?(?P<a>.{2,40}?)\s+(?:schon\s+)?(?:gekauft|geholt|besorgt)|(?P<b>[^\W\d_].{1,40}?)\s+habe?\s+ich(?:\s+schon)?(?:\s+(?:gekauft|geholt|besorgt))?|hake?\s+(?:die\s+|den\s+|das\s+)?(?P<c>.{2,40}?)\s+ab)\W*$", _re.I)
@@ -149855,7 +149906,7 @@ _RK_DOCH = _re.compile(_RK_VOR + r"(?:doch\s+(?:nicht|wieder)|lieber\s+(?:doch\s
 
 
 _RK_ALLE = _re.compile(_RK_VOR + r"(?:(?:stopp|stoppe|l(?:ö|oe)sch|beend|streich|entfern)\w*\s+(?:bitte\s+)?(?:sie\s+)?all?e(?:\s+(?:zwei|drei|davon))?|alle\s+(?:stoppen|l(?:ö|oe)schen|weg|beenden|aus))(?:\s+bitte)?\W*$", _re.I)
-_RK_LANGE = _re.compile(r"^\W*(?:und\s+|jarvis\W+)?(?:wie\s+lange\s+(?:(?:ist\s+(?:das|es)|dauert\s+(?:das|es))\s+)?noch(?:\s+(?:bis\s+dahin|denn))?|wann\s+ist\s+(?:das|es)(?:\s+(?:so\s?weit|denn))?)\W*$", _re.I)
+_RK_LANGE = _re.compile(r"^\W*(?:und\s+|jarvis\W+)?(?:wie\s+viel\s+zeit\s+(?:ist|bleibt|habe?)\s+(?:(?:mir|uns|ich|wir|da)\s+)*noch(?:\s+(?:drauf|drin|(?:ü|ue)brig))?|wie\s+lange\s+(?:(?:ist\s+(?:das|es)|dauert\s+(?:das|es))\s+)?noch(?:\s+(?:bis\s+dahin|denn))?|wann\s+ist\s+(?:das|es)(?:\s+(?:so\s?weit|denn))?)\W*$", _re.I)
 
 
 def _rk_stand() -> dict:
@@ -150899,6 +150950,11 @@ async def _sp_folge(t: str, dev: str) -> dict | None:
     """„Wie weit ist das Spiel?“, „Der Held soll schneller laufen“, „Es ruckelt“: meint das Spiel, um das es gerade geht."""
     if IS_PC or PREFS_UPSTREAM or len(t) > 300 or not _sp_an() or _SF_ANDERES.search(t):
         return None
+    if _ES_HOL.match(t) and (weg := next((x for x in SPIELE.alle() if x["id"] == (_sp_letzt.get(dev) or ("",))[0] and x.get("status") == "archiv"), None)) and time.time() - _sp_letzt[dev][1] < 1800:
+        SPIELE.archiv(weg["id"], False)
+        _sp_letzt[dev] = (weg["id"], time.time())
+        z = f"„{weg['titel']}“ ist wieder da, so wie vorher."
+        return {"handled": True, "say": z, "display": z}
     lst = [x for x in SPIELE.alle() if x.get("status") != "archiv"]
     if not lst:
         return None
@@ -150927,10 +150983,21 @@ async def _sp_folge(t: str, dev: str) -> dict | None:
         return sag(("Seit eben hat sich nichts geändert, ich bin aber dran. " if laeuft and z == (_eg_gesagt.get(dev) or ("", 0.0))[0] else "Ich arbeite noch daran. " if _EH_HAENGT.match(u) else "") + z)
     if _EH_KOSTEN.match(u) and (code_cfg()["ki"] in ("sparsam", "lokal") or not _code_bezahl_kis()):
         return sag(f"Nein, „{s['titel']}“ baut das lokale Modell auf deinem Server, das kostet nichts.")
+    if laeuft and nah and _EH_ABBRUCH.match(u):   # „Bau mir ein RPG“ – „Doch nicht“
+        u = "Stopp das"
+    if _re.match(_SF_VOR + r"wie\s+hei(?:ß|ss)t\s+(?:es|das)\W*$", u, _re.I):
+        return sag(f"Es heißt „{s['titel']}“. Mit „Nenn es …“ gebe ich ihm einen anderen Namen.")
+    if (m := _EH_NENNEN.match(_re.sub(r"\s+", " ", u.replace("“", "").replace("„", "")))) and not _re.match(r"(?:mir|uns|bitte|mal|nicht|den|die|das|einen?)\b", m.group("n"), _re.I):
+        alt, neu = s["titel"], m.group("n").strip(" \"'")[:60]
+        _kv_set("spiele_name", {**dict(list((_kv_get("spiele_name", {}) or {}).items())[-60:]), s["id"]: neu})
+        SPIELE.save(s)
+        return sag(f"„{alt}“ heißt jetzt „{s['titel']}“.")
+    if _SF_WIE.match(u) and laeuft and not s.get("version"):
+        return sag(f"Das steht noch nicht fest. {_sp_zeile(s)} Dann nenne ich dir auch die Steuerung.")
     if _SF_WIE.match(u) and s.get("version") and (z := _sp_regeln(s)):
         return sag(f"„{s['titel']}“: {z}")
     if (laeuft or s.get("version")) and not _EH_NICHT.search(u) and (m := _EH_WUNSCH.match(u)):
-        w = f"{m.group('a')} {m.group('av')}" if m.group("a") else m.group("b") or ("Ohne " + _re.sub(r"^(?:de[mnr]|die|das)\s+", "", m.group("c"), flags=_re.I) if m.group("c") else m.group("d"))
+        w = f"{m.group('a')} {m.group('av')}" if m.group("a") else m.group("b") or m.group("e") or ("Ohne " + _re.sub(r"^(?:de[mnr]|die|das)\s+", "", m.group("c"), flags=_re.I) if m.group("c") else m.group("d"))
         if not laeuft:
             spiel_aendern(s["id"], w[:300])
             return sag(f"Ich ändere „{s['titel']}“: „{w[:120]}“. Bis dahin kannst du die jetzige Version weiterspielen.")
@@ -150943,7 +151010,7 @@ async def _sp_folge(t: str, dev: str) -> dict | None:
             return sag(f"Notiert. Sobald der laufende Schritt an „{s['titel']}“ fertig ist, mache ich es leichter.")
         spiel_aendern(s["id"], t)
         return sag(f"Ich mache „{s['titel']}“ leichter und melde mich. Bis dahin kannst du die jetzige Version weiterspielen.")
-    if _SF_START.match(u) or _ES_SEHEN.match(u) or _ES_LINK.match(u):
+    if _SF_START.match(u) or _re.match(_SF_VOR + r"zeig\w*\s+(?:mal\s+|es\s+)?her\W*$", u, _re.I) or _ES_SEHEN.match(u) or _ES_LINK.match(u):
         return sag(f"Ich öffne „{s['titel']}“, viel Spaß." + (" Die Änderung ist noch in Arbeit." if laeuft else ""), show=_sp_show("spiel", s["id"])) if s.get("version") else sag(_sp_zeile(s))
     if not frage and _SF_STOPP.match(u):
         if not laeuft:
