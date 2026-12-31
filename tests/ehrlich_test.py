@@ -548,6 +548,9 @@ async def main():
     check(h.ziel_folge("Mach den Bericht nochmal", [{"role": "user", "content": "Hallo"}, {"role": "assistant", "content": "Hallo."}]).get("neu") == "Bericht über Bienen schreiben", "„Mach X nochmal“ wiederholt das Gescheiterte")
     for satz in ("Wann ist die Pizza fertig?", "Mach die Musik aus", "Stopp die Musik", "Ich brauche bis morgen neue Schuhe", "Funktioniert der Drucker?"):
         check(await h._eg_benannt(satz, DEV) is None, f"„{satz}“ ist kein Auftrag und kein Gedanke")
+    s = [await frag(q) or "" for q in ("Was ist aus den Wanderwegen geworden?", "Wie lange brauchst du dafür?", "Was ist mit dem Preisvergleich?")]
+    check("Brocken" in s[0] and "Fahrräder" in s[1] and "Fahrräder" in s[2], f"Nachfragen zu Gedanken ohne feste Worte: {s}")
+    check(await h._eg_benannt("Was ist aus Bayern geworden?", DEV) is None and h.eg_umformen("Was ist aus Bayern geworden?", DEV) is None, "Unbekannte Namen beantwortet die KI")
     gestoppt, alt_stop = [], h.tasks_stop
 
     async def stop(tid):
@@ -1613,10 +1616,33 @@ async def main():
     await frag("Einkaufsliste Nudeln")
     s = [await frag(q) or "" for q in ("Sind Nudeln auf der Liste?", "Ist Käse auf der Liste?", "Und was steht jetzt drauf?")]
     check(s[0].startswith("Ja") and s[1].startswith("Nein") and "Nudeln" in s[2], f"Fragen zur Liste: {s}")
+    zettel.clear()
+    for q, soll in (("Setz Mehl auf die Einkaufsliste", ["Mehl"]), ("Kannst du noch Hefe dazu tun?", ["Mehl", "Hefe"]), ("Und zwei Gläser Senf", ["Mehl", "Hefe", "2 Gläser Senf"]), ("Eigentlich brauche ich drei", ["Mehl", "Hefe", "3 Gläser Senf"]),
+                    ("Ersetze Hefe durch Backpulver", ["Mehl", "3 Gläser Senf", "Backpulver"]), ("Kannst du das Licht wieder ausmachen?", ["Mehl", "3 Gläser Senf", "Backpulver"]), ("Ich habe alles außer Senf gekauft", ["3 Gläser Senf"]), ("Alles außer Sekt gekauft", ["3 Gläser Senf"])):
+        s = await frag(q)
+        check(zettel == soll, f"Liste, „{q}“: {s} {zettel}")
     h.ek_da, h.ek_machen = alt_ek
     h._eg_einkauf_t.clear()
     s = [await frag(q) or "" for q in ("Mach mir eine Notiz Reifen wechseln", "Zeig meine Notizen", "Aufgabe Dachboden aufräumen", "Was muss ich noch machen?")]
     check("Notiert" in s[0] and "Reifen wechseln" in s[1] and "Aufgabe notiert" in s[2] and "Dachboden" in s[3], f"Notiz und Aufgabe ohne Doppelpunkt: {s}")
+
+    # ---- Datum, Wurzel, Notiz mit halbem Wort ----
+    h._eg_tagesfrage.clear()
+    s = [await frag(q) or "" for q in ("Welcher Tag ist heute?", "Und morgen?", "Welcher Tag ist heute?", "Und gestern?", "Was ist 30 mal 30?", "Und die Wurzel daraus?")]
+    mo, ge = ((h._eg_jetzt() + dt.timedelta(days=n)).strftime("%d.%m.%Y") for n in (1, -1))
+    check(mo in s[1] and ge in s[3] and "30" in s[5], f"„Und morgen?“, „Und gestern?“, „Und die Wurzel daraus?“: {s}")
+    await frag("Notiz: Der Fahrradschlüssel hängt im Flur")
+    s = await frag("Lösch die Notiz mit dem Schlüssel") or ""
+    check("Fahrradschlüssel" in s, f"„Schlüssel“ findet auch „Fahrradschlüssel“: {s}")
+
+    # ---- Höflich gefragt und kurz nachgelegt ----
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Erinner mich morgen um 9 an den Optiker", "Schieb das auf 10", "Kannst du das auf 11 Uhr schieben?", "Wann war das nochmal?")]
+    check(len(offen()) == 1 and uhr(offen()[0]) == "11:00" and "11:00" in s[3], f"„Schieb das auf 10“, „Kannst du das auf 11 Uhr schieben?“: {s}")
+    check(await frag("Noch eine Frage zum Optiker morgen") is None and len(offen()) == 1, "„Noch eine Frage …“ ist keine Erinnerung")
+    s = [await frag(q) or "" for q in ("Und noch eine für die Sperrmüllabfuhr übermorgen um 7", "Noch eine: Fenster zu um 23:30 Uhr", "Lösch die letzte", "Lösch die zweite")]
+    check(sorted(x["text"] for x in offen()) == ["Optiker", "Sperrmüllabfuhr"] and "Fenster" in s[2], f"„Noch eine …“ legt an, „Lösch die letzte“ nimmt die eben: {s} {[x['text'] for x in offen()]}")
+    h._q("UPDATE items SET state='cancelled'")
 
     # ---- Einträge beim Namen ----
     for q in ("Erinnere mich morgen um 9 an den Braten", "Erinnere mich morgen um 14 Uhr an den Anruf", "Erinnere mich alle zwei Wochen montags an den Papiermüll"):
