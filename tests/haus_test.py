@@ -50,7 +50,9 @@ def haus():
             e("climate.wz", "Wohnzimmer Heizung", "heat", temperature=20, current_temperature=19.2, min_temp=5, max_temp=30, hvac_modes=["off", "heat"]),
             e("cover.wz", "Wohnzimmer Rollladen", "open"), e("cover.sz", "Schlafzimmer Rollladen", "closed"), e("cover.garage", "Garage Tor", "closed", device_class="garage"),
             e("binary_sensor.haustuer", "Haustür", "off", device_class="door"), e("lock.haustuer", "Haustür Schloss", "locked"),
-            e("media_player.wz", "Wohnzimmer Lautsprecher", "playing"), e("switch.kaffee", "Kaffeemaschine", "off"), e("switch.tv", "Fernseher", "on")]
+            e("media_player.wz", "Wohnzimmer Lautsprecher", "playing"), e("switch.kaffee", "Kaffeemaschine", "off"), e("switch.tv", "Fernseher", "on"),
+            e("sensor.fenster_akku", "Fenstersensor Akku", "12", device_class="battery"), e("sensor.uhr_akku", "Uhr Akku", "80", device_class="battery"),
+            e("person.anna", "Anna", "home"), e("person.ben", "Ben", "not_home")]
 
 
 STATES, RUFE = [], []
@@ -156,6 +158,9 @@ async def main():
         check([x[1] for x in r] == [[tv("off"), kaffee("on")], [kaffee("off"), tv("off")], [(an, ["light.flur"], {}), kaffee("on")], []], f"Zwei Geräte mit eigenem Namen, halb Verstandenes schaltet nichts: {r}")
         r = await spiel("Ich mach das Licht selber aus", "Gestern war das Licht im Kino aus", "Ich habe das Licht ausgemacht", "Zieh die Schuhe aus", "Wie stelle ich die Heizung sparsam ein")
         check(not any(x[1] for x in r), f"Erzählen ist kein Auftrag: {r}")
+        # Akkus und wer zu Hause ist
+        r = await spiel("Welcher Akku ist leer?", "Sind alle Akkus voll?", "Wer ist zuhause?", "Wer ist unterwegs?", "Wer ist Ben?")
+        check(all("Fenstersensor 12 %" in x[0] and "Uhr" not in x[0] for x in r[:2]) and "Zu Hause: Anna" in r[2][0] and "Unterwegs: Ben" in r[3][0] and "Unterwegs" not in str(r[4][0]) and not any(x[1] for x in r), f"Akkus und Anwesenheit: {r}")
         # Zeit
         h._kv_set("haus_geplant", [])
         r = await spiel("Schalt den Fernseher um 23:59 Uhr aus", "Schalte in 10 Minuten das Licht in der Küche an", "Welche Schaltungen sind geplant?", "Schaltung abbrechen")

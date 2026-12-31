@@ -246,7 +246,10 @@ async def main():
             check("noch in Arbeit" in r.get("say", ""), f"„{satz}“: ehrlicher Stand ({r.get('say')})")
         r = await sag("Der Held soll schneller laufen")
         check("Notiert" in r.get("say", "") and h._sp_danach(s2["id"]), f"Wunsch während des Baus wird gemerkt ({r.get('say')})")
-        for satz in ("Mach das Licht aus", "Der Wecker soll um 7 klingeln", "Die Heizung soll wärmer sein", "Wie wird das Wetter?", "Die Einkaufsliste soll leer sein", "Bau mir ein Spiel", "Wann ist das Spiel Bayern gegen Dortmund?"):
+        for satz, teil in (("Und jetzt?", "noch in Arbeit"), ("Du hängst", "arbeite noch daran"), ("Kannst du noch einen Endgegner einbauen?", "Notiert"), ("Vergiss das mit den Fallen", "Ohne Fallen")):
+            r = await sag(satz)
+            check(teil in r.get("say", ""), f"„{satz}“ während des Baus ({r.get('say')})")
+        for satz in ("Mach das Licht aus", "Vergiss das mit dem Termin", "Der Wecker soll um 7 klingeln", "Die Heizung soll wärmer sein", "Wie wird das Wetter?", "Die Einkaufsliste soll leer sein", "Bau mir ein Spiel", "Wann ist das Spiel Bayern gegen Dortmund?"):
             check(await h._sp_folge(satz, "pc") is None, f"„{satz}“ meint nicht das Spiel")
         tor.set()
         for _ in range(200):
@@ -258,9 +261,11 @@ async def main():
         for satz, teil in (("Ist das Spiel fertig?", "ist fertig"), ("Wo finde ich das Spiel?", "Ich öffne"), ("Das Spiel ist langweilig", "anders machen"), ("Macht Spaß", "freut mich")):
             r = await sag(satz)
             check(teil in r.get("say", ""), f"„{satz}“ ({r.get('say')})")
+        r = await sag("Wie spielt man das?")
+        check("Steuerung: WASD" in r.get("say", "") and "Schätze" in r.get("say", ""), f"„Wie spielt man das?“ nennt Ziel und Tasten ({r.get('say')})")
         r = await sag("Mach das rückgängig")
         check("wie in Version 1" in r.get("say", ""), f"zurück auf die Version davor ({r.get('say')})")
-        for satz, teil in (("Es ruckelt", "Behebe"), ("Der Held läuft viel zu langsam", "zu langsam"), ("Mach mehr Monster rein", "mehr Monster"), ("Ich kann nicht springen", "Behebe")):
+        for satz, teil in (("Es ruckelt", "Behebe"), ("Der Held läuft viel zu langsam", "zu langsam"), ("Mach mehr Monster rein", "mehr Monster"), ("Ich kann nicht springen", "Behebe"), ("Ich sterbe immer", "zu schwer")):
             n = len(gefragt)
             r = await sag(satz)
             for _ in range(200):
