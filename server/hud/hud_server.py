@@ -145210,6 +145210,23 @@ def _kiapi_klar_setzen(kid: str, key: str | None) -> None:
     _secrets_save(s)
 
 
+_kiapi_klar_da: set = set()   # Kennungen, deren Klartext sicher schon gespeichert ist (spart das Nachsehen bei jeder Anfrage)
+
+
+def _kiapi_klar_lernen(kid: str, key: str) -> None:
+    """Ältere Schlüssel (vor dem 31.12.2026, nur als Hash gespeichert) werden kopierbar, sobald sie das nächste Mal benutzt werden:
+    der Aufrufer schickt den Schlüssel ja mit, und er hat gerade zum Hash gepasst (Sven 31.12.2026)."""
+    if kid in _kiapi_klar_da:
+        return
+    try:
+        klar = _secrets_load().get("ki_api_klar")
+        if not (isinstance(klar, dict) and klar.get(kid) == key):
+            _kiapi_klar_setzen(kid, key)
+        _kiapi_klar_da.add(kid)
+    except Exception as exc:  # noqa: BLE001 - die Anfrage selbst darf daran nie scheitern
+        print(f"[Jarvis] KI-Schlüssel merken ging nicht: {_err_name(exc)}", flush=True)
+
+
 def kiapi_kopie(kid: str) -> dict:
     e = next((x for x in _kiapi_keys() if x["id"] == kid), None)
     if not e:
@@ -145217,7 +145234,7 @@ def kiapi_kopie(kid: str) -> dict:
     klar = _secrets_load().get("ki_api_klar")
     key = str((klar if isinstance(klar, dict) else {}).get(kid) or "")
     if not key or not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), e["hash"]):
-        return {"ok": False, "msg": f"„{e['name']}“ ist älter und lässt sich nicht mehr anzeigen. Bitte widerrufen und neu anlegen, der neue lässt sich dann immer kopieren."}
+        return {"ok": False, "msg": f"„{e['name']}“ ist älter, Jarvis kennt bisher nur seinen Prüfwert. Er gilt weiter. Sobald er das nächste Mal benutzt wird, merkt Jarvis ihn sich, dann geht „Kopieren“."}
     return {"ok": True, "key": key, "msg": f"„{e['name']}“ kopiert."}
 
 
@@ -145228,6 +145245,7 @@ def kiapi_weg(kid: str) -> dict:
         return {"ok": False, "msg": "Diesen Schlüssel gibt es nicht mehr."}
     _kv_set("ki_api_keys", [x for x in k if x["id"] != kid])
     _kiapi_klar_setzen(kid, None)
+    _kiapi_klar_da.discard(kid)
     event(f"KI-Schlüssel widerrufen: {e['name']}")
     return {"ok": True, "msg": f"„{e['name']}“ ist widerrufen und gilt ab sofort nicht mehr."}
 
@@ -145277,6 +145295,7 @@ def _kiapi_wer(request: Request) -> dict | JSONResponse:
             _kiapi["falsch"].clear()
         _kiapi["falsch"][ip] = [*f, now]
         return _kiapi_fehler(401, "Schlüssel falsch oder widerrufen.", "authentication_error")
+    _kiapi_klar_lernen(e["id"], a[7:].strip())
     return e
 
 

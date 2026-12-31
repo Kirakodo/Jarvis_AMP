@@ -259,7 +259,12 @@ async def main():
         s0 = h._secrets_load(); h._secrets_save({**s0, "ki_api_klar": {}})
         r3 = (await c.post("/j/ki/keys", json={"aktion": "kopie", "id": kk["id"]})).json()
         check(not r3["ok"] and "key" not in r3 and not (await c.get("/j/ki/keys")).json()["keys"][0]["kopie"], "älterer Schlüssel ohne Klartext: klare Absage")
-        h._secrets_save(s0)
+        # ein älterer Schlüssel gilt weiter und wird kopierbar, sobald er benutzt wird
+        h._kiapi_klar_da.clear()
+        check((await fremd.get("/api/ki/v1/models", headers={"Authorization": "Bearer " + key})).status_code == 200, "älterer Schlüssel gilt weiter")
+        r4 = (await c.post("/j/ki/keys", json={"aktion": "kopie", "id": kk["id"]})).json()
+        check(r4["ok"] and r4["key"] == key and (await c.get("/j/ki/keys")).json()["keys"][0]["kopie"], "nach der Benutzung lässt er sich kopieren")
+        check((await fremd.get("/api/ki/v1/models", headers={"Authorization": "Bearer " + key[:-1] + "x"})).status_code == 401 and h._secrets_load()["ki_api_klar"] == {kk["id"]: key}, "ein falscher Schlüssel wird nie gemerkt")
         hd = {"Authorization": "Bearer " + key}
         check((await fremd.get("/api/ki/v1/models", headers=hd)).json()["data"][0]["id"] == "jarvis", "Modell-Liste mit Schlüssel")
         check((await fremd.get("/api/ki/v1/models")).status_code == 401 and (await fremd.get("/j/status", headers=hd)).status_code == 401, "ohne Schlüssel nichts, Schlüssel öffnet sonst nichts")

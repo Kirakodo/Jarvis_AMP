@@ -11170,8 +11170,8 @@ const KIAPI = {
     try {
       const r = await fetch("/j/ki/keys", { cache: "no-store" }); if (!r.ok) throw 0; const E = escapeHtml, d = await r.json();
       $("#kiapi-cm").textContent = location.origin.replace(/^http:/, "https:") + "/api/ki/v1" + (d.pin ? "#" + d.pin : "");
-      box.innerHTML = d.keys.map(k => `<div class="kiapi-z"><span><b>${E(k.name)}</b><small>endet auf ${E(k.ende)} · ${k.zuletzt ? `${k.zahl}-mal benutzt, zuletzt ${ago(k.zuletzt).replace(/^(?!gerade)/, "vor ")}` : "noch nicht benutzt"}</small></span>
-        <span class="kiapi-k"><button class="small-btn" data-act="kiapi-kopie" data-id="${E(k.id)}"${k.kopie ? "" : ` title="Älterer Schlüssel: lässt sich nicht mehr anzeigen"`}>Kopieren</button><button class="small-btn" data-act="kiapi-weg" data-id="${E(k.id)}">Widerrufen</button></span></div>`).join("") || `<p class="hint">Noch kein Schlüssel angelegt.</p>`;
+      box.innerHTML = d.keys.map(k => `<div class="kiapi-z"><span><b>${E(k.name)}</b><small>endet auf ${E(k.ende)} · ${k.zuletzt ? `${k.zahl}-mal benutzt, zuletzt ${ago(k.zuletzt).replace(/^(?!gerade)/, "vor ")}` : "noch nicht benutzt"}${k.kopie ? "" : " · kopierbar nach der nächsten Benutzung"}</small></span>
+        <span class="kiapi-k"><button class="small-btn" data-act="kiapi-kopie" data-id="${E(k.id)}"${k.kopie ? "" : ` title="Älterer Schlüssel: geht, sobald er das nächste Mal benutzt wurde"`}>Kopieren</button><button class="small-btn" data-act="kiapi-weg" data-id="${E(k.id)}">Widerrufen</button></span></div>`).join("") || `<p class="hint">Noch kein Schlüssel angelegt.</p>`;
     } catch { box.innerHTML = `<p class="hint">Nur mit Verbindung zum Server.</p>`; }
   },
   async click(b) {
