@@ -19,5 +19,14 @@ var LATE; eval(s.slice(a, e + 3).replace("const LATE =", "LATE ="));
   netzWeg = false; server.push({ id: "b2", ts: 2, q: "y", text: "Antwort B", ok: true }); await LATE.fetch(); await 0;
   ok(history.map(m => m.content).join() === "Antwort A,Antwort B" && !server.length, "danach nichts doppelt und nichts verloren: " + history.map(m => m.content));
   server = [{ ts: 3, q: "z", text: "Ohne Kennung", ok: true }]; await LATE.fetch(); ok(history.length === 3, "alter Eintrag ohne Kennung kommt an");
+  // „Sprich langsamer“, „Sprich lauter“: dieselben Werte wie im Stimm-Labor, in deren Grenzen
+  const h0 = s.indexOf("const HUDCMD = {"), h1 = s.indexOf("\n};", h0);
+  var HUDCMD, gespeichert = 0; const saveSettings = () => { gespeichert++; }, applyFx = () => {};
+  eval(s.slice(h0, h1 + 3).replace("const HUDCMD =", "HUDCMD ="));
+  settings = { fx: { tempo: 1, volume: 0.9, pitch: 0.9 } };
+  HUDCMD.run("sprich_langsamer"); HUDCMD.run("stimme_lauter");
+  ok(settings.fx.tempo === 0.88 && settings.fx.volume === 1.1 && settings.fx.pitch === 0.9 && gespeichert === 2, "Tempo und Lautstärke der Stimme: " + JSON.stringify(settings.fx));
+  for (let i = 0; i < 12; i++) { HUDCMD.run("sprich_schneller"); HUDCMD.run("stimme_leiser"); }
+  ok(settings.fx.tempo === 1.4 && settings.fx.volume === 0.2, "bleibt in den Grenzen der Regler: " + JSON.stringify(settings.fx));
   console.log(fehler.length ? "FEHLER:\n- " + fehler.join("\n- ") : "ALLES OK"); process.exit(fehler.length ? 1 : 0);
 })();

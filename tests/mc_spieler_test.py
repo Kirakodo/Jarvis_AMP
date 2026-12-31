@@ -353,6 +353,10 @@ async def grenzen():
         return "weiter"
     frisch()
     alt, h._mcs_prev_phase2 = h._mcs_prev_phase2, davor
+
+    async def liste_da(*_a, **_k):   # mit Einkaufsliste geht der Satz weiter an Home Assistant; ohne sagt Jarvis, dass keine verbunden ist (ehrlich_test)
+        return True
+    h.ek_da = liste_da
     for t in ("Kicke Peter", "Banne Spam", "Entsperre Handy", "Sperre Max2", "Wer spielt heute Abend Fußball?", "Setz Milch auf die Einkaufsliste"):
         check(await sag(t) == "weiter", f"nicht verwechselt: „{t}“")
     check(await sag("Kicke Max", "discord") == "weiter", "„Kicke Max“ in Discord meint den Discord-Server")

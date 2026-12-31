@@ -17255,6 +17255,12 @@ const HUDCMD = {
       else if (a === "still") stopSpeaking();
       else if (a === "stumm_an") setTimeout(() => QC.voice(false), 2500);   // Bestätigung noch aussprechen lassen
       else if (a === "stumm_aus") QC.voice(true);
+      else if (a === "sprich_langsamer" || a === "sprich_schneller" || a === "stimme_leiser" || a === "stimme_lauter") {   // dieselben Werte wie die Regler im Stimm-Labor, gelten schon für die Bestätigung
+        const [k, um, lo, hi] = a.startsWith("sprich") ? ["tempo", 0.12, 0.7, 1.4] : ["volume", 0.2, 0.2, 1.5], v = +(settings.fx?.[k] ?? 1);
+        settings.fx = { ...(settings.fx || {}), [k]: Math.min(hi, Math.max(lo, +(v + (/schneller|lauter/.test(a) ? um : -um)).toFixed(2))) };
+        if (typeof applyFx === "function") applyFx();
+        saveSettings();
+      }
       else if (a === "zuhoeren_aus") setTimeout(() => QC.wake(false), 2500);
       else if (a === "zuhoeren_an") QC.wake(true);
       else if (a === "toene_aus") QC.sfx(false);

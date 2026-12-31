@@ -233,10 +233,12 @@ async def main():
     vorher.clear()
     nicht = ["Ruf mich an", "Ruf mich in 20 Minuten an", "Ruf die Daten an", "Erinnere mich morgen Mama anrufen", "Ich muss noch Mama anrufen", "Ruf mich an wenn die Waschmaschine fertig ist",
              "Setz Zahnarzt anrufen auf die Liste", "Wo ist mein Schlüssel?", "Wie lange dauert der Film?", "Wann ist der nächste Termin?", "Mein Mann ist krank", "Wie lange hat das Fenster offen gestanden?",
-             "Wann hat die Bahn Verspätung?", "Wie weit bist du?", "Zeig mir neue Mails", "Neue Folgen von meinen Serien", "Was steht in meinem OneDrive?", "Mach Musik an", "Wo ist der nächste Termin?"]
+             "Wann hat die Bahn Verspätung?", "Zeig mir neue Mails", "Neue Folgen von meinen Serien", "Was steht in meinem OneDrive?", "Mach Musik an", "Wo ist der nächste Termin?"]
     for t in nicht:
         r = await sag(t)
         check(r == "" and vorher[-1:] == [t], f"bleibt beim bisherigen Weg: {t} {r}")
+    r = await sag("Wie weit bist du?")   # keine Entfernung, sondern der eigene Stand: nicht an Google, und ohne laufende Arbeit eine ehrliche Antwort
+    check(vorher[-1:] == ["Wie weit bist du?"] and "arbeite ich an nichts" in r, f"„Wie weit bist du?“ fragt nach Jarvis, nicht nach einer Strecke: {r}")
     check("0170 2223334" in await sag("Wie ist die Nummer von Mama?") and "thomas@" in await sag("Mailadresse von Tommi"), "Nummer und Mail nachschlagen")
     r = await sag("Wer hat bald Geburtstag?")
     check("Petra Müller" in r and f"{geb.year - 1960}" in r, f"Geburtstage: {r}")
