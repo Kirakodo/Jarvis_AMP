@@ -548,6 +548,9 @@ async def main():
     check(h.ziel_folge("Mach den Bericht nochmal", [{"role": "user", "content": "Hallo"}, {"role": "assistant", "content": "Hallo."}]).get("neu") == "Bericht über Bienen schreiben", "„Mach X nochmal“ wiederholt das Gescheiterte")
     for satz in ("Wann ist die Pizza fertig?", "Mach die Musik aus", "Stopp die Musik", "Ich brauche bis morgen neue Schuhe", "Funktioniert der Drucker?"):
         check(await h._eg_benannt(satz, DEV) is None, f"„{satz}“ ist kein Auftrag und kein Gedanke")
+    s = [await frag(q) or "" for q in ("Was ist aus den Wanderwegen geworden?", "Wie lange brauchst du dafür?", "Was ist mit dem Preisvergleich?")]
+    check("Brocken" in s[0] and "Fahrräder" in s[1] and "Fahrräder" in s[2], f"Nachfragen zu Gedanken ohne feste Worte: {s}")
+    check(await h._eg_benannt("Was ist aus Bayern geworden?", DEV) is None and h.eg_umformen("Was ist aus Bayern geworden?", DEV) is None, "Unbekannte Namen beantwortet die KI")
     gestoppt, alt_stop = [], h.tasks_stop
 
     async def stop(tid):
@@ -1153,6 +1156,26 @@ async def main():
         except RuntimeError as exc:
             fehl.append(str(exc))
     check("gehe(3);" in fehl[0] and "Am ähnlichsten" not in fehl[1] and "kommt in der Datei nicht vor" in fehl[1] and "schon in der Datei" in fehl[2], f"Sonst steht die gemeinte Stelle gleich dabei: {fehl}")
+    check("Zeilennummern" in fehl[1] and '"von"' in fehl[1], "Nach einem Fehlschlag steht der einfache Weg über Zeilennummern dabei")
+    (aw / "f.js").write_text("let a = 1;\nfunction eins() {\n    if (a) { log('}'); }\n}\n\nfunction zwei() {\n    eins(); // } Ende\n    log(`${a}`);\n}\nzwei();\n", encoding="utf-8")
+    h.code_aendern("genau", "f.js", "function zwei() {\n    falsch_erinnert();\n    noch_was();\n}", "function zwei() {\n    eins();\n    male();\n}")
+    s = (aw / "f.js").read_text(encoding="utf-8")
+    check(s.endswith("}\n\nfunction zwei() {\n    eins();\n    male();\n}\nzwei();\n") and "log('}')" in s, f"Falsch erinnerter alter Text, aber klar dieselbe Funktion: sie wird ersetzt: {s!r}")
+    s0, fehl = s, []
+    for x, y in (("function zwei() {\n    falsch();\n}\nstart();", "function zwei() {\n    male();\n}"), ("function drei() {\n    a();\n}", "function drei() {\n    b();\n}"), ("function zwei() {\n    falsch();\n}", "function zwei() {\n    male();\n")):
+        try:
+            h.code_aendern("genau", "f.js", x, y)
+            fehl.append("geändert")
+        except RuntimeError:
+            fehl.append("")
+    check(not any(fehl) and (aw / "f.js").read_text(encoding="utf-8") == s0, f"Ist es nicht eindeutig, bleibt die Datei, wie sie ist: {fehl}")
+    s = await h._code_do("genau", "aendern", {"pfad": "f.js", "von": 3, "bis": "3", "neu": "    3      log(a);"})
+    check((aw / "f.js").read_text(encoding="utf-8").startswith("let a = 1;\nfunction eins() {\n    log(a);\n}\n") and "3      log(a);" in s, f"Ändern mit Zeilennummern: {s}")
+    try:
+        s = await h._code_do("genau", "aendern", {"pfad": "f.js", "von": 3, "bis": 99, "neu": "x"})
+    except RuntimeError as exc:
+        s = str(exc)
+    check("gibt es nicht" in s, f"Zeilen außerhalb der Datei: {s}")
     (aw / "b.js").write_text("  a();\n  b();\nx();\n    a();\n    b();\n", encoding="utf-8")
     try:
         h.code_aendern("genau", "b.js", "a();\n b();", "c();")
@@ -1246,7 +1269,7 @@ async def main():
     for q, z in (("Wie viele Zeilen Code sind das?", "Code in"), ("Welches Modell benutzt du dafür?", "lokale Modell"), ("Mach ein Backup davon", "als ZIP"), ("Kann ich das online stellen?", "Webspace"), ("Hör auf zu programmieren", "programmiere ich nichts")):
         s = await dazu(q, "fertig")
         check(z in s, f"„{q}“: {s}")
-    for q, ja in (("Programmier mir eine Zitateseite", True), ("Bau mir eine bunte Vereinsseite", True), ("Bau mir eine Rückseite für das Regal", False), ("Welche Buchseite war das?", False)):
+    for q, ja in (("Programmier mir eine Zitateseite", True), ("Bau mir eine bunte Vereinsseite", True), ("Bau mir eine Rückseite für das Regal", False), ("Schreib mir eine Titelseite für das Referat", False), ("Welche Buchseite war das?", False)):
         check(bool(h._EG_BAU_WEB.search(q)) == ja, f"„{q}“: {'eigene Seite' if ja else 'keine Webseite'}")
     s = await dazu("Das war nicht das, was ich wollte", "fertig")
     check("anders machen" in s, f"Nicht das Gewünschte: {s}")
@@ -1613,10 +1636,33 @@ async def main():
     await frag("Einkaufsliste Nudeln")
     s = [await frag(q) or "" for q in ("Sind Nudeln auf der Liste?", "Ist Käse auf der Liste?", "Und was steht jetzt drauf?")]
     check(s[0].startswith("Ja") and s[1].startswith("Nein") and "Nudeln" in s[2], f"Fragen zur Liste: {s}")
+    zettel.clear()
+    for q, soll in (("Setz Mehl auf die Einkaufsliste", ["Mehl"]), ("Kannst du noch Hefe dazu tun?", ["Mehl", "Hefe"]), ("Und zwei Gläser Senf", ["Mehl", "Hefe", "2 Gläser Senf"]), ("Eigentlich brauche ich drei", ["Mehl", "Hefe", "3 Gläser Senf"]),
+                    ("Ersetze Hefe durch Backpulver", ["Mehl", "3 Gläser Senf", "Backpulver"]), ("Kannst du das Licht wieder ausmachen?", ["Mehl", "3 Gläser Senf", "Backpulver"]), ("Ich habe alles außer Senf gekauft", ["3 Gläser Senf"]), ("Alles außer Sekt gekauft", ["3 Gläser Senf"])):
+        s = await frag(q)
+        check(zettel == soll, f"Liste, „{q}“: {s} {zettel}")
     h.ek_da, h.ek_machen = alt_ek
     h._eg_einkauf_t.clear()
     s = [await frag(q) or "" for q in ("Mach mir eine Notiz Reifen wechseln", "Zeig meine Notizen", "Aufgabe Dachboden aufräumen", "Was muss ich noch machen?")]
     check("Notiert" in s[0] and "Reifen wechseln" in s[1] and "Aufgabe notiert" in s[2] and "Dachboden" in s[3], f"Notiz und Aufgabe ohne Doppelpunkt: {s}")
+
+    # ---- Datum, Wurzel, Notiz mit halbem Wort ----
+    h._eg_tagesfrage.clear()
+    s = [await frag(q) or "" for q in ("Welcher Tag ist heute?", "Und morgen?", "Welcher Tag ist heute?", "Und gestern?", "Was ist 30 mal 30?", "Und die Wurzel daraus?")]
+    mo, ge = ((h._eg_jetzt() + dt.timedelta(days=n)).strftime("%d.%m.%Y") for n in (1, -1))
+    check(mo in s[1] and ge in s[3] and "30" in s[5], f"„Und morgen?“, „Und gestern?“, „Und die Wurzel daraus?“: {s}")
+    await frag("Notiz: Der Fahrradschlüssel hängt im Flur")
+    s = await frag("Lösch die Notiz mit dem Schlüssel") or ""
+    check("Fahrradschlüssel" in s, f"„Schlüssel“ findet auch „Fahrradschlüssel“: {s}")
+
+    # ---- Höflich gefragt und kurz nachgelegt ----
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Erinner mich morgen um 9 an den Optiker", "Schieb das auf 10", "Kannst du das auf 11 Uhr schieben?", "Wann war das nochmal?")]
+    check(len(offen()) == 1 and uhr(offen()[0]) == "11:00" and "11:00" in s[3], f"„Schieb das auf 10“, „Kannst du das auf 11 Uhr schieben?“: {s}")
+    check(await frag("Noch eine Frage zum Optiker morgen") is None and len(offen()) == 1, "„Noch eine Frage …“ ist keine Erinnerung")
+    s = [await frag(q) or "" for q in ("Und noch eine für die Sperrmüllabfuhr übermorgen um 7", "Noch eine: Fenster zu um 23:30 Uhr", "Lösch die letzte", "Lösch die zweite")]
+    check(sorted(x["text"] for x in offen()) == ["Optiker", "Sperrmüllabfuhr"] and "Fenster" in s[2], f"„Noch eine …“ legt an, „Lösch die letzte“ nimmt die eben: {s} {[x['text'] for x in offen()]}")
+    h._q("UPDATE items SET state='cancelled'")
 
     # ---- Einträge beim Namen ----
     for q in ("Erinnere mich morgen um 9 an den Braten", "Erinnere mich morgen um 14 Uhr an den Anruf", "Erinnere mich alle zwei Wochen montags an den Papiermüll"):
