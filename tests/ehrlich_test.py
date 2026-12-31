@@ -461,8 +461,13 @@ async def main():
     check(liste == ["Mehl", "Hefe"], f"„das“ sind die Punkte der letzten Antwort: {liste}")
     h._eg_antwort.clear()
     liste.clear()
-    await frag("Pack das auf meine Einkaufsliste")
-    check(not liste, "Ohne Liste wird nicht wörtlich „das“ eingetragen")
+    s = await frag("Pack das auf meine Einkaufsliste") or ""
+    check(not liste and "Sag mir die Produkte" in s, f"Ohne Liste wird nicht wörtlich „das“ eingetragen, Jarvis fragt nach: {s}")
+    h._eg_antwort[DEV] = ("Dafür:\n- Mehl\n- Hefe", time.time())
+    h.ek_da = lambda: asyncio.sleep(0, False)
+    s = await frag("Pack das auf meine Einkaufsliste") or ""
+    check("keine Einkaufsliste verbunden" in s and not liste, f"Ohne verbundene Liste sagt Jarvis das sofort: {s}")
+    h._eg_antwort.clear()
     h.ek_da, h.ek_machen = alt_ek
 
     # ---- Webseite bauen startet wirklich einen Auftrag ----
@@ -590,6 +595,25 @@ async def main():
     h._eg_antwort.pop(DEV, None)
     await frag("Der Knopf geht nicht")
     check(len(starts) == n + 2, "Direkt nach dem Ansehen ist auch ohne Namen klar, was gemeint ist")
+
+    async def nach_ansehen(q):
+        h._kv_set("code_auftraege", [dict(vogel)])
+        h._eg_letzt[DEV] = ("cv", time.time())
+        h._eg_antwort.pop(DEV, None)
+        return await frag(q)
+    for q, z in (("Die Seite ist weiß", "Fehler beheben"), ("Da ist ein Fehler", "Fehler beheben"), ("Der Knopf macht nichts", "Fehler beheben"), ("Mach es bunter", "Ändere Vogelseite"), ("Mach die Schrift größer", "Ändere Vogelseite"),
+                 ("Die Schrift soll größer sein", "Ändere Vogelseite")):
+        n = len(starts)
+        await nach_ansehen(q)
+        check(len(starts) == n + 1 and starts[-1][0].startswith(z) and starts[-1][1] == "vogel-seite", f"„{q}“ nach dem Ansehen: {starts[-1]}")
+    check("Was soll ich" in (await nach_ansehen("Gefällt mir nicht") or ""), "Unzufrieden ohne Wunsch: Jarvis fragt nach")
+    check("Link zu „Vogelseite“" in (await nach_ansehen("Schick mir den Link") or "") and "Jarvis-Server" in (await nach_ansehen("Wo ist das gespeichert?") or ""), "Link und Ablageort ohne Namen")
+    check("noch nicht" in (await frag("Stell die Vogelseite online") or ""), "Online stellen wird nicht vorgetäuscht")
+    n = len(starts)
+    for q in ("Mach das Licht aus", "Mach mir einen Kaffee", "Das Licht soll heller sein", "Ich sehe das anders", "Mach die Musik lauter"):
+        await nach_ansehen(q)
+        check(len(starts) == n, f"„{q}“ ändert nicht die Seite")
+    check(not h._wk_will_bauen("was kannst du beim programmieren?") and not h._wk_will_bauen("wie programmierst du eine neue funktion?"), "Fragen starten keinen Umbau")
     h._eg_letzt.clear()
     for satz in ("Mein Drucker funktioniert nicht", "Das Licht geht nicht", "Schick mir das Rezept als Datei", "Wo ist mein Schlüssel?", "Brich ab", "Vergiss die Musik"):
         check(await h._eg_benannt(satz, DEV) is None, f"„{satz}“ meint kein Projekt")
@@ -808,10 +832,94 @@ async def main():
         s = (h.eg_rechnen(q, DEV, do) or {}).get("say", "")
         check(z in s, f"„{q}“: {s}")
 
+    # ---- Über Wecker und Timer reden ist kein Auftrag, einen Timer berichtigen schon ----
+    for q in ("Mein Wecker ist kaputt", "Wie funktioniert ein Wecker?", "Kannst du mir sagen, wie man einen Timer in Python baut?", "Warum hat der Wecker nicht geklingelt?"):
+        check(await frag(q) is None, f"„{q}“ beantwortet die KI")
+    h._q("UPDATE items SET state='cancelled'")
+    await frag("Stell einen Timer auf 5 Minuten")
+    for q, minuten in (("Nein, 10 Minuten", 10), ("Doch lieber 8", 8), ("Mach 12 draus", 12)):
+        s = await frag(q) or ""
+        check("Geändert" in s and len(offen()) == 1 and abs(offen()[0]["due"] - time.time() - 60 * minuten) < 5, f"„{q}“ ändert den laufenden Timer: {s}")
+    check("noch" in (await frag("Was macht der Timer?") or ""), "„Was macht der Timer?“ nennt die Restzeit")
+    h._q("UPDATE items SET state='cancelled'")
+    for q, z in (("Erinnere mich in 1 Stunde daran, den Kuchen zu backen", "Kuchen backen"), ("Erinnere mich morgen um 9 daran, Tom anzurufen", "Tom anrufen"), ("Erinnere mich morgen um 8, die Heizung auszumachen", "Heizung ausmachen")):
+        s = await frag(q) or ""
+        check(s.endswith(f": {z}."), f"Sauberer Erinnerungstext: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+
+    # ---- Datum mit Monatsnamen, zwei Wünsche in einem Satz, Ausnahmetage, Stoppuhr ----
+    h._q("UPDATE items SET state='cancelled'")
+    fest = dt.datetime(2026, 12, 31, 4, 0, tzinfo=tz)
+    for q, z in (("am 5. Januar um 10", (2027, 1, 5, 10)), ("am fünften Januar um 8", (2027, 1, 5, 8)), ("am 3. März 2028 um 9", (2028, 3, 3, 9)), ("am 12. um 10 uhr", (2027, 1, 12, 10)), ("am einundzwanzigsten Februar", (2027, 2, 21, 9)), ("morgen um 9 an den Brief vom 5. Januar", (2027, 1, 1, 9))):
+        w = h._parse_when(q, fest)
+        check((w.year, w.month, w.day, w.hour) == z, f"„{q}“ -> {w}")
+    s = await frag("Erinnere mich in zwei Tagen") or ""
+    check("Woran" in s and not offen(), f"Ohne Inhalt fragt Jarvis nach: {s}")
+    s = await frag("Blumen gießen") or ""
+    check("übermorgen" in s and "Blumen gießen" in s and len(offen()) == 1, f"Die Antwort ergänzt die Erinnerung, der Tag bleibt: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    await frag("Weck mich um 7")
+    n = len(offen())
+    s = await frag("Setz den Wecker auf 6 Uhr und mach den Chat leer") or ""
+    check("06:00" in s and "Unterhaltung" in s and len(offen()) == n + 1, f"Beide Wünsche werden erfüllt: {s}")
+    n = len(offen())
+    check(await frag("Weck mich um 9 und mach das Zimmer gemütlich") is None and len(offen()) == n, "Kann ein Teil nur die KI, bekommt sie den ganzen Satz und nichts passiert doppelt")
+    h._q("UPDATE items SET state='cancelled'")
+    await frag("Weck mich jeden Tag um 6")
+    i = offen()[0]
+    tag = (dt.datetime.fromtimestamp(i["due"], tz) + dt.timedelta(days=2)).date()
+    s = h.eg_nicht_wecken(f"Weck mich am {tag:%d.%m.%Y} nicht", DEV, h._eg_jetzt())["say"]
+    check("klingelt kein Wecker" in s and "06:00" in s, f"Einzelner Tag einer Reihe: {s}")
+    tage = []
+    for _i in range(3):
+        i = offen()[0]
+        tage.append(dt.datetime.fromtimestamp(i["due"], tz).date())
+        h._q("UPDATE items SET state='done' WHERE id=?", (i["id"],))
+        h.eg_wiederholen(i, i["due"] + 1)
+    check(tag not in tage and tage[2] - tage[0] == dt.timedelta(days=3), f"Der Tag wird übersprungen, danach geht es weiter: {tage}")
+    h._q("UPDATE items SET state='cancelled'")
+    await frag("Stell einen Timer auf 5 Minuten")
+    s = [await frag(q) or "" for q in ("Stoppuhr starten", "Wie lange läuft die Stoppuhr?", "Stoppuhr stoppen", "Stoppuhr stoppen")]
+    check("läuft" in s[0] and "seit" in s[1] and "Gestoppt bei" in s[2] and "keine Stoppuhr" in s[3] and len(offen()) == 1, f"Die Stoppuhr lässt den Timer in Ruhe: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    for q, z in (("Wie viele Stunden sind 200 Minuten?", "3 Stunden und 20 Minuten"), ("Wie viele Gramm sind ein halbes Kilo?", "500 Gramm"), ("Was ist die Hälfte von 37?", "18,5"), ("Teile 100 durch 8", "12,5"), ("19 Prozent Mehrwertsteuer auf 50 Euro", "zusammen 59,50 Euro"),
+                 ("20 Prozent Rabatt auf 80 Euro", "bleiben 64 Euro"), ("Wie viel Uhr ist es in 3 Stunden?", "07:00"), ("Welches Datum war vor 100 Tagen?", "22.09.2026"), ("Was ist 12 mal 12?", "144"), ("Und plus 6?", "150")):
+        s = (h.eg_rechnen(q, DEV, fest) or {}).get("say", "")
+        check(z in s, f"„{q}“: {s}")
+    for q in ("Es ist halb 8", "Die Hälfte von uns ist krank", "Viertel nach 8 ist zu früh"):
+        check(h.eg_rechnen(q, DEV, fest) is None, f"„{q}“ ist keine Rechenaufgabe")
+
     # ---- Doppeltes und Beichten ----
     s = h.eg_entdoppeln("Gewiss, Sir. Wien hat zwei Millionen Einwohner.\n\nWien hat zwei Millionen Einwohner. Es wurden keine Werkzeuge ausgeführt. Soll ich Ihnen noch weitere Informationen geben?")
     check(s.count("Millionen") == 1 and "Werkzeuge" not in s and "Soll ich" not in s, f"Doppelte Sätze, Beichten und Floskeln fallen weg: {s}")
     check(h.eg_entdoppeln("Soll ich den Termin am Freitag eintragen?") == "Soll ich den Termin am Freitag eintragen?" and h.eg_entdoppeln("- Milch\n- Milch\n") == "- Milch\n- Milch", "Konkrete Angebote und Listen bleiben")
+
+    # ---- Inhalt verlangt: liefern statt ankündigen ----
+    check(not h._wahr_art("Ich habe dir eine Checkliste zusammengestellt.", "Mach mir eine Checkliste"), "Eine Liste in der Antwort braucht kein Werkzeug als Beleg")
+    check(h._wahr_art("Ich habe die Milch auf die Einkaufsliste gesetzt und die Liste erstellt.", "Setz Milch auf meine Einkaufsliste") == "tat", "Eintragen braucht weiter einen Beleg")
+    for q in ("Ich brauche eine Einkaufsliste für Pfannkuchen", "Gib mir bitte ein Rezept für Apfelkuchen", "Mach mir eine Packliste für eine Woche Zelten", "Was brauche ich für Kartoffelsalat?", "Kannst du mir die Zutaten für Tiramisu nennen?"):
+        check(h.eg_inhalt_bitte(q), f"„{q}“ will den Inhalt")
+    for q in ("Setz Milch auf die Einkaufsliste", "Was steht auf der Einkaufsliste?", "Schreib mir die Zutaten für Pizza auf die Einkaufsliste", "Ich brauche eine App mit Einkaufsliste für Familien", "Mach mir ein Rezept als PDF für Kuchen", "Was brauche ich noch?"):
+        check(not h.eg_inhalt_bitte(q), f"„{q}“ braucht Werkzeuge oder ist etwas anderes")
+    rufe, leer = [], "Verzeihung, ich habe den falschen Befehl gewählt. Ich werde Ihnen nun eine Liste erstellen.\n\nSoll ich diese Liste anzeigen?"
+    async def liste_ki(messages, *a, **k):
+        rufe.append(messages)
+        return {"text": "- 250 g Mehl\n- 3 Eier\n- 500 ml Milch", "provider": "ollama", "model": "test", "source": "lokal"}
+    async def nur_worte(convo, ctx, stream=True):
+        rufe.append("werkzeuge")
+        yield {"t": "done", "text": leer, "client": {}, "tools": []}
+    alt_ev, h.ai_chat, h._eg_prev_agent_events = h._eg_prev_agent_events, liste_ki, nur_worte
+    async def letzte(q):
+        rufe.clear()
+        return [ev async for ev in h.agent_events([{"role": "system", "content": "x"}, {"role": "user", "content": q}], {"dev": DEV, "origin": "gespräch", "text": q})][-1]["text"]
+    s = await letzte("Ich brauche eine Einkaufsliste für Pfannkuchen")
+    check("250 g Mehl" in s and "werkzeuge" not in rufe and len(rufe) == 1, f"Zutaten kommen direkt, in einem Zug: {s}")
+    s = await letzte("Gib mir eine Liste mit fünf Spielen für Regentage")
+    check("Eier" in s and "Befehl" not in s and rufe[0] == "werkzeuge", f"Bleibt es bei Worten, wird das Ergebnis nachgeliefert: {s}")
+    h.ai_chat = keine_ki
+    s = await letzte("Ich brauche eine Einkaufsliste für Pfannkuchen")
+    check(bool(s) and "falschen Befehl" not in s, f"Ohne KI geht es den normalen Weg, ohne Beichte: {s}")
+    h._eg_prev_agent_events = alt_ev
     h.ai_chat = orig
     (tmp / "home").exists()
 
