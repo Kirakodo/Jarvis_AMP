@@ -541,7 +541,9 @@ async def main():
     check(gestoppt == [lauf], f"Ein Gedanke lässt sich mit Namen stoppen: {gestoppt}")
     h.tasks_stop = alt_stop
     alt_auf, alt_pro, alt_start = h._kv_get("code_auftraege", []), h._code_projekte, h.code_auftrag_start_async
-    h._code_projekte = lambda *a, **k: {"vogel-seite": {"pfad": str(tmp / "vogel-leer")}}
+    alt_kv = h._kv_get("code_projekte", {})
+    projekte = {"vogel-seite": {"pfad": str(tmp / "vogel-leer")}}
+    h._code_projekte = lambda *a, **k: projekte
     vogel = {"id": "cv", "projekt": "vogel-seite", "ziel": "Bau eine Vogelseite", "name": "Vogelseite", "status": "fertig", "start": jetzt - 500, "ende": jetzt - 200, "schritte": [], "modus": "direkt", "dev": DEV}
     h._kv_set("code_auftraege", [vogel])
     starts = []
@@ -655,6 +657,41 @@ async def main():
                  ("Wo finde ich das Projekt?", "Jarvis-Server"), ("Pausier das Programmieren", "läuft gerade nicht")):
         s = await nach_ansehen(q) or ""
         check(z in s, f"„{q}“ ohne Namen: {s}")
+    for q, z in (("Wie heißt das Projekt?", "Es heißt „Vogelseite“"), ("Kannst du mir das schicken?", "Hier ist „Vogelseite“"), ("Lösch das Projekt", "weggeräumt")):
+        s = await nach_ansehen(q) or ""
+        check(z in s, f"„{q}“ ohne Namen: {s}")
+    s = await frag("Welche Projekte habe ich?") or ""
+    check("vogel-seite" not in s, f"Weggeräumtes steht nicht mehr in der Liste: {s}")
+    s = await frag("Hol es zurück") or ""
+    check("wieder da" in s and not h._code_projekte()["vogel-seite"].get("archiviert"), f"„Hol es zurück“: {s}")
+    n = len(starts)
+    await nach_ansehen("Mit Dunkelmodus")
+    check(len(starts) == n + 1 and "Dunkelmodus" in starts[-1][0], "„Mit Dunkelmodus“ nach dem Bau ist ein Wunsch")
+    await nach_ansehen("Mit Milch bitte")
+    check(len(starts) == n + 1, "„Mit Milch bitte“ nicht")
+    n = len(starts)
+    bau = {**vogel, "status": "laeuft", "start": time.time() - 1200, "schritte": [{"w": "schreiben", "ok": True, "kurz": "schreiben: index.html", "t": time.time() - 60}]}
+
+    async def beim_bau(q):
+        h._kv_set("code_auftraege", [dict(bau)])
+        h._eg_letzt[DEV] = ("cv", time.time())
+        h._eg_antwort.pop(DEV, None)
+        return await frag(q) or ""
+    for q, z in (("Und jetzt?", "Vogelseite"), ("Wann kann ich spielen?", "Vogelseite"), ("Du hängst", "arbeite noch"), ("Du wiederholst dich", "nachgesehen"), ("Kostet das was?", "kostet nichts"), ("Geht das auch offline?", "ohne Internet"),
+                 ("Dann behebe es", "dabei"), ("Schick mir Bescheid wenn es fertig ist", "Bescheid")):
+        s = await beim_bau(q)
+        check(z in s, f"„{q}“ während des Baus: {s}")
+    for q, z in (("Kannst du noch einen Shop einbauen?", "einen Shop einbauen"), ("Vergiss das mit dem Kampf", "Ohne Kampf"), ("Mach zuerst die Grafik", "Mach zuerst die Grafik"), ("Soll auch am Handy gehen", "Soll auch am Handy gehen")):
+        await beim_bau(q)
+        check(h._code_auftraege()[0].get("danach") == [z], f"„{q}“ wird als Wunsch gemerkt: {h._code_auftraege()[0].get('danach')}")
+    for q in ("Vergiss das mit dem Termin", "Kannst du noch einen Timer stellen?"):
+        await beim_bau(q)
+        check(not h._code_auftraege()[0].get("danach"), f"„{q}“ gehört nicht zum Bau")
+    a1 = await beim_bau("Das sagst du immer")
+    a2 = await frag("Das sagst du immer") or ""
+    check(a1 != a2 and "Seit eben" in a2, f"Nie zweimal wortgleich: {a2}")
+    h._kv_set("code_auftraege", [dict(vogel)])
+    check(h.eg_bau_wunsch("Programmiere mir einen Rechner", DEV) == "Programmiere mir einen Taschenrechner", "Programmiert wird ein Taschenrechner, kein PC")
     cp = [{"schritt": 1, "projekt": "vogel-seite", "pfad": "index.html", "alt": "vorher", "t": 1.0}]
     alt_cp, alt_rw, gedreht = h._code_cp_load, h.code_rewind, []
     h._code_cp_load, h.code_rewind = lambda sid: list(cp), lambda sid, k: gedreht.append((sid, k)) or ""
@@ -687,6 +724,7 @@ async def main():
     check("Bescheid" in (await frag("Sag mir Bescheid, wenn die Vogelseite fertig ist") or ""), "Bescheid geben ist zugesagt und passiert von selbst")
     h._eg_geaendert = alt_ge
     h.code_auftrag_start_async, h._code_projekte = alt_start, alt_pro
+    h._kv_set("code_projekte", alt_kv)
     h._kv_set("code_auftraege", alt_auf)
     h._eg_letzt.clear()
     h._q("DELETE FROM tasks")
@@ -1283,6 +1321,86 @@ async def main():
     h._q("UPDATE items SET state='cancelled'")
     s = await frag("Mach das Quiz blau")
     check(not s or "eigenes Projekt" not in s, f"„Mach das Quiz blau“ legt kein neues Projekt an: {s}")
+
+    # ---- Welcher Wecker? Auswählen, ändern, löschen ----
+    def geplant() -> list[str]:
+        return [f"{int(i['due'])} {i['text']}".strip() for i in h._q("SELECT * FROM items WHERE state='active' ORDER BY due")]
+
+    async def ablauf(*saetze):
+        h._q("UPDATE items SET state='cancelled'")
+        r = None
+        for q in saetze:
+            r = await frag(q)
+        return r or ""
+    s = await ablauf("Weck mich morgen um 6", "Weck mich morgen um 7", "Lösch den Wecker", "Den um 7")
+    check("07:00" in s and len(geplant()) == 1, f"„Den um 7“ löscht den genannten: {s} · {geplant()}")
+    s = await ablauf("Weck mich morgen um 6", "Weck mich morgen um 7", "Verschieb den Wecker auf 9 Uhr", "den ersten")
+    check("09:00" in s and len(geplant()) == 2, f"„den ersten“ verschiebt den genannten: {s}")
+    s = await ablauf("Weck mich morgen um 6", "Weck mich morgen um 7", "Lösch den Wecker", "Wie geht es dir?", "Das um 7 war schön")
+    check(len(geplant()) == 2, f"Später gesagt löscht „das um 7“ nichts: {s}")
+    s = await ablauf("Weck mich morgen um 6", "Weck mich morgen um 7", "Verschieb den Wecker von 7 Uhr auf 8 Uhr")
+    check("08:00" in s and len(geplant()) == 2, f"„von 7 auf 8“: {s}")
+    s = await ablauf("Lösch den Wecker morgen um 08:00 Uhr")
+    check("kein Wecker" in s and not geplant(), f"Löschen stellt nie einen neuen Wecker: {s}")
+    s = await ablauf("Lösch die Erinnerung morgen um 11:00 Uhr")
+    check("keine Erinnerung" in s and not geplant(), f"Löschen legt nie eine Erinnerung an: {s}")
+    s = await ablauf("Weck mich morgen um 6", "Weck mich morgen um 7", "Weck mich morgen um 9", "Lösch beide Wecker")
+    check("Welchen" in s and len(geplant()) == 3, f"„beide“ bei drei Weckern fragt nach: {s}")
+    s = await frag("Alle") or ""
+    check("Gelöscht" in s and not geplant(), f"„Alle“ danach: {s}")
+    s = await ablauf("Weck mich morgen um 7", "Der Wecker um 7 ist zu früh")
+    check("Welche" in s or "Auf welche" in s and len(geplant()) == 1, f"„zu früh“ stellt keinen zweiten: {s}")
+    s = await frag("Lieber um 8") or ""
+    check("08:00" in s and len(geplant()) == 1, f"… und die Antwort ändert ihn: {s}")
+    s = await ablauf("Weck mich morgen um 7", "Stell ihn auf 6:30")
+    check("06:30" in s and len(geplant()) == 1, f"„Stell ihn auf 6:30“: {s}")
+    s = await ablauf("Stell einen Timer auf 10 Minuten", "Stell ihn auf 5 Minuten")
+    check("4 Minuten" in s or "5 Minuten" in s, f"Timer umstellen: {s}")
+    s = await ablauf("Erinnere mich morgen um 9 an Oma", "Erinnere mich morgen um 9 an Opa", "Verschieb die Erinnerung auf 10", "die an Opa")
+    check("Opa" in s and "10:00" in s, f"Auswahl nach Namen: {s}")
+    s = await ablauf("Erinnere mich morgen um 9 an die Post", "Erinnere mich morgen um 11 an die Bank", "Erinnere mich morgen um 12 an den Zahnarzt", "Lösch alle Erinnerungen außer der Bank")
+    check([x.split()[-1] for x in geplant()] == ["Bank"], f"„alle außer …“ lässt genau die stehen: {s}")
+    s = await ablauf("Weck mich morgen um 6", "Weck mich morgen um 7", "Weck mich morgen um 8", "Lösch alle Wecker bis auf den um 7")
+    check(len(geplant()) == 1 and "07:00" not in s, f"„bis auf den um 7“: {s}")
+    s = await ablauf("Weck mich morgen um 6", "Lösch alle Wecker außer dem um 23")
+    check("Welchen" in s and len(geplant()) == 1, f"Unklare Ausnahme: nichts gelöscht, nichts gestellt: {s}")
+    s = await ablauf("Weck mich morgen um 6", "Lösch den Wecker um 6 und stell einen um 8")
+    check("06:00" in s and "08:00" in s and len(geplant()) == 1, f"Löschen und neu stellen in einem Satz: {s}")
+    s = await ablauf("Weck mich morgen um 9", "Weck mich morgen um 7 und lösch den Wecker um 9")
+    check("09:00" in s and "07:00" in s and len(geplant()) == 1, f"… auch andersherum: {s}")
+    s = await ablauf("Weck mich morgen um 6", "Weck mich morgen um 7", "Weck mich morgen um 8", "Lösch die Wecker um 6 und um 7")
+    check("Gelöscht" in s and len(geplant()) == 1, f"Zwei auf einmal löschen: {s}")
+    s = await ablauf("Stell mir keinen Wecker")
+    check("keinen Wecker" in s, f"„Stell mir keinen Wecker“ fragt nicht nach der Zeit: {s}")
+    s = await ablauf("Erinnere mich heute Abend an die Tabletten", "Und morgen früh auch")
+    check("morgen um 07:00" in s, f"„Und morgen früh auch“ meint nicht 19 Uhr: {s}")
+    s = await ablauf("Timer 10 Minuten", "Stopp ihn")
+    check(not geplant(), f"„Stopp ihn“ meint den Timer: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+
+    # ---- Kleine Alltagsfragen mit Folgesatz ----
+    async def reihe(*paare):
+        for q, soll in paare:
+            x = await frag(q) or ""
+            check(soll in x, f"„{q}“ -> {x}")
+    utc = h._dt.timezone.utc
+    d = h._er_mond(h._dt.datetime(2027, 1, 1, tzinfo=utc), True)
+    check(abs((d - h._dt.datetime(2027, 1, 22, 12, 17, tzinfo=utc)).total_seconds()) < 600, f"Vollmond Januar 2027: {d}")
+    d = h._er_mond(h._dt.datetime(2024, 4, 1, tzinfo=utc), False)
+    check(abs((d - h._dt.datetime(2024, 4, 8, 18, 21, tzinfo=utc)).total_seconds()) < 600, f"Neumond zur Sonnenfinsternis 2024: {d}")
+    await reihe(("Wann ist Vollmond?", "Vollmond ist"), ("Was ist 15 Prozent von 80?", "12"), ("Rechne das mal zwei", "24"), ("Wie viel sind 5 Meilen in Kilometern?", "8,05"), ("Und 10?", "16,09"), ("Zähl von 1 bis 5", "1, 2, 3, 4, 5"))
+    heute = h._dt.date.today()
+    await reihe(("Welcher Tag ist heute?", f"{heute:%d.%m.%Y}"), ("Und in zwei Wochen?", f"{heute + h._dt.timedelta(days=14):%d.%m.%Y}"))
+    check(not (await frag("Sag Hallo zu mir")), "„Sag Hallo zu mir“ ist kein Name")
+    await reihe(("Was kannst du eigentlich alles?", "wecken"), ("Hilfe", "wecken"), ("Sag Chef zu mir", "Chef"), ("Nenn mich Sir", "Sir"))
+    h._eu_letzt[DEV] = ("Wie wird das Wetter?", h.time.time(), "", 0.0)
+    check(h.eg_gleiche_sache("Und am Wochenende?", DEV) == "Wie wird das Wetter am Wochenende?", "Nach dem Wetter fragt „Und am Wochenende?“ nicht nach Terminen")
+    h._eu_letzt.pop(DEV, None)
+    await frag("Wirf eine Münze")
+    check((await frag("Nochmal")) in ("Kopf.", "Zahl."), "„Nochmal“ nach der Münze")
+    await reihe(("Schreib auf, dass Tante Klara am 5. Januar kommt", "Notiert"), ("Ändere die Notiz: Tante Klara kommt am 6. Januar", "Geändert"))
+    l = [n["text"] for n in h._q("SELECT * FROM notes WHERE done=0 AND text LIKE '%Klara%'")]
+    check(l == ["Tante Klara kommt am 6. Januar"], f"Notiz geändert, Satzbau stimmt: {l}")
 
     # ---- Das Modell dreht sich im Kreis ----
     block = "".join(f"- 1 Päckchen {x}\n" for x in ("Salz", "Pfeffer", "Zucker", "Curry", "Senf", "Honig", "Öl", "Butter"))
