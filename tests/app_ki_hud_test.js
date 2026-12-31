@@ -45,11 +45,13 @@ const PASST = ["Ich empfehle dir Pasta mit Pesto.", "Eine Wärmepumpe ist eine A
     // Nachgebaute App: antwortet wie HandyKi.java
     await c("Page.addScriptToEvaluateOnNewDocument", { source: `(${() => {
       const K = window.__K = { st: { name: "Gemma", geht: true, grund: "", da: true, bytes: 2620370976, laedt: false, geladen: 0, laeuft: true, fehler: "", tempo: 20, lesen: 200, wlan: true, auto: true, frei: 5000, sparen: false }, fragen: [], ruf: [], antwort: "", stumm: false };
-      const fest = { api: () => 29, geraet: () => false, geraetArt: () => "handy", version: () => "2.0.999", kiStand: () => JSON.stringify(K.st),
+      delete window.speechSynthesis;   // wie in der echten App (WebView)
+      K.gesagt = []; K.stimme = true;
+      const fest = { api: () => 30, sprich(id, t) { K.gesagt.push(t); if (K.stimme) { setTimeout(() => window.__sprich(id, "start"), 5); setTimeout(() => window.__sprich(id, "ende"), 30); } else setTimeout(() => window.__sprich(id, "fehler"), 5); }, geraet: () => false, geraetArt: () => "handy", version: () => "2.0.999", kiStand: () => JSON.stringify(K.st),
         kiFrage(id, j) { const f = JSON.parse(j); K.fragen.push(f); if (K.stumm) return; const t = K.antwort, m = Math.ceil(t.length / 2);
           setTimeout(() => window.__kiTeil(id, t.slice(0, m)), 20); setTimeout(() => window.__kiTeil(id, t.slice(m)), 60);
           setTimeout(() => window.__kiEnde(id, JSON.stringify({ text: t, grund: "stop", tempo: 20, lesen: 200, n: 30 })), 90); } };
-      for (const n of ["kiErlaubt", "kiLaden", "kiAnhalten", "kiLoeschen", "kiWarm", "kiStopp"]) fest[n] = (...a) => { K.ruf.push([n, ...a]); return n === "kiLaden" ? K.laden || "" : undefined; };
+      for (const n of ["kiErlaubt", "kiLaden", "kiAnhalten", "kiLoeschen", "kiWarm", "kiStopp", "sprichStopp"]) fest[n] = (...a) => { K.ruf.push([n, ...a]); return n === "kiLaden" ? K.laden || "" : undefined; };
       window.JarvisApp = new Proxy(fest, { get: (o, k) => k in o ? o[k] : typeof k === "string" && k !== "then" ? () => "" : undefined });
     }})()` });
     await c("Page.navigate", { url: `http://127.0.0.1:${port}/?app=1` });
@@ -92,6 +94,13 @@ const PASST = ["Ich empfehle dir Pasta mit Pesto.", "Eine Wärmepumpe ist eine A
     r = await frag("Mach das Licht aus", "Erledigt, das Licht ist aus."); ok(r.handy === 0 && r.wartet, "Befehl ohne Verbindung: wird gemerkt, nichts behauptet: " + r.text);
     r = await frag("Wie heißt meine Schwester?", "WEITER"); ok(r.handy === 1 && r.wartet, "Persönliches ohne Verbindung: wird gemerkt");
     r = await frag("Wie spät ist es?", ""); ok(/^Es ist \d\d:\d\d Uhr/.test(r.text), "Uhrzeit auch ohne Verbindung");
+    await js(() => { settings.voice = true; __K.gesagt = []; });
+    r = await frag("Wie faltet man ein Papierboot?", "Falte das Blatt zuerst in der Mitte. Klappe dann die Ecken nach innen, bis ein Dreieck entsteht.");
+    ok(await bis(() => js(() => /Falte das Blatt.*Dreieck entsteht/s.test(__K.gesagt.join(" ")) && !isSpeaking() && !out.playing), 8000, "Vorlesen"), "ohne Verbindung liest die Stimme vom Handy die ganze Antwort vor");
+    await frag("Wie spät ist es?", ""); ok(await bis(() => js(() => __K.gesagt.some(t => /^Es ist/.test(t)) && !isSpeaking()), 8000, "Uhrzeit"), "auch die Uhrzeit");
+    await js(() => { __K.stimme = false; }); await frag("Wie spät ist es?", ""); ok(await bis(() => js(() => !isSpeaking() && !out.playing), 8000, "ohne Stimme"), "Handy ohne deutsche Stimme: nichts bleibt hängen");
+    await js(() => { __K.stimme = true; __K.ruf = []; speechSynthesis.speak(new SpeechSynthesisUtterance("Ein langer Satz")); stopSpeaking(); }); ok(await js(() => !isSpeaking() && __K.ruf.some(x => x[0] === "sprichStopp")), "Stopp hält die Stimme an");
+    await js(() => { settings.voice = false; });
     ok(await js(() => HKI.offen().some(m => m.role === "assistant" && /Schlaufen/.test(m.content))), "Gespräch wird gemerkt");
     await js(() => { STATUS.offline = () => false; }); r = await frag("Wie faltet man ein Papierschiff?", "Falte das Blatt zuerst in der Mitte und klappe dann die Ecken nach innen."); ok(r.handy === 1 && /Ecken/.test(r.text), "Verbindung bricht erst beim Fragen ab: Handy übernimmt " + r.text);
     await js(async () => { window.__aus = false; STATUS.offline = __off; ZIEL.set(null); J.ok = true; __H = []; await HKI.nachreichen(); });

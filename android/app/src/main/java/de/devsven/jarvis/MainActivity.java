@@ -269,6 +269,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
         HandyKi.beenden();
+        synchronized (this) { if (sprecher != null) { sprecher.ende(); sprecher = null; } }
         WebView w = web;
         web = null;
         if (w != null) {
@@ -1172,12 +1173,22 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.HPW&&HPW.devResult(" + JSONObject.quote(r) + ")", null);
     }
 
+    private Sprecher sprecher;
+
+    private synchronized Sprecher sprecher() {
+        if (sprecher == null) sprecher = new Sprecher(this, (id, was) -> kiJs("__sprich", id, was));
+        return sprecher;
+    }
+
     private void kiJs(String f, String id, String t) {
         ui.post(() -> { if (web != null) web.evaluateJavascript("window." + f + "&&window." + f + "(" + JSONObject.quote(id) + "," + JSONObject.quote(t) + ")", null); });
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 29; }
+        @JavascriptInterface public int api() { return 30; }
+        /** api 30: Stimme vom Handy, wenn der Sprachdienst nicht erreichbar ist (Sprecher). Meldet window.__sprich(id, "start"|"ende"|"fehler"). */
+        @JavascriptInterface public void sprich(String id, String text, float tempo, float hoehe) { sprecher().sprich(id, text, tempo, hoehe); }
+        @JavascriptInterface public void sprichStopp() { sprecher().stopp(); }
         /** api 29: KI direkt auf diesem Handy (HandyKi). Antworten kommen als window.__kiTeil(id, text) und window.__kiEnde(id, json). */
         @JavascriptInterface public String kiStand() { return HandyKi.von(MainActivity.this).stand(); }
         @JavascriptInterface public void kiErlaubt(boolean an) { ui.post(() -> HandyKi.von(MainActivity.this).erlaubt(an)); }
