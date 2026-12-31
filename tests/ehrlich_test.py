@@ -1163,6 +1163,17 @@ async def main():
     s = await dazu("Und mach sie rot", "laeuft")
     check("Notiert" in s and "Ballonfahrt" in s, f"„Mach sie rot“ meint das Projekt: {s}")
     check(not await dazu("Mach sie an", "laeuft"), "„Mach sie an“ meint nicht das Projekt")
+    s = await dazu("Kannst du noch einen Kalender einbauen?", "laeuft")
+    check("Notiert" in s and "Kalender" in s, f"Eingebaut wird ins Projekt: {s}")
+    neu, alt_st = [], h.code_auftrag_start_async
+
+    async def merke(ziel, projekt="", *x, **k):
+        neu.append((ziel, projekt))
+        return dict(ba)
+    h.code_auftrag_start_async = merke
+    s = await dazu("Kannst du noch Töne einbauen?", "fertig")
+    h.code_auftrag_start_async = alt_st
+    check(neu and neu[0][1] == "bediene" and "Töne einbauen" in neu[0][0], f"Nach dem Bau startet der Wunsch eine Änderung: {s} {neu}")
     s = await dazu("Kann ich das auf dem Handy spielen?", "fertig")
     check("Handy" in s, f"Am Handy: {s}")
     alt_stopp = dict(h._code_runs)
@@ -1330,6 +1341,31 @@ async def main():
     h._q("INSERT INTO messages(ts,device,role,content) VALUES(?,?,'assistant','Der Turm ist 100 Meter hoch.')", (time.time(), DEV))
     s = [await frag(q) or "" for q in ("Sag das nochmal", "Was habe ich dich zuletzt gefragt?", "Wie viele Tage hat der Februar 2028?")]
     check("100 Meter" in s[0] and "Turm?" in s[1] and "29 Tage" in s[2], f"Noch einmal, letzte Frage, Monatslänge: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Weck mich in 20 Minuten", "Doch erst in 30")]
+    check("Geändert" in s[1] and len(offen()) == 1 and abs(offen()[0]["due"] - time.time() - 1800) < 90, f"„Doch erst in 30“ meint Minuten: {s}")
+    heute = dt.datetime.fromtimestamp(offen()[0]["due"], tz).date() == dt.datetime.now(tz).date()
+    s = await frag("Kein Wecker heute" if heute else "Kein Wecker morgen") or ""
+    check("klingelt kein Wecker" in s and not offen(), f"„Kein Wecker heute“ stellt keinen, sondern lässt ihn weg: {s}")
+    s = [await frag(q) or "" for q in ("Erinnere mich in einer Stunde an den Kuchen", "Mach zwei Stunden draus", "Nein, an die Torte")]
+    check("Geändert" in s[1] and "„Torte“" in s[2] and abs(offen()[0]["due"] - time.time() - 7200) < 90, f"Dauer und Inhalt berichtigen: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Erinnere mich jeden Montag um 8 an die Tonne", "Nein, dienstags", "Und auch donnerstags", "Welche Erinnerungen habe ich?", "Die zweite löschen")]
+    check("jeden Dienstag" in s[1] and "Donnerstag" in s[2] and "Montag" not in s[3] and "Gelöscht" in s[4] and len(offen()) == 1, f"Anderer Wochentag für eine Reihe: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Timer 5 Minuten", "Wie viel Zeit ist noch drauf?", "Wie viel Fahrenheit sind 20 Grad?", "68 Grad in Celsius")]
+    check("4 Minuten" in s[1] and "68" in s[2] and "20 °C" in s[3], f"Restzeit und Temperaturen: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Merk dir, dass Tom am 3. Mai Geburtstag hat", "Erinnere mich eine Woche vorher")]
+    w = dt.datetime.fromtimestamp(offen()[-1]["due"], tz) if offen() else None
+    check("Tom" in s[1] and w and (w.day, w.month, w.hour) == (26, 4, 9), f"Eine Woche vor dem notierten Tag: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Erinnere mich an die Post", "Ruf mich in 10 Minuten an")]
+    check("Post" in s[0] and "Post" not in s[1] and not [i for i in offen() if "Post" in i["text"]], f"Ein neuer Wunsch ist keine Antwort auf „Wann?“: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Zähl von 3 bis 6", "Und rückwärts?", "Bist du online?")]
+    check(s[1] == "6, 5, 4, 3." and s[2].startswith("Ja"), f"Rückwärts zählen statt RE-Labor: {s}")
+    check(not h._RE_OPEN.search("Zeig mir das Video rückwärts") and h._RE_OPEN.search("Öffne das RE-Labor"), "„rückwärts“ allein öffnet nicht das RE-Labor")
     # ---- Es klingelt ----
     for q, z in (("Stopp", "done"), ("Ich bin wach", "done"), ("Noch 10 Minuten", "active"), ("Erinner mich in 20 Minuten nochmal", "active"), ("Später", "active")):
         h._q("UPDATE items SET state='cancelled'")

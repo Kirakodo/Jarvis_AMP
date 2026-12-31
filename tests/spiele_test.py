@@ -246,7 +246,8 @@ async def main():
             check("noch in Arbeit" in r.get("say", ""), f"„{satz}“: ehrlicher Stand ({r.get('say')})")
         r = await sag("Der Held soll schneller laufen")
         check("Notiert" in r.get("say", "") and h._sp_danach(s2["id"]), f"Wunsch während des Baus wird gemerkt ({r.get('say')})")
-        for satz, teil in (("Und jetzt?", "noch in Arbeit"), ("Du hängst", "arbeite noch daran"), ("Kannst du noch einen Endgegner einbauen?", "Notiert"), ("Vergiss das mit den Fallen", "Ohne Fallen")):
+        for satz, teil in (("Und jetzt?", "noch in Arbeit"), ("Du hängst", "arbeite noch daran"), ("Kannst du noch einen Endgegner einbauen?", "Notiert"), ("Vergiss das mit den Fallen", "Ohne Fallen"), ("Und mit mehr Gegnern", "Notiert"),
+                            ("Zeig her", "noch in Arbeit"), ("Wie spiele ich das?", "noch nicht fest"), ("Nenn es Schattenburg", "heißt jetzt „Schattenburg“")):
             r = await sag(satz)
             check(teil in r.get("say", ""), f"„{satz}“ während des Baus ({r.get('say')})")
         for satz in ("Mach das Licht aus", "Vergiss das mit dem Termin", "Der Wecker soll um 7 klingeln", "Die Heizung soll wärmer sein", "Wie wird das Wetter?", "Die Einkaufsliste soll leer sein", "Bau mir ein Spiel", "Wann ist das Spiel Bayern gegen Dortmund?"):
@@ -258,6 +259,7 @@ async def main():
                 break
             await asyncio.sleep(0.05)
         check(s2["version"] == 2 and "schneller laufen" in gefragt[-1] and not h._sp_danach(s2["id"]), f"und direkt nach dem Bau eingebaut (Version {s2['version']})")
+        check(s2["titel"] == "Schattenburg", f"Der neue Name übersteht den laufenden Bau: {s2['titel']}")
         for satz, teil in (("Ist das Spiel fertig?", "ist fertig"), ("Wo finde ich das Spiel?", "Ich öffne"), ("Das Spiel ist langweilig", "anders machen"), ("Macht Spaß", "freut mich")):
             r = await sag(satz)
             check(teil in r.get("say", ""), f"„{satz}“ ({r.get('say')})")
@@ -265,7 +267,7 @@ async def main():
         check("Steuerung: WASD" in r.get("say", "") and "Schätze" in r.get("say", ""), f"„Wie spielt man das?“ nennt Ziel und Tasten ({r.get('say')})")
         r = await sag("Mach das rückgängig")
         check("wie in Version 1" in r.get("say", ""), f"zurück auf die Version davor ({r.get('say')})")
-        for satz, teil in (("Es ruckelt", "Behebe"), ("Der Held läuft viel zu langsam", "zu langsam"), ("Mach mehr Monster rein", "mehr Monster"), ("Ich kann nicht springen", "Behebe"), ("Ich sterbe immer", "zu schwer")):
+        for satz, teil in (("Es ruckelt", "Behebe"), ("Der Held läuft viel zu langsam", "zu langsam"), ("Mach mehr Monster rein", "mehr Monster"), ("Ich kann nicht springen", "Behebe"), ("Der Held läuft nicht", "Behebe"), ("Ich sterbe immer", "zu schwer")):
             n = len(gefragt)
             r = await sag(satz)
             for _ in range(200):
@@ -278,6 +280,19 @@ async def main():
         h._eg_antwort.pop("pc", None)
         r = await sag("Lösch das Spiel")
         check("Archiv" in r.get("say", "") and h.SPIELE.alle()[-1]["status"] == "archiv", f"weggeräumt, nicht gelöscht ({r.get('say')})")
+        r = await sag("Hol es zurück")
+        check("wieder da" in r.get("say", "") and h.SPIELE.get(s2["id"])["status"] == "fertig", f"zurückgeholt ({r.get('say')})")
+        tor.clear()
+        r = await sag("Bau mir ein Autorennen mit Kurven")
+        r = await sag("Doch nicht")
+        check("Ich höre" in r.get("say", ""), f"„Doch nicht“ stoppt den eben gestarteten Bau ({r.get('say')})")
+        tor.set()
+        for _ in range(200):
+            if not h.SPIELE.laeuft(h.SPIELE.alle()[-1]):
+                break
+            await asyncio.sleep(0.05)
+        h._kv_set("spiele_liste", h.SPIELE.alle()[:-1])   # wie vorher: s2 ist das letzte, weggeräumt
+        h.SPIELE.archiv(s2["id"], True)
 
         # Neustart mitten im Bau: es geht von selbst weiter
         lst = h.SPIELE.alle()
