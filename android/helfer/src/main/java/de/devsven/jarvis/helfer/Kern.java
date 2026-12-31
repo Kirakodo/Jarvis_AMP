@@ -87,7 +87,7 @@ final class Kern {
     private final Object weck = new Object();
     private volatile boolean halt;
     private volatile AtomicBoolean arbeit;          // läuft gerade ein Auftrag? darin: stopp
-    private volatile String art = "", abbruch = "", grund = "", wunsch = "", wunschKi = "", kiGrund = "", verbindung = "noch nicht verbunden";
+    private volatile String art = "", abbruch = "", grund = "", wunsch = "", wunschKi = "", wunschKlein = "", kiGrund = "", verbindung = "noch nicht verbunden";
     private volatile long verbunden, zuletztGerechnet;
     private volatile Thread lader, kiLader;
     private volatile long ladePause, kiPause, kiZuletzt;
@@ -371,6 +371,7 @@ final class Kern {
                 JSONObject w = r.optJSONObject("wunsch");
                 wunsch = w == null ? "" : w.optString("whisper", "");
                 wunschKi = w == null ? "" : w.optString("ki", "");
+                wunschKlein = w == null ? "" : w.optString("ki_klein", "");
                 modellPflege();
                 kiPflege();
                 JSONObject app = r.optJSONObject("app");
@@ -440,12 +441,31 @@ final class Kern {
     }
 
     /** Wünscht sich der Server ein Sprachmodell und hat dieses Handy genug Arbeitsspeicher: einmal laden, prüfen und messen. */
+    /** Welches Modell dieses Handy nimmt: das gewünschte, wenn es in den Arbeitsspeicher passt, sonst das kleinere.
+     *  Einmal gemessen bleibt es dabei. Vom kleinen wechselt es nur zum großen, wenn dafür reichlich frei ist. */
+    private String kiWahl() {
+        Modelle.Modell g = Modelle.KI.get(wunschKi), k = Modelle.KI.get(wunschKlein);
+        if (g == null) return k == null ? "" : wunschKlein;
+        if (k == null) return wunschKi;
+        String fest = speicher.lies("ki.modell", "");
+        if (fest.equals(wunschKi) && zahl("ki.tempo." + fest) > 0) return fest;
+        long frei = geraet.freiMb();
+        if (fest.equals(wunschKlein) && zahl("ki.tempo." + fest) > 0) return frei >= g.ramMb ? wunschKi : fest;
+        return frei >= g.sparMb ? wunschKi : wunschKlein;
+    }
+
+    /** Sparsam laden, wenn für die schnelle Art nicht genug frei ist. Läuft das Programm schon, zählt sein eigener Speicher nicht als frei. */
+    private boolean sparsam(String m) {
+        Modelle.Modell x = Modelle.KI.get(m);
+        return x != null && !ki.laeuft() && geraet.freiMb() < x.ramMb;
+    }
+
     private synchronized void kiPflege() {
-        final String m = wunschKi;
+        final String m = kiWahl();
         if (m.isEmpty() || ki == null || !ki.da() || !Modelle.KI.containsKey(m) || kiLader != null || lader != null || !an() || !grund.isEmpty()
                 || System.currentTimeMillis() < kiPause || modelle.da(m) && zahl("ki.tempo." + m) > 0) return;
         long frei = geraet.freiMb();
-        int braucht = Modelle.KI.get(m).ramMb;
+        int braucht = Modelle.KI.get(m).sparMb;
         if (!m.equals(speicher.lies("ki.modell", ""))) speicher.merke("ki.modell", m);
         if (frei < braucht) {
             String g = String.format(Locale.GERMANY, "zu wenig freien Arbeitsspeicher (%.1f von %.1f GB)", frei / 1024.0, braucht / 1024.0);
@@ -461,7 +481,7 @@ final class Kern {
                 if (!belegen(stopp, "ki")) throw new Abbruch("Messen später, gerade läuft ein Auftrag");
                 try {
                     log.zeile("KI-Modell „" + m + "“ wird gemessen (" + threadsKi() + " Kerne)");
-                    ki.start(modelle.datei(m), m, threadsKi(), KI_CTX, stopp);
+                    ki.start(modelle.datei(m), m, threadsKi(), KI_CTX, sparsam(m), stopp);
                     JSONObject e = ki.frage(new JSONObject().put("model", m).put("think", false).put("options", new JSONObject().put("temperature", 0).put("num_predict", 48))
                             .put("messages", new JSONArray().put(new JSONObject().put("role", "system").put("content", KI_PROBE))
                                     .put(new JSONObject().put("role", "user").put("content", "Fasse das in drei Sätzen zusammen."))), z -> { }, stopp);
@@ -507,7 +527,7 @@ final class Kern {
             final JSONObject[] ende = new JSONObject[1];
             Thread t = faden(() -> {
                 try {
-                    ki.start(modelle.datei(m), m, threadsKi(), KI_CTX, stopp);
+                    ki.start(modelle.datei(m), m, threadsKi(), KI_CTX, sparsam(m), stopp);
                     ende[0] = ki.frage(body, z -> {
                         synchronized (teile) {
                             teile.add(z);

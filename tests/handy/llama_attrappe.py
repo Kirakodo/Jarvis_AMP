@@ -54,12 +54,21 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(f"{len(z):x}\r\n".encode() + z + b"\r\n")
             self.wfile.flush()
         frage = str(b["messages"][-1].get("content"))
+        # Die Prüfung des Servers (_CLU_PRUEFUNG): richtige Antworten. Mit der Datei „schwach“ wie ein zu kleines Modell, das Fakten erfindet.
+        schwach = (ordner / "schwach").exists()
+        antwort = next((w for k, w, schwer in (
+            ("Licht im Flur", '{"art": "licht"}', 0), ("Regenschirm", '{"art": "wetter"}', 0), ("Zahnarzt", "Ja", 0), ("Eiffelturm", "Nein", 0),
+            ("Bahnhof", "Where is the nearest train station?", 0), ("Thursday", "Das Treffen wurde auf Donnerstag um 15 Uhr verlegt.", 0),
+            ("Schlüssel im Auto", "I forgot my keys in the car.", 0), ("Frage: Wann kommt der Elektriker", "Morgen um 10 Uhr wegen der Steckdose im Flur.", 1),
+            ("Schwester Anna", '{"fakten": ["Svens Schwester Anna hat am 14. März Geburtstag.", "Sven mag keine Quellen am Ende von Antworten."]}', 1),
+            ("Milch kaufen", '{"einkauf": ["Milch kaufen", "Brot"], "auto": ["Reifen wechseln", "Ölstand prüfen"], "papiere": ["Steuererklärung bis 31.7.", "Belege sortieren"]}', 1),
+            ("Österreich", "Wien", 1), ("Tage hat eine Woche", "7", 1), ("14:40", "15:15", 1)) if k in frage and not (schwer and schwach)), "")
         try:
             raus({"choices": [{"delta": {"role": "assistant", "content": None}}]})
             for n in range(300 if "LANG" in frage else 0):
                 raus({"choices": [{"delta": {"content": f"{n} "}}]})
                 time.sleep(0.1)
-            for w in ("Händy", " sagt", " hallo"):
+            for w in ((antwort[:len(antwort) // 2], antwort[len(antwort) // 2:]) if antwort else ("Händy", " sagt", " hallo")):
                 raus({"choices": [{"delta": {"content": w}}]})
                 time.sleep(0.05)
             raus({"choices": [{"delta": {}, "finish_reason": "stop"}], "timings": {"prompt_n": 400, "prompt_ms": 20000.0, "predicted_n": 40, "predicted_ms": 10000.0}})

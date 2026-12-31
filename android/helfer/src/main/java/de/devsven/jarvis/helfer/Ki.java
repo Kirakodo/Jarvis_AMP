@@ -56,7 +56,7 @@ final class Ki {
     }
 
     /** Startet das Programm mit diesem Modell und wartet, bis es geladen ist. Läuft es schon damit, passiert nichts. */
-    synchronized void start(File modell, String name, int threads, int ctx, AtomicBoolean stopp) throws Exception {
+    synchronized void start(File modell, String name, int threads, int ctx, boolean sparsam, AtomicBoolean stopp) throws Exception {
         String soll = modell.getPath() + "|" + threads + "|" + ctx;
         if (laeuft() && soll.equals(geladen)) return;
         ende();
@@ -66,6 +66,7 @@ final class Ki {
         List<String> cmd = new ArrayList<>(programm);
         for (String s : new String[]{"-m", modell.getPath(), "--alias", name, "--host", "127.0.0.1", "--port", "" + port, "-c", "" + ctx, "-np", "1", "-t", "" + threads,
                 "--no-ui", "--cache-ram", "0", "--ctx-checkpoints", "0"}) cmd.add(s);
+        if (sparsam) cmd.add("--no-repack");   // ohne umgepackte Kopie der Gewichte: rund ein Viertel weniger Arbeitsspeicher, etwa 5 % langsamer
         ProcessBuilder b = new ProcessBuilder(cmd).redirectErrorStream(true);
         b.environment().put("LLAMA_API_KEY", key);
         File ordner = new File(programm.get(programm.size() - 1)).getParentFile();
