@@ -478,6 +478,64 @@ async def main():
     h._q("INSERT INTO tasks(ts, text, device, files, status, result, ended) VALUES(?,?,?,'[]',?,?,?)", (time.time(), "Prospekt für den Verein", DEV, "Fehler", "Keine Verbindung", time.time()))
     check("Prospekt" in h.eg_stand(DEV)["say"] + h.eg_stand(DEV)["display"], "„Status“ nennt auch, was nicht geklappt hat")
 
+    # ---- Mit Namen gefragt ----
+    jetzt = time.time()
+    h._q("DELETE FROM tasks")
+    h._q("INSERT INTO tasks(ts, text, device, files, status, result, ended) VALUES(?,?,?,'[]',?,?,?)", (jetzt, "Bericht über Bienen schreiben", DEV, "Fehler", "ReadTimeout", jetzt - 60))
+    h._q("INSERT INTO tasks(ts, text, device, files, status, result, ended) VALUES(?,?,?,'[]',?,?,?)", (jetzt, "Wanderwege im Harz suchen", DEV, "fertig", "Drei Wege: Brocken, Bode, Ilse.", jetzt - 90))
+    lauf = h._q("INSERT INTO tasks(ts, text, device, files, status) VALUES(?,?,?,'[]','denkt')", (jetzt, "Preise für Fahrräder vergleichen", DEV))
+    check("Fahrräder" in (await frag("Wie weit ist der Preisvergleich?") or ""), "Ein Gedanke wird auch mit anderem Wortlaut gefunden")
+    check("Brocken" in (await frag("Was kam bei den Wanderwegen raus?") or ""), "Das Ergebnis eines Gedankens lässt sich nachfragen")
+    s = await frag("Warum hat das nicht geklappt?") or ""
+    check("Bienen" in s and "Timeout" not in s, f"Die Ursache kommt in verständlichen Worten: {s}")
+    check(h.ziel_folge("Versuch es neu", [{"role": "user", "content": "Status"}, {"role": "assistant", "content": s}]).get("neu") == "Bericht über Bienen schreiben", "„Versuch es neu“ meint das gerade Genannte")
+    check(h.ziel_folge("Mach den Bericht nochmal", [{"role": "user", "content": "Hallo"}, {"role": "assistant", "content": "Hallo."}]).get("neu") == "Bericht über Bienen schreiben", "„Mach X nochmal“ wiederholt das Gescheiterte")
+    for satz in ("Wann ist die Pizza fertig?", "Mach die Musik aus", "Stopp die Musik", "Ich brauche bis morgen neue Schuhe", "Funktioniert der Drucker?"):
+        check(await h._eg_benannt(satz, DEV) is None, f"„{satz}“ ist kein Auftrag und kein Gedanke")
+    gestoppt, alt_stop = [], h.tasks_stop
+
+    async def stop(tid):
+        gestoppt.append(tid)
+    h.tasks_stop = stop
+    await frag("Stopp den Preisvergleich")
+    check(gestoppt == [lauf], f"Ein Gedanke lässt sich mit Namen stoppen: {gestoppt}")
+    h.tasks_stop = alt_stop
+    alt_auf, alt_pro, alt_start = h._kv_get("code_auftraege", []), h._code_projekte, h.code_auftrag_start_async
+    h._code_projekte = lambda *a, **k: {"vogel-seite": {}}
+    vogel = {"id": "cv", "projekt": "vogel-seite", "ziel": "Bau eine Vogelseite", "name": "Vogelseite", "status": "fertig", "start": jetzt - 500, "ende": jetzt - 200, "schritte": [], "modus": "direkt", "dev": DEV}
+    h._kv_set("code_auftraege", [vogel])
+    starts = []
+
+    async def start1(ziel, projekt="", **k):
+        starts.append((ziel, projekt))
+        return {"id": "cv2"}
+    h.code_auftrag_start_async = start1
+    check("kein Testlauf" in (await frag("Hast du die Vogelseite getestet?") or ""), "Ohne Testlauf wird keiner behauptet")
+    await frag("Mach die Vogelseite blau")
+    check(starts == [("Mach die Vogelseite blau", "vogel-seite")], f"Eine Änderung an einem benannten Projekt startet dort: {starts}")
+    h._kv_set("code_auftraege", [{**vogel, "status": "laeuft"}])
+    s = await frag("Mach die Überschrift der Vogelseite größer") or ""
+    check("direkt danach" in s and len(starts) == 1 and h._code_auftraege()[0].get("danach"), f"Während des Baus wird der Wunsch vorgemerkt: {s}")
+    s = await frag("Ich brauche die Vogelseite bis morgen 12 Uhr") or ""
+    check("Termin gemerkt" in s and h._code_auftraege()[0].get("termin"), f"Ein Termin für ein benanntes Projekt: {s}")
+    a = {**h._code_auftraege()[0], "status": "fertig"}
+    await h._eg_auftrag_ende(a, "Fertig.")
+    check(len(starts) == 2 and "Überschrift" in starts[-1][0] and not a.get("danach"), f"Der vorgemerkte Wunsch startet nach dem Bau: {starts}")
+    check("vogel-seite" in (await frag("Welche Projekte hast du?") or ""), "Projekte werden aufgezählt")
+    h.code_auftrag_start_async, h._code_projekte = alt_start, alt_pro
+    h._kv_set("code_auftraege", alt_auf)
+    h._eg_letzt.clear()
+    h._q("DELETE FROM tasks")
+    check(h.eg_punkte("Hier die Zutaten:\nTeig, Käse (gerieben), Zwiebeln und Butter für die Form.") == ["Teig", "Käse", "Zwiebeln", "Butter"], "Aufzählung im Fließtext")
+
+    # ---- Geliefert ist geliefert: keine zweite Runde wegen einer Nachfrage am Ende ----
+    wunsch, geliefert = "Ich brauche eine Packliste für den Urlaub", "Ich habe dir eine Packliste zusammengestellt.\n\n- Pass\n- Ladekabel\n- Zahnbürste\n\n"
+    check(not await h.ziel_abnahme(wunsch, geliefert + "Soll ich sie auf deine Einkaufsliste eintragen?"), "Eine fertige Liste mit Nachfrage gilt als geliefert")
+    check(await h.ziel_abnahme(wunsch, "Das hängt vom Reiseziel ab. Soll ich dir eine Liste erstellen?") != "", "Nur nachfragen gilt nicht als geliefert")
+    check(h._wahr_art("Ich habe dir eine Packliste zusammengestellt.", wunsch) == "", "Die Liste in der Antwort braucht keinen Beleg")
+    check(h._wahr_art("Ich habe die Punkte auf deine Einkaufsliste gesetzt.", "Setz Milch auf die Einkaufsliste") == "tat", "Eintragen braucht weiter einen Beleg")
+    check(h._wahr_art("Ich habe die Liste in deiner Notiz-App erstellt.", "Mach mir eine Liste") == "tat", "Ablegen braucht weiter einen Beleg")
+
     # ---- Doppeltes und Beichten ----
     s = h.eg_entdoppeln("Gewiss, Sir. Wien hat zwei Millionen Einwohner.\n\nWien hat zwei Millionen Einwohner. Es wurden keine Werkzeuge ausgeführt. Soll ich Ihnen noch weitere Informationen geben?")
     check(s.count("Millionen") == 1 and "Werkzeuge" not in s and "Soll ich" not in s, f"Doppelte Sätze, Beichten und Floskeln fallen weg: {s}")
