@@ -93,6 +93,7 @@ public class BackgroundService extends Service {
         Context app = c.getApplicationContext();
         Pin.prefs(app).edit().putBoolean("quit", true).commit();
         MainActivity.quitting = true;
+        HandyKi.beenden();
         MainActivity.closeAll();
         try { app.stopService(new Intent(app, BackgroundService.class)); } catch (Exception ignored) {}
         android.webkit.CookieManager.getInstance().flush();

@@ -650,6 +650,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .ki-modi button::before { content: ""; position: absolute; left: 13px; top: 14px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--muted); box-sizing: border-box; }
   .ki-modi button.on { border-color: var(--accent); background: rgba(var(--acc-rgb), .09); } .ki-modi button.on::before { border: 4px solid var(--accent); }
   .ki-modi b { display: block; font-size: 15px; font-weight: 600; } .ki-modi small { display: block; font-size: 12.5px; opacity: .75; }
+  .hki-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; margin: 8px 0 12px; } .hki-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; } .hki-probe { white-space: pre-line; }
   .ki-stat { font-size: 13px; line-height: 1.5; margin: 10px 0; } .ki-stat small { display: block; opacity: .7; font-size: 12.5px; }
   .ki-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--warn); margin: 5px 0; } .ki-bar i { display: block; background: var(--ok); }
   .ki-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid var(--warn); border-radius: 12px; padding: 10px 13px; margin: 8px 0; font-size: 13.5px; line-height: 1.45; }
@@ -3185,6 +3186,20 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="row"><label for="opt-holo-clap">Zweimal klatschen weckt Jarvis (Startbild J.A.R.V.I.S)</label><input type="checkbox" class="switch" id="opt-holo-clap"></div>
     <p class="hint">Per Sprache: „Holo-Desk“, „Schließ den Holo-Desk“, „Ich bin zu Hause“, im Holo-Desk „Druck das“ oder „Brich den Druck ab“. Hände: Daumen und Zeigefinger zusammenkneifen = greifen/klicken, mit beiden Händen an einem Fenster = größer/kleiner, im 3D-Fenster drehen, beide Hände offen = Rundmenüs, Faust = Menü zu, Fenster nach unten rauswerfen = schließen. Die Hand- und Klatsch-Erkennung läuft nur auf diesem Gerät.</p>
     <div id="holo-set"></div>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="handyki">
+    <h3>KI auf diesem Handy</h3>
+    <p class="hint">Ein kleines Sprachmodell läuft direkt auf diesem Handy. Es beantwortet einfache Fragen sofort und hilft auch, wenn Jarvis gerade keine Verbindung hat. Persönliches, Aktuelles und Befehle macht weiter der Server.</p>
+    <div class="ki-stat" id="hki-stat">Prüfe …</div>
+    <div class="hki-bar" id="hki-bar" hidden><i></i></div>
+    <div class="row"><label for="hki-modus">Wann soll sie antworten?</label><select id="hki-modus"></select></div>
+    <button class="wide-btn" type="button" id="hki-laden" hidden>Modell laden</button>
+    <button class="wide-btn" type="button" id="hki-halt" hidden>Laden anhalten</button>
+    <button class="wide-btn" type="button" id="hki-test" hidden>Tempo testen</button>
+    <div class="ki-stat hki-probe" id="hki-probe" hidden></div>
+    <button class="wide-btn" type="button" id="hki-weg" hidden>Modell löschen</button>
+    <p class="hint">Das Modell lädt nur im WLAN von selbst. Per Sprache: „Handy-KI aus“, „Handy-KI nur ohne Verbindung“, „Lade die Handy-KI“, „Wie schnell ist die Handy-KI?“.</p>
     </section>
 
     <section class="set-sec" data-scope="dev" data-sec="standort">
@@ -8210,6 +8225,7 @@ const chatVerlauf = () => history.filter(m => !m.error && !m.greet && (m.role ==
 const VORLESEN = {
   t: 0, n: -1, aus: false,
   los() {
+    HKI.warm();
     if (this.aus || abortCtl || (this.n === history.length && Date.now() - this.t < 60000)) return;
     this.t = Date.now(); this.n = history.length;
     fetch("/j/chat/vorlesen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: chatVerlauf().slice(-16) }) })
@@ -8250,6 +8266,12 @@ async function send(text, opts = {}) {
   if (!da || da.role !== "user" || histContent(da) !== histContent(userMsg)) {
     history.push(userMsg); saveHistory(); renderMessages(); if (!wieder) sfx("send");
     if (typeof mirrorMsg !== "undefined") mirrorMsg(userMsg);
+  }
+  // KI auf dem Handy: ihre Befehle gehen auch ohne Server, und ohne Verbindung antwortet sie selbst
+  let hkiWeg = !!(att || wieder);   // schon gefragt oder nichts für sie
+  if (!hkiWeg) {
+    const hb = HKI.befehl(text); if (hb) { sfx("confirm"); showAnswer({ say: hb }); return; }
+    if (HKI.offline()) { hkiWeg = true; if (await HKI.notfall(text)) return; }
   }
   // „Versuche neu“, „nochmal“, „mach weiter“ nach einem Fehlschlag: die Bitte von vorhin noch einmal, mit ihren Dateien
   let nurKi0 = await ZIEL.text(text, att);
@@ -8304,6 +8326,8 @@ async function send(text, opts = {}) {
   try {
     // 1. Externe KI (Claude, Gemini … in der gewählten Reihenfolge) mit Jarvis-Persönlichkeit und passendem Gedächtnis
     let sys = "";
+    // 0. Einfache, eigenständige Frage: antwortet die KI direkt auf dem Handy (nur in der App, sonst gleich weiter)
+    if (!nurKi && !nurKi0 && !att && !wieder && await HKI.antwort(text, bot, el, box, ctl)) return;
     // 1a. Gestreamt und mit Werkzeugen (Kalender, Smart Home, PC, Websuche …): Text erscheint und wird gesprochen, sobald er kommt
     const st = typeof ASSIST !== "undefined" ? await ASSIST.chat(bot, el, box, ctl) : null;
     if (st && st.done) return;
@@ -8366,6 +8390,7 @@ async function send(text, opts = {}) {
     if (ctl.spq) { ctl.spq = false; SPQ.abort(); }
     if (ctl.bg) { if (e.name !== "AbortError") CHATBG.done(ctl, { role: "assistant", error: true, content: "Fehler: " + e.message, time: nowTime() }); }
     else if (e.name === "AbortError") { if (bot.content) { history.push(bot); saveHistory(); } renderMessages(); setCore("", "Abgebrochen"); }
+    else if (!hkiWeg && /failed to fetch|networkerror|load failed/i.test(e.message || "") && await HKI.notfall(text)) {}   // Server weg: das Handy antwortet selbst
     else { if (!wieder) sfx("error"); ZIEL.spaeter(text, att, e.message, wieder); setCore("", "Versucht es gleich weiter"); }
   } finally {
     if (abortCtl === ctl) {   // nur, wenn nicht schon eine neue Frage läuft
@@ -8488,6 +8513,195 @@ const ZIEL = {
   },
 };
 setInterval(() => ZIEL.lauf(), 3000);
+
+/* ---- KI direkt auf dem Handy (Sven, 31.12.2026: „Gerade auf dem Handy in der App erwarte ich um einiges bessere Leistung“) ----
+   In der Jarvis-App (Brücke api 29, HandyKi.java) antwortet ein kleines Modell selbst: ohne Verbindung auf allgemeine Fragen, mit Verbindung nur
+   auf einfache, eigenständige Fragen, bei denen es im Test gut war (Übersetzen, Begriffe, Erklärungen, Ideen). Persönliches, Aktuelles, Gesundheit
+   und alles zum Schalten geht immer an den Server. Das Modell sagt selbst „WEITER“, wenn es passen muss. Es behauptet nie, etwas erledigt zu haben. */
+const HKI = {
+  MODI: { auto: "Einfache Fragen und ohne Verbindung", offline: "Nur ohne Verbindung", aus: "Aus" },
+  SYS: `Du bist Jarvis, der persönliche Assistent. Du antwortest gerade direkt auf dem Handy, ohne Internet und ohne Zugriff auf Kalender, Geräte, Nachrichten oder frühere Gespräche.
+Antworte auf Deutsch, per Du, freundlich und direkt, ohne Begrüßung. Meist reichen zwei bis vier Sätze, bei Anleitungen kurze Schritte.
+Wissensfragen, Erklärungen, Übersetzungen, Ideen, Rechnen und kurze Texte beantwortest du selbst aus deinem Wissen. Bist du bei einer Tatsache unsicher, sag das. Erfinde nichts.
+Braucht die Antwort aktuelle Daten (Wetter, Nachrichten, Preise, Öffnungszeiten, Ergebnisse, wer gerade ein Amt hat), etwas Persönliches über den Nutzer oder eine Handlung (schalten, erinnern, senden, abspielen, bestellen, suchen), antworte nur mit dem Wort WEITER.`,
+  warte: {}, nr: 0, warmT: 0,
+  da() { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 29 && JarvisApp.kiFrage && !(JarvisApp.geraet && JarvisApp.geraet())) && !document.body.classList.contains("echo"); } catch { return false; } },
+  modus() { return !this.da() ? "aus" : this.MODI[settings.handyKi] ? settings.handyKi : "auto"; },
+  stand() { try { return JSON.parse(JarvisApp.kiStand()); } catch { return {}; } },
+  offline() { return !navigator.onLine || (typeof STATUS !== "undefined" && STATUS.offline()); },
+  setzen(m) { settings.handyKi = m; saveSettings(); try { JarvisApp.kiErlaubt(m !== "aus"); } catch {} this.zeigen(); },
+  kern(text) {
+    return String(text || "").trim().replace(/^(hey |hallo |ok(ay)? )?jarvis[\s,:!]*/i, "").replace(/^(kannst|könntest|würdest|magst) du (mir |uns )?(bitte |mal |kurz )*/i, "").replace(/^bitte\s+/i, "")
+      .replace(/^(erklär\p{L}*|sag\p{L}*|nenn\p{L}*|gib|schreib\p{L}*|übersetz\p{L}*) (mir|uns)(?!\p{L})\s*(bitte |mal |kurz )*/iu, "$1 ");
+  },
+  UEBERSETZEN: /^übersetz\p{L}*(?!\p{L})|^(was|wie) (heißt|sagt man) .{1,80} (auf|in|im) (deutsch|englisch|französisch|spanisch|italienisch|türkisch|polnisch|niederländisch|portugiesisch)\p{L}*\s*[?.!]*$/iu,
+  EINFACH: /^(was (ist|sind) (der|die) unterschied\p{L}*|worin (liegt|besteht) der unterschied|was ist (eigentlich )?eine? |was (bedeute[tn]|versteht man unter|meint man mit) |wofür steht |erklär\p{L}* |definier\p{L}* |wie funktionier(t|en) (eigentlich )?(eine? |der |die |das )|(warum|wieso|weshalb) |(nenn\p{L}*|gib) .{0,40}(ideen|beispiele|synonyme?|reime?)|(ein )?(anderes wort|synonym\p{L}*) für )/iu,
+  /* Persönlich, aktuell, auf etwas bezogen, Gesundheit oder das eigene Zuhause: immer der Server */
+  SERVER: /(?<!\p{L})(ich|mir|mich|mein\p{L}*|wir|uns(er\p{L}*)?|du|dir|dich|dein\p{L}*|jarvis|er|ihn|ihm|ihr\p{L}*|heute|gestern|morgen|vorhin|eben|gerade|jetzt|aktuell\p{L}*|derzeit\p{L}*|neu\p{L}*|letzte\p{L}*|nächste\p{L}*|diese[rsmn]?|hier|dort|oben|unten|dazu|davon|damit|darüber|daran|dafür|nochmal|noch|schon|nicht|kein\p{L}*|kaputt|langsam\p{L}*|wetter\p{L}*|nachrichten|preis\p{L}*|kostet|kosten|kurs|geöffnet|offen|bundes\p{L}*|kanzler\p{L}*|präsident\p{L}*|minister\p{L}*|partei\p{L}*|\d{4}|version|update\p{L}*|server\p{L}*|pc|computer\p{L}*|handy\p{L}*|drucker\p{L}*|kamera\p{L}*|kalender\p{L}*|termin\p{L}*|mail\p{L}*|licht\p{L}*|lampe\p{L}*|heizung\p{L}*|gerät\p{L}*|minecraft|amp|home assistant|esp\p{L}*|bild\p{L}*|foto\p{L}*|datei\p{L}*|video\p{L}*|code|programm\p{L}*|skript\p{L}*|python|arzt|ärzt\p{L}*|krank\p{L}*|medikament\p{L}*|tablette\p{L}*|dosis|symptom\p{L}*|schmerz\p{L}*|fieber\p{L}*|blut\p{L}*|schwanger\p{L}*|allergi\p{L}*|gift\p{L}*|diagnose\p{L}*|recht\p{L}*|gesetz\p{L}*|steuer\p{L}*)(?!\p{L})/iu,
+  BEFEHL: /^(schalte?|mach\p{L}*|stell\p{L}*|erinner\p{L}*|spiel\p{L}*|schick\p{L}*|send\p{L}*|ruf\p{L}*|such\p{L}*|öffne|bestell\p{L}*|trag|lösch\p{L}*|zeig\p{L}*|start\p{L}*|stopp?\p{L}*|lies|druck\p{L}*|dimm\p{L}*|merk\p{L}*|füg\p{L}*|kauf\p{L}*|aktualisier\p{L}*|install\p{L}*|versuch\p{L}*|leere|schließ\p{L}*)(?!\p{L})/iu,
+  /* Mit Verbindung: nur, was eigenständig und einfach ist */
+  passt(text) {
+    const t = this.kern(text); if (!t || t.includes("\n") && !/^übersetz/i.test(t) || /https?:|www\./i.test(t)) return false;
+    if (this.UEBERSETZEN.test(t)) return t.length <= 500 && !/^übersetz\p{L}* (das|es|dies\p{L}*|den|die|alles)(?!\p{L})(?!.*:)/iu.test(t);
+    return t.length <= 160 && this.EINFACH.test(t) && !/^[Ee]rklär\p{L}* (das|es|dies\p{L}*|den|die)( \p{Ll}|\W*$)/u.test(t) && !this.SERVER.test(t.replace(/[„“"][^„“"]*[“”"]/g, " "));
+  },
+  /* Sagt das kleine Modell, dass es das nicht kann? Dann ist das keine Antwort */
+  NEIN: /^\W*(weiter(?!\p{L})|als (reine[sr]? )?(ki|sprachmodell|künstlich)|(das |es )?tut mir (sehr )?leid|leider|entschuldig|ich (habe|kann|bin|brauche|weiß)( dir| das| dies\p{L}*| leider| als| ein\p{L}*| aktuell| gerade)* ?(nicht|kein\p{L}*|zugriff|ki|sprachmodell|nur ein)|das (kann|habe|weiß|ist) (ich |mir |dir |leider )*(nicht|kein\p{L}*|vergessen))/iu,
+  bereit(st, online) { return !!(st.geht && st.da && !st.grund) && (online ? st.laeuft && !st.sparen && st.tempo >= 12 && st.lesen >= 60 : !st.tempo || st.tempo >= 3); },
+  system() { return { role: "system", content: this.SYS + "\nHeute ist " + new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) + "." }; },
+  /* Du tippst oder sprichst: Modell schon in den Speicher holen */
+  warm() {
+    const m = this.modus(); if (m === "aus" || Date.now() - this.warmT < 20000 || (m === "offline" && !this.offline())) return;
+    this.warmT = Date.now(); const st = this.stand();
+    if (!st.geht || !st.da || st.grund || st.laeuft || (!this.offline() && (st.sparen || (st.tempo && st.tempo < 12)))) return;
+    try { JarvisApp.kiWarm(JSON.stringify({ messages: [this.system(), { role: "user", content: "Hallo" }] })); } catch {}
+  },
+  /* Eine Frage ans Modell. teil(alles bisher) kommt erst, wenn klar ist, dass es wirklich antwortet. Ergebnis null = nicht beantwortet */
+  frage(messages, { teil, signal, erstes = 4000, max = 400 } = {}) {
+    return new Promise((ja, nein) => {
+      const id = "k" + Date.now() + "_" + (++this.nr); let raw = "", frei = false, ruhe = null;
+      const zu = (f, x) => { clearTimeout(ruhe); delete this.warte[id]; if (signal) signal.removeEventListener("abort", stopp); f(x); };
+      const halt = () => { try { JarvisApp.kiStopp(id); } catch {} };
+      const stopp = () => { halt(); const e = new Error("Abgebrochen"); e.name = "AbortError"; zu(nein, e); };
+      const wache = ms => { clearTimeout(ruhe); ruhe = setTimeout(() => { halt(); zu(ja, null); }, ms); };
+      if (signal) { if (signal.aborted) return stopp(); signal.addEventListener("abort", stopp); }
+      this.warte[id] = {
+        teil: t => {
+          raw += t; wache(15000);
+          if (!frei && raw.trim().length < 48) return;
+          if (!frei && this.NEIN.test(raw)) { halt(); return zu(ja, null); }
+          frei = true; if (teil) teil(cleanReply(raw));
+        },
+        ende: j => { const t = cleanReply(j.text || raw); zu(ja, j.fehler || !t || this.NEIN.test(t) || /(?<!\p{L})WEITER(?!\p{L})/u.test(t) ? null : { ...j, text: t }); },
+      };
+      wache(erstes);
+      try { JarvisApp.kiFrage(id, JSON.stringify({ messages, max_tokens: max, temperature: 0 })); } catch { zu(ja, null); }
+    });
+  },
+  /* Antwort in den Chat schreiben. true = beantwortet */
+  async schreiben(text, bot, el, box, ctl, online) {
+    const inhalt = el.querySelector(".content"), vorher = inhalt.innerHTML; let fed = 0, spq = false;
+    const vor = online ? [] : chatVerlauf().slice(0, -1).slice(-6).map(m => ({ role: m.role, content: String(m.content).slice(0, 600) }));
+    while (vor.length && vor[0].role !== "user") vor.shift();
+    let r = null;
+    try {
+      r = await this.frage([this.system(), ...vor, { role: "user", content: online ? this.kern(text) : text }], { signal: ctl.signal, erstes: online ? 4000 : 45000, teil: t => {
+        if (ctl.bg) { if (spq) { SPQ.abort(); spq = false; } return; }
+        if (!fed) { if (online && settings.voice) { SPQ.begin(); spq = true; } setCore("thinking", "Antwortet…"); }
+        inhalt.innerHTML = renderMarkdown(t); box.scrollTop = box.scrollHeight;
+        if (spq) SPQ.push(t.slice(fed)); fed = t.length || 1;
+      } });
+    } catch (e) { if (spq) SPQ.abort(); throw e; }
+    if (!r) { if (spq) SPQ.abort(); inhalt.innerHTML = vorher; return false; }
+    bot.content = r.text; bot.via = "KI auf dem Handy";
+    if (ctl.bg) { CHATBG.done(ctl, bot); return true; }
+    history.push(bot); saveHistory(); renderMessages(); sfx("reply"); mirrorMsg(bot);
+    if (spq) { if (SPQ.on) SPQ.end(); } else { setCore(""); if (lastVoice) startFollowup(); }
+    miniPush({ text: SPQ.clean(bot.content) });
+    return true;
+  },
+  /* Mit Verbindung, wenn kein fester Befehl gepasst hat */
+  async antwort(text, bot, el, box, ctl) {
+    if (this.modus() !== "auto" || KIW.wahl("chat").id !== "auto" || !this.passt(text)) return false;
+    if (!this.bereit(this.stand(), true)) { this.warm(); return false; }
+    ctl.mode = "local";
+    return this.schreiben(text, bot, el, box, ctl, true);
+  },
+  /* Ohne Verbindung zum Server: true = beantwortet, sonst merkt sich ZIEL die Bitte wie bisher */
+  async notfall(text) {
+    if (this.modus() === "aus") return false;
+    const t = this.kern(text), jetzt = new Date();
+    if (this.BEFEHL.test(t) || abortCtl && abortCtl.hki) return false;
+    const zeit = /^(wie ?viel uhr|wie spät)/i.test(t) ? `Es ist ${jetzt.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr.`
+      : /^(welcher tag|welches datum|der wievielte|den wievielten)/i.test(t) ? `Heute ist ${jetzt.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}.` : "";
+    const bot = { role: "assistant", content: zeit, time: nowTime() };
+    if (zeit) { history.push(bot); saveHistory(); renderMessages(); sfx("reply"); mirrorMsg(bot); setCore(""); return true; }
+    if (!this.bereit(this.stand(), false)) return false;
+    const box = $("#messages"), el = msgEl(bot); box.appendChild(el); box.scrollTop = box.scrollHeight;
+    el.querySelector(".content").innerHTML = '<span class="hint">Keine Verbindung. Die KI auf dem Handy denkt nach…</span>';
+    setCore("thinking", "Denkt nach…"); setSendState(true);
+    const alt = abortCtl, ctl = abortCtl = new AbortController(); ctl.q = text; ctl.el = el; ctl.mode = "local"; ctl.hki = true;
+    try { const ok = await this.schreiben(text, bot, el, box, ctl, false); if (!ok) el.remove(); return ok; }
+    catch (e) { el.remove(); if (e.name !== "AbortError") return false; if (!ctl.bg) { renderMessages(); setCore("", "Abgebrochen"); } return true; }
+    finally { if (abortCtl === ctl) { abortCtl = alt; setSendState(!!alt); if (!isSpeaking()) wake.resumeAfterSpeech(); } }
+  },
+  /* Was ohne Verbindung gesagt wurde, kommt später in den gemeinsamen Verlauf */
+  offen(neu) { try { const k = "jarvis.verlaufOffen"; if (neu) localStorage.setItem(k, JSON.stringify(neu.slice(-100))); return JSON.parse(localStorage.getItem(k) || "[]"); } catch { return []; } },
+  spaeter(m) { this.offen([...this.offen(), { role: m.role, content: m.content, ts: m.ts }]); },
+  async nachreichen() {
+    const o = this.offen(); if (!o.length || !J.ok || !navigator.onLine) return;
+    try { const r = await fetch("/j/history", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: o }) }); if (r.ok) this.offen(this.offen().slice(o.length)); } catch {}
+  },
+  /* „Handy-KI aus“, „Lade die Handy-KI“, „Wie schnell ist die Handy-KI?“ */
+  WORT: /(handy[\s-]?ki|ki (auf|am|für|aufs|fürs) (dem |mein\p{L}* |diese\p{L}* |das )?handy)(?!\p{L})/iu,
+  befehl(text) {
+    const t = this.kern(text).toLowerCase(); if (t.length > 90 || !this.WORT.test(t)) return "";
+    const w = re => re.test(t.replace(this.WORT, " "));
+    if (!/^(handy|ki|schalt|mach|stell|lad|lösch|entfern|teste?|wie schnell|status|nutz|nimm|läuft|was macht|ist)/.test(t)) return "";
+    if (!this.da()) return window.JarvisApp ? "Dafür brauchst du die neueste Jarvis-App. Aktualisiere sie unter Einstellungen → Updates dieses Geräts." : "Die Handy-KI gibt es nur in der Jarvis-App auf dem Handy.";
+    if (w(/lösch|entfern/)) { this.loeschen(); return "Ich habe das Modell vom Handy gelöscht. Es kommt erst wieder, wenn du „Lade die Handy-KI“ sagst."; }
+    if (w(/(?<!\p{L})(lade?n?|herunter\p{L}*|runter\p{L}*)(?!\p{L})/u)) return this.laden();
+    if (w(/(ohne|kein\p{L}*) (verbindung|internet|netz)|offline/u)) { this.setzen("offline"); return "Die Handy-KI antwortet jetzt nur noch, wenn der Server nicht erreichbar ist."; }
+    if (w(/(?<!\p{L})aus(schalten)?(?!\p{L})/u)) { this.setzen("aus"); return "Die Handy-KI ist aus. Alle Fragen gehen an den Server."; }
+    if (w(/(?<!\p{L})(an|ein)(schalten)?(?!\p{L})/u)) { this.setzen("auto"); return "Die Handy-KI ist an. " + this.text(this.stand()); }
+    return this.text(this.stand());
+  },
+  gb: n => (n / 1e9).toFixed(1).replace(".", ",") + " GB",
+  text(st) {
+    if (!st.geht) return st.grund || "Die KI läuft auf diesem Handy nicht.";
+    if (st.laedt) return st.geladen >= st.bytes ? "Das Modell ist da und wird geprüft." : `Das Modell lädt: ${Math.floor(100 * st.geladen / st.bytes)} % von ${this.gb(st.bytes)}.`;
+    if (!st.da) return (st.fehler || (this.modus() === "aus" ? "Ausgeschaltet." : st.auto && !st.wlan ? "Das Modell lädt von selbst, sobald du im WLAN bist." : "Das Modell ist noch nicht auf dem Handy.")) + ` Größe: ${this.gb(st.bytes)}.`;
+    const tempo = st.tempo ? ` Sie schreibt etwa ${Math.round(st.tempo * 0.75)} Wörter pro Sekunde.` : " Das Tempo wird beim ersten Mal gemessen.";
+    if (this.modus() === "aus") return "Das Modell ist da, aber ausgeschaltet." + (st.tempo ? tempo : "");
+    if (st.grund) return st.grund + ". Solange antwortet der Server.";
+    return "Bereit." + tempo + (this.modus() === "auto" && st.tempo && st.tempo < 12 ? " Das ist langsamer als der Server, deshalb antwortet sie nur ohne Verbindung." : "");
+  },
+  laden(mobil) {
+    if (this.modus() === "aus") this.setzen("auto");
+    let f = ""; try { f = JarvisApp.kiLaden(!!mobil); } catch (e) { f = e.message; }
+    setTimeout(() => this.zeigen(), 300);
+    if (f === "Kein WLAN") { this.fragenMobil(); return "Du bist nicht im WLAN. Ich frage dich, ob ich trotzdem laden soll."; }
+    const st = this.stand();
+    return f || (st.da ? "Das Modell ist schon da. " + this.text(st) : `Ich lade die KI fürs Handy (${this.gb(st.bytes)}). Das läuft im Hintergrund weiter.`);
+  },
+  async fragenMobil() { if (await jConfirm(`Das Modell ist ${this.gb(this.stand().bytes)} groß. Trotzdem über Mobilfunk laden?`, { ok: "Laden", cancel: "Auf WLAN warten" })) this.laden(true); },
+  loeschen() { try { JarvisApp.kiLoeschen(); } catch {} setTimeout(() => this.zeigen(), 1200); },
+  async testen() {
+    const a = $("#hki-probe"); if (!a) return; a.hidden = false; a.textContent = "Stelle eine Testfrage…";
+    const t0 = performance.now(); let t1 = 0;
+    const r = await this.frage([this.system(), { role: "user", content: "Was ist eine Wärmepumpe?" }], { erstes: 60000, teil: t => { if (!t1) t1 = performance.now() - t0; a.textContent = t; } }).catch(() => null);
+    a.textContent = r ? `${r.text}\n\nFertig nach ${((performance.now() - t0) / 1000).toFixed(1).replace(".", ",")} Sekunden, ${Math.round(r.tempo * 0.75)} Wörter pro Sekunde.` : "Das hat nicht geklappt. " + (this.stand().fehler || this.stand().grund || "");
+    this.zeigen();
+  },
+  zeigen() {
+    const b = $("#hki-stat"); if (!b || !this.da()) return;
+    const st = this.stand(), m = this.modus(), sel = $("#hki-modus"), pct = st.laedt && st.bytes ? Math.min(100, 100 * st.geladen / st.bytes) : 0;
+    b.textContent = this.text(st);
+    const bar = $("#hki-bar"); bar.hidden = !st.laedt; bar.firstElementChild.style.width = pct + "%";
+    if (sel.value !== m && document.activeElement !== sel) sel.value = m;
+    $("#hki-laden").hidden = !st.geht || st.da || st.laedt; $("#hki-halt").hidden = !st.laedt;
+    $("#hki-test").hidden = !st.da || !st.geht; $("#hki-weg").hidden = !st.da && !(st.geladen > 0 && !st.laedt);
+  },
+  start() {
+    const sec = document.querySelector('[data-sec="handyki"]');
+    if (!this.da()) { if (sec) sec.remove(); return; }
+    window.__kiTeil = (id, t) => { const w = this.warte[id]; if (w) w.teil(t); };
+    window.__kiEnde = (id, j) => { const w = this.warte[id]; let o; try { o = JSON.parse(j); } catch { o = { fehler: "ungültig" }; } if (w) w.ende(o); };
+    try { JarvisApp.kiErlaubt(this.modus() !== "aus"); } catch {}
+    $("#hki-modus").innerHTML = Object.entries(this.MODI).map(([k, n]) => `<option value="${k}">${n}</option>`).join("");
+    $("#hki-modus").addEventListener("change", e => this.setzen(e.target.value));
+    $("#hki-laden").onclick = () => toast(this.laden()); $("#hki-halt").onclick = () => { try { JarvisApp.kiAnhalten(); } catch {} setTimeout(() => this.zeigen(), 2500); };
+    $("#hki-test").onclick = () => this.testen();
+    $("#hki-weg").onclick = async () => { if (await jConfirm("Das Modell vom Handy löschen? Danach antwortet wieder nur der Server.", { ok: "Löschen" })) this.loeschen(); };
+    setInterval(() => { if (!document.hidden && $("#hki-stat")?.checkVisibility()) this.zeigen(); }, 1500);
+    setInterval(() => this.nachreichen(), 15000);
+    setTimeout(() => { const st = this.stand();
+      if (st.geht && !st.da && st.auto && this.modus() !== "aus" && !localStorage.getItem("jarvis.hkiHinweis")) { localStorage.setItem("jarvis.hkiHinweis", "1");
+        toast(`Jarvis lädt im WLAN einmal eine eigene KI auf dieses Handy (${this.gb(st.bytes)}). Ändern unter Einstellungen → KI auf diesem Handy.`, "info", true, 9000); } }, 12000);
+    this.zeigen();
+  },
+};
+HKI.start();
 
 /* ================= Sprachausgabe ================= */
 let voices = [];
@@ -11758,7 +11972,7 @@ async function tryIntent(text) {
 function mirrorMsg(m) {
   if (!m || m.error || m.greet) return;
   m.ts = m.ts || Date.now() / 1000;
-  jpost("/j/history", { role: m.role, content: m.content, ts: m.ts, ...(m.files && m.files.length ? { files: m.files.map(f => f.id) } : {}) }).catch(() => {});
+  jpost("/j/history", { role: m.role, content: m.content, ts: m.ts, ...(m.files && m.files.length ? { files: m.files.map(f => f.id) } : {}) }).catch(e => { if (HKI.da() && /failed to fetch|networkerror|load failed/i.test(e.message || "")) HKI.spaeter(m); });   // ohne Verbindung: später nachreichen
 }
 async function importHistoryOnce() {
   if (localStorage.getItem("jarvis.histImported") || !history.length) return;
