@@ -136,7 +136,17 @@ async def main():
     # --- Noch nichts installiert: ehrliche Antwort, nichts wird von selbst geladen ---
     if not ECHT:
         r = await sag("Bau mir ein Spiel, in dem ein Fuchs Kristalle sammelt")
-        check("Server-Update" in r.get("say", ""), f"ohne Baukasten: sagt, wie er kommt ({r.get('say')})")
+        # ohne Baukasten ist das keine Sackgasse mehr: das Spiel entsteht als eigenes Projekt (Webseite)
+        lauf = h._code_auftraege()
+        check("eigenes Projekt" in r.get("say", "") and len(lauf) == 1 and "Fuchs" in lauf[0]["ziel"], f"ohne Baukasten: baut als eigenes Projekt ({r.get('say')})")
+        h._code_runs.setdefault(lauf[0]["id"], {})["stop"] = True
+        h._kv_set("code_auftraege", [])
+        r = {}
+        try:
+            h.spiel_bauen("Ein Fuchs sammelt Kristalle")
+        except RuntimeError as exc:
+            r = {"say": str(exc)}
+        check("Server-Update" in r.get("say", ""), f"und der Baukasten selbst sagt, wie er kommt ({r.get('say')})")
         lib = tmp / "spiele" / "lib" / "three" / "build"
         lib.mkdir(parents=True)
         (lib / "three.module.js").write_text("export const a=1;", encoding="utf-8")

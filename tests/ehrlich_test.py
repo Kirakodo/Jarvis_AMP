@@ -15,6 +15,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import httpx  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 tmp = Path(tempfile.mkdtemp(prefix="hud-ehrlich-"))
 QUELLE = Path(os.environ.get("HUD_QUELLE") or ROOT / "server" / "hud" / "hud_server.py")
@@ -339,6 +341,147 @@ async def main():
         check(await h._wk_handle(satz, satz.lower(), DEV) is None, f"„{satz}“ geht nicht an die Spiel-Funktion")
     r = await h._wk_handle("Öffne das RPG Abenteuer", "öffne das rpg abenteuer", DEV) or {}
     check(r.get("plugin_page") == "rpg_spiel", "„Öffne das RPG Abenteuer“ öffnet wirklich das Fenster")
+    # ---- Zusammenhang: feste Befehle, eben Gesagtes ----
+    h._q("UPDATE items SET state='cancelled'")
+    h._eg_getan.clear(), h._eg_antwort.clear()
+    ki.clear()
+
+    async def frag(q):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app, client=("127.0.0.1", 0)), base_url="http://x", headers={"X-Jarvis-Device": DEV}) as c:
+            r = (await c.post("/j/intent", json={"text": q})).json()
+        return str(r.get("say") or "") if r.get("handled") else None
+
+    offen = lambda: h._q("SELECT * FROM items WHERE state IN ('active','fired') ORDER BY due")  # noqa: E731
+    uhr = lambda i: dt.datetime.fromtimestamp(i["due"], h._eg_jetzt().tzinfo).strftime("%H:%M")  # noqa: E731
+    await frag("Erinnere mich morgen um 9 Uhr an den Müll")
+    check((await frag("Hast du das gemacht?") or "").startswith("Ja") and "Müll" in h._wahr_protokoll(DEV), "„Hast du das gemacht?“ antwortet der gespeicherte Eintrag, und die KI erfährt davon")
+    tag = dt.datetime.fromtimestamp(offen()[0]["due"]).date()
+    await frag("Nein, um 10 Uhr")
+    check(len(offen()) == 1 and uhr(offen()[0]) == "10:00" and dt.datetime.fromtimestamp(offen()[0]["due"]).date() == tag, "„Nein, um 10 Uhr“ stellt den Eintrag um, der Tag bleibt")
+    await frag("Erinnere mich übermorgen um 8 an den Zahnarzt")
+    s = await frag("Welche Erinnerungen habe ich?") or ""
+    check("Müll" in s and "Zahnarzt" in s, f"Die Liste kommt aus den echten Einträgen: {s}")
+    check("Welchen" in (await frag("Lösch die") or "") and len(offen()) == 2, "„Lösch die“ bei mehreren Einträgen fragt nach")
+    check("Welchen" in (await frag("Lösch die Erinnerung") or "") and len(offen()) == 2, "„Lösch die Erinnerung“ löscht nicht einfach die nächste")
+    check("finde ich nicht" in (await frag("Lösch die Erinnerung an den Friseur") or "") and len(offen()) == 2, "Eine unbekannte Erinnerung löscht nichts anderes")
+    await frag("Lösch die Erinnerung an den Zahnarzt")
+    check([i["text"] for i in offen()] == ["Müll"], "Gelöscht wird die genannte Erinnerung")
+    await frag("Verschieb die Erinnerung an den Müll auf 11 Uhr")
+    check(len(offen()) == 1 and uhr(offen()[0]) == "11:00", "„Verschieb …“ legt keine neue Erinnerung an")
+    h._eg_antwort[DEV] = ("Die Hauptstadt ist Wien.", time.time() + 1)
+    check(await frag("Lösch die") is None and len(offen()) == 1, "Nach einer anderen Antwort bezieht sich „die“ nicht mehr auf die Erinnerung")
+    check("Uhr" not in (await frag("Danke") or "Uhr") and await frag("Danke, und wie wird es morgen?") is None and await frag("Vergiss es"), "Dank und „Vergiss es“ brauchen keine KI, Fragen schon")
+
+    # ---- Wiederkehrend, ohne Zeit, „daran“ ----
+    h._q("UPDATE items SET state='cancelled'")
+    s = await frag("Erinnere mich jeden Tag um 8 an die Tabletten") or ""
+    i = offen()[0]
+    check("jeden Tag" in s and i["text"] == "Tabletten", f"„jeden Tag“ wird gemerkt und gesagt: {s}")
+    h.eg_wiederholen(i, i["due"])
+    h._q("UPDATE items SET state='done' WHERE id=?", (i["id"],))
+    n = offen()
+    check(len(n) == 1 and uhr(n[0]) == "08:00" and 23 * 3600 <= n[0]["due"] - i["due"] <= 25 * 3600 and "jeden Tag" in h.eg_wdh_sagen(n[0]["id"]), "Nach dem Klingeln steht der nächste Tag da")
+    await frag("Erinnere mich nicht mehr an die Tabletten")
+    check(not offen(), "„nicht mehr“ beendet die Reihe")
+    for satz, regel in (("jeden Montag und Mittwoch", "t:0,2"), ("werktags", "t:0,1,2,3,4"), ("alle 2 Stunden", "s:7200"), ("jeden Abend", "t:0,1,2,3,4,5,6"), ("jeden Monat", "m"), ("am Montag", ""), ("in 2 Stunden", ""), ("jede Menge", "")):
+        check(h.eg_wdh(satz) == regel, f"Wiederholung „{satz}“: {h.eg_wdh(satz)!r}")
+    z = lambda *a: dt.datetime(*a, tzinfo=h._tz()).timestamp()  # noqa: E731
+    check(h.eg_naechstes(z(2027, 1, 31, 10), "m", z(2027, 1, 31, 10), 31) == z(2027, 2, 28, 10) and h.eg_naechstes(z(2027, 2, 28, 10), "m", z(2027, 2, 28, 10), 31) == z(2027, 3, 31, 10)
+          and h.eg_naechstes(z(2027, 3, 27, 8), "t:0,1,2,3,4,5,6", z(2027, 3, 27, 8)) == z(2027, 3, 28, 8) and h.eg_naechstes(z(2026, 12, 7, 10), "m", z(2026, 12, 7, 10), 7) == z(2027, 1, 7, 10), "Monatsende, Jahreswechsel und Zeitumstellung stimmen")
+    ki.clear()
+    check("Wann" in (await frag("Erinnere mich an den Brief") or "") and not offen() and not ki, "Ohne Zeit fragt Jarvis nach, statt zu raten")
+    await frag("morgen um 9")
+    check([(i["text"], uhr(i)) for i in offen()] == [("Brief", "09:00")], "Die Antwort „morgen um 9“ gehört zur Rückfrage")
+    h._q("INSERT INTO messages(ts, device, role, content) VALUES(?,?,'user',?)", (time.time(), DEV, "Ich muss noch das Paket abholen"))
+    await frag("Erinnere mich übermorgen um 9 daran")
+    check(offen()[-1]["text"] == "Paket abholen", f"„daran“ meint den Satz davor: {offen()[-1]['text']}")
+    check("Wecker" in (await frag("Welche Wecker habe ich?") or "") and "Brief" not in (await frag("Welche Wecker habe ich?") or "Brief"), "„Welche Wecker“ zählt keine Erinnerungen auf")
+
+    # ---- Andere Satzformen, Verschieben, Vergangenes ----
+    h._q("UPDATE items SET state='cancelled'")
+    h._eg_getan.clear(), h._eg_antwort.clear()
+    for satz, txt in (("Kannst du mich morgen um 15 Uhr an den Anruf erinnern?", "Anruf"), ("Setze eine Erinnerung für morgen 8 Uhr: Fenster putzen", "Fenster putzen"),
+                      ("Erinnerung morgen 10 Uhr Paket abholen", "Paket abholen"), ("Vergiss nicht, mich morgen um 16 Uhr an den Kuchen zu erinnern", "Kuchen"),
+                      ("Erinnere mich morgen um 18 Uhr daran, dass ich Tom anrufen muss", "Tom anrufen")):
+        await frag(satz)
+        check(h._q("SELECT text FROM items ORDER BY id DESC LIMIT 1", one=True)["text"] == txt, f"„{satz}“ -> {h._q('SELECT text FROM items ORDER BY id DESC LIMIT 1', one=True)['text']}")
+    await frag("Lösch alle Erinnerungen")
+    check(not offen(), "„Lösch alle Erinnerungen“ löscht alle, nicht nur die zuletzt genannten")
+    check([p("in 3 Tagen um 12"), p("in 2 Wochen"), p("nächste Woche"), p("morgen früh"), p("an Silvester um 22 Uhr"), p("auf 8")]
+          == ["02.01.2027 12:00", "13.01.2027 09:00", "04.01.2027 09:00", "31.12.2026 07:00", "31.12.2026 22:00", "31.12.2026 08:00"],
+          f"Weitere Zeitangaben: {[p('in 3 Tagen um 12'), p('in 2 Wochen'), p('nächste Woche'), p('morgen früh'), p('an Silvester um 22 Uhr'), p('auf 8')]}")
+    await frag("Weck mich morgen um 7")
+    await frag("Stell den Wecker eine halbe Stunde später")
+    check([uhr(i) for i in offen()] == ["07:30"], "„eine halbe Stunde später“ verschiebt den Wecker")
+    await frag("Lösch den Wecker")
+    check("Wie lange" in (await frag("Stell einen Timer") or "") and "12 Minuten" in (await frag("12") or "") and re.search(r"1[67] Minuten", await frag("5 Minuten mehr") or ""), "Timer: nachfragen, Antwort verstehen, verlängern")
+    await frag("Stopp den Timer")
+    check("vorbei" in (await frag("Erinnere mich heute um 0 Uhr an das Licht") or "") and not offen(), "Eine vergangene Uhrzeit klingelt nicht sofort, Jarvis fragt")
+    h._eg_getan.clear()
+
+    # ---- „Merk dir das“, vage Bau-Bitten ----
+    sagt = lambda rolle, c: h._q("INSERT INTO messages(ts, device, role, content) VALUES(?,?,?,?)", (time.time(), DEV, rolle, c))  # noqa: E731
+    sagt("user", "Der Schlüssel liegt beim Nachbarn")
+    sagt("assistant", "Verstanden.")
+    await frag("Merk dir das")
+    n = h._q("SELECT * FROM notes ORDER BY id DESC LIMIT 1", one=True)
+    check(n["text"] == "Der Schlüssel liegt beim Nachbarn", f"„Merk dir das“ notiert den Inhalt, nicht das Wort: {n['text']}")
+    await frag("Vergiss das wieder")
+    check(h._q("SELECT done FROM notes WHERE id=?", (n["id"],), one=True)["done"] == 1, "„Vergiss das wieder“ nimmt die Notiz wirklich zurück")
+    check(await h._eg_zusammenhang("Übersetz das ins Englische", DEV) is False, "„Übersetz das“ geht an die KI, die den Text davor kennt")
+    starts, alt_start = [], h.code_auftrag_start_async
+
+    async def start0(ziel, projekt="", **k):
+        starts.append(projekt)
+        return {"id": "ctest"}
+    h.code_auftrag_start_async = start0
+    check("Was für ein Spiel" in (await frag("Kannst du mir ein Spiel programmieren?") or "") and not starts, "Eine vage Bitte wird kurz nachgefragt")
+    await frag("Wie wird das Wetter?")
+    check(not starts, "Eine andere Frage danach startet nichts")
+    await frag("Ein Weltraumspiel mit Asteroiden")
+    check(starts == ["weltraumspiel"], f"Die Antwort startet den Bau: {starts}")
+    h.code_auftrag_start_async = alt_start
+    h._eg_getan.clear()
+
+    # ---- „Pack das auf die Einkaufsliste“ ----
+    check(h.eg_punkte("Dafür:\n- **Mehl** (500 g)\n- Hefe\n1. Tomaten: passiert") == ["Mehl", "Hefe", "Tomaten"], "Punkte aus einer Antwort")
+    liste, alt_ek = [], (h.ek_da, h.ek_machen)
+
+    async def ek_machen(aktion, worte=None):
+        liste.extend(worte or [])
+        return {"geaendert": worte, "offen": [], "fehlt": []}
+    h.ek_da, h.ek_machen = (lambda: asyncio.sleep(0, True)), ek_machen
+    h._eg_antwort[DEV] = ("Dafür:\n- Mehl\n- Hefe", time.time())
+    await frag("Pack das auf meine Einkaufsliste")
+    check(liste == ["Mehl", "Hefe"], f"„das“ sind die Punkte der letzten Antwort: {liste}")
+    h._eg_antwort.clear()
+    liste.clear()
+    await frag("Pack das auf meine Einkaufsliste")
+    check(not liste, "Ohne Liste wird nicht wörtlich „das“ eingetragen")
+    h.ek_da, h.ek_machen = alt_ek
+
+    # ---- Webseite bauen startet wirklich einen Auftrag ----
+    starts, alt_start = [], h.code_auftrag_start_async
+
+    async def start(ziel, projekt="", **k):
+        starts.append(projekt)
+        return {"id": "ctest"}
+    h.code_auftrag_start_async = start
+    s = await frag("Bau mir ein kleines Quiz über Planeten als Webseite") or ""
+    check(starts == ["quiz-planeten"] and "eigenes Projekt" in s, f"Webseite wird ein eigenes Projekt: {starts} {s}")
+    for satz in ("Bau mir eine Galerie für meine Webseite", "Mach die Webseite auf", "Erstell mir eine Liste der besten Webseiten"):
+        check(await h._eg_bauen(satz, DEV) is None, f"„{satz}“ legt kein neues Projekt an")
+    check(len(starts) == 1, "Kein zweiter Start")
+    h.code_auftrag_start_async = alt_start
+
+    # ---- Gescheiterte Gedanken stehen im Stand ----
+    h._q("INSERT INTO tasks(ts, text, device, files, status, result, ended) VALUES(?,?,?,'[]',?,?,?)", (time.time(), "Prospekt für den Verein", DEV, "Fehler", "Keine Verbindung", time.time()))
+    check("Prospekt" in h.eg_stand(DEV)["say"] + h.eg_stand(DEV)["display"], "„Status“ nennt auch, was nicht geklappt hat")
+
+    # ---- Doppeltes und Beichten ----
+    s = h.eg_entdoppeln("Gewiss, Sir. Wien hat zwei Millionen Einwohner.\n\nWien hat zwei Millionen Einwohner. Es wurden keine Werkzeuge ausgeführt. Soll ich Ihnen noch weitere Informationen geben?")
+    check(s.count("Millionen") == 1 and "Werkzeuge" not in s and "Soll ich" not in s, f"Doppelte Sätze, Beichten und Floskeln fallen weg: {s}")
+    check(h.eg_entdoppeln("Soll ich den Termin am Freitag eintragen?") == "Soll ich den Termin am Freitag eintragen?" and h.eg_entdoppeln("- Milch\n- Milch\n") == "- Milch\n- Milch", "Konkrete Angebote und Listen bleiben")
     h.ai_chat = orig
     (tmp / "home").exists()
 
