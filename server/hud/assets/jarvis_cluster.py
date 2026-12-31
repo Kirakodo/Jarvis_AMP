@@ -575,6 +575,12 @@ def vollbild() -> bool:
 _win_job = None
 
 
+def _llama_umgebung() -> dict:
+    """Umgebung für llama.cpp und Ollama ohne fremde Vorgaben. In Windows eingetragene Tipps wie LLAMA_ARG_N_CPU_MOE=99 und
+    LLAMA_ARG_MOE_CACHE_MIB=3600 (gedacht für 12 GB) hätten sonst Vorrang vor dem, was --moe-cache-fit für diese Karte ausrechnet."""
+    return {k: v for k, v in os.environ.items() if not k.upper().startswith(("LLAMA_ARG_", "LLAMA_MOE_CACHE_"))}
+
+
 def _start(cmd: list, sanft: bool = False, **kw) -> subprocess.Popen:
     """Prozess mit niedriger Priorität starten. Unter Windows hängt er am HUD: endet das HUD, endet er mit."""
     global _win_job
@@ -1093,7 +1099,7 @@ class Turbo:
             self.sieht = "--mmproj" in arg
             self.p = _start([sys.executable, "-I", os.path.abspath(__file__), "--kind", str(self.exe), *arg], sanft=True,
                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            env={**os.environ, "LLAMA_API_KEY": self.key, "JARVIS_KIND_LOG": str(log)})
+                            env={**_llama_umgebung(), "LLAMA_API_KEY": self.key, "JARVIS_KIND_LOG": str(log)})
             p, t0 = self.p, time.time()
             with httpx.Client(timeout=3, trust_env=False) as c:
                 while True:
@@ -1629,7 +1635,7 @@ class Helfer:
                 self.ki_url = eigen
                 return
             if not (self.ollama_p and self.ollama_p.poll() is None):
-                env = {**os.environ, "OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}", "OLLAMA_MODELS": str(self.daten / "ollama" / "modelle"),
+                env = {**_llama_umgebung(), "OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}", "OLLAMA_MODELS": str(self.daten / "ollama" / "modelle"),
                        "OLLAMA_KEEP_ALIVE": "5m", "OLLAMA_NUM_PARALLEL": "2", "OLLAMA_MAX_LOADED_MODELS": "2",
                        "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0"}   # halber Platzbedarf für den Gesprächstext auf der Grafikkarte
                 if not any(g["hersteller"] == "NVIDIA" for g in self.gpus):   # AMD und Intel rechnen über Vulkan (AMD auch ROCm)
