@@ -283,6 +283,11 @@ async def main():
     check(h.kis_an("mails"), "am PC gelten die Schalter des Servers, nicht eigene")
     h.IS_PC = False
 
+    # Meldung bei HTTP 429 nennt den gefragten Anbieter (Sven 31.12.2026: bei OpenAI stand „Google meldet“)
+    check(h.ki_limit_text("openai").startswith("OpenAI meldet") and "Google" not in h.ki_limit_text("openai"), "Limit-Meldung bei OpenAI nennt OpenAI")
+    check(h.ki_limit_text("gemini").startswith("Google meldet") and "AI Studio" in h.ki_limit_text("gemini"), "Limit-Meldung bei Gemini bleibt bei Google")
+    check(all("Google" not in h.ki_limit_text(p) for p in h.AI_PRESETS if p != "gemini"), "kein anderer Anbieter nennt Google")
+
 
 asyncio.run(main())
 srv.shutdown()
