@@ -144616,7 +144616,7 @@ def eg_auftrag_zeile(a: dict) -> str:
     if st == "laeuft":
         akt = next((p["titel"] for p in pk if p.get("status") == "laeuft"), "")
         s += (f"{pct} % ({sum(p.get('status') == 'fertig' for p in pk)} von {len(pk)} Paketen)" if pk else "läuft") + (f", gerade: {akt[:70]}" if akt else "")
-        s += f", {n} Schritte" if n else ", hat gerade erst angefangen"
+        s += f", {n} {'Schritt' if n == 1 else 'Schritte'}" if n else ", hat gerade erst angefangen"
         s += f", {_fort_sagen(rest)}" if rest else ", Restzeit noch unbekannt"
         letzter = float(((a.get("schritte") or [{}])[-1]).get("t") or 0)
         if letzter and time.time() - letzter > 600:
@@ -144628,7 +144628,7 @@ def eg_auftrag_zeile(a: dict) -> str:
     else:
         s += {"fehler": "steht still", "grenze": "kommt gerade nicht voran", "unterbrochen": "durch einen Neustart unterbrochen", "gestoppt": "gestoppt",
               "frage": "wartet auf deine Antwort", "plan_wartet": "der Plan wartet auf dein Ja"}.get(st, str(st))
-        s += (f", {pct} % der Pakete fertig" if pct is not None else "") + (f", {n} Schritte bisher" if n else "")
+        s += (f", {pct} % der Pakete fertig" if pct is not None else "") + (f", {n} {'Schritt' if n == 1 else 'Schritte'} bisher" if n else "")
         if st == "fehler" and a.get("fehler"):
             s += f". Grund: {_eg_klartext(a['fehler'])[:160]}"
         if st == "frage" and a.get("frage"):
@@ -144648,6 +144648,8 @@ def _eg_gedanke_zeile(t: dict) -> str:
     if t["status"] == "denkt":
         return f"{n}: {task_fort_sagen(t['id']) or 'läuft, Restzeit noch unbekannt'}."
     erg = " ".join(str(t.get("result") or "").split())
+    if t["status"] != "fertig" and erg:
+        erg = _eg_klartext(erg)
     if t["status"] == "fertig":
         return f"{n} ist fertig ({_eg_vor(t.get('ended') or t['ts'])}). {erg[:200]}".strip()
     return f"{n} hat nicht geklappt ({_eg_vor(t.get('ended') or t['ts'])}): {erg[:200] or 'ohne Meldung abgebrochen'}".rstrip(".") + ". Sag „Versuch es neu“, dann gehe ich es noch einmal an."
@@ -144823,6 +144825,15 @@ async def _eg_auftrag_ende(a: dict, txt: str) -> None:
     level = "warn" if st in ("fehler", "frage", "plan_wartet") else "info"
     if st == "gestoppt":   # hat Sven selbst gestoppt
         return
+    if st == "fertig" and a.get("danach"):
+        wunsch = "\n".join(a.pop("danach"))
+        _code_auftrag_save(a)
+        try:
+            neu = await code_auftrag_start_async(wunsch, a["projekt"], name=a.get("name") or "")
+            _eg_letzt[str(a.get("dev") or "")] = (neu["id"], time.time())
+            txt += " Jetzt mache ich deine Änderungswünsche von zwischendurch."
+        except Exception as exc:  # noqa: BLE001
+            txt += f" Deine Änderungswünsche konnte ich nicht starten: {str(exc)[:150]}"
     if st == "fertig" and (await eg_vorschau(a)).get("url"):
         txt += " Sag „zeig mir das Ergebnis“, dann öffne ich es."
     await _eg_melden(a, txt, level)
@@ -145248,6 +145259,10 @@ def eg_text_bitte(msgs: list[dict]) -> bool:
     return False
 
 
+_EG_LISTENWORT = r"(?:\w*liste|(?:ü|ue)bersicht|\w*plan|vorschl(?:ä|ae)ge?|ideen|tabelle|checkliste|auswahl|men(?:ü|ue))"
+_EG_HIERLISTE = _re.compile(r"\\b" + _EG_LISTENWORT + r"\\b[^.!?\\n]{0,80}\\b(?:zusammengestellt|erstellt|ausgearbeitet|vorbereitet|gemacht)\\b", _re.I)
+_EG_WILLLISTE = _re.compile(r"\\b(?:brauche?|erstell\\w*|mach\\w*|schreib\\w*|gib|nenn\\w*|stell\\w*|h(?:ä|ae)tte|will|m(?:ö|oe)chte)\\b[^.!?\\n]{0,60}\\b" + _EG_LISTENWORT + r"\\b", _re.I)
+_EG_ABLEGEN = _re.compile(r"\\b(?:auf|in|zu[rm]?)\\s+(?:meine[rnm]?|die|der|den|das|unsere[rnm]?|ihre[rnm]?|deine[rnm]?)\\s+[\\wäöüß-]*(?:liste|kalender|notiz\\w*|app|google|keep|tasks)\\b|\\b(?:eingetragen|gespeichert|angelegt|hinterlegt|datei)\\b", _re.I)
 _eg_prev_wahr_art = _wahr_art
 
 
@@ -145256,6 +145271,8 @@ def _wahr_art(satz: str, asked: str = "") -> str:  # noqa: F811
     if _EG_TEXT_JETZT.get() or eg_text_bitte([{"role": "user", "content": asked}]):
         return "tat" if _EG_TEXTTAT.search(satz or "") and not _WA_KEINE.search(satz) else ""
     art = _eg_prev_wahr_art(satz, asked)
+    if art == "tat" and _EG_HIERLISTE.search(satz) and _EG_WILLLISTE.search(asked) and not _EG_ABLEGEN.search(asked + " " + satz):
+        return ""   # „Ich habe dir eine Liste zusammengestellt“: Sie steht in der Antwort, dafür braucht es kein Werkzeug
     if art in ("lauf", "stand") and _EG_KOENNEN.search(asked):
         return ""   # „Ich erinnere dich an Termine“ zählt auf, was er kann
     if art:
@@ -145324,9 +145341,22 @@ _eg_prev_ziel_folge = ziel_folge
 _EG_DANN_TU_ES = _re.compile(r"^\W*(?:(?:ja|dann|okay|ok|gut|bitte|jetzt|jarvis)\W+)*(?:mach|tu|setz|leg|fang|bau|erledig|starte?)\w*\s*(?:(?:es|das|bitte|jetzt|endlich|doch|mal|schon|um|los|an|gleich|sofort|fertig)\s*)*[\s.!]*$", _re.I)
 
 
+_EG_NOCHMAL_X = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:mach|versuch|probier|starte?)\w*\s+(?:bitte\s+)?(.{5,60}?)\s+(?:noch\s?mal|noch\s+ein\s?mal|erneut|neu)\W*$", _re.I)
+
+
 def ziel_folge(text: str, davor: list[dict]) -> dict:  # noqa: F811 - „Dann mach es jetzt“ nach „noch nicht passiert“ heißt: noch einmal
     f = _eg_prev_ziel_folge(text, davor)
     letzte = str((davor or [{}])[-1].get("content") or "")
+    if "Versuch es neu" in letzte and ziel_folge_art(text) in ("neu", "nochmal"):   # Jarvis hat gerade etwas Gescheitertes genannt: genau das ist gemeint
+        for x in _q("SELECT text FROM tasks WHERE status='Fehler' ORDER BY id DESC LIMIT 6") or []:
+            if str(x["text"])[:70] in letzte:
+                return {"neu": x["text"], "i": max((k for k, m in enumerate(davor) if m.get("role") == "user"), default=0)}
+    if not f.get("neu") and len(text or "") <= 90 and (m := _EG_NOCHMAL_X.match(" ".join((text or "").split()))):   # „Mach die Zusammenfassung nochmal“
+        w = _eg_stamm(m.group(1))
+        x = next((x for x in _q("SELECT text FROM tasks WHERE status='Fehler' AND ended>? ORDER BY id DESC LIMIT 6", (time.time() - 2 * 86400,)) or []
+                  if w and all(any(a[:6] == b[:6] for b in _eg_stamm(x["text"])) for a in w)), None)
+        if x:
+            return {"neu": x["text"], "i": max((k for k, y in enumerate(davor) if y.get("role") == "user"), default=0)}
     if not f.get("neu") and len(text or "") <= 70 and (WAHR_NICHTS in letzte or EG_UNFERTIG in letzte) and _EG_DANN_TU_ES.match(" ".join((text or "").split())):
         return _eg_prev_ziel_folge("Versuche es neu", davor)
     return f
@@ -145335,8 +145365,19 @@ def ziel_folge(text: str, davor: list[dict]) -> dict:  # noqa: F811 - „Dann ma
 _eg_prev_abnahme = ziel_abnahme
 
 
+_EG_NACHFRAGE = _re.compile(r"(?:^|(?<=[.!?\n]))\s*(?:soll(?:te)?\s+ich|m(?:ö|oe)chte(?:st|n)\s+(?:du|sie),?\s+dass\s+ich)\b[^.!?\n]{0,220}\?\W*$", _re.I)
+_EG_NACHSCHRITT = _re.compile(r"\b(?:ein(?:ge|zu)?tragen|hinzu(?:zu)?f(?:ü|ue)gen|speichern|(?:ab|zu|ver)?schicken|(?:ver|ab|zu)?senden|anpassen|(?:ä|ae)ndern|(?:ü|ue)bersetzen|k(?:ü|ue)rzen|erinnern|setzen|erg(?:ä|ae)nzen|vorlesen)\b", _re.I)
+
+
+def _eg_ohne_nachfrage(antwort: str) -> str:
+    """Ist die Sache schon geliefert, ist ein „Soll ich das auch eintragen?“ am Ende keine Ausrede. Dafür noch einmal zu rechnen kostet beim lokalen Modell Minuten."""
+    m = _EG_NACHFRAGE.search(antwort or "")
+    rest = antwort[:m.start()].rstrip() if m else ""
+    return rest if rest and (len(eg_punkte(rest)) >= 3 or len(rest) >= 150 and _EG_NACHSCHRITT.search(m.group(0))) else antwort
+
+
 async def ziel_abnahme(frage: str, antwort: str) -> str:  # noqa: F811
-    fehlt = await _eg_prev_abnahme(frage, antwort)
+    fehlt = await _eg_prev_abnahme(frage, _eg_ohne_nachfrage(antwort))
     if not fehlt and not PREFS_UPSTREAM and eg_vertroestet(antwort):
         return ("ERGEBNIS FEHLT (von Jarvis selbst, nicht vom Nutzer): Du hast nur angekündigt, was du tun willst. Nach deiner Antwort passiert nichts mehr von selbst. "
                 "Tu es jetzt mit den passenden Werkzeugen und liefere das fertige Ergebnis. Geht das nicht, sag in einem Satz, woran es liegt.")
@@ -145501,6 +145542,12 @@ def eg_punkte(text: str) -> list[str]:
             x = _re.sub(r"\s*\([^()]*\)\s*$", "", x).strip(" .,;:*_")
             if len(x) > 1 and x.lower() not in {y.lower() for y in out}:
                 out.append(x)
+    if not out:   # „Käse, Hackfleisch, Zwiebeln und Butter“ im Fließtext
+        for z in _re.split(r"(?<=[.!?:])\s+", _re.sub(r"\([^()]*\)|\*\*", "", str(text or ""))):
+            teile = [_re.sub(r"\s+(?:f(?:ü|ue)r|zum|oder)\s+.*$", "", x.strip(" .!:;"), flags=_re.I) for x in _re.split(r",\s*(?:und\s+)?|\s+und\s+", z)]
+            if len(teile) >= 4 and all(1 < len(x) and len(x.split()) <= 4 for x in teile) and not _re.search(r"\b(?:ich|sie|du|ist|sind|hat|habe)\b", z, _re.I):
+                out = list(dict.fromkeys(teile))
+                break
     return out[:30]
 
 
@@ -145647,7 +145694,135 @@ async def _eg_zusammenhang(t: str, dev: str) -> dict | None | bool:
         except (RuntimeError, GlFrage) as exc:
             return sag(str(exc))
         return False   # nicht wörtlich „das“ eintragen
-    return await _eg_bauen(t, dev)
+    return await _eg_benannt(t, dev) or await _eg_bauen(t, dev)
+
+
+# ---- Mit Namen gefragt: „Wie weit ist der Preisvergleich?“, „Was kam bei den Urlaubszielen raus?“, „Mach die Wetterseite blau“ ----
+_EG_N = r"(?P<n>.{3,60}?)"
+_EG_B_WEIT = _re.compile(r"^\W*(?:jarvis\W+)?(?:und\s+)?(?:wie\s+weit\s+(?:ist|sind|bist\s+du\s+(?:mit|bei))\s+" + _EG_N + r"|(?:wann\s+)?(?:ist|sind|wird|bist\s+du\s+mit)\s+" + _EG_N.replace("?P<n>", "?P<n2>") + r"\s+(?:fertig|soweit)"
+                         r"|wie\s+(?:steht\s+es|l(?:ä|ae)uft\s+es|sieht\s+es)\s+(?:um|mit|bei)\s+" + _EG_N.replace("?P<n>", "?P<n3>") + r"(?:\s+aus)?|wie\s+lange\s+dauer\w*\s+" + _EG_N.replace("?P<n>", "?P<n4>") + r"(?:\s+noch)?)\W*$", _re.I)
+_EG_B_RAUS = _re.compile(r"^\W*(?:jarvis\W+)?(?:was\s+(?:kam|ist|hat\s+sich|hast\s+du)\s+(?:bei|mit|zu|(?:ü|ue)ber)\s+" + _EG_N + r"\s+(?:(?:he)?rausgekommen|(?:he)?raus|gefunden|herausgefunden|ergeben)"
+                         r"|(?:zeig|gib|sag|lies|nenn)\w*\s+(?:mir\s+)?(?:bitte\s+)?(?:das\s+|die\s+)?ergebnis\w*\s+(?:von|der|des|zu[rm]?|f(?:ü|ue)r|vom)\s+" + _EG_N.replace("?P<n>", "?P<n2>") + r")\W*$", _re.I)
+_EG_B_STOPP = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:(?:stopp?e?|beende|h(?:ö|oe)r\s+auf\s+mit)\s+" + _EG_N + r"|(?:brich|halte?)\s+" + _EG_N.replace("?P<n>", "?P<n2>") + r"\s+(?:ab|an))\W*$", _re.I)
+_EG_B_WARUM = _re.compile(r"^\W*(?:jarvis\W+)?(?:und\s+)?(?:warum|wieso|weshalb)\s+(?:hat|ist|ging|geht)\s+(?:das|es)\s+" + _EG_NOCH + r"(?:nicht\s+(?:geklappt|funktioniert|gegangen|geht)?|schief\s?gegangen|gescheitert|fehlgeschlagen|abgebrochen)"
+                          r"\W*$|^\W*(?:was\s+ist\s+(?:da\s+)?(?:schief\s?gelaufen|schief\s?gegangen|passiert)|woran\s+(?:lag|liegt)\s+(?:es|das))\W*$", _re.I)
+_EG_B_BIS = _re.compile(r"^\W*(?:jarvis\W+)?(?:(?:ich\s+brauche|wir\s+brauchen)\s+(?P<n>.{3,60})|(?P<n2>.{3,60}?)\s+(?:muss|soll|sollte)\b.*\b(?:fertig|da|stehen)\b.*)$", _re.I)
+_EG_B_AENDERN = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:mach\w*|(?:ä|ae)nder\w*|f(?:ä|ae)rb\w*|erg(?:ä|ae)nz\w*|f(?:ü|ue)g\w*|bau\w*|gib|setz\w*|entfern\w*|verschieb\w*|tausch\w*|vergr(?:ö|oe)(?:ß|ss)er\w*|verkleiner\w*|(?:ü|ue)bersetz\w*|verbesser\w*|optimier\w*)\s+(?P<n>.{5,280})$", _re.I)
+_EG_B_NICHT = _re.compile(r"\b(?:auf|zu|an|aus|weiter|fertig|lauter|leiser|neu)\W*$|\b(?:licht\w*|lampe\w*|heizung\w*|fenster|musik|termin\w*|kalender|liste|erinnerung\w*|wecker|screenshot|foto|bild\s+von|notiz\w*|mail\w*)\b", _re.I)
+_EG_B_PROJEKTE = _re.compile(r"^\W*(?:jarvis\W+)?(?:(?:welche|was\s+f(?:ü|ue)r|wie\s+viele)\s+(?:programmier-?)?projekte\s+(?:hast|habe|haben|gibt|sind|kennst|laufen)\b.{0,20}|(?:zeig|nenn)\w*\s+(?:mir\s+)?(?:alle\s+|meine\s+|deine\s+|die\s+)*(?:programmier-?)?projekte)\W*$", _re.I)
+_EG_B_GESCHAFFT = _re.compile(r"^\W*(?:jarvis\W+)?was\s+hast\s+du\s+(?:(?:heute|bisher|schon|alles|heute\s+nacht|(?:ü|ue)ber\s+nacht|in\s+der\s+nacht)\s+)*(?:geschafft|erledigt|fertig(?:\s?gemacht|\s?gestellt)?|gearbeitet)\W*$", _re.I)
+
+
+_EG_B_GETESTET = _re.compile(r"^\W*(?:jarvis\W+)?(?:hast\s+du\s+" + _EG_N + r"\s+(?:schon\s+|auch\s+|wirklich\s+)*(?:getestet|gepr(?:ü|ue)ft|ausprobiert)|(?:funktioniert|l(?:ä|ae)uft|geht)\s+" + _EG_N.replace("?P<n>", "?P<n2>") + r"(?:\s+(?:schon|jetzt|wirklich))*)\W*$", _re.I)
+_EG_B_PAUSE = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:(pausiere?|halte?)\s+(?:mal\s+)?(?:alles|alle\s+arbeiten)(?:\s+an)?|mach\s+mit\s+allem\s+weiter|setz\w*\s+alles\s+fort)\W*$", _re.I)
+
+
+def _eg_stamm(satz: str) -> list[str]:
+    return [w for w in _pc_norm(satz).split() if len(w) > 3 and w not in _LW_WORT and w not in _EG_FUELL]
+
+
+def _eg_gedanke_treffer(satz: str, dev: str) -> dict | None:
+    """Der Gedanke dieses Geräts, den der Satz nennt. „Preisvergleich“ passt auf „Preise für … vergleichen“."""
+    w = _eg_stamm(satz)
+    if not w:
+        return None
+    best, note = None, 0
+    for g in _q("SELECT * FROM tasks WHERE device=? AND (status='denkt' OR ended>?) ORDER BY id DESC LIMIT 30", (dev, time.time() - 3 * 86400)) or []:
+        if str(g["text"]).startswith(("Programmieren:", "Antwort für ")):
+            continue
+        da = _eg_stamm(str(g["text"])[:300])
+        n = sum(any(x[:5] == y[:5] or len(x) > 5 and x[:6] in y or len(y) > 5 and y[:6] in x for y in da) for x in w)
+        if 2 * n >= len(w) and n > note:
+            best, note = g, n
+    return best
+
+
+def _eg_name_aus(m) -> str:
+    return next((v for v in m.groupdict().values() if v), "")
+
+
+async def _eg_benannt(t: str, dev: str) -> dict | None:
+    def sag(s: str, **mehr) -> dict:
+        return {"handled": True, "say": s, "display": s, **mehr}
+    if IS_PC or len(t) > 300:
+        return None
+    if m := _EG_B_WEIT.match(t):
+        n = _eg_name_aus(m)
+        if x := _lw_treffer(n):
+            _eg_letzt[dev] = (x["id"], time.time())
+            return sag(eg_auftrag_zeile(x))
+        g = _eg_gedanke_treffer(n, dev)
+        return sag(_eg_gedanke_zeile(g)) if g else None
+    if m := _EG_B_RAUS.match(t):
+        g = _eg_gedanke_treffer(_eg_name_aus(m), dev)
+        if g and g["status"] == "fertig" and g.get("result"):
+            return {"handled": True, "say": " ".join(str(g["result"]).split())[:400], "display": f"**{str(g['text'])[:100]}**\n\n{g['result']}"}
+        return sag(_eg_gedanke_zeile(g)) if g else None
+    if m := _EG_B_STOPP.match(t):
+        n = _eg_name_aus(m)
+        x = _lw_treffer(n)
+        if x and x.get("status") == "laeuft":
+            _code_runs.setdefault(x["id"], {})["stop"] = True
+            return sag(f"Ich stoppe „{_eg_name(x)}“ nach dem laufenden Schritt. Was schon gebaut ist, bleibt. Mit „bau {_eg_name(x)[:40]} weiter“ geht es weiter.")
+        g = None if _EG_B_NICHT.search(n) else _eg_gedanke_treffer(n, dev)
+        if g and g["status"] == "denkt":
+            await tasks_stop(g["id"])
+            return sag(f"„{str(g['text'])[:70]}“ ist gestoppt.")
+        return sag(f"„{_eg_name(x)}“ läuft gerade nicht. {eg_auftrag_zeile(x)}") if x else None
+    if (m := _EG_B_GETESTET.match(t)) and (x := _lw_treffer(_eg_name_aus(m))):
+        ts = x.get("tests") or {}
+        _eg_letzt[dev] = (x["id"], time.time())
+        if not ts:
+            return sag(f"Nein, für „{_eg_name(x)}“ ist noch kein Testlauf festgehalten. " + eg_auftrag_zeile(x))
+        return sag(f"„{_eg_name(x)}“: Der letzte Testlauf ({ts.get('befehl') or 'eigener Test'}) " + ("ist bestanden." if ts.get("ok") else "ist fehlgeschlagen.") + ("" if x["status"] == "fertig" else " " + eg_auftrag_zeile(x)))
+    if m := _EG_B_PAUSE.match(t):
+        halt = bool(m.group(1))
+        n = sum(bool(task_pause(g["id"], halt)) for g in _q("SELECT id FROM tasks WHERE status='denkt'") or [])
+        if not n:
+            return None
+        return sag((f"{n} {'Gedanke ist' if n == 1 else 'Gedanken sind'} pausiert. Sag „Mach mit allem weiter“, dann geht es weiter." if halt else f"{n} {'Gedanke läuft' if n == 1 else 'Gedanken laufen'} wieder.")
+                   + (" Der Programmier-Auftrag läuft weiter, den hältst du mit „Stopp das Programmieren“ an." if halt and any(a.get("status") == "laeuft" for a in _code_auftraege()) else ""))
+    if _EG_B_WARUM.match(t):
+        ab = time.time() - 6 * 3600
+        x = next((a for a in reversed(_code_auftraege()) if a.get("status") in ("fehler", "grenze", "unterbrochen") and float(a.get("ende") or a.get("start") or 0) > ab), None)
+        g = next(iter(_q("SELECT * FROM tasks WHERE device=? AND status='Fehler' AND ended>? ORDER BY ended DESC LIMIT 1", (dev, ab)) or []), None)
+        neuer = max(float((x or {}).get("ende") or (x or {}).get("start") or 0), float((g or {}).get("ended") or 0))
+        if not neuer or (_eg_antwort.get(dev) or ("", 0.0))[1] > neuer + 600:   # seitdem ging es um etwas anderes, das weiß die KI
+            return None
+        return sag(eg_auftrag_zeile(x) if x and (not g or float(x.get("ende") or x.get("start") or 0) >= g["ended"]) else _eg_gedanke_zeile(g))
+    if _EG_B_PROJEKTE.match(t):
+        namen = list(_code_projekte())
+        if not namen:
+            return sag("Es gibt noch kein Programmier-Projekt. Sag zum Beispiel „Bau mir eine Webseite über Kaffee“, dann lege ich eins an.")
+        return sag(f"{len(namen)} {'Projekt' if len(namen) == 1 else 'Projekte'}: {', '.join(namen[:12])}" + (" …" if len(namen) > 12 else "."))
+    if _EG_B_GESCHAFFT.match(t):
+        ab = time.time() - 86400
+        z = [eg_auftrag_zeile(a) for a in reversed(_code_auftraege()) if float(a.get("ende") or a.get("start") or 0) > ab][:4]
+        z += [_eg_gedanke_zeile(g) for g in _q("SELECT * FROM tasks WHERE device=? AND ended>? ORDER BY id DESC LIMIT 20", (dev, ab)) or [] if g["status"] == "fertig" and not str(g["text"]).startswith(("Programmieren:", "Antwort für "))][:6]
+        return {"handled": True, "say": " ".join(z[:3]), "display": "**In den letzten 24 Stunden**\n\n" + "\n".join("- " + x for x in z)} if z else None
+    if (m := _EG_B_BIS.match(t)) and not t.endswith("?"):
+        when, rest = eg_zeit(_eg_name_aus(m) if m.group("n") else t)
+        x = _lw_treffer(_re.sub(r"\b(?:muss|soll|sollte|fertig|da|sein|stehen)\b", " ", rest, flags=_re.I), _LW_OFFEN + ("laeuft",)) if when else None
+        if x and when > _eg_jetzt():
+            s = "" if x["status"] in ("laeuft", "frage") else _lw_weiter(x) + " "
+            return sag(s + eg_termin_setzen(_code_auftrag_get(x["id"]) or x, when, "Fertige Fassung", t, dev))
+    if (m := _EG_B_AENDERN.match(t)) and not t.endswith("?") and not _EG_B_NICHT.search(t) and not _EG_BAU_VAGE.match(t):
+        # Nur wenn der Name des Projekts wirklich im Satz steht, nicht bei bloßer Ähnlichkeit
+        w = set(_eg_stamm(m.group("n")))
+        x = next((a for a in reversed(_code_auftraege()) if a.get("projekt") in _code_projekte() and (k := _eg_stamm(_eg_name(a)[:60])) and all(y in w for y in k)), None)
+        if x and not _re.match(r"\W*(?:mir|uns|eine?[nr]?)\b", m.group("n"), _re.I):
+            _eg_letzt[dev] = (x["id"], time.time())
+            if x["status"] == "laeuft":
+                x.setdefault("danach", []).append(t[:300])
+                _code_auftrag_save(x)
+                return sag(f"Notiert. Ich baue gerade noch an „{_eg_name(x)}“ und mache das direkt danach: „{t[:120]}“.")
+            try:
+                a = await code_auftrag_start_async(t, x["projekt"], name=x.get("name") or "")
+            except Exception as exc:  # noqa: BLE001
+                return sag(f"Die Änderung an „{_eg_name(x)}“ konnte ich nicht starten: {str(exc)[:200]}")
+            _eg_letzt[dev] = (a["id"], time.time())
+            return sag(f"Ich ändere „{_eg_name(x)}“ jetzt und melde mich, wenn es fertig ist.")
+    return None
 
 
 # ---- Wiederkehrend: „Erinnere mich jeden Tag um 8“ wurde still nur ein einziges Mal erinnert ----
