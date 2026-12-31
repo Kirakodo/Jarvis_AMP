@@ -145191,11 +145191,34 @@ def kiapi_neu(name: str) -> dict:
         return {"ok": False, "msg": "Diesen Namen gibt es schon. Jede Funktion bekommt ihren eigenen Schlüssel."}
     if len(k) >= KIAPI_MAX_KEYS:
         return {"ok": False, "msg": f"Mehr als {KIAPI_MAX_KEYS} Schlüssel gehen nicht."}
-    key = "jarvis-" + _secrets.token_urlsafe(30)   # 40 Zeichen
-    _kv_set("ki_api_keys", [*k, {"id": _secrets.token_hex(5), "name": name, "hash": hashlib.sha256(key.encode()).hexdigest(), "ende": key[-4:],
+    key, kid = "jarvis-" + _secrets.token_urlsafe(30), _secrets.token_hex(5)   # 40 Zeichen
+    _kiapi_klar_setzen(kid, key)
+    _kv_set("ki_api_keys", [*k, {"id": kid, "name": name, "hash": hashlib.sha256(key.encode()).hexdigest(), "ende": key[-4:],
                                  "am": int(time.time()), "zuletzt": 0, "zahl": 0}])
     event(f"KI-Schlüssel angelegt: {name}")
-    return {"ok": True, "key": key, "msg": "Schlüssel angelegt. Kopiere ihn jetzt, er wird nur einmal gezeigt."}
+    return {"ok": True, "key": key, "msg": "Schlüssel angelegt. Du kannst ihn hier jederzeit wieder kopieren."}
+
+
+# Schlüssel später erneut kopieren (Sven 31.12.2026): neue Schlüssel liegen dafür zusätzlich im Klartext bei den anderen Zugangsdaten
+# (secrets.json). Geprüft wird weiter über den Hash. Ältere Schlüssel gibt es nur als Hash, die lassen sich nicht zurückholen.
+def _kiapi_klar_setzen(kid: str, key: str | None) -> None:
+    s = _secrets_load()
+    klar = {k: v for k, v in (s.get("ki_api_klar") or {}).items() if k != kid} if isinstance(s.get("ki_api_klar"), dict) else {}
+    if key:
+        klar[kid] = key
+    s["ki_api_klar"] = klar
+    _secrets_save(s)
+
+
+def kiapi_kopie(kid: str) -> dict:
+    e = next((x for x in _kiapi_keys() if x["id"] == kid), None)
+    if not e:
+        return {"ok": False, "msg": "Diesen Schlüssel gibt es nicht mehr."}
+    klar = _secrets_load().get("ki_api_klar")
+    key = str((klar if isinstance(klar, dict) else {}).get(kid) or "")
+    if not key or not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), e["hash"]):
+        return {"ok": False, "msg": f"„{e['name']}“ ist älter und lässt sich nicht mehr anzeigen. Bitte widerrufen und neu anlegen, der neue lässt sich dann immer kopieren."}
+    return {"ok": True, "key": key, "msg": f"„{e['name']}“ kopiert."}
 
 
 def kiapi_weg(kid: str) -> dict:
@@ -145204,25 +145227,28 @@ def kiapi_weg(kid: str) -> dict:
     if not e:
         return {"ok": False, "msg": "Diesen Schlüssel gibt es nicht mehr."}
     _kv_set("ki_api_keys", [x for x in k if x["id"] != kid])
+    _kiapi_klar_setzen(kid, None)
     event(f"KI-Schlüssel widerrufen: {e['name']}")
     return {"ok": True, "msg": f"„{e['name']}“ ist widerrufen und gilt ab sofort nicht mehr."}
 
 
 @app.get("/j/ki/keys")
 async def j_kiapi():
-    return JSONResponse({"keys": [{k: e.get(k) for k in ("id", "name", "ende", "am", "zuletzt", "zahl")} for e in _kiapi_keys()],
+    klar = _secrets_load().get("ki_api_klar")
+    klar = klar if isinstance(klar, dict) else {}
+    return JSONResponse({"keys": [{**{k: e.get(k) for k in ("id", "name", "ende", "am", "zuletzt", "zahl")}, "kopie": e["id"] in klar} for e in _kiapi_keys()],
                          "pfad": "/api/ki/v1", "pin": _kis_pin(), "modell": _ai_local_title(LOCAL_MODEL)}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/ki/keys")
 async def j_kiapi_post(request: Request):
-    """{"aktion": "neu", "name": "…"} oder {"aktion": "weg", "id": "…"}"""
+    """{"aktion": "neu", "name": "…"}, {"aktion": "weg", "id": "…"} oder {"aktion": "kopie", "id": "…"} (gibt den Schlüssel zum Kopieren zurück)"""
     try:
         b = await request.json()
     except Exception:  # noqa: BLE001
         b = None
     b = b if isinstance(b, dict) else {}
-    r = kiapi_neu(b.get("name")) if b.get("aktion") == "neu" else kiapi_weg(str(b.get("id") or "")) if b.get("aktion") == "weg" else {"ok": False, "msg": "Unbekannte Aktion."}
+    r = kiapi_neu(b.get("name")) if b.get("aktion") == "neu" else kiapi_weg(str(b.get("id") or "")) if b.get("aktion") == "weg" else kiapi_kopie(str(b.get("id") or "")) if b.get("aktion") == "kopie" else {"ok": False, "msg": "Unbekannte Aktion."}
     return JSONResponse(r, headers={"Cache-Control": "no-store"})
 
 
