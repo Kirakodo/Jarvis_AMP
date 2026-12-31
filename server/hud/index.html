@@ -11676,7 +11676,7 @@ function renderTimers() {
     const [name, icon] = KIND[i.kind] || ["", "i-timer"];
     const big = i.kind === "timer" ? `<b data-due="${i.due}">${fmtLeft(i.due * 1000 - serverNow())}</b>` : `<b>${fmtWhen(i.due)}</b>`;
     return `<div class="tm-item ${i.state === "fired" ? "fired" : ""}"><svg class="i"><use href="#${icon}"/></svg>
-      <span>${big}<small>${name}${i.text ? ": " + escapeHtml(i.text) : ""}</small></span><span></span>
+      <span>${big}<small>${name}${i.text ? ": " + escapeHtml(i.text) : ""}${i.wdh ? " · " + escapeHtml(i.wdh) : ""}</small></span><span></span>
       <button class="x-btn" data-act="item-cancel" data-id="${i.id}" title="Abbrechen"><svg class="i"><use href="#i-x"/></svg></button></div>`;
   }).join("");
 }

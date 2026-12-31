@@ -155,7 +155,7 @@ async def main():
     # Liste und Messen
     r = await h.gk_test("apinex")
     check(r["ok"], f"Test: {r['msg']}")
-    await h._gk["task"]
+    await h._gk_lauf["task"]
     ids = {m["id"] for m in h._gk_modelle()}
     check(ids == {"apinex:free/glm-5.3-flash", "apinex:free/qwen-coder-80b", "apinex:free/dumm-7b", "openrouter:deepseek/deepseek-chat:free"}, f"nur kostenlose Chat-Modelle: {sorted(ids)}")
     check(all(h._gk_frei("openrouter" if p.startswith("/or/") else "apinex", d["model"]) for p, d in netz), "nie ein bezahltes Modell gefragt")
