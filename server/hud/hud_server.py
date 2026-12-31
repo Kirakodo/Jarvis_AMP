@@ -126725,7 +126725,8 @@ def _team_muss_text(a: dict) -> str:
     l = _team_muss(a)
     return "\n\nAm Ende müssen alle diese Punkte wirklich funktionieren:\n" + "\n".join(f"{i + 1}. {x}" for i, x in enumerate(l)) + (
         "\nHäufige Fehler, die du vermeidest: Listen werden beim Spielen kürzer, also immer mit find/some/forEach suchen, nie mit festen Nummern wie gegner[0]. "
-        "Nach jeder Änderung von Leben, Punkten oder Stufe die Anzeige neu schreiben. Figur, Gegner und Ziel stehen auf freien Feldern.") if l else ""
+        "Nach jeder Änderung von Leben, Punkten oder Stufe die Anzeige neu schreiben. Figur, Gegner und Ziel stehen auf freien Feldern. "
+        "Meldungen erscheinen als Text auf der Seite, nie mit alert, confirm oder prompt.") if l else ""
 
 
 def _team_an(a: dict, cfg: dict) -> bool:
@@ -145738,7 +145739,11 @@ _EG_CSP = ("sandbox allow-scripts allow-forms allow-pointer-lock; default-src 's
 # Im abgeschotteten Fenster gibt es keinen Browser-Speicher: Spiele, die dort ihren Spielstand ablegen, brächen sonst sofort ab
 _EG_ERSATZ = ("<script>(()=>{for(const n of['localStorage','sessionStorage']){try{window[n].length}catch(e){const d={};Object.defineProperty(window,n,{configurable:true,value:{getItem:k=>k in d?d[k]:null,"
               "setItem:(k,v)=>{d[k]=String(v)},removeItem:k=>{delete d[k]},clear:()=>{for(const k in d)delete d[k]},key:i=>Object.keys(d)[i]??null,get length(){return Object.keys(d).length}}})}}"
-              "window.alert=t=>console.log(t);window.confirm=()=>true;window.prompt=(t,v)=>v??'';"
+              # alert() zeigt in diesem Fenster nichts: Meldungen („Schatz gefunden“) kurz auf der Seite einblenden
+              "let H=null,hz=0;window.alert=t=>{const B=document.body;if(!B)return;if(!H){H=document.createElement('div');H.setAttribute('role','status');H.style.cssText='position:fixed;left:50%;top:14px;transform:translateX(-50%);max-width:86vw;"
+              "padding:10px 16px;border-radius:12px;background:rgba(15,23,42,.94);color:#fff;font:600 16px/1.35 system-ui,sans-serif;text-align:center;white-space:pre-line;z-index:2147483647;pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.4)'}"
+              "H.textContent=String(t??'');B.appendChild(H);clearTimeout(hz);hz=setTimeout(()=>H.remove(),2600)};"
+              "window.confirm=()=>true;window.prompt=(t,v)=>v??'';"
               # Fehler beim Öffnen oder Spielen an Jarvis melden: Er behebt sie selbst, statt dass der Nutzer sie abtippt
               "let n=0;const m=t=>{if(!/NotAllowed|AbortError|interact|gesture|permission|ResizeObserver/i.test(t)&&n++<3)fetch(location.pathname.split('/').slice(0,5).join('/')+'/fehler',{method:'POST',mode:'no-cors',body:String(t).slice(0,300)}).catch(()=>{})};"
               "addEventListener('error',e=>{const z=e.target&&e.target!==window&&(e.target.src||e.target.href);if(z){if(String(z).startsWith(location.origin))m('Datei fehlt: '+String(z).split('/').slice(7).join('/'))}"
@@ -145750,6 +145755,17 @@ _EG_ERSATZ = ("<script>(()=>{for(const n of['localStorage','sessionStorage']){tr
               "if(!r.width||!r.height||s(x).visibility==='hidden'||(r.top<innerHeight-4&&r.bottom>4))return false;"
               "for(let e=x;e&&e!==B;e=e.parentElement){const c=s(e);if(c.position==='fixed'||(e!==x&&/auto|scroll/.test(c.overflowY)))return false}return true});"
               "if(w.length&&!n)m('Am Handy ('+innerWidth+' x '+innerHeight+') liegen Knöpfe oder Karten außerhalb des Bildschirms ('+w.length+') und die Seite lässt sich nicht scrollen (overflow hidden). Alles muss auf den Bildschirm passen oder scrollbar sein.')};"
+              # Ist überhaupt etwas zu sehen? Felder ohne Höhe und leere Zeichenflächen melden keinen Fehler, der Nutzer sieht aber nichts
+              "const leer=ende=>{if(n)return;const N=x=>x.id?'#'+x.id:x.classList[0]?'.'+x.classList[0]:x.tagName.toLowerCase(),da=x=>x.checkVisibility?x.checkVisibility({checkVisibilityCSS:true}):x.offsetParent!==null;"
+              "for(const g of document.querySelectorAll('div,section,main,ul,table,tbody')){const k=[...g.children].filter(x=>!/^(SCRIPT|STYLE|TEMPLATE|BR|OPTION)$/.test(x.tagName));if(k.length<9||!da(g))continue;"
+              "const w=k.filter(x=>{const r=x.getBoundingClientRect();return da(x)&&getComputedStyle(x).position!=='absolute'&&(r.width<4||r.height<4)});"
+              "if(w.length>k.length*.8){const r=w[0].getBoundingClientRect();return m('Das Feld '+N(g)+' ist nicht zu sehen: '+w.length+' Teile ('+N(w[0])+') sind nur '+Math.round(r.width)+' x '+Math.round(r.height)+' Pixel groß. "
+              "Im CSS fehlt eine feste Größe (zum Beispiel grid-template-columns und aspect-ratio).')}}"
+              "for(const g of document.querySelectorAll('div[id],section[id],main[id],table[id]'))if(ende&&/(^|[-_])(grid|board|spielfeld|spielbrett|dungeon|map|karte|labyrinth|maze)($|[-_])/i.test(g.id)&&da(g)&&!g.children.length&&!g.textContent.trim()"
+              "&&getComputedStyle(g).backgroundImage==='none')return m('Das Feld '+N(g)+' bleibt leer: Beim Spielen steht nichts darin.');"
+              "if(ende&&!document.body.innerText.trim()&&!document.querySelector('canvas,img,svg,video,input,button,[style*=background]'))return m('Die Seite bleibt leer: Es ist nichts zu sehen.');"
+              "for(const c of document.querySelectorAll('canvas')){if(!da(c)||c.closest('[hidden]'))continue;const r=c.getBoundingClientRect();if(r.width<20||r.height<20||c.width<20||c.height<20)return m('Die Zeichenfläche '+N(c)+' ist nur '+Math.round(r.width)+' x '+Math.round(r.height)+' Pixel groß.');"
+              "try{const x=c.getContext('2d');if(!x)continue;const d=new Uint32Array(x.getImageData(0,0,c.width,c.height).data.buffer);if(d.every(v=>v===d[0]))return m('Die Zeichenfläche '+N(c)+' bleibt leer: Es wird nichts gemalt.')}catch(e){}}};"
               # Proberun im Hintergrund: einmal alles antippen, bevor der Nutzer es tut
               # und mit den Tasten herumlaufen: Fehler in Spielen kommen oft erst beim ersten Kampf oder bei der ersten Truhe
               "if(location.search==='?probe=1')addEventListener('load',()=>{let i=0,z=7,h=null;const zu=()=>(z=(z*1103515245+12345)%2147483648)/2147483648,"
@@ -145760,7 +145776,7 @@ _EG_ERSATZ = ("<script>(()=>{for(const n of['localStorage','sessionStorage']){tr
               "const x=k[i%Math.max(1,k.length)];if(x)for(const a of['pointerdown','mousedown','pointerup','mouseup','click'])x.dispatchEvent(new MouseEvent(a,{bubbles:true,cancelable:true,clientX:60,clientY:60}));"
               "for(let j=0;j<8;j++){if(!h||zu()<.12){if(h)K('keyup',h);h=T[zu()*4|0][i%6===5?1:0]}K('keydown',h)}"
               "const c=[' ','Enter','e','f'][i%4];K('keydown',c);K('keyup',c);"
-              "if(i===2||i===38)eng();if(++i>=40){clearInterval(u);if(h)K('keyup',h);setTimeout(()=>{if(!n)m('PROBE OK')},1200)}},200)})})()</script>")
+              "if(i===2||i===38)eng();if(i===4||i===38)leer(i>9);if(++i>=40){clearInterval(u);if(h)K('keyup',h);setTimeout(()=>{if(!n)m('PROBE OK')},1200)}},200)})})()</script>")
 
 
 async def _eg_geaendert(a: dict) -> tuple[Path | None, list[str]]:
@@ -145854,7 +145870,9 @@ def _eg_probe_sync(root: Path, datei: str, dauer: float = 25.0) -> list[str] | N
                                   "--disable-background-networking", "--disable-dev-shm-usage", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
                                   f"http://127.0.0.1:{srv.server_address[1]}{vor}{_urlquote(datei, safe='/')}?probe=1"],
                                  stdin=_subprocess.DEVNULL, stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
-        sauber = fertig.wait(dauer)
+        los = time.monotonic()
+        while not (sauber := fertig.wait(0.5)) and time.monotonic() - los < (12.0 if meldungen else dauer):
+            pass
         return list(dict.fromkeys(meldungen)) if meldungen or sauber else None   # keine Antwort: Browser startet nicht, nichts behaupten
     finally:
         srv.shutdown()
@@ -146614,6 +146632,9 @@ _EG_BAU_NICHT = _re.compile(r"\b(?:f(?:ü|ue)r|in|im|auf|zu|von|an)\s+(?:mein\w*
 # Jarvis-Erweiterung, die danach fremde Sätze abfing. Geräte zum Anfassen (Gaming-Rechner, GPS-Tracker), Handy-Pakete und Jarvis selbst gehören nicht hierher.
 _EG_BAU_APP = _re.compile(r"^(?:eine?[nm]?|nen?)\s+(?:(?!liste|tabelle|anleitung|idee|reihe|anzeige|werbung|beschreibung)[a-zäöü]+e[nsrm]?\s+){0,2}(?:(?P<app>(?:\w+-?)?app(?:likation)?|anwendung|(?!gaming|spiele|b(?:ü|ue)ro|schul|pc|gross|groß|gro\w*rechner)\w{3,}-?rechner|(?!gps|bluetooth|peil)\w{3,}-?tracker|(?:passwort|zufalls|namen?s?|farb|qr)\w*-?generator)"
                           r"|(?P<prog>programm)(?=\s*,?\s+(?:das|mit\s+dem|womit|zum\s+\w+en)\b)|(?P<skript>(?:python|bash|shell|power-?shell|batch)?[\s-]?(?:skript|script))(?=\s*,?\s+(?:das|mit\s+dem|womit|zum\s+\w+en)\b))\b(?!\s+(?:auf|zu|an|aus)\W*$)", _re.I)
+# Kleine Programme, die nur als eigene Seite Sinn ergeben: „Programmiere mir eine Uhr mit Sekundenzeiger“ meint keinen neuen Jarvis-Baustein
+_EG_BAU_KLEIN = _re.compile(r"^(?:eine?[nm]?|nen?)\s+(?:[a-zäöü]+e[nsrm]?\s+){0,2}(?:(?:analog|digital|stopp|welt|bin(?:ä|ae)r|schach|sand)-?uhr|uhr(?=\s+(?:mit|die|als|in|f(?:ü|ue)r)\b|\W*$)|countdown-?(?:seite|uhr|anzeige)|pomodoro\S*|to-?do-?(?:liste|app)(?=\s+(?:mit|zum|die)\b)"
+                           r"|w(?:ü|ue)rfel|gl(?:ü|ue)cksrad|zeichen-?(?:programm|brett|fl(?:ä|ae)che)|mal-?programm|piano|klavier|soundboard|metronom|bildschirmschoner|feuerwerk|vokabel-?trainer|karteikarten|kopfrechen-?trainer|einheiten-?umrechner)\b", _re.I)
 _EG_BAU_APP_NICHT = _re.compile(r"\b(?:android|apk|ios|iphone|ipad|windows|exe|desktop|jarvis|home\s?assistant|esp\w*|arduino|discord\w*|minecraft\w*|dich|dir|erweiterung|f(?:ä|ae)higkeit|befehl|sprachbefehl)\b", _re.I)
 _EG_BAU_KANNST = _re.compile(r"^\W*(?:jarvis\W+)?(?:kannst|k(?:ö|oe)nntest|w(?:ü|ue)rdest)\s+du\s+(?:(?:mir|uns|bitte|mal|vielleicht|auch)\s+)*(?P<n>eine?[nm]?\s+[^,?]{3,90}?)\s+(?P<v>bauen|programmieren|schreiben|entwickeln|erstellen|machen)\b\s*(?P<r>,?\s*\S.*?)?\W*$", _re.I)
 _EG_BAU_WILL = _re.compile(r"^\W*(?:jarvis\W+)?ich\s+(?:will|m(?:ö|oe)chte|brauche|br(?:ä|ae)uchte|h(?:ä|ae)tte\s+gerne?)\s+(?:(?:gerne?|mal|bitte|auch)\s+)*(?P<n>eine?[nm]?\s+.{6,200}?)\W*$", _re.I)
@@ -146753,10 +146774,16 @@ async def _eg_bauen(t: str, dev: str, thema: str = "") -> dict | None:
     when, _was, _rest = _eg_liefer(t)
     spiel = bool(_re.search(r"\b\w*(?:spiel|game|quiz|rpg)\b", was, _re.I))
     app = _EG_BAU_APP.match(was) if not _EG_BAU_APP_NICHT.search(was) else None
-    if not (app or _EG_BAU_WEB.search(was) or spiel and (when is not None or not _sp_bereit())):
+    klein = bool(_EG_BAU_KLEIN.match(was)) and not _EG_BAU_APP_NICHT.search(was)
+    if not (app or klein or _EG_BAU_WEB.search(was) or spiel and (when is not None or not _sp_bereit())):
         return None
-    if _lw_treffer(was, _LW_OFFEN + ("laeuft",)):   # daran wird schon gebaut
-        return None
+    eigen = _re.sub(r"\b(?:webseiten?|website|homepage|web-?app|app|anwendung|programm|spiel|browser-?spiel|seite|f(?:ü|ue)r|mit|(?:ü|ue)ber|kleine\w*|einfache\w*|sch(?:ö|oe)ne\w*|neue\w*)\b", " ", was, flags=_re.I)
+    if x := _lw_treffer(eigen if [y for y in _pc_norm(eigen).split() if y not in _LW_WORT and len(y) > 2] else was, _LW_OFFEN + ("laeuft",)):   # daran wird schon gebaut
+        if x.get("status") != "laeuft":
+            return None
+        _eg_letzt[dev] = (x["id"], time.time())
+        s = f"Daran baue ich schon. {eg_auftrag_zeile(x)} Willst du etwas anders haben, sag es einfach."
+        return {"handled": True, "say": s, "display": s}
     kern = _EG_ZEIT.sub(" ", _re.split(r"\b(?:und\s+(?:liefer|zeig|sag|gib)\w*|als\s+(?:web|html|eigene)|mit\s+|in\s+dem\b|wo\s+)", was, maxsplit=1, flags=_re.I)[0])
     titel = " ".join(w for w in _re.findall(r"[\wäöüÄÖÜß-]+", kern) if w.lower() not in ("ein", "eine", "einen", "kleines", "kleine", "kleinen", "einfache", "einfaches", "neue", "neues", "mir", "bitte", "mal", "schöne", "schönes", "die", "das", "über", "für", "mein", "meine", "meinen", "unser", "unsere", "unseren"))[:44].strip() or "Webseite"
     titel = titel[:1].upper() + titel[1:]
@@ -147238,7 +147265,7 @@ async def eg_paket(a: dict) -> dict:
 # Rückmeldungen direkt nach dem Ansehen, ohne den Namen zu nennen
 _ES_KAPUTT = _re.compile(r"^\W*(?:(?:nein|aber|hm+|ne|nee|oh)\W+)*(?:(?:da|es|jetzt)\s+kommt\s+(?:immer\s+|noch\s+|jetzt\s+)*(?:ein|eine|nur\s+ein)\s+(?:fehler\w*|wei(?:ß|ss)er\s+bildschirm)|(?:ich\s+bekomme|es\s+gibt)\s+(?:immer\s+|noch\s+|da\s+)*(?:einen\s+)?fehler\w*|da\s+(?:ist|sind)\s+(?:(?:noch|leider|irgendwo|immer|ein|einige|viele|mehrere)\s+)*fehler|(?:die\s+seite|das\s+spiel|der\s+bildschirm|es|alles)\s+(?:ist|bleibt)\s+(?:(?:nur|komplett|ganz|einfach|immer|noch|alles)\s+)*(?:wei(?:ß|ss)|schwarz|leer|kaputt)"
                         r"|ich\s+sehe\s+(?:da\s+|hier\s+|gar\s+|(?:ü|ue)berhaupt\s+)*(?:nichts|nix|nur\s+\w+)|(?:der|die|das)\s+[\w-]+\s+(?:macht|machen|tut|tun|reagiert|reagieren)\s+(?:gar\s+)?(?:nichts|nix|nicht)|(?:da|es)\s+passiert\s+(?:gar\s+|(?:ü|ue)berhaupt\s+)*(?:nichts|nix))(?:\s+(?:drin|zu\s+sehen|wenn\s+.{3,80}))?\W*$", _re.I)
-_ES_AENDERN = _re.compile(r"^\W*(?:(?:ok(?:ay)?|gut|aber|und|jetzt|nein|sch(?:ö|oe)n)\W+)*(?:bitte\s+)?(?:f(?:ü|ue)ge?|bau|setz|nimm|pack)\w*\s+(?:bitte\s+|da\s+|noch\s+)*(?:eine?n?|mehr|ein\s+paar|zwei|drei|den|die|das)\s+.{3,160}\s+(?:dazu|hinzu|ein|rein)\W*$|^\W*(?:(?:ok(?:ay)?|gut|aber|und|jetzt|nein|sch(?:ö|oe)n)\W+)*(?:bitte\s+)?(?:mach|gestalte|f(?:ä|ae)rb|(?:ä|ae)nder|vergr(?:ö|oe)(?:ß|ss)er|verkleiner)\w*\s+(?:es|das\s+ganze|(?:die|den|das|alle)\s+(?:seite|spiel|schrift\w*|farben?|kn(?:ö|oe)pfe?|knopf|hintergrund|(?:ü|ue)berschrift\w*|buttons?|karten|text\w*|bilder|figur\w*|punkte\w*))\b.{0,160}$"
+_ES_AENDERN = _re.compile(r"^\W*(?:(?:ok(?:ay)?|gut|aber|und|jetzt|nein|sch(?:ö|oe)n)\W+)*(?:bitte\s+)?(?:f(?:ü|ue)ge?|bau|setz|nimm|pack)\w*\s+(?:bitte\s+|da\s+|noch\s+)*(?:eine?n?|mehr|ein\s+paar|zwei|drei|den|die|das)\s+.{3,160}\s+(?:dazu|hinzu|ein|rein)\W*$|^\W*(?:(?:ok(?:ay)?|gut|aber|und|jetzt|nein|sch(?:ö|oe)n)\W+)*(?:bitte\s+)?(?:mach|gestalte|f(?:ä|ae)rb|(?:ä|ae)nder|vergr(?:ö|oe)(?:ß|ss)er|verkleiner)\w*\s+(?:es|(?:sie|ihn)(?!\s+(?:bitte\s+)?(?:an|aus|auf|zu|ein|lauter|leiser|heller|dunkler|w(?:ä|ae)rmer|k(?:ä|ae)lter|weg|fertig|wach)\b)(?=\s+\w)|das\s+ganze|(?:die|den|das|alle)\s+(?:seite|spiel|schrift\w*|farben?|kn(?:ö|oe)pfe?|knopf|hintergrund|(?:ü|ue)berschrift\w*|buttons?|karten|text\w*|bilder|figur\w*|punkte\w*))\b.{0,160}$"
                          r"|^\W*(?:die|der|das|alles)\s+(?:(?!licht|lampe|heizung|musik)[\w-]+\s+)?soll(?:te|ten|en)?\s+.{2,120}\b(?:sein|werden|haben|stehen|kommen|bleiben|bewegen|zeigen)\W*$", _re.I)
 # Wovon ein Spiel oder eine Seite handelt: nur dann ist „Ich hätte gern mehr …“ ein Wunsch an das Projekt und kein Kaffee
 _ES_DING = (r"(?:gegner\w*|monster\w*|level\w*|kn(?:ö|oe)pfe?\w*|\w*knopf|buttons?|farben?|t(?:ö|oe)ne|ton|sounds?|soundeffekte?|punkte\w*|waffen?|sch(?:ä|ae)tze?|schatz|karten?|r(?:ä|ae)ume?|raum|helden?|figur\w*|men(?:ü|ue)|"
@@ -147320,11 +147347,12 @@ async def _eg_nachsehen(t: str, dev: str, x: dict) -> dict | None:
 
 # Rund um einen Bau fallen viele kurze Sätze: „Und jetzt?“, „Du hängst“, „Kostet das was?“. Das kleine Modell riet dabei, hier antwortet der Auftrag selbst.
 _EH_STAND = _re.compile(r"^\W*(?:(?:jarvis|hey|hallo|na)\W+)*(?:und(?:\s+(?:jetzt|nun))?|was\s+(?:fehlt|kommt)\s+(?:denn\s+)?(?:noch|jetzt|als\s+n(?:ä|ae)chstes)|was\s+ist\s+(?:jetzt\s+)?(?:los|das\s+problem)|wo\s+(?:hakt|klemmt)\s+(?:es|das)(?:\s+denn)?|(?:geht|passiert|tut\s+sich)\s+(?:da\s+|hier\s+)?(?:noch\s+)?(?:was|etwas|irgendwas|nichts)(?:\s+(?:mehr|voran))?"
-                          r"|wann\s+(?:kann|darf)\s+(?:ich|man)\s+(?:(?:es|das|endlich|denn|mal|das\s+spiel)\s+)*(?:spielen|loslegen|testen|ausprobieren|sehen|anfangen|benutzen)|wann\s+(?:bin\s+ich\s+dran|geht\s+es\s+weiter|kommt\s+(?:da\s+)?(?:was|etwas)))\W*$", _re.I)
+                          r"|wie\s+lange\s+(?:dauert|brauch(?:s?t|e)|wird)\s+(?:das|es|du|das\s+(?:spiel|projekt|bauen))(?:\s+(?:noch|denn|ungef(?:ä|ae)hr|etwa|daf(?:ü|ue)r|dauern|brauchen|insgesamt))*"
+                         r"|wann\s+(?:kann|darf)\s+(?:ich|man)\s+(?:(?:es|das|endlich|denn|mal|das\s+spiel)\s+)*(?:spielen|loslegen|testen|ausprobieren|sehen|anfangen|benutzen)|wann\s+(?:bin\s+ich\s+dran|geht\s+es\s+weiter|kommt\s+(?:da\s+)?(?:was|etwas)))\W*$", _re.I)
 _EH_HAENGT = _re.compile(r"^\W*(?:(?:jarvis|hey|hallo|na|aber)\W+)*(?:(?:bist|hast)\s+du\s+(?:(?:dich|jetzt|etwa|schon\s+wieder|wieder)\s+)*(?:abgest(?:ü|ue)rzt|eingeschlafen|aufgeh(?:ä|ae)ngt|stehen\s?geblieben|noch\s+(?:dran|dabei|da))|(?:du|es|das)\s+h(?:ä|ae)ng(?:s?t)(?:\s+(?:schon\s+)?(?:wieder|fest))?|h(?:ä|ae)ng(?:s?t)\s+(?:du|es|das)|du\s+(?:machst|tust)\s+(?:ja\s+)?(?:gar\s+)?nichts"
                            r"|du\s+wiederholst\s+dich|das\s+(?:sagst|sagtest)\s+du\s+(?:immer|jedes\s+mal|schon\s+die\s+ganze\s+zeit|seit\s+\w+)|(?:immer|schon\s+wieder)\s+(?:das\s+gleiche|dasselbe|das\s+selbe|der\s+gleiche\s+satz)|du\s+l(?:ü|ue)gst|das\s+(?:stimmt|glaube?\s+ich\s+dir)\s+(?:doch\s+|gar\s+)*nicht)\W*$", _re.I)
 _EH_KOSTEN = _re.compile(r"^\W*(?:und\s+)?(?:(?:kostet|kosten)\s+(?:das|es|mich\s+das)\s*(?:mich\s+)?(?:was|etwas|geld|extra)?|was\s+kostet\s+(?:mich\s+)?(?:das|der\s+bau)|(?:benutzt|nutzt|nimmst|verwendest)\s+du\s+(?:daf(?:ü|ue)r\s+|dazu\s+|gerade\s+)?(?:claude|chatgpt|gemini|eine?\s+bezahl\S*(?:\s+ki)?|das\s+internet)|ist\s+das\s+(?:kostenlos|umsonst|gratis))\W*$", _re.I)
-_EH_OFFLINE = _re.compile(r"^\W*(?:und\s+)?(?:(?:geht|l(?:ä|ae)uft|funktioniert)\s+(?:das|es|die\s+seite|das\s+spiel)\s+(?:auch\s+|sp(?:ä|ae)ter\s+)*(?:offline|ohne\s+(?:internet|netz)|am\s+handy|auf\s+dem\s+handy)|braucht\s+(?:das|es)\s+internet)\W*$", _re.I)
+_EH_OFFLINE = _re.compile(r"^\W*(?:und\s+)?(?:kann\s+ich\s+(?:das|es)\s+(?:auch\s+)?(?:am|auf\s+(?:dem|meinem))\s+(?:handy|tablet)\s+(?:spielen|benutzen|nutzen|(?:ö|oe)ffnen|ansehen)|(?:geht|l(?:ä|ae)uft|funktioniert)\s+(?:das|es|die\s+seite|das\s+spiel)\s+(?:auch\s+|sp(?:ä|ae)ter\s+)*(?:offline|ohne\s+(?:internet|netz)|am\s+handy|auf\s+dem\s+handy)|braucht\s+(?:das|es)\s+internet)\W*$", _re.I)
 _EH_WUNSCH = _re.compile(r"^\W*(?:(?:und|ach|aber|bitte|jarvis|ok(?:ay)?)\W+)*(?:(?:kannst|k(?:ö|oe)nntest|w(?:ü|ue)rdest)\s+du\s+(?:da\s+|dann\s+|bitte\s+|auch\s+|noch\s+|mir\s+)*(?P<a>(?:eine?n?|mehr|den|die|das|ein\s+paar|zwei|drei)\s+.{2,120}?)\s+(?P<av>einbauen|hinzuf(?:ü|ue)gen|dazubauen|reinmachen|erg(?:ä|ae)nzen|weglassen|(?:ä|ae)ndern)"
                          r"|(?P<b>mach\s+(?:zuerst|erst\s?mal|erst|als\s+(?:erstes|n(?:ä|ae)chstes))\s+.{3,120})|(?:vergiss|streich|lass)\s+(?:das\s+mit\s+|bitte\s+)*(?P<c>(?:de[mnr]|die|das)\s+.{3,60}?)(?:\s+(?:weg|raus|einfach|wieder))*|(?P<d>(?:es\s+|das\s+|das\s+spiel\s+|die\s+seite\s+)?soll(?:te)?\s+(?:auch\s+|au(?:ß|ss)erdem\s+|noch\s+)*(?:am|auf|im|mit|ohne|f(?:ü|ue)r|man|einen?|mehr)\s+.{3,120}))\W*$", _re.I)
 _EH_BEHEBE = _re.compile(r"^\W*(?:(?:dann|ja|bitte|na)\W+)*(?:behebe?|reparier\w*|fix\w*|korrigier\w*|l(?:ö|oe)se?)\s+(?:es|das|den\s+fehler|das\s+problem)(?:\s+(?:bitte|jetzt|einfach|doch))*\W*$", _re.I)
@@ -147367,6 +147395,30 @@ def _eg_bau_folge(t: str, x: dict, dev: str) -> str:
     return ""
 
 
+_EH_GEBAUT = _re.compile(r"^\W*(?:jarvis\W+)?was\s+(?:hast\s+du\s+(?:(?:schon|bisher|alles|mir|f(?:ü|ue)r\s+mich)\s+)*(?:gebaut|programmiert|entwickelt)|kann\s+ich\s+(?:alles\s+)?spielen|f(?:ü|ue)r\s+spiele\s+(?:hast\s+du|gibt\s+es))\W*$", _re.I)
+_EH_NENNEN = _re.compile(r"^\W*(?:(?:und|bitte|jarvis)\W+)*(?:nenn\w*|tauf\w*)\s+(?:es|das|das\s+(?:projekt|spiel|programm|ganze)|die\s+(?:app|seite))\s+(?:(?:bitte|mal|jetzt|lieber|einfach)\s+)*(?P<n>[^?!]{2,60}?)(?:\s+um)?\W*$", _re.I)
+_EH_ABBRUCH = _re.compile(r"^\W*(?:(?:nein|ach|jarvis|halt|bitte|quatsch)\W+)*(?:(?:lieber\s+)?doch\s+(?:lieber\s+)?nicht|abbrechen|abbruch|brich\s+(?:das\s+|es\s+)?ab|(?:brauch\w*\s+ich|ich\s+brauch\w*\s+(?:es|das))\s+(?:doch\s+)?nicht(?:\s+mehr)?)(?:\s+(?:bitte|mehr))*\W*$", _re.I)
+
+
+async def _eg_bedienung(a: dict) -> str:
+    """„Wie spiele ich das?“ zu einem fertigen Projekt: Tasten und Knöpfe aus dem Code, nicht geraten."""
+    try:
+        root, dateien = await _eg_geaendert(a)
+        if root and not (_code_projekte().get(a.get("projekt") or "") or {}).get("repo"):   # eigenes Projekt: alles gehört dazu, auch schon Gespeichertes
+            rc, out = await _code_git(root, "-c", "core.quotepath=off", "ls-files")
+            dateien = list(dict.fromkeys([*dateien, *([z for z in out.splitlines() if (root / z).is_file() and not _CODE_GEHEIM.search(z)] if rc == 0 else [])]))[:200]
+        alles = "\n".join((root / f).read_text("utf-8", "ignore") for f in dateien if f.lower().endswith((".js", ".html", ".mjs")) and (root / f).stat().st_size < 400_000)[:600_000] if root else ""
+    except OSError:
+        return ""
+    if not alles:
+        return ""
+    tasten = [w for k, w in (("ArrowUp|ArrowLeft", "Pfeiltasten"), (r"KeyW|['\"]w['\"]", "W A S D"), (r"Space|['\"] ['\"]", "Leertaste"), ("['\"]Enter['\"]", "Enter")) if _re.search(k, alles) and "keydown" in alles]
+    knoepfe = [k for x in _re.findall(r"<button\b[^>]*>(.*?)</button>", alles, _re.S | _re.I) if (k := " ".join(_html.unescape(_re.sub(r"<[^>]+>|\$\{[^}]*\}", " ", x)).split())) and len(k) < 30]
+    finger = bool(_re.search(r"touchstart|pointerdown|onclick|addEventListener\(\s*['\"]click", alles))
+    teile = [*([f"am PC mit {_ek_und(tasten)}"] if tasten else []), *(["am Handy " + (f"mit den Knöpfen ({', '.join(dict.fromkeys(knoepfe))[:120]})" if knoepfe else "durch Antippen")] if finger else [])]
+    return f"„{_eg_name(a)}“ bedienst du " + " und ".join(teile) + ". Sag „Zeig mir das Ergebnis“, dann öffne ich es." if teile else ""
+
+
 async def _eg_benannt(t: str, dev: str) -> dict | None:
     def sag(s: str, **mehr) -> dict:
         return {"handled": True, "say": s, "display": s, **mehr}
@@ -147384,7 +147436,27 @@ async def _eg_benannt(t: str, dev: str) -> dict | None:
             return sag(f"„{_eg_name(x)}“ ist wieder da, so wie vorher.")
         if m.group("p"):
             return sag("Weggeräumte Projekte: " + ", ".join(list(ps)[:8]) + ". Welches soll ich zurückholen?" if ps else "Es ist kein Projekt weggeräumt.")
+    if _EH_GEBAUT.match(t):
+        fertig = list(dict.fromkeys(_eg_name(a) for a in reversed(_code_auftraege()) if a.get("status") == "fertig" and a.get("projekt") in _code_projekte() and not (_code_projekte()[a["projekt"]] or {}).get("archiviert")))
+        spiele = [str(x.get("titel")) for x in sorted(SPIELE.alle(), key=lambda x: -float(x.get("erstellt") or 0)) if x.get("version") and x.get("status") != "archiv"]
+        bau = [eg_auftrag_zeile(a) for a in _code_auftraege() if a.get("status") == "laeuft"][:2]
+        teile = [*([f"Fertige Projekte: {', '.join(fertig[:8])}"] if fertig else []), *([f"Spiele: {', '.join(spiele[:8])}"] if spiele else [])]
+        return sag((". ".join(teile) + ". Sag „Zeig mir …“ mit dem Namen, dann öffne ich es." if teile else "Fertig gebaut habe ich noch nichts." if bau else "Noch nichts. Sag zum Beispiel „Bau mir ein Quiz über Tiere“, dann fange ich an.") + "".join(" " + z for z in bau))
     nah = gerade if gerade and gerade.get("projekt") in _code_projekte() and not (_code_projekte().get(gerade["projekt"]) or {}).get("archiviert") and max((_eg_antwort.get(dev) or ("", 0.0))[1], (_eg_getan.get(dev) or {}).get("t", 0.0)) <= letzt[1] + 5 else None   # seitdem ging es um nichts anderes
+    if nah and nah.get("status") == "laeuft" and _EH_ABBRUCH.match(t):   # „Bau mir ein Quiz“ – „Doch nicht“
+        t = f"Stopp {_eg_name(nah)}"
+    if nah and (m := _EH_NENNEN.match(t)) and not _re.match(r"(?:mir|uns|bitte|mal|nicht|den|die|das|einen?)\b", m.group("n"), _re.I):
+        alt, nah["name"] = _eg_name(nah), m.group("n").strip(" „“\"'")[:60]
+        _code_auftrag_save(nah)
+        _eg_letzt[dev] = (nah["id"], time.time())
+        return sag(f"„{alt}“ heißt jetzt „{nah['name']}“.")
+    if nah and _SF_WIE.match(t):
+        if z := await _eg_bedienung(nah):
+            return sag(z + (" Ich baue aber noch daran." if nah.get("status") == "laeuft" else ""))
+        if nah.get("status") == "fertig":
+            return sag(f"In „{_eg_name(nah)}“ finde ich weder Tasten noch Knöpfe, da gibt es also nur etwas anzusehen. Fehlt dir eine Bedienung, sag mir welche, dann baue ich sie ein.")
+        if nah.get("status") == "laeuft":
+            return sag(f"„{_eg_name(nah)}“ ist noch nicht so weit. {eg_auftrag_zeile(nah)} Frag mich danach nochmal, dann nenne ich dir die Tasten und Knöpfe.")
     if nah and (z := _eg_bau_folge(t, nah, dev)):
         if z == (_eg_gesagt.get(dev) or ("", 0.0))[0]:   # nie zweimal hintereinander wortgleich
             z = "Seit eben hat sich nichts geändert. " + z.removeprefix("Verständlich. Das ist kein Standardsatz, ich habe gerade nachgesehen: ")
@@ -147478,6 +147550,8 @@ async def _eg_benannt(t: str, dev: str) -> dict | None:
     if (m := _EG_B_GETESTET.match(t)) and (x := _lw_treffer(_eg_name_aus(m))):
         ts = x.get("tests") or {}
         _eg_letzt[dev] = (x["id"], time.time())
+        if x.get("geprobt") and x["status"] == "fertig" and (not ts or ts.get("ok")):
+            return sag(f"Ja. Ich habe „{_eg_name(x)}“ {_eg_vor(x['geprobt'])} selbst im Browser geöffnet, angetippt und mit den Tasten gespielt, ohne Fehler. Ob es dir gefällt, siehst du mit „Zeig mir das Ergebnis“.")
         if not ts:
             return sag(f"Nein, für „{_eg_name(x)}“ ist noch kein Testlauf festgehalten. " + eg_auftrag_zeile(x))
         return sag(f"„{_eg_name(x)}“: Der letzte Testlauf ({ts.get('befehl') or 'eigener Test'}) " + ("ist bestanden." if ts.get("ok") else "ist fehlgeschlagen.") + ("" if x["status"] == "fertig" else " " + eg_auftrag_zeile(x)))
@@ -150760,7 +150834,7 @@ _SF_HAKT = _re.compile(_SF_VOR + r"(?:es|das)\s+(?:ruckelt|h(?:ä|ae)ngt|stockt|
 _SF_ANDERES = _re.compile(r"\b(?:licht\w*|lampe\w*|heizung\w*|roll?l(?:a|ä)den|fernseher|wecker|timer|termin\w*|erinner\w*|einkaufs\w*|notiz\w*|musik|kalender|wetter|webseite|homepage|projekt|minecraft|server|neues\s+spiel|(?:ein|eine|einen)\s+(?:neue[sn]?|andere[sn]?)\s+(?:spiel|app|seite))\b", _re.I)
 
 
-_SW_KLASSIKER = (r"(?:snake|tetris|memory|quiz|tic\W?tac\W?toe|vier\s+gewinnt|schach(?:spiel)?|m(?:ü|ue)hle-?spiel|dame-?spiel|pong|breakout|sudoku|solit(?:ä|ae)r|solitaire|minesweeper|"
+_SW_KLASSIKER = (r"(?:snake|tetris|memory|[a-zäöüß]*-?quiz|tic\W?tac\W?toe|vier\s+gewinnt|schach(?:spiel)?|m(?:ü|ue)hle-?spiel|dame-?spiel|pong|breakout|sudoku|solit(?:ä|ae)r|solitaire|minesweeper|"
                  r"galgenm(?:ä|ae)nnchen|hangman|2048|kreuzwortr(?:ä|ae)tsel|flappy\s?bird|space\s+invaders|pac-?\s?man)")
 _SW_GROSS = r"(?:[\w-]*(?:spiel|game|rpg)|rpg|(?:ego-?)?shooter|dungeon(?:[\s-]?crawler)?|autorennen|jump\s?(?:&|and|und|n)\s?run)"
 _SW_ART = r"(?:eine?n?\s+|nen?\s+)"
@@ -150783,7 +150857,7 @@ def sp_wunsch(t: str) -> str:
     klein = bool(_re.fullmatch(_SW_KLASSIKER, n, _re.I))
     if _pc_norm(n) in ("spiel", "game") and (will or not rest and not m.group("adj").strip() or _SW_BAU.match(t)):   # dafür gibt es schon eine Rückfrage oder einen Bauauftrag
         return ""
-    if klein and _re.match(r"quiz|kreuzwort", n, _re.I) and (will or not _re.match(r"bau|programmier|entwickl", m.group("v"), _re.I)):   # kann auch ein Text oder ein Quiz im Gespräch sein
+    if klein and _re.search(r"quiz|kreuzwort", n, _re.I) and (will or not _re.match(r"bau|programmier|entwickl", m.group("v"), _re.I)):   # kann auch ein Text oder ein Quiz im Gespräch sein
         return ""
     if will and not m.group("v") and rest and not _re.match(r"(?:mit|in\s+dem|wo|das|der|die|über|für|wie)\b", rest, _re.I):
         return ""
@@ -150791,7 +150865,7 @@ def sp_wunsch(t: str) -> str:
     return u + (" als Webseite" if klein or not _sp_bereit() else "")
 
 
-_SF_WIE = _re.compile(_SF_VOR + r"(?:wie\s+(?:spielt|bedient|steuert|geht|funktioniert)\s+(?:man\s+)?das(?:\s+(?:denn|eigentlich|nun))*|wie\s+(?:kann|muss|soll)\s+(?:ich|man)\s+(?:das\s+)?(?:spielen|steuern|laufen|k(?:ä|ae)mpfen|angreifen|gewinnen)|was\s+(?:muss|soll)\s+(?:ich|man)\s+(?:da\s+|hier\s+|dort\s+)?(?:machen|tun)|(?:erkl(?:ä|ae)r\w*\s+(?:mir\s+)?(?:das|die\s+steuerung|die\s+regeln))|(?:welche|was\s+sind\s+die)\s+tasten.{0,40})\W*$", _re.I)
+_SF_WIE = _re.compile(_SF_VOR + r"(?:wie\s+(?:spielt|bedient|steuert|geht|funktioniert|spiele?|bediene?|steuere?)\s+(?:man\s+|ich\s+)?(?:das|es)(?:\s+(?:denn|eigentlich|nun))*|wie\s+(?:kann|muss|soll)\s+(?:ich|man)\s+(?:das\s+)?(?:spielen|steuern|laufen|k(?:ä|ae)mpfen|angreifen|gewinnen)|was\s+(?:muss|soll)\s+(?:ich|man)\s+(?:da\s+|hier\s+|dort\s+)?(?:machen|tun)|(?:erkl(?:ä|ae)r\w*\s+(?:mir\s+)?(?:das|die\s+steuerung|die\s+regeln))|(?:welche|was\s+sind\s+die)\s+tasten.{0,40})\W*$", _re.I)
 _SF_SCHWER = _re.compile(_SF_VOR + r"(?:ich\s+(?:sterbe?|verliere?)\s+(?:immer|st(?:ä|ae)ndig|dauernd|sofort|jedes\s+mal|gleich|zu\s+(?:schnell|oft)).{0,30}|(?:man|ich)\s+(?:hat|habe?)\s+keine\s+chance|(?:das|es)\s+ist\s+(?:nicht\s+zu\s+schaffen|unschaffbar|unm(?:ö|oe)glich))\W*$", _re.I)
 
 
