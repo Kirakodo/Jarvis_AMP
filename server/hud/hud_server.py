@@ -114404,6 +114404,64 @@ def _code_fast_gleich(t: str, alt: str, neu: str) -> tuple[str, str] | None:
     return "\n".join(echt), "\n".join(zn)
 
 
+_CODE_FKT = _re.compile(r"^(?P<e>[ \t]*)(?:export\s+)?(?:async\s+)?function\s+(?P<n>[A-Za-z_$][\w$]*)\s*\(", _re.M)
+
+
+def _code_klammer_ende(t: str, ab: int) -> int:
+    """Ende des Blocks hinter der ersten „{“ ab dieser Stelle, Zeichenketten und Kommentare überspringen. -1 = nicht sicher."""
+    i, tief, n = t.find("{", ab), 0, len(t)
+    while 0 <= i < n:
+        z = t[i]
+        if z in "'\"`":
+            j = i + 1
+            while j < n and t[j] != z:
+                if z != "`" and t[j] == "\n":
+                    return -1
+                j += 2 if t[j] == "\\" else 1
+            i = j
+        elif t.startswith("//", i):
+            i = t.find("\n", i)
+            if i < 0:
+                return -1
+        elif t.startswith("/*", i):
+            i = t.find("*/", i) + 1
+            if i < 1:
+                return -1
+        elif z == "{":
+            tief += 1
+        elif z == "}":
+            tief -= 1
+            if not tief:
+                return i + 1
+        i += 1
+    return -1
+
+
+def _code_funktion_tauschen(t: str, alt: str, neu: str) -> str | None:
+    """Der alte Text stimmt nicht, gemeint ist aber klar eine ganze Funktion (JavaScript): dieselbe Funktion in der Datei ersetzen. Nur, wenn es sie genau einmal gibt und der neue Text aus genau dieser Funktion besteht."""
+    ma, mn = _CODE_FKT.search(alt), _CODE_FKT.search(neu)
+    if not ma or not mn or ma.group("n") != mn.group("n") or alt[:ma.start()].strip() or neu[:mn.start()].strip():
+        return None
+    da = [m for m in _CODE_FKT.finditer(t) if m.group("n") == mn.group("n")]
+    if len(da) != 1 or (en := _code_klammer_ende(neu, mn.end() - 1)) < 0 or neu[en:].strip() or (et := _code_klammer_ende(t, da[0].end() - 1)) < 0:
+        return None
+    if (ea := _code_klammer_ende(alt, ma.end() - 1)) >= 0 and alt[ea:].strip():   # hinter der Funktion steht im alten Text noch etwas: das ginge verloren
+        return None
+    aus = t[:da[0].start()] + neu.strip("\n").rstrip() + t[et:]
+    if any(da[0].start() < m.start() < et and len(m.group("e")) <= len(da[0].group("e")) for m in _CODE_FKT.finditer(t)):   # Ende falsch erkannt: da steckt schon die nächste Funktion drin
+        return None
+    return aus
+
+
+def _code_zeilen_tauschen(t: str, von: int, bis: int, neu: str) -> str:
+    """Zeilen von bis bis (wie „lesen“ sie zählt) durch neuen Text ersetzen."""
+    zl = t.split("\n")
+    letzte = len(zl) - (1 if zl and zl[-1] == "" else 0)
+    if not 1 <= von <= bis <= letzte:
+        raise RuntimeError(f"Zeilen {von} bis {bis} gibt es nicht, die Datei hat {letzte} Zeilen.")
+    return "\n".join(zl[:von - 1] + (_code_ohne_nummern(neu).strip("\n").split("\n") if neu.strip() else []) + zl[bis:])
+
+
 def _code_aehnlich(t: str, alt: str) -> str:
     """Die Stelle, die am ehesten gemeint war, damit der nächste Versuch sitzt, ohne die Datei noch einmal zu lesen."""
     zt, za = t.split("\n"), [z.strip() for z in alt.strip().split("\n")]
@@ -114448,7 +114506,12 @@ def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", i
     if k == 0:
         if neu.strip() and len(neu.strip()) > 20 and neu.strip() in t:
             raise RuntimeError("Der alte Text kommt nicht mehr vor, der neue steht schon in der Datei. Diese Änderung ist also erledigt, mach mit dem Nächsten weiter.")
-        raise RuntimeError("Der alte Text kommt in der Datei nicht vor. Erst lesen, dann genau kopieren (mit Einrückung)." + _code_aehnlich(t, alt))
+        if ganz := _code_funktion_tauschen(t, alt, neu):
+            f.write_text(ganz, "utf-8")
+            _code_log(n, f"geändert: {pfad}")
+            return f"Geändert: {pfad} (die ganze Funktion {_CODE_FKT.search(neu).group('n')} ersetzt)"
+        raise RuntimeError("Der alte Text kommt in der Datei nicht vor. Einfacher geht es ohne alten Text mit Zeilennummern: "
+                           '{"werkzeug": "aendern", "args": {"pfad": "…", "von": erste Zeile, "bis": letzte Zeile, "neu": "…"}}.' + _code_aehnlich(t, alt))
     if k > 1 and not alle:
         raise RuntimeError(f"Der alte Text kommt {k}× vor. Mehr Umgebung mitgeben oder alle=true.")
     f.write_text(t.replace(alt, neu) if alle else t.replace(alt, neu, 1), "utf-8")
@@ -115797,7 +115860,7 @@ Werkzeuge:
 - dateien {"pfad": "", "muster": "*.py"}  – Dateien auflisten
 - suchen {"muster": "regex", "pfad": ""}  – im Code suchen (Datei:Zeile)
 - lesen {"pfad": "…", "von": 1, "bis": 200}  – Datei mit Zeilennummern lesen (Notebooks: Zellen)
-- aendern {"pfad": "…", "alt": "genauer alter Text", "neu": "neuer Text"}  – Stelle ersetzen (alt muss genau einmal vorkommen)
+- aendern {"pfad": "…", "alt": "genauer alter Text", "neu": "neuer Text"}  – Stelle ersetzen (alt muss genau einmal vorkommen). Statt alt gehen auch Zeilennummern aus lesen: "von": 12, "bis": 20
 - schreiben {"pfad": "…", "inhalt": "ganze Datei"}  – neue Datei anlegen oder ganz neu schreiben
 - anhaengen {"pfad": "…", "inhalt": "nächster Teil"}  – hinten an eine Datei anfügen. Lange Dateien (über 200 Zeilen) so in Teilen schreiben: erst schreiben, dann anhaengen
 - zelle {"pfad": "x.ipynb", "nr": 3, "inhalt": "…", "art": "code|markdown"}  – Notebook-Zelle ersetzen (nr 0 = anhängen)
@@ -116094,6 +116157,16 @@ async def _code_do(n: str, w: str, a: dict, agent: bool = True) -> str:
     if w in ("aendern", "ersetzen"):
         if _CODE_LUECKE.search(str(a.get("neu") or "")):
             raise RuntimeError("Der Platzhalter „Zeichen hier im Verlauf ausgelassen“ gehört nicht in die Datei. Erst lesen, dann den echten Text nehmen.")
+        if not a.get("alt") and str(a.get("von") or "").isdigit():
+            f = _code_path(_code_root(_code_projekt(n)[1]), a.get("pfad") or "")
+            if not f.is_file():
+                raise RuntimeError(f"Datei „{a.get('pfad')}“ gibt es nicht (für neue Dateien schreiben nehmen)")
+            von = int(a["von"])
+            bis = int(a["bis"]) if str(a.get("bis") or "").isdigit() else von
+            code_aendern(n, a.get("pfad") or "", inhalt=_code_zeilen_tauschen(f.read_text("utf-8", "replace"), von, bis, str(a.get("neu") or "")))
+            zl = f.read_text("utf-8", "replace").split("\n")
+            ab, en = max(1, von - 2), min(len(zl), von + len(str(a.get("neu") or "").strip("\n").split("\n")) + 1, von + 28)
+            return f"Geändert: {a.get('pfad')} (Zeilen {von} bis {bis} ersetzt, dahinter verschieben sich die Zeilennummern). So steht es jetzt da:\n" + "\n".join(f"{i:5}  {zl[i - 1]}" for i in range(ab, en + 1))
         return code_aendern(n, a.get("pfad") or "", str(a.get("alt") or ""), str(a.get("neu") or ""), alle=bool(a.get("alle")))
     if w == "schreiben":
         return _code_schreiben(n, a.get("pfad") or "", str(a.get("inhalt") or ""))

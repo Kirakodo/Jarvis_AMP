@@ -1156,6 +1156,26 @@ async def main():
         except RuntimeError as exc:
             fehl.append(str(exc))
     check("gehe(3);" in fehl[0] and "Am ähnlichsten" not in fehl[1] and "kommt in der Datei nicht vor" in fehl[1] and "schon in der Datei" in fehl[2], f"Sonst steht die gemeinte Stelle gleich dabei: {fehl}")
+    check("Zeilennummern" in fehl[1] and '"von"' in fehl[1], "Nach einem Fehlschlag steht der einfache Weg über Zeilennummern dabei")
+    (aw / "f.js").write_text("let a = 1;\nfunction eins() {\n    if (a) { log('}'); }\n}\n\nfunction zwei() {\n    eins(); // } Ende\n    log(`${a}`);\n}\nzwei();\n", encoding="utf-8")
+    h.code_aendern("genau", "f.js", "function zwei() {\n    falsch_erinnert();\n    noch_was();\n}", "function zwei() {\n    eins();\n    male();\n}")
+    s = (aw / "f.js").read_text(encoding="utf-8")
+    check(s.endswith("}\n\nfunction zwei() {\n    eins();\n    male();\n}\nzwei();\n") and "log('}')" in s, f"Falsch erinnerter alter Text, aber klar dieselbe Funktion: sie wird ersetzt: {s!r}")
+    s0, fehl = s, []
+    for x, y in (("function zwei() {\n    falsch();\n}\nstart();", "function zwei() {\n    male();\n}"), ("function drei() {\n    a();\n}", "function drei() {\n    b();\n}"), ("function zwei() {\n    falsch();\n}", "function zwei() {\n    male();\n")):
+        try:
+            h.code_aendern("genau", "f.js", x, y)
+            fehl.append("geändert")
+        except RuntimeError:
+            fehl.append("")
+    check(not any(fehl) and (aw / "f.js").read_text(encoding="utf-8") == s0, f"Ist es nicht eindeutig, bleibt die Datei, wie sie ist: {fehl}")
+    s = await h._code_do("genau", "aendern", {"pfad": "f.js", "von": 3, "bis": "3", "neu": "    3      log(a);"})
+    check((aw / "f.js").read_text(encoding="utf-8").startswith("let a = 1;\nfunction eins() {\n    log(a);\n}\n") and "3      log(a);" in s, f"Ändern mit Zeilennummern: {s}")
+    try:
+        s = await h._code_do("genau", "aendern", {"pfad": "f.js", "von": 3, "bis": 99, "neu": "x"})
+    except RuntimeError as exc:
+        s = str(exc)
+    check("gibt es nicht" in s, f"Zeilen außerhalb der Datei: {s}")
     (aw / "b.js").write_text("  a();\n  b();\nx();\n    a();\n    b();\n", encoding="utf-8")
     try:
         h.code_aendern("genau", "b.js", "a();\n b();", "c();")
