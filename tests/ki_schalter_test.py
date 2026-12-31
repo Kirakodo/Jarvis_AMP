@@ -268,6 +268,17 @@ async def main():
         hd = {"Authorization": "Bearer " + key}
         check((await fremd.get("/api/ki/v1/models", headers=hd)).json()["data"][0]["id"] == "jarvis", "Modell-Liste mit Schlüssel")
         check((await fremd.get("/api/ki/v1/models")).status_code == 401 and (await fremd.get("/j/status", headers=hd)).status_code == 401, "ohne Schlüssel nichts, Schlüssel öffnet sonst nichts")
+        # Adresse ohne /api/ki/v1 in einem anderen Programm: mit Jarvis-Schlüssel kommt die Anfrage trotzdem bei „Jarvis als KI“ an
+        for pf in ("/models", "/v1/models", "/api/ki/models", "/api/ki/v1/models/"):
+            r = await fremd.get(pf, headers=hd)
+            check(r.status_code == 200 and r.json()["data"][0]["id"] == "jarvis", f"Modell-Liste auch unter {pf}")
+        r = await fremd.get("/models", headers={"Authorization": "Bearer jarvis-" + "x" * 40})
+        check(r.status_code == 401 and r.json()["error"]["type"] == "authentication_error", "falscher Jarvis-Schlüssel ohne Pfad: klare Absage als JSON")
+        ab = (await c.get("/j/ki/keys")).json()["abgelehnt"]
+        check(ab and ab["ende"] == "xxxx" and ab["wie"] == "", "abgelehnter Versuch steht in der Liste")
+        check((await fremd.get("/models")).status_code == 401 and (await fremd.get("/models", headers={"Authorization": "Bearer sk-fremd"})).status_code in (401, 404, 502), "ohne Jarvis-Schlüssel bleibt alles wie bisher")
+        r = (await fremd.post("/chat/completions", headers=hd, json={"model": "jarvis", "messages": [{"role": "user", "content": "Hallo"}]}))
+        check(r.status_code == 200 and "choices" in r.json(), "Anfrage auch unter /chat/completions")
         netz.clear()
         r = (await fremd.post("/api/ki/v1/chat/completions", headers=hd, json={"model": "jarvis", "max_tokens": 50, "messages": [{"role": "system", "content": "Kurz."}, {"role": "user", "content": "Hallo"}]})).json()
         check(r["choices"][0]["message"]["content"] == "lokal" and r["usage"]["total_tokens"] == 10 and r["choices"][0]["finish_reason"] == "stop", "Text-Antwort wie bei OpenAI")
@@ -288,7 +299,7 @@ async def main():
         t = (await fremd.post("/api/ki/v1/chat/completions", headers=hd, json={"stream": True, "messages": [{"role": "user", "content": "Hallo"}]})).text
         check(t.startswith("data: ") and t.rstrip().endswith("[DONE]"), "Stream")
         k = (await c.get("/j/ki/keys")).json()["keys"][0]
-        check(k["zahl"] == 3 and k["zuletzt"] > 0 and k["ende"] == key[-4:], "Nutzung wird gezählt")
+        check(k["zahl"] == 4 and k["zuletzt"] > 0 and k["ende"] == key[-4:], "Nutzung wird gezählt")
         check((await c.post("/j/ki/keys", json={"aktion": "weg", "id": k["id"]})).json()["ok"] and (await fremd.get("/api/ki/v1/models", headers=hd)).status_code == 401, "widerrufen gilt sofort")
         codes = [(await fremd.get("/api/ki/v1/models", headers={"Authorization": "Bearer falsch"})).status_code for _ in range(22)]
         check(codes[-1] == 429 and (await c.get("/j/status")).status_code == 200, "Raten wird gebremst, die HUD-Anmeldung bleibt offen")

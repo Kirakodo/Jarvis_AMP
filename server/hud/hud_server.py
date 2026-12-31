@@ -145250,12 +145250,20 @@ def kiapi_weg(kid: str) -> dict:
     return {"ok": True, "msg": f"„{e['name']}“ ist widerrufen und gilt ab sofort nicht mehr."}
 
 
+def _kiapi_abgelehnt() -> dict | None:
+    """Letzter abgelehnter Schlüssel der vergangenen 24 Stunden: wann, seine letzten 4 Zeichen und ob ein Schlüssel hier genauso endet."""
+    x = _kiapi.get("abgelehnt")
+    if not x or time.time() - x["t"] > 86400:
+        return None
+    return {**x, "wie": next((e["name"] for e in _kiapi_keys() if x["ende"] and e.get("ende") == x["ende"]), "")}
+
+
 @app.get("/j/ki/keys")
 async def j_kiapi():
     klar = _secrets_load().get("ki_api_klar")
     klar = klar if isinstance(klar, dict) else {}
     return JSONResponse({"keys": [{**{k: e.get(k) for k in ("id", "name", "ende", "am", "zuletzt", "zahl")}, "kopie": e["id"] in klar} for e in _kiapi_keys()],
-                         "pfad": "/api/ki/v1", "pin": _kis_pin(), "modell": _ai_local_title(LOCAL_MODEL)}, headers={"Cache-Control": "no-store"})
+                         "pfad": "/api/ki/v1", "pin": _kis_pin(), "modell": _ai_local_title(LOCAL_MODEL), "abgelehnt": _kiapi_abgelehnt()}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/ki/keys")
@@ -145294,6 +145302,9 @@ def _kiapi_wer(request: Request) -> dict | JSONResponse:
         if len(_kiapi["falsch"]) > 500:
             _kiapi["falsch"].clear()
         _kiapi["falsch"][ip] = [*f, now]
+        k = a[7:].strip() if h else ""
+        if k:   # für die Liste in „Jarvis als KI“: Sven sieht, dass etwas ankam und welcher Schlüssel es war (nur die letzten 4 Zeichen)
+            _kiapi["abgelehnt"] = {"t": int(now), "ende": k[-4:] if len(k) >= 20 else ""}
         return _kiapi_fehler(401, "Schlüssel falsch oder widerrufen.", "authentication_error")
     _kiapi_klar_lernen(e["id"], a[7:].strip())
     return e
@@ -145416,6 +145427,29 @@ app.add_api_route("/api/ki/v1/chat/completions", kiapi_chat, methods=["POST"])
 for _r in [r for r in app.router.routes if str(getattr(r, "path", "")).startswith("/api/ki/v1/")]:   # vor die Weiterleitung /api/…
     app.router.routes.remove(_r)
     app.router.routes.insert(0, _r)
+
+
+class _KiapiPfadMW:
+    """Adresse ohne /api/ki/v1 (Sven 31.12.2026: ChallengeMe meldete „Schlüssel falsch“, obwohl er stimmte): Fehlt in einem anderen Programm
+    das Ende der Adresse, landete die Anfrage bei der Anmeldung von Jarvis, und die sagt auch 401. Wer einen Jarvis-Schlüssel mitschickt und
+    …/models oder …/chat/completions aufruft, meint „Jarvis als KI“. Geprüft wird der Schlüssel dort wie immer, er öffnet sonst nichts."""
+    def __init__(self, app_):
+        self.app = app_
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and not IS_PC:
+            roh, ziel = str(scope.get("path") or ""), ""
+            pfad = roh.rstrip("/")
+            if scope.get("method") == "GET" and pfad.endswith("/models"):
+                ziel = "/api/ki/v1/models"
+            elif scope.get("method") == "POST" and pfad.endswith("/chat/completions"):
+                ziel = "/api/ki/v1/chat/completions"
+            if ziel and roh != ziel and any(k == b"authorization" and v[:14].lower() == b"bearer jarvis-" for k, v in scope.get("headers") or []):
+                scope = {**scope, "path": ziel, "raw_path": ziel.encode()}
+        return await self.app(scope, receive, send)
+
+
+app.add_middleware(_KiapiPfadMW)
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
