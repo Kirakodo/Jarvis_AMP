@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -110,6 +111,10 @@ def spaet(dev=DEV):
     lst = h._kv_get("chat_late:" + dev, []) or []
     h._kv_set("chat_late:" + dev, [])
     return lst
+
+
+ECHTE_PROBE = h._eg_probe_sync   # die Attrappen-Seiten der Aufträge sind absichtlich leer: dort kein echter Browser, nur im eigenen Abschnitt
+h._eg_probe_sync = lambda *a, **k: None
 
 
 async def main():
@@ -1094,9 +1099,14 @@ async def main():
     if browser:
         alt_pfad, h._br_pfad = h._br_pfad, lambda: browser
         (sp / "spiel.js").write_text(spiel[1].replace("FALSCH", "true"), encoding="utf-8")
-        kaputt = await asyncio.to_thread(h._eg_probe_sync, sp, "index.html", 60.0)
+        kaputt = await asyncio.to_thread(ECHTE_PROBE, sp, "index.html", 60.0)
         (sp / "spiel.js").write_text(spiel[1].replace("FALSCH", "false"), encoding="utf-8")
-        ganz = await asyncio.to_thread(h._eg_probe_sync, sp, "index.html", 60.0)
+        ganz = await asyncio.to_thread(ECHTE_PROBE, sp, "index.html", 60.0)
+        (sp / "leer.html").write_text("<!doctype html><body><canvas id=c width=300 height=300></canvas></body>", encoding="utf-8")
+        (sp / "flach.html").write_text("<!doctype html><body><div id=feld></div><script>for(let i=0;i<81;i++)feld.append(document.createElement('div'));alert('Los')</script></body>", encoding="utf-8")
+        (sp / "malt.html").write_text("<!doctype html><body><canvas id=c width=300 height=300></canvas><script>c.getContext('2d').fillRect(5,5,20,20)</script></body>", encoding="utf-8")
+        zu_sehen = await asyncio.gather(*(asyncio.to_thread(ECHTE_PROBE, sp, f, 60.0) for f in ("leer.html", "flach.html", "malt.html")))
+        check("bleibt leer" in str(zu_sehen[0]) and "#feld ist nicht zu sehen" in str(zu_sehen[1]) and zu_sehen[2] == [], f"Auch ohne Fehlermeldung fällt auf, wenn nichts zu sehen ist: {zu_sehen}")
         h._br_pfad = alt_pfad
         check(kaputt and "undefined" in kaputt[0] and "spiel.js" in kaputt[0] and ganz == [], f"Der Proberun läuft herum und findet den Fehler nach dem Einsammeln: {kaputt} / {ganz}")
     else:
@@ -1122,6 +1132,51 @@ async def main():
     check("spiel.js" in m1 and not (m2 or m3 or m4) and len(gespielt) == 1, f"Fehler halten „fertig“ auf, aber nicht mitten im Bau, nicht bei fremden Repos und nicht ohne Browser: {m1[:80]!r} {m2!r} {m3!r} {m4!r}")
     check(await h.eg_seitenfehler("gibtsnicht", "Fehler") == "", "Ohne Auftrag passiert nichts")
     h._kv_set("code_auftraege", [])
+
+    # ---- Rund um den Baustart: abbrechen, ändern, Bedienung, was schon gebaut ist ----
+    bd = tmp / "bediene"
+    bd.mkdir()
+    subprocess.run("git init -q .", shell=True, cwd=bd, check=True)
+    (bd / "index.html").write_text("<button id=l>Los</button><script>addEventListener('keydown',e=>{if(e.key==='ArrowUp')1});l.onclick=()=>{}</script>", encoding="utf-8")
+    alt_pr = h._code_projekte()
+    h._kv_set("code_projekte", {**alt_pr, "bediene": {"pfad": str(bd), "ort": str(bd), "t": time.time()}})
+    ba = {"id": "bed1", "projekt": "bediene", "name": "Ballonfahrt", "ziel": "Ballonfahrt", "status": "fertig", "start": time.time() - 60, "ende": time.time(), "schritte": []}
+
+    async def dazu(q, status):
+        ba["status"] = status
+        ba.pop("danach", None)
+        h._code_auftrag_save(ba)
+        h._eg_letzt["bd"] = ("bed1", time.time())
+        return str(((await h._eg_benannt(q, "bd")) or {}).get("say") or "")
+    s = await dazu("Wie spiele ich das?", "fertig")
+    check("Pfeiltasten" in s and "Los" in s, f"Die Bedienung kommt aus dem Code: {s}")
+    s = await dazu("Wie lange dauert das?", "laeuft")
+    check("Ballonfahrt" in s, f"„Wie lange dauert das?“ meint den Bau: {s}")
+    ba["geprobt"] = time.time()
+    s = await dazu("Hast du Ballonfahrt getestet?", "fertig")
+    check(s.startswith("Ja") and "Browser" in s, f"Der eigene Proberun zählt als Test: {s}")
+    s = await dazu("Nenn es lieber Wolkenreise", "fertig")
+    check("heißt jetzt „Wolkenreise“" in s and h._eg_name(h._code_auftrag_get("bed1")) == "Wolkenreise", f"Umbenennen: {s}")
+    ba["name"] = "Ballonfahrt"
+    s = await dazu("Was hast du schon alles gebaut?", "fertig")
+    check("Ballonfahrt" in s, f"Gebautes wird aufgezählt: {s}")
+    s = await dazu("Und mach sie rot", "laeuft")
+    check("Notiert" in s and "Ballonfahrt" in s, f"„Mach sie rot“ meint das Projekt: {s}")
+    check(not await dazu("Mach sie an", "laeuft"), "„Mach sie an“ meint nicht das Projekt")
+    s = await dazu("Kann ich das auf dem Handy spielen?", "fertig")
+    check("Handy" in s, f"Am Handy: {s}")
+    alt_stopp = dict(h._code_runs)
+    h._code_runs["bed1"] = {"stop": False}
+    s = await dazu("Doch nicht", "laeuft")
+    check("stoppe" in s.lower() and h._code_runs["bed1"]["stop"], f"„Doch nicht“ nach dem Baustart stoppt ihn: {s}")
+    h._code_runs.clear()
+    h._code_runs.update(alt_stopp)
+    ba.update(status="fertig", start=1.0, ende=1.0)
+    h._code_auftrag_save(ba)
+    h._kv_set("code_projekte", alt_pr)
+    for q, ja in (("eine Uhr mit Sekundenzeiger", True), ("einen Würfel", True), ("ein Glücksrad", True), ("einen Wecker", False), ("eine Erinnerung für morgen", False), ("eine Uhrzeit-Ansage", False)):
+        check(bool(h._EG_BAU_KLEIN.match(q)) == ja, f"„{q}“: {'eigene Seite' if ja else 'keine eigene Seite'}")
+    check("Tierquiz als Webseite" in h.sp_wunsch("Bau mir ein Tierquiz") and not h.sp_wunsch("Schreib mir ein Tierquiz"), "Ein Tierquiz wird gebaut, ein geschriebenes bleibt Text")
 
     # ---- Geliefert ist geliefert: keine zweite Runde wegen einer Nachfrage am Ende ----
     wunsch, geliefert = "Ich brauche eine Packliste für den Urlaub", "Ich habe dir eine Packliste zusammengestellt.\n\n- Pass\n- Ladekabel\n- Zahnbürste\n\n"
