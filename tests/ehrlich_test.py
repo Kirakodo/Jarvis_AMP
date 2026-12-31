@@ -313,6 +313,11 @@ async def main():
     check(offen() == ["Oma anrufen"], "„Reifen wechseln ist erledigt“ hakt genau diese Aufgabe ab")
     check(h._wk_will_bauen("bau mir einen würfel-befehl") and not h._wk_will_bauen("bau mir eine galerie für meine webseite") and not h._wk_will_bauen("bau mir ein quiz im projekt garten"),
           "„Bau mir … für meine Webseite“ ist ein Programmier-Auftrag, keine neue Jarvis-Fähigkeit")
+    for satz in ("bau einen satz mit dem wort haus", "bau mir einen plan für die woche", "bau mir eine einkaufsliste", "programmier mir den wecker auf 6 uhr", "kannst du programmieren?", "kannst du auch apps programmieren?",
+                 "kannst du mir helfen, ein regal zu bauen?", "bau mir einen kleinen text für die karte"):
+        check(not h._wk_will_bauen(satz), f"Kein Umbau an Jarvis: {satz}")
+    for satz in ("bau dir einen befehl, der den wochenplan vorliest", "bau dir eine anzeige für die heizung", "kannst du dir eine funktion bauen, die mir zeigt, wann die iss kommt?", "bau mir ein spiel mit einem haus", "bau mir einen planer für den garten"):
+        check(h._wk_will_bauen(satz), f"Neue Fähigkeit: {satz}")
 
     # ---- Leere Versprechen und erfundener Stand, aber Texte bleiben heil ----
     for frage, falsch in (("Bau mir ein Quiz", "Das Quiz ist zu 80 % fertig."), ("Bau mir ein Quiz", "Morgen früh liefere ich Ihnen die fertige Version."), ("Weck mich", "Ich werde Sie morgen um 7 Uhr erinnern."),
@@ -522,6 +527,40 @@ async def main():
     await h._eg_auftrag_ende(a, "Fertig.")
     check(len(starts) == 2 and "Überschrift" in starts[-1][0] and not a.get("danach"), f"Der vorgemerkte Wunsch startet nach dem Bau: {starts}")
     check("vogel-seite" in (await frag("Welche Projekte hast du?") or ""), "Projekte werden aufgezählt")
+    # Umgangssprache: dieselben Fragen in anderen Worten, ohne die KI
+    h._kv_set("code_auftraege", [{**vogel, "status": "laeuft", "start": time.time() - 300, "ende": 0}])
+    for q in ("Bist du noch an der Vogelseite dran?", "Schläfst du?", "Tut sich noch was?", "Wie viel Prozent?", "Du hast nichts geliefert", "Wo bleibt die Demo?", "Wann kann ich die Vogelseite sehen?", "Und die Vogelseite?", "Mach da weiter, wo wir aufgehört haben"):
+        s = await frag(q) or ""
+        check("Vogelseite" in s and "läuft" in s, f"„{q}“ nennt den echten Stand: {s[:120]}")
+    for q in ("Was macht die Kunst?", "Und das Wetter?", "Der Hund soll nicht bellen", "Kannst du das Licht heller machen?", "Nenn mir ein Beispiel", "Was ist mit dem Licht?"):
+        check(h.eg_umformen(q, DEV) is None, f"„{q}“ hat nichts mit dem Auftrag zu tun")
+    alt_kis, h._code_bezahl_kis = h._code_bezahl_kis, lambda: []
+    s = await frag("Mach schneller") or ""
+    check("kostenlos" in s and "nicht eingerichtet" in s, f"Ohne Internet-KI wird nichts versprochen: {s}")
+    check(h.eg_umformen("Ja, nimm die Bezahl-KI", DEV) is None, "Ohne Angebot stellt kein Satz auf Bezahlen um")
+    h._code_bezahl_kis = lambda: [{"provider": "anthropic", "model": "x"}]
+    alt_cfg = h.code_cfg()
+    h.code_cfg_set(ki="lokal")
+    check("nicht eingerichtet oder ausgeschaltet" in (await frag("Mach schneller") or ""), "Ist nur lokal eingestellt, wird keine Bezahl-KI angeboten")
+    h.code_cfg_set(ki="sparsam", bezahl="fragen")
+    s = await frag("Nimm die beste KI dafür") or ""
+    check("kostet Geld" in s and not h._code_auftraege()[0].get("bezahl_ok"), f"Bezahl-KI nur nach einem Ja: {s}")
+    s = await frag("Ja, nimm die Bezahl-KI") or ""
+    check("nur für diesen Auftrag" in s and h._code_auftraege()[0].get("bezahl_ok"), f"Nach dem Ja gilt es für diesen Auftrag: {s}")
+    h._code_bezahl_kis = alt_kis
+    h.code_cfg_set(ki=alt_cfg["ki"], bezahl=alt_cfg["bezahl"])
+    h._kv_set("code_auftraege", [dict(vogel)])
+    n = len(starts)
+    for q, z in (("Kannst du die Schrift auf der Vogelseite größer machen?", "Mach die Schrift auf der Vogelseite größer"), ("Kannst du in die Vogelseite eine Karte einbauen?", "Bau in die Vogelseite eine Karte ein"),
+                 ("Die Vogelseite soll auch Eulen zeigen", "Ergänze das: Die Vogelseite soll auch Eulen zeigen")):
+        h._kv_set("code_auftraege", [dict(vogel)])
+        await frag(q)
+        check(starts[-1][0] == z, f"„{q}“ ist ein Änderungswunsch: {starts[-1]}")
+    check(len(starts) == n + 3, "Jeder Wunsch startet genau einmal")
+    h._kv_set("code_auftraege", [dict(vogel)])
+    s = await frag("Benenne die Vogelseite in Federkleid um") or ""
+    check("Federkleid" in s and h._code_auftraege()[0]["name"] == "Federkleid" and "Federkleid" in (await frag("Wie weit ist das Federkleid?") or ""), f"Umbenennen gilt sofort: {s}")
+    h._kv_set("code_auftraege", [{**vogel, "danach": []}])
     # Ansehen, mitnehmen, stoppen, reparieren
     ordner = tmp / "vogel"
     (ordner / "css").mkdir(parents=True, exist_ok=True)
@@ -652,6 +691,26 @@ async def main():
     check(len([x for x in h.rules_all() if "stil_laenge" in (x.get("flags") or [])]) == 1, "Die neue Vorgabe zur Länge ersetzt die alte")
     h._rules_save([])
 
+    # ---- „Erinnere mich“ ohne alles, Ruhe, Anrede ----
+    for satz, soll in (("Erinnere mich", "Woran"), ("an den Müll", "Um wie viel Uhr"), ("heute Abend", "19:00 Uhr: Müll."), ("Erinnere mich bitte", "Woran"), ("dass ich Tom anrufe morgen um 9", "09:00 Uhr: Tom anrufen."),
+                       ("Erinnere mich", "Woran"), ("morgen um 8 an den Zahnarzt", "08:00 Uhr: Zahnarzt."), ("Erinnere mich", "Woran"), ("Egal", "")):
+        s = await frag(satz) or ""
+        check(soll in s, f"„{satz}“ -> {s}")
+    check("stumm" in (await frag("Halt die Klappe") or ""), "„Halt die Klappe“ macht stumm")
+    check("Kapitän" in (await frag("Nenn mich Kapitän") or "") and "Kapitän" in (await frag("Danke") or "") and h._kv_get("user_title") == "Kapitän", "Die neue Anrede gilt sofort überall und bleibt")
+    check("Wie soll ich" in (await frag("Nenn mich nicht Sir") or ""), "Ohne neuen Namen fragt Jarvis nach")
+    h.eg_anrede("Sir")
+    for satz, soll in (("Timer 3 Minuten Tee", "Timer für Tee"), ("Pausiere den Timer", "Tee angehalten bei 2 Minuten"), ("Timer weiter", "Tee läuft weiter"), ("Halt den Tee-Timer an", "angehalten"),
+                       ("Stopp den Timer", "angehaltene Timer ist gelöscht"), ("Timer weiter", "kein Timer angehalten"), ("Timer 5 Minuten bitte", "Timer über 5"),
+                       ("In 10 Minuten Pizza rausholen", "Pizza rausholen."), ("Morgen um 9 Reifen wechseln", "morgen um 09:00 Uhr: Reifen wechseln.")):
+        s = await frag(satz) or ""
+        check(soll in s, f"„{satz}“ -> {s}")
+    for satz in ("In 10 Minuten das Licht ausschalten", "Um 8 Uhr Rolladen öffnen", "In drei Jahren will ich reich werden", "In 10 Minuten kann man nicht viel machen", "Welches Modell benutzt du?"):
+        check(not await frag(satz), f"Kein fester Befehl: {satz}")
+    h._kv_set("user_title", "")
+    h._rules_save([])
+    await leer()
+
     # ---- Der Programmier-Agent vergisst nichts und merkt, was fehlt ----
     h._kv_set("code_auftraege", [{"id": "live1", "projekt": "demo", "name": "Vogelspiel", "ziel": "Vogelspiel", "status": "laeuft", "schritte": []}])
 
@@ -718,6 +777,36 @@ async def main():
     check(h._wahr_art("Ich habe dir eine Packliste zusammengestellt.", wunsch) == "", "Die Liste in der Antwort braucht keinen Beleg")
     check(h._wahr_art("Ich habe die Punkte auf deine Einkaufsliste gesetzt.", "Setz Milch auf die Einkaufsliste") == "tat", "Eintragen braucht weiter einen Beleg")
     check(h._wahr_art("Ich habe die Liste in deiner Notiz-App erstellt.", "Mach mir eine Liste") == "tat", "Ablegen braucht weiter einen Beleg")
+
+    # ---- Termine: der gefragte Zeitraum zählt, und ohne Kalender wird nichts behauptet ----
+    tz, fehlt = h._tz(), []
+    do = dt.datetime(2026, 12, 31, 4, 0, tzinfo=tz)
+
+    def termin(wann, titel):
+        s = dt.datetime.fromisoformat(wann).replace(tzinfo=tz)
+        return {"title": titel, "location": "", "allday": False, "start": s.isoformat(), "end": (s + dt.timedelta(hours=1)).isoformat(), "cal": "x"}
+    alle = [termin("2026-12-31T18:00", "Feier"), termin("2027-01-01T12:00", "Essen"), termin("2027-01-02T09:00", "Umzug"), termin("2027-01-05T14:30", "Zahnarzt"), termin("2027-01-10T10:00", "Lauf"), termin("2027-02-03T08:00", "Werkstatt")]
+
+    async def bereich(a, b, limit=200):
+        return [e for e in alle if a <= dt.datetime.fromisoformat(e["start"]) < b], fehlt
+    alt_ber, h.calendar_range = h.calendar_range, bereich
+    alt_cals, h._hacal_cache["cals"] = h._hacal_cache.get("cals"), [1]
+    for q, da in (("Habe ich nächste Woche Termine?", {"Zahnarzt", "Lauf"}), ("Was habe ich morgen vor?", {"Essen"}), ("Was habe ich übermorgen vor?", {"Umzug"}), ("Was steht am Dienstag an?", {"Zahnarzt"}), ("Was steht nächstes Wochenende an?", {"Lauf"}),
+                  ("Habe ich am Wochenende was vor?", {"Umzug"}), ("Welche Termine habe ich im Februar?", {"Werkstatt"}), ("Habe ich morgen Abend Zeit?", set()), ("Wann muss ich zum Zahnarzt?", {"Zahnarzt"}), ("Wann ist mein nächster Termin?", {"Feier"})):
+        s = (await h.eg_termine(q, do) or {}).get("say", "")
+        check(bool(s) and {e["title"] for e in alle if e["title"] in s} == da, f"„{q}“: {s[:140]}")
+    for q in ("Was steht morgen auf dem Speiseplan?", "Habe ich heute was vergessen?", "Wann ist das Spiel fertig?", "Was steht heute an?", "Wann habe ich Feierabend?"):
+        check(await h.eg_termine(q, do) is None, f"„{q}“ ist keine Terminfrage")
+    alle.clear()
+    fehlt.append("Google: ConnectError")
+    check("komme gerade nicht" in (await h.eg_termine("Was habe ich morgen vor?", do))["say"], "Kalender nicht erreichbar heißt nicht „keine Termine“")
+    fehlt.clear()
+    h._hacal_cache["cals"] = []
+    check("noch kein Kalender verbunden" in (await h.eg_termine("Was habe ich morgen vor?", do))["say"], "Ohne Kalender sagt Jarvis das")
+    h.calendar_range, h._hacal_cache["cals"] = alt_ber, alt_cals or []
+    for q, z in (("Was ist heute für ein Tag?", "Donnerstag"), ("In welcher Woche sind wir?", "53"), ("Was ist morgen für ein Tag?", "Freitag")):
+        s = (h.eg_rechnen(q, DEV, do) or {}).get("say", "")
+        check(z in s, f"„{q}“: {s}")
 
     # ---- Doppeltes und Beichten ----
     s = h.eg_entdoppeln("Gewiss, Sir. Wien hat zwei Millionen Einwohner.\n\nWien hat zwei Millionen Einwohner. Es wurden keine Werkzeuge ausgeführt. Soll ich Ihnen noch weitere Informationen geben?")
