@@ -528,6 +528,7 @@ async def main():
     s = await frag("Warum hat das nicht geklappt?") or ""
     check("Bienen" in s and "Timeout" not in s, f"Die Ursache kommt in verständlichen Worten: {s}")
     check(h.ziel_folge("Versuch es neu", [{"role": "user", "content": "Status"}, {"role": "assistant", "content": s}]).get("neu") == "Bericht über Bienen schreiben", "„Versuch es neu“ meint das gerade Genannte")
+    check(all(h.ziel_folge(q, [{"role": "user", "content": "Status"}, {"role": "assistant", "content": s}]).get("neu") == "Bericht über Bienen schreiben" for q in ("Ja", "Ja bitte", "Los", "Starte es neu")), "Ein einfaches „Ja“ auf das Angebot reicht")
     check(h.ziel_folge("Mach den Bericht nochmal", [{"role": "user", "content": "Hallo"}, {"role": "assistant", "content": "Hallo."}]).get("neu") == "Bericht über Bienen schreiben", "„Mach X nochmal“ wiederholt das Gescheiterte")
     for satz in ("Wann ist die Pizza fertig?", "Mach die Musik aus", "Stopp die Musik", "Ich brauche bis morgen neue Schuhe", "Funktioniert der Drucker?"):
         check(await h._eg_benannt(satz, DEV) is None, f"„{satz}“ ist kein Auftrag und kein Gedanke")
@@ -561,6 +562,14 @@ async def main():
     await h._eg_auftrag_ende(a, "Fertig.")
     check(len(starts) == 2 and "Überschrift" in starts[-1][0] and not a.get("danach"), f"Der vorgemerkte Wunsch startet nach dem Bau: {starts}")
     check("vogel-seite" in (await frag("Welche Projekte hast du?") or ""), "Projekte werden aufgezählt")
+    # Rückmeldung direkt nach dem Spielen, ohne den Namen zu nennen
+    for q, start in (("Mach das Spiel schwerer", "Ändere"), ("Füge einen Ton hinzu", "Ändere"), ("Beim Tippen passiert nichts", "Fehler"), ("Man kann nicht nach links laufen", "Fehler"), ("Ich hätte gern mehr Gegner", "Ändere"),
+                     ("Ich hätte gern einen Tee", ""), ("Man kann nie wissen", ""), ("Ich will ein Bild von einem Hund", ""), ("Gib mir die Punkte der Liga", "")):
+        h._kv_set("code_auftraege", [vogel])
+        h._eg_letzt[DEV] = ("cv", time.time())
+        vorher = len(starts)
+        await h._eg_benannt(q, DEV)
+        check((starts[-1][0].startswith(start) if len(starts) > vorher else not start) and (len(starts) > vorher) == bool(start), f"„{q}“ nach dem Ansehen: {starts[vorher:]}")
     # Umgangssprache: dieselben Fragen in anderen Worten, ohne die KI
     h._kv_set("code_auftraege", [{**vogel, "status": "laeuft", "start": time.time() - 300, "ende": 0}])
     for q in ("Bist du noch an der Vogelseite dran?", "Schläfst du?", "Tut sich noch was?", "Wie viel Prozent?", "Du hast nichts geliefert", "Wo bleibt die Demo?", "Wann kann ich die Vogelseite sehen?", "Und die Vogelseite?", "Mach da weiter, wo wir aufgehört haben"):
