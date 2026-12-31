@@ -951,7 +951,7 @@ async def main():
         for q, z in paare:
             s = await frag(q) or ""
             check(z in s if z else not s, f"„{q}“ -> {s}")
-    await folge(("Stell einen Timer auf 10 Minuten", "10 Minuten"), ("Halbier den Timer", "noch 4 Minuten"), ("Verdoppel ihn", "noch 9 Minuten"), ("Doch nicht", "Gelöscht"))
+    await folge(("Stell einen Timer auf 10 Minuten", "10 Minuten"), ("Halbier den Timer", "noch 4 Minuten"), ("Verdoppel ihn", "noch 9 Minuten"), ("Doch nicht", "noch 4 Minuten"), ("Lösch den Timer", "gestoppt"))
     await folge(("Teil 87,50 durch 3", "29,1667"), ("Runde das", "ergibt 29."), ("Mal 2", "58"), ("Plus Trinkgeld 10 Prozent", "63,8"))
     await folge(("Welcher Tag ist in 100 Tagen", "In 100 Tagen ist"), ("Was für ein Datum war vor drei Wochen", "Vor drei Wochen war"), ("Wann ist der nächste Feiertag?", "Der nächste Feiertag ist"))
     await folge(("Erinnere mich jeden Tag um 23:58 an die Tropfen", "jeden Tag"), ("Heute hab ich sie schon genommen", "wieder"), ("Welche Erinnerungen habe ich", "jeden Tag"), ("Ich hab heute schon gegessen", ""))
@@ -1260,6 +1260,8 @@ async def main():
     await frag("Weck mich morgen um 8")
     s = await frag("um 7") or ""
     check("07:00" in s, f"Eine offene Ja/Nein-Frage hält klare Sätze nicht auf: {s}")
+    check(DEV not in h._pending, "Nach einem erledigten neuen Auftrag ist die alte Frage vorbei")
+    h._ask(DEV, "mem_forget", {"ids": []}, "Soll ich das vergessen?")
     h._pending[DEV]["ts"] -= 600
     s = await frag("Bist du da?") or ""
     check(s.startswith("Ja") and not h.eg_frage_offen(DEV), f"Eine alte Frage zählt nicht mehr: {s}")
@@ -1319,6 +1321,52 @@ async def main():
     s = [await frag(q) or "" for q in ("Erinnere mich morgen um 9 an den Müll", "Und auch an die Katze", "Was hast du gerade gestellt?")]
     check("Katze" in s[1] and "09:00" in s[1] and "Katze" in s[2] and len(offen()) == 2, f"„Und auch an …“ zur gleichen Zeit: {s}")
     h._q("UPDATE items SET state='cancelled'")
+
+    # ---- Nie schweigen: Nachrichten ohne Internet, Protokoll in Worten ----
+    alt_n, alt_parse = dict(h._news), h.DEFAULT_FEEDS
+    h.DEFAULT_FEEDS = ["http://127.0.0.1:1/feed"]
+    h._news.update(t=0.0, items=[], errors=[], summary="", sum_t=0.0)
+    s = await frag("Lies mir die Nachrichten vor") or ""
+    check("nicht" in s and "Nachrichtenseiten" in s, f"Ohne Internet eine ehrliche Antwort statt Stille: {s!r}")
+    h._news.update(t=0.0, items=[{"title": "Brücke eröffnet", "summary": "", "ts": 1}], summary="", sum_t=0.0)
+    s = await frag("Lies mir die Nachrichten vor") or ""
+    check("Brücke eröffnet" in s, f"Meldungen von vorhin bleiben erhalten, auch ohne KI: {s!r}")
+    h.DEFAULT_FEEDS = alt_parse
+    h._news.update(alt_n)
+    check(h.eg_tat_wort("routine:Abend", "ok") == "Routine „Abend“" and "geklappt" in h.eg_tat_wort("code_lesen", "fehler") and "code_lesen" not in h.eg_tat_wort("code_lesen", "ok"), f"Protokoll in Worten: {h.eg_tat_wort('code_lesen', 'fehler')}")
+
+    # ---- Zurücknehmen: „Doch nicht“ und „Mach das rückgängig“ nach jedem festen Befehl ----
+    h._q("UPDATE items SET state='cancelled' WHERE state='active'")
+    aktiv = lambda: [(i["kind"], h._dt.datetime.fromtimestamp(i["due"], h._eg_jetzt().tzinfo).hour) for i in h._q("SELECT * FROM items WHERE state='active' ORDER BY id") or []]  # noqa: E731
+    await frag("Weck mich jeden Tag um 6")
+    await frag("Lösch den Wecker")
+    s, n1 = await frag("Doch nicht") or "", aktiv()
+    check(n1 == [("alarm", 6)] and "jeden Tag" in s, f"Gelöschter Wecker kommt mit seiner Wiederholung zurück: {s} {n1}")
+    await frag("Verschieb den Wecker auf 9")
+    n1, s, n2 = aktiv(), await frag("Mach das rückgängig") or "", aktiv()
+    check(n1 == [("alarm", 9)] and n2 == [("alarm", 6)], f"Verschoben und zurück: {s} {n1} {n2}")
+    await frag("Lösch den Wecker")
+    await frag("Notiz: Reifen wechseln")
+    s = await frag("Doch nicht") or ""
+    check("Reifen" in s and not aktiv(), f"Zurückgenommen wird nur der letzte Befehl: {s}")
+    check(await frag("Mach das rückgängig") is None, "Zweimal zurück gibt es nicht")
+    await frag("Erinner mich in 30 Minuten an die Pizza")
+    s = await frag("Wie lange noch?") or ""
+    check("Pizza" in s and ("30 Min" in s or "29 Min" in s), f"Wie lange noch, auch bei Erinnerungen: {s}")
+    h._q("UPDATE items SET state='cancelled' WHERE state='active'")
+    for q in ("Stell einen Timer auf 5 Minuten für Eier", "Und einen auf 10 Minuten für Nudeln", "Welche Timer laufen?"):
+        await frag(q)
+    n1 = len(aktiv())
+    s, n2 = await frag("Stopp alle") or "", len(aktiv())
+    await frag("Ups")
+    s2, n3 = await frag("Doch nicht") or "", len(aktiv())
+    check((n1, n2, n3) == (2, 0, 2) and "Eier" in s and "Nudeln" in s2, f"„Stopp alle“ nach der Liste, und wieder zurück: {s} / {s2}")
+    h._q("UPDATE items SET state='cancelled' WHERE state='active'")
+    h._pending[DEV] = {"id": "x", "kind": "gibtsnicht", "data": {}, "ts": time.time(), "question": "Soll ich das löschen?"}
+    await frag("Wie spät ist es?")
+    n1 = DEV in h._pending
+    await frag("Notiz: Blumen gießen")
+    check(n1 and DEV not in h._pending, "Eine Zwischenfrage lässt die Ja/Nein-Frage offen, ein neuer Auftrag beendet sie: „Ja“ löscht dann nichts mehr")
 
     # ---- Einkaufsliste, Notizen und Aufgaben in Alltagsworten ----
     check(await frag("Lass das mit der Musik") is None, "Ohne Erinnerung dazu ist „Lass das mit …“ etwas anderes")

@@ -158,9 +158,17 @@ async def main():
         check([x[1] for x in r] == [[tv("off"), kaffee("on")], [kaffee("off"), tv("off")], [(an, ["light.flur"], {}), kaffee("on")], []], f"Zwei Geräte mit eigenem Namen, halb Verstandenes schaltet nichts: {r}")
         r = await spiel("Ich mach das Licht selber aus", "Gestern war das Licht im Kino aus", "Ich habe das Licht ausgemacht", "Zieh die Schuhe aus", "Wie stelle ich die Heizung sparsam ein")
         check(not any(x[1] for x in r), f"Erzählen ist kein Auftrag: {r}")
+        # Zurücknehmen
+        r = await spiel("Mach das Licht im Wohnzimmer aus", "Doch nicht", "Mach die Heizung im Bad auf 25 Grad", "Mach das rückgängig", "Mach das rückgängig")
+        check(r[1][1] == [("light/turn_on", ["light.wz_decke"], {})] or sorted(x[1] for x in [(y[0], tuple(y[1])) for y in r[1][1]]) == [("light.wz_decke",), ("light.wz_steh",)], f"„Doch nicht“ stellt das Licht zurück: {r[1]}")
+        check(("climate/set_temperature", ["climate.bad"], {"temperature": 21}) in r[3][1] and "Zurückgenommen" in r[3][0] and not r[4][1] and "Zurück" not in r[4][0], f"Heizung zurück, und nur einmal: {r[3:]}")
+        r = await spiel("Mach das Licht im Flur aus", "Wie spät ist es?", "Rückgängig", "Mach das Licht im Flur aus", "Erzähl mir etwas über Rom", "Doch nicht")
+        check(r[2][1] == [(an, ["light.flur"], {})] and not r[5][1], f"Eine Frage dazwischen stört nicht, ein anderes Thema schon: {r}")
+        r = await spiel("Mach das Licht im Flur aus und stell einen Timer auf 3 Minuten", "Mach das rückgängig")
+        check(r[0][1] == [(ab, ["light.flur"], {})] and r[1][1] == [(an, ["light.flur"], {})] and "Timer" in r[1][0], f"Zwei Wünsche in einem Satz werden zusammen zurückgenommen: {r}")
         # Akkus und wer zu Hause ist
-        r = await spiel("Welcher Akku ist leer?", "Sind alle Akkus voll?", "Wer ist zuhause?", "Wer ist unterwegs?", "Wer ist Ben?")
-        check(all("Fenstersensor 12 %" in x[0] and "Uhr" not in x[0] for x in r[:2]) and "Zu Hause: Anna" in r[2][0] and "Unterwegs: Ben" in r[3][0] and "Unterwegs" not in str(r[4][0]) and not any(x[1] for x in r), f"Akkus und Anwesenheit: {r}")
+        r = await spiel("Welcher Akku ist leer?", "Sind alle Akkus voll?", "Wer ist zuhause?", "Wer ist unterwegs?", "Wer ist Ben?", "Ist Ben zuhause?", "Wo ist Anna?", "Ist jemand zuhause?", "Wo ist Berlin?")
+        check(all("Fenstersensor 12 %" in x[0] and "Uhr" not in x[0] for x in r[:2]) and "Zu Hause: Anna" in r[2][0] and "Unterwegs: Ben" in r[3][0] and "Unterwegs" not in str(r[4][0]) and r[5][0].startswith("Nein, Ben") and r[6][0] == "Anna ist zu Hause." and r[7][0].startswith("Ja, Anna") and not r[8][0] and not any(x[1] for x in r), f"Akkus und Anwesenheit: {r}")
         # Zeit
         h._kv_set("haus_geplant", [])
         r = await spiel("Schalt den Fernseher um 23:59 Uhr aus", "Schalte in 10 Minuten das Licht in der Küche an", "Welche Schaltungen sind geplant?", "Schaltung abbrechen")
