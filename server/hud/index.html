@@ -618,8 +618,14 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .kis-list .kis-kopf { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 8px 0 4px; font-size: 13px; }
   .kis-list .small-btn, .kiapi-neu .small-btn, .kiapi-z .small-btn { padding: 6px 12px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
   .kis-list h5 { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 14px 0 2px; }
-  .kis-list .kis-z { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); cursor: pointer; }
-  .kis-list .kis-z > span, .kiapi-z > span { flex: 1; min-width: 0; } .kis-list .kis-z b, .kiapi-z b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+  .kis-list .kis-z { padding: 8px 2px; border-bottom: 1px solid var(--line); }
+  .kis-list .kis-k { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+  .kis-list .kis-w { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; }
+  .kis-list .kis-w label { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .kis-list .kis-w select { min-width: 0; max-width: 100%; min-height: 34px; padding: 4px 8px; font-size: 13px; color: var(--text); background: var(--panel, transparent); border: 1px solid var(--line-strong); border-radius: 8px; }
+  .kis-list .kis-plus { padding: 6px 2px; font-size: 12.5px; color: var(--accent); background: none; border: 0; white-space: nowrap; cursor: pointer; }
+  @media (pointer: coarse) { .kis-list .kis-w select, .kis-list .kis-plus { min-height: 44px; } }
+  .kis-list .kis-k > span, .kiapi-z > span { flex: 1; min-width: 0; } .kis-list .kis-z b, .kiapi-z b { display: block; font-weight: 500; overflow-wrap: anywhere; }
   .kis-list .kis-z small, .kiapi-z small { display: block; font-size: 12px; color: var(--muted); line-height: 1.4; } .kis-list .kis-z .switch { flex: none; }
   .kiapi-z { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
   .kiapi-neu { border: 1px solid var(--ok, #34d399); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 13px; } .kiapi-neu[hidden] { display: none; } #kiapi-cm { overflow-wrap: anywhere; user-select: all; }
@@ -10841,7 +10847,16 @@ const KIS = {
     box.innerHTML = `<div class="kis-kopf"><span>${an ? `<b>${an}</b> von ${d.stellen.length} eingeschaltet` : "Alles aus, nichts kostet Geld"}</span>${an ? `<button class="small-btn" data-kis-aus>Alles aus</button>` : ""}</div>` +
       (d.modus === "lokal" ? `<p class="hint">Gerade gilt „Nur lokal“. Die Schalter wirken erst wieder bei einer anderen Einstellung oben.</p>` : "") +
       [...new Set(d.stellen.map(x => x.gruppe))].map(g => `<h5>${E(g)}</h5>` + d.stellen.filter(x => x.gruppe === g).map(x =>
-        `<label class="kis-z"><span><b>${E(x.name)}</b><small>${E(x.text)}</small><small>${E(x.ki)}</small></span><input type="checkbox" class="switch" data-kis="${E(x.id)}" ${x.an ? "checked" : ""}></label>`).join("")).join("");
+        `<div class="kis-z"><label class="kis-k"><span><b>${E(x.name)}</b><small>${E(x.text)}</small><small>${E(x.ki)}</small></span><input type="checkbox" class="switch" data-kis="${E(x.id)}" ${x.an ? "checked" : ""}></label>${this.wahl(x, d.kis || [])}</div>`).join("")).join("");
+  },
+  /* Haupt-KI und bis zu 3 Ausfall-KIs je Stelle (wie devsven.de › System › KI). Nichts gewählt = Jarvis entscheidet selbst */
+  wahl(x, kis) {
+    const E = escapeHtml, w = x.wahl; if (!w || (!kis.length && !w.length)) return "";
+    const namen = Object.fromEntries(kis.map(k => [k.id, k.name]));
+    const sel = (i, leer) => `<select data-kis-wahl="${E(x.id)}" aria-label="${i ? "Ausfall-KI " + i : "KI"} für ${E(x.name)}"><option value="">${leer}</option>` +
+      [...kis.map(k => k.id), ...(w[i] && !namen[w[i]] ? [w[i]] : [])].map(k => `<option value="${E(k)}" ${w[i] === k ? "selected" : ""}>${E(namen[k] || k + " (Schlüssel fehlt)")}</option>`).join("") + `</select>`;
+    return `<div class="kis-w"><label>KI ${sel(0, "Automatisch")}</label>` + [1, 2, 3].map(i => `<label ${w[i] ? "" : "hidden"}>Ausfall ${i} ${sel(i, "Keine")}</label>`).join("") +
+      (w.length && w.length < 4 ? `<button type="button" class="kis-plus" data-kis-plus>+ Ausfall-KI</button>` : "") + `</div>`;
   },
   async load() {
     if (!$("#kis-list")) return;
@@ -10854,8 +10869,19 @@ const KIS = {
   },
 };
 document.addEventListener("change", e => {
+  const s = e.target.closest && e.target.closest("[data-kis-wahl]");
+  if (s) {
+    const z = s.closest(".kis-z"), w = [...new Set([...z.querySelectorAll("[data-kis-wahl]")].map(x => x.value).filter(Boolean))];
+    return KIS.setzen({ id: s.dataset.kisWahl, wahl: w }, z.querySelector("b").textContent + ": " + (w.length ? [...z.querySelectorAll("[data-kis-wahl]")].find(x => x.value === w[0]).selectedOptions[0].textContent + (w.length > 1 ? `, mit ${w.length - 1} Ausfall-KI${w.length > 2 ? "s" : ""}` : "") : "Jarvis entscheidet selbst"));
+  }
   const k = e.target.closest && e.target.closest("[data-kis]"); if (!k) return;
   const n = k.closest(".kis-z").querySelector("b").textContent; KIS.setzen({ id: k.dataset.kis, an: k.checked }, `${n}: bezahlte KI ${k.checked ? "darf helfen" : "ist aus"}`);
+});
+document.addEventListener("click", e => {
+  const p = e.target.closest && e.target.closest("[data-kis-plus]"); if (!p) return;
+  const frei = [...p.parentElement.querySelectorAll("label[hidden]")];
+  if (frei[0]) { frei[0].hidden = false; frei[0].querySelector("select").focus(); }
+  p.hidden = frei.length < 2;
 });
 document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-kis-aus]")) KIS.setzen({ alle: false }, "Alles aus, es antwortet nur dein Server"); });
 setTimeout(() => KIS.load(), 2900);
@@ -12296,6 +12322,8 @@ const CONN = {
     openrouter: `<li>Öffne <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> und melde dich an.</li><li>„Create Key“ klicken, Namen „Jarvis“ eingeben, Schlüssel kopieren.</li><li>Unter „Credits“ Guthaben aufladen.</li><li>Hier einfügen, „Speichern“, dann „Testen“.</li>`,
     anthropic: `<li>Öffne <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> und melde dich an.</li><li>„Create Key“ klicken, Schlüssel kopieren.</li><li>Unter „Billing“ Guthaben aufladen.</li><li>Hier einfügen, „Speichern“, dann „Testen“.</li>`,
     openai: `<li>Öffne <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a> und melde dich an.</li><li>„Create new secret key“ klicken, Schlüssel kopieren.</li><li>Unter „Billing“ Guthaben aufladen.</li><li>Hier einfügen, „Speichern“, dann „Testen“.</li>`,
+    apinex: `<li>Öffne <a href="https://apinex.bond" target="_blank" rel="noopener">apinex.bond</a>, melde dich an und erstelle einen Schlüssel (beginnt mit <code>sk-apx</code>).</li><li>Die kostenlosen Modelle gehen erst nach 7 $ Einzahlung und täglichem Einchecken.</li><li>Hier einfügen, „Speichern“, dann „Testen“.</li><li>Hinweis: Der Dienst nennt keinen Betreiber. Keine privaten Daten schicken.</li>`,
+    ionos: `<li>Du brauchst ein eigenes IONOS-Cloud-Konto: <a href="https://dcd.ionos.com" target="_blank" rel="noopener">dcd.ionos.com</a> (nicht das STRATO-Konto).</li><li>Menü → Management → „Users &amp; Groups“: Gruppe mit dem Recht „Access and manage AI Model Hub“ anlegen und einen Benutzer hineinsetzen.</li><li>Als dieser Benutzer anmelden → Management → „Token Manager“ → Laufzeit wählen → „Generate Token“. Der Token wird nur einmal gezeigt.</li><li>Hier einfügen, „Speichern“, dann „Testen“. Abgerechnet wird je Anfrage in Euro, die Daten bleiben in Deutschland.</li>`,
     custom: `<li>Für einen eigenen Dienst mit OpenAI-kompatibler Schnittstelle: Adresse bis einschließlich <code>/v1</code> eintragen, dazu Schlüssel und Modellname.</li>`,
   },
   /* Fenster „Zugangsdaten“: nur Adressen, Schlüssel, Tokens, Passwörter. Alle anderen Einstellungen der Dienste stehen unter

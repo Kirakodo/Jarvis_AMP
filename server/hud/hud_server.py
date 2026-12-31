@@ -3445,6 +3445,8 @@ AI_PRESETS = {  # Reihenfolge = Standard-Reihenfolge (Gemini zuerst)
     "openrouter": {"name": "OpenRouter", "url": "https://openrouter.ai/api/v1", "model": "openrouter/auto"},
     "anthropic": {"name": "Anthropic Claude", "url": "https://api.anthropic.com/v1", "model": ""},
     "openai": {"name": "OpenAI", "url": "https://api.openai.com/v1", "model": ""},
+    "apinex": {"name": "APInex", "url": "https://api.apinex.bond/v1", "model": "free/gpt-6-luna"},
+    "ionos": {"name": "IONOS", "url": "https://openai.inference.de-txl.ionos.com/v1", "model": "mistralai/Mistral-Small-24B-Instruct"},
     "custom": {"name": "Eigene Adresse (OpenAI-kompatibel)", "url": "", "model": ""},
 }
 SECRET_FIELDS = {f"ai_{p}_key" for p in AI_PRESETS} | {"whatsapp_key", "ical_urls", "whatsapp_phone"}
@@ -3846,8 +3848,8 @@ async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: flo
 
 
 _WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
-_PROV_NAMES = {"anthropic": "Claude", "gemini": "Gemini", "openai": "ChatGPT", "openrouter": "OpenRouter", "custom": "Externe KI",
-               "ollama": "lokal"}
+_PROV_NAMES = {"anthropic": "Claude", "gemini": "Gemini", "openai": "ChatGPT", "openrouter": "OpenRouter", "apinex": "APInex", "ionos": "IONOS",
+               "custom": "Externe KI", "ollama": "lokal"}
 
 
 def chat_system_prompt() -> str:
@@ -52739,7 +52741,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Aktualisiere alle
 
 # ---------------- KI-Reihenfolge (Einstellungen > Alle Geraete und per Sprache) ----------------
 _AI_ALIAS = {"claude": "anthropic", "anthropic": "anthropic", "gemini": "gemini", "google": "gemini", "chatgpt": "openai", "openai": "openai",
-             "gpt": "openai", "openrouter": "openrouter", "eigene": "custom", "eigen": "custom", "custom": "custom", "lokal": "lokal",
+             "gpt": "openai", "openrouter": "openrouter", "apinex": "apinex", "ionos": "ionos", "eigene": "custom", "eigen": "custom", "custom": "custom", "lokal": "lokal",
              "lokale": "lokal", "lokales": "lokal", "lokaler": "lokal", "agent": "lokal", "qwen": "lokal", "ollama": "lokal", "server": "lokal"}
 
 
@@ -122221,6 +122223,10 @@ _KIA_EXTERN = {
                "kurz": "schnell, sehr gut bei Bildern, Übersetzen und langen Texten"},
     "openrouter": {"hersteller": "OpenRouter (verschiedene)", "e": {"chat": 4, "code": 4, "denken": 4, "text": 4, "uebersetzen": 4, "bild": 3, "hintergrund": 3, "schnell": 3, "frei": 2},
                    "kurz": "Vermittler, die Stärke hängt vom gewählten Modell ab"},
+    "apinex": {"hersteller": "APInex (verschiedene)", "e": {"chat": 4, "code": 4, "denken": 4, "text": 4, "uebersetzen": 4, "bild": 2, "hintergrund": 3, "schnell": 3, "frei": 2},
+               "kurz": "Vermittler ohne Impressum, keine privaten Daten schicken"},
+    "ionos": {"hersteller": "IONOS (offene Modelle)", "e": {"chat": 3, "code": 3, "denken": 3, "text": 3, "uebersetzen": 4, "bild": 3, "hintergrund": 4, "schnell": 4, "frei": 1},
+              "kurz": "Rechenzentrum in Deutschland, offene Modelle, Abrechnung in Euro"},
     "custom": {"hersteller": "eigene Adresse", "e": {k: 3 for k in _KIA_IDS} | {"frei": 2},
                "kurz": "eigene OpenAI-kompatible Adresse, Stärke unbekannt"},
 }
@@ -125190,8 +125196,9 @@ _RG_BEREICHE: dict[str, tuple[str, tuple, str, str]] = {
 }
 _RG_LOESCH_NAME = _re.compile(r"loeschen|papierkorb|entfernen|deinstallieren|zuruecksetzen|_leeren", _re.I)
 _RG_LOESCH_ARG = _re.compile(r"^(?:l(?:ö|oe)sch\w*|entfern\w*|delete|remove|leeren|deinstallier\w*)$", _re.I)
-_RG_KIS = {"anthropic": r"claude|anthropic", "openai": r"chat ?gpt|openai|gpt", "gemini": r"gemini|google[- ]?ki", "openrouter": r"openrouter"}
-_RG_KI_WORT = _re.compile(r"\b(?:ki|kis|modell\w*|claude|chat ?gpt|openai|gemini|openrouter|cloud)\b", _re.I)
+_RG_KIS = {"anthropic": r"claude|anthropic", "openai": r"chat ?gpt|openai|gpt", "gemini": r"gemini|google[- ]?ki", "openrouter": r"openrouter",
+           "apinex": r"apinex", "ionos": r"ionos"}
+_RG_KI_WORT = _re.compile(r"\b(?:ki|kis|modell\w*|claude|chat ?gpt|openai|gemini|openrouter|apinex|ionos|cloud)\b", _re.I)
 _RG_LOKAL = _re.compile(r"\b(?:nur|ausschlie(?:ß|ss)lich)\b[^.!?]{0,30}\blokal\w*|\b(?:kein\w*|nie\w*|nicht)\b[^.!?]{0,30}\b(?:extern\w*|cloud\w*)\b[^.!?]{0,12}\b(?:ki|kis|modell\w*|dienst\w*)?", _re.I)
 _RG_ZAHL = {"einen": 1, "einem": 1, "ein": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "fuenf": 5, "sechs": 6}
 _RG_SAETZE = _re.compile(r"\b(?:h(?:ö|oe)chstens|maximal|max\.?|nie (?:l(?:ä|ae)nger|mehr) als|nicht (?:l(?:ä|ae)nger|mehr) als)\s+(\d{1,2}|"
@@ -131428,7 +131435,10 @@ def _kc_modell_name(prov: str, m: str) -> str:
     if prov == "openai" and kurz.startswith("gpt-"):
         x = kurz.split("-")
         return "GPT-" + x[1] + (" " + " ".join(x[2:]) if x[2:] else "")
-    return m if prov in ("openrouter", "custom") else kurz
+    return m if prov in _KC_VERMITTLER else kurz
+
+
+_KC_VERMITTLER = ("openrouter", "apinex", "ionos", "custom")   # Modellnamen dort so zeigen, wie der Anbieter sie nennt
 
 
 def _kc_name(w: str) -> str:
@@ -131671,12 +131681,12 @@ def _kc_sortieren(prov: str, ids: list[str], eigen: str) -> list[str]:
     elif prov == "gemini":
         ids = [i for i in ids if i.startswith("gemini") and not _re.search(_MODEL_AVOID, i)]
     ver = lambda i: tuple(int(x) for x in _re.findall(r"\d+", _re.sub(r"\d{6,}", "", _kc_modell_name(prov, i)))[:3])  # noqa: E731
-    if prov in ("openrouter", "custom"):
+    if prov in _KC_VERMITTLER:
         ids = sorted(ids)
     else:
         ids = sorted(sorted(ids, key=lambda i: (len(i), i)), key=ver, reverse=True)
     out, namen = [], set()
-    if ids and prov not in ("openrouter", "custom") and _kc_modell_name(prov, eigen) not in {_kc_modell_name(prov, i) for i in ids}:
+    if ids and prov not in _KC_VERMITTLER and _kc_modell_name(prov, eigen) not in {_kc_modell_name(prov, i) for i in ids}:
         eigen = ""   # eingestellt, aber der Anbieter hat es nicht (mehr)
     for i in ([eigen] if eigen else []) + ids:
         n = _kc_modell_name(prov, i)
@@ -140494,7 +140504,8 @@ def _kik_uebernehmen(keys: dict) -> list[str]:
         if p not in AI_PRESETS or not isinstance(x, dict) or float(x.get("t") or 0) <= float(habe.get(p) or 0):
             continue
         k = str(x.get("key") or "").strip()
-        if s.get(f"ai_{p}_key") and _re.fullmatch(r"[\w.\-]{20,400}", k):
+        # OpenRouter, APInex und IONOS trägt Sven nur auf devsven.de ein: dort auch ohne alten Schlüssel. IONOS-Tokens sind lang
+        if (s.get(f"ai_{p}_key") or p in ("openrouter", "apinex", "ionos")) and _re.fullmatch(r"[\w.\-]{20,4000}", k):
             s[f"ai_{p}_key"] = k
             neu.append(p)
         habe[p] = float(x["t"])
@@ -140781,8 +140792,8 @@ async def _zgp_ki(p: str) -> tuple:
     if not conf:
         return name, False, "Es fehlt noch etwas (Adresse oder Modell)."
     try:
-        if p == "openrouter":   # die Modell-Liste geht dort auch ohne Schlüssel
-            return await _zgp_http(name, conf["url"] + "/key", _ai_headers(conf))
+        if p in ("openrouter", "apinex"):   # die Modell-Liste geht dort auch ohne Schlüssel
+            return await _zgp_http(name, conf["url"] + ("/key" if p == "openrouter" else "/balance"), _ai_headers(conf))
         await _ai_models(conf)
         return name, True, "Schlüssel gilt."
     except httpx.HTTPStatusError as exc:
@@ -143884,12 +143895,50 @@ def kis_an(sid: str) -> bool:
     return bool(e["an"]) if isinstance(e, dict) and "an" in e else not _kv_get("ki_schalter_aus")
 
 
+KIS_WAHL_MAX = 4   # eine Haupt-KI und bis zu 3 Ausfall-KIs
+
+
+def _kis_wahl_ok(sid: str) -> bool:
+    """Hier kann Sven die KI wählen: Stellen, an denen jede eingerichtete Internet-KI antworten kann."""
+    return any(x[0] == sid and x[4] is AI_PRESETS for x in KIS_STELLEN)
+
+
+def kis_wahl(sid: str) -> list[str]:
+    """Svens Reihenfolge für diese Stelle: Haupt-KI, dann die Ausfall-KIs. Leer = Jarvis entscheidet wie bisher."""
+    e = _kis_kv().get(sid)
+    w = e.get("wahl") if isinstance(e, dict) else None
+    return [p for p in dict.fromkeys(w) if p in AI_PRESETS][:KIS_WAHL_MAX] if isinstance(w, list) and _kis_wahl_ok(sid) else []
+
+
+def _kis_eintrag(sid: str, **neu) -> dict:
+    e = _kis_kv().get(sid)
+    return {**(e if isinstance(e, dict) else {}), **neu}
+
+
+def kis_wahl_setzen(sid: str, wahl: list, t: float = 0) -> bool:
+    if not _kis_wahl_ok(sid) or not isinstance(wahl, list) or any(p not in AI_PRESETS for p in wahl):
+        return False
+    w = list(dict.fromkeys(wahl))[:KIS_WAHL_MAX]
+    _kv_set("ki_schalter", {**_kis_kv(), sid: _kis_eintrag(sid, an=kis_an(sid), wahl=w, t=int(t or time.time()))})
+    if w and sid in _KIA_IDS and _kia_wahl().get(sid, "auto") not in ("auto", "") and not _ai_local_model(_kia_wahl()[sid]):
+        _kv_set("ki_aufgaben", {**(_kv_get("ki_aufgaben", {}) or {}), sid: "auto"})   # es gilt nur noch eine Wahl
+    return True
+
+
+def kis_kis() -> list[dict]:
+    """Eingerichtete Internet-KIs, in Svens Reihenfolge (für die Auswahl hier und auf devsven.de)."""
+    s = _secrets_load()
+    nie = regel_ki_verboten()
+    return [{"id": p, "name": _PROV_NAMES.get(p, AI_PRESETS[p]["name"])} for p in _kia_prev_order_full(s)
+            if p in AI_PRESETS and p not in nie and s.get(f"ai_{p}_key") and (p != "custom" or s.get("ai_custom_url"))]
+
+
 def kis_setzen(sid: str, an: bool, t: float = 0) -> bool:
     if sid not in _KIS_NAME:
         return False
     if sid in _KIA_IDS:
         ki_netz_setzen(sid, an)
-    _kv_set("ki_schalter", {**_kis_kv(), sid: {"an": bool(an), "t": int(t or time.time())}})
+    _kv_set("ki_schalter", {**_kis_kv(), sid: _kis_eintrag(sid, an=bool(an), t=int(t or time.time()))})
     if sid == "suche":
         _emb_wake.set()
     return True
@@ -143910,8 +143959,9 @@ def kis_liste() -> list[dict]:
     for sid, name, text, gruppe, k in KIS_STELLEN:
         an, e = kis_an(sid), v.get(sid) if isinstance(v.get(sid), dict) else {}
         if sid in _KIA_IDS and e.get("an") is not an:   # direkt bei „KI je Aufgabe“ umgestellt
-            e = neu[sid] = {"an": an, "t": int(time.time())}
-        aus.append({"id": sid, "name": name, "text": text, "gruppe": gruppe, "ki": _kis_kis(k)[:80], "kostet": "", "an": an, "t": int(e.get("t") or 0)})
+            e = neu[sid] = {**e, "an": an, "t": int(time.time())}
+        aus.append({"id": sid, "name": name, "text": text, "gruppe": gruppe, "ki": _kis_kis(k)[:80], "kostet": "", "an": an, "t": int(e.get("t") or 0),
+                    **({"wahl": kis_wahl(sid)} if k is AI_PRESETS else {})})
     if neu:
         _kv_set("ki_schalter", {**_kis_kv(), **neu})
     return aus
@@ -143923,7 +143973,7 @@ def kis_alles_aus() -> None:
     _kv_set("ki_netz", {k: False for k in _KIA_IDS})
     w = _kv_get("ki_aufgaben", {}) or {}
     _kv_set("ki_aufgaben", {k: (v if v == "auto" or _ai_local_model(v) else "auto") for k, v in w.items()})
-    _kv_set("ki_schalter", {k: {"an": False, "t": t} for k in _KIS_NAME})
+    _kv_set("ki_schalter", {k: _kis_eintrag(k, an=False, t=t) for k in _KIS_NAME})   # die gewählten KIs bleiben gespeichert
     _kv_set("ki_schalter_aus", t)
     _emb_wake.set()
 
@@ -143947,6 +143997,37 @@ def _ki_gesperrt() -> set[str]:  # noqa: F811
     if not _KI_TASK.get() and not _kc_wahl()[0] and not any(kis_an(k) for k in _KIA_IDS):
         return set(AI_PRESETS)
     return zu
+
+
+# ---- Svens Wahl je Stelle: Haupt-KI zuerst, dann seine Ausfall-KIs, zuletzt die Modelle auf dem Server ----
+_kis_prev_kette, _kis_prev_order_full = _ki_kette, _ai_order_full
+
+
+def _kis_wahl_jetzt(aufgabe: str = "") -> list[str]:
+    st = sorted(_KIS.get())
+    for sid in (st if st else [aufgabe]):
+        w = kis_wahl(sid)
+        if w:
+            return w
+    return []
+
+
+def _ki_kette(aufgabe: str, s: dict | None = None) -> tuple[list[str], dict]:  # noqa: F811
+    kette, info = _kis_prev_kette(aufgabe, s)
+    if IS_PC or info.get("wie") in ("chat", "einmal"):   # für diesen Chat oder diese Frage ausdrücklich gewählt
+        return kette, info
+    w = [p for p in _kis_wahl_jetzt(aufgabe) if p in kette]   # in der Kette steht nur, was bereit und hier erlaubt ist
+    if not w:
+        return kette, info
+    return w + [p for p in kette if _ai_local_model(p)], {"wie": "fest", "grund": "von dir gewählt" + (", mit Ausfall-KI" if len(w) > 1 else "")}
+
+
+def _ai_order_full(s: dict) -> list[str]:  # noqa: F811
+    full = _kis_prev_order_full(s)
+    if IS_PC or _KI_TASK.get() or not _KIS.get():   # mit Aufgabe hat _ki_kette schon entschieden
+        return full
+    w = [p for p in _kis_wahl_jetzt() if p in full]
+    return w + [p for p in full if p not in AI_PRESETS] if w else full
 
 
 def _kis_tor(name: str, *stellen: str, sonst=None) -> None:
@@ -144116,10 +144197,12 @@ async def kis_abgleich() -> bool:
         kis_alles_aus()
         event("Bezahlte KI ist jetzt überall aus. Einzeln einschalten: Einstellungen → KI oder devsven.de, System › KI.")
     try:
-        j = await _dsv_call(x, "abgleich", timeout=20.0, pfad="/_scripts/php/interface/ki_schalter.php", wer="jarvis", liste=kis_liste(), pin=_kis_pin())
+        j = await _dsv_call(x, "abgleich", timeout=20.0, pfad="/_scripts/php/interface/ki_schalter.php", wer="jarvis", liste=kis_liste(), kis=kis_kis(), pin=_kis_pin())
         neu = j.get("schalter")
         for sid, e in (neu if isinstance(neu, dict) else {}).items():
             if isinstance(e, dict) and isinstance(e.get("an"), bool) and int(e.get("t") or 0) >= int((_kis_kv().get(sid) or {}).get("t") or 0):
+                if isinstance(e.get("wahl"), list):   # Haupt- und Ausfall-KIs, auf devsven.de gewählt
+                    kis_wahl_setzen(sid, [p for p in e["wahl"] if p in AI_PRESETS], int(e.get("t") or 0))
                 kis_setzen(sid, e["an"], int(e.get("t") or 0))
         _kis_sync.update(t=time.time(), fehler="")
         return True
@@ -144150,7 +144233,7 @@ async def _kis_start() -> None:
 
 
 def _kis_antwort() -> JSONResponse:
-    return JSONResponse({"stellen": kis_liste(), "modus": _ki_modus(), "devsven": bool(_dsv_sys()), "fehler": _kis_sync["fehler"]}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"stellen": kis_liste(), "kis": kis_kis(), "modus": _ki_modus(), "devsven": bool(_dsv_sys()), "fehler": _kis_sync["fehler"]}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/j/ki/schalter")
@@ -144160,13 +144243,16 @@ async def j_kis():
 
 @app.put("/j/ki/schalter")
 async def j_kis_put(request: Request):
-    """{"id": "mails", "an": true} oder {"alle": false}"""
+    """{"id": "mails", "an": true}, {"id": "mails", "wahl": ["gemini", "ionos"]} oder {"alle": false}"""
     try:
         b = await request.json()
     except Exception:  # noqa: BLE001
         b = None
     if isinstance(b, dict) and b.get("alle") is False:
         kis_alles_aus()
+    elif isinstance(b, dict) and isinstance(b.get("wahl"), list):
+        if not kis_wahl_setzen(str(b.get("id") or ""), b["wahl"]):
+            return JSONResponse({"detail": "Diese Auswahl geht hier nicht."}, status_code=400)
     elif not isinstance(b, dict) or not isinstance(b.get("an"), bool) or not kis_setzen(str(b.get("id") or ""), b["an"]):
         return JSONResponse({"detail": "Diesen Schalter gibt es nicht."}, status_code=400)
     if _kis_sync["wake"]:
