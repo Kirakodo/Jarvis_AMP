@@ -535,7 +535,9 @@ async def require_password(request: Request, call_next):
         if len(recent) >= MAX_FAILS:
             return _login_page(f"Zu viele Fehlversuche. Bitte in {FAIL_WINDOW // 60} Minuten erneut versuchen.", 429)
         return _login_page(f"Falsches Passwort ({len(recent)}/{MAX_FAILS}).")
-    if path in PUBLIC_PATHS or path.startswith(("/assets/fonts/", "/j/spiele/lib/")):  # nur offene Bibliotheken, nichts Privates
+    if path in PUBLIC_PATHS or path.startswith(("/assets/fonts/", "/j/spiele/lib/")):  # offene Bibliotheken
+        return await call_next(request)
+    if path.startswith("/j/code/vorschau/") and _eg_vorschau_schein(path.split("/")[4]):  # abgeschottetes Fenster ohne Cookies: der gültige, zufällige Schlüssel in der Adresse ist der Ausweis
         return await call_next(request)
     if request.headers.get("x-jarvis-helfer") and path in _HANDY_PFADE:  # altes Handy im Cluster: eigener Schlüssel, nur für diese drei Adressen
         if _handy_ausweis(request):
@@ -4045,7 +4047,7 @@ async def j_chat(request: Request):
                 a = await ha_agent(text, hist, _device_id(request))
                 return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"), "show": a.get("show"),
                                      "provider": x.get("provider"), "model": x.get("model"), "via": f"{wer} · Home Assistant"})
-            r = regeln_text(rules_apply_text(wahr_text(r, text, _device_id(request)), text), text)
+            r = eg_ende(regeln_text(rules_apply_text(wahr_text(r, text, _device_id(request)), text), text))
             return JSONResponse({"text": r, "provider": x.get("provider") or "ollama", "model": x.get("model"), "via": wer})
     elif hist and _flag(_secrets_load(), "chat_external", True):
         for conf in _ai_confs():
@@ -4058,7 +4060,7 @@ async def j_chat(request: Request):
                     return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"), "show": a.get("show"),
                                          "provider": conf["provider"], "model": conf["model"],
                                          "via": _PROV_NAMES.get(conf["provider"], conf["provider"]) + " · Home Assistant"})
-                r = regeln_text(rules_apply_text(wahr_text(r, text, _device_id(request)), text), text)  # dieser Weg hat keine Werkzeuge
+                r = eg_ende(regeln_text(rules_apply_text(wahr_text(r, text, _device_id(request)), text), text))  # dieser Weg hat keine Werkzeuge
                 return JSONResponse({"text": r, "provider": conf["provider"], "model": conf["model"],
                                      "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
             errors[conf["provider"]] = _ai_last_error.get(conf["provider"], "")
@@ -4932,7 +4934,7 @@ _NUM = {"null": 0, "ein": 1, "eine": 1, "einen": 1, "einer": 1, "eins": 1, "zwei
         "fünfzig": 50, "sechzig": 60, "neunzig": 90, "hundert": 100, "halbe": 0.5, "halben": 0.5, "anderthalb": 1.5,
         "eineinhalb": 1.5, "zweieinhalb": 2.5}
 _WD = {"montag": 0, "dienstag": 1, "mittwoch": 2, "donnerstag": 3, "freitag": 4, "samstag": 5, "sonntag": 6}
-_UNIT = r"(sekunden?|sek|minuten?|min|stunden?|std|tage?n?)"
+_UNIT = r"(sekunden?|sek|minuten?|min|stunden?|std|h|tage?n?)"
 _NUMW = r"(\d+(?:[.,]\d+)?|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
 
 
@@ -4943,7 +4945,7 @@ def _num(s: str) -> float:
 
 def _unit_sec(u: str) -> int:
     u = u.lower()
-    return 1 if u.startswith("sek") else 60 if u.startswith("min") else 3600 if u.startswith("st") else 86400
+    return 1 if u.startswith("sek") else 60 if u.startswith("min") else 3600 if u.startswith("st") or u == "h" else 86400
 
 
 def _parse_duration(t: str) -> int:
@@ -4977,7 +4979,7 @@ def _parse_when(t: str, now: _dt.datetime) -> _dt.datetime | None:
     if m and not explicit_day:
         delta = (_WD[m.group(2)] - now.weekday()) % 7 or 7
         day, explicit_day = now.date() + _dt.timedelta(days=delta), True
-    m = _re.search(r"\bam\s+(\d{1,2})\.\s*(\d{1,2})\.?(\d{2,4})?", low)
+    m = _re.search(r"\bam\s+(\d{1,2})\.\s*(\d{1,2})\.?(\d{2,4})?", low) or _re.search(r"(?<![\d.])(\d{1,2})\.\s?(\d{1,2})\.(\d{4}|\d{2})?(?![\d.])", low)
     if m:
         y = int(m.group(3)) if m.group(3) else now.year
         y = y + 2000 if y < 100 else y
@@ -5000,9 +5002,9 @@ def _parse_when(t: str, now: _dt.datetime) -> _dt.datetime | None:
     if hour is None and m3:
         hour = int(_num(m3.group(1)))
         minute = int(m3.group(2) or m3.group(3) or 0)
-    m4 = _re.search(r"\b(\d{1,2})\s*uhr(?:\s*(\d{1,2}))?\b", low)
+    m4 = _re.search(r"(?<![\d:.])(\d{1,2})(?:[:.](\d{2}))?\s*uhr(?:\s*(\d{1,2}))?\b", low) or _re.search(r"(?<![\d:.])(\d{1,2})():(\d{2})(?![\d:])", low)
     if hour is None and m4:
-        hour, minute = int(m4.group(1)), int(m4.group(2) or 0)
+        hour, minute = int(m4.group(1)), int(m4.group(2) or m4.group(3) or 0)
     if hour is None:
         if explicit_day:
             hour, minute = (9, 0) if not _re.search(r"abend|nacht", low) else (19, 0)
@@ -7153,10 +7155,19 @@ async def _notes_intent(text: str, low: str) -> dict | None:
         rows = _q("SELECT * FROM notes WHERE kind='note' AND done=0 ORDER BY ts DESC LIMIT 5")
         return {"handled": True, "say": ("Ihre letzten Notizen: " + "; ".join(r["text"] for r in rows) + ".") if rows else f"Keine Notizen vorhanden, {USER_TITLE}."}
     m = _re.search(r"(?:aufgabe\s+)?(.+?)\s+(?:ist\s+)?(?:erledigt|abhaken|abgehakt|fertig)\b|(?:hake|hak)\s+(.+?)\s+ab\b", low)
-    if m and _re.search(r"\b(erledigt|abhaken|abgehakt|hake|hak)\b", low):
-        phrase = (m.group(1) or m.group(2) or "").replace("aufgabe", "").strip()
+    # Fragen („Hast du das schon erledigt?“) und Verneintes haken nichts ab. Vorher wurde dabei still irgendeine offene Aufgabe als erledigt markiert.
+    if m and _re.search(r"\b(erledigt|abhaken|abgehakt|hake|hak)\b", low) and not low.rstrip().endswith("?") \
+            and not _re.search(r"\b(?:nicht|nichts|noch|kein\w*|wann|warum|wer|ob)\b|^\W*(?:jarvis\W+)?(?:hast|hat|ist|sind|wurde|wird|soll|kann)\b", low):
+        phrase = _re.sub(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:(?:ich\s+habe?|wir\s+haben|die|das|der|den)\s+)*|\b(?:aufgabe|bitte|schon|gerade|jetzt|ist)\b", " ", m.group(1) or m.group(2) or "")
+        phrase = " ".join(phrase.split())
         rows = _q("SELECT * FROM notes WHERE kind='task' AND done=0")
-        best = max(rows, key=lambda r: _difflib.SequenceMatcher(None, phrase, r["text"].lower()).ratio() + (0.5 if phrase and phrase in r["text"].lower() else 0), default=None)
+
+        def naehe(r: dict) -> float:
+            t_ = r["text"].lower()
+            return _difflib.SequenceMatcher(None, phrase, t_).ratio() + (0.5 if len(phrase) > 2 and phrase in t_ else 0)
+        best = max(rows, key=naehe, default=None)
+        if best and naehe(best) < 0.55:
+            return {"handled": True, "say": f"Eine Aufgabe „{phrase}“ finde ich nicht, {USER_TITLE}. Offen sind: " + "; ".join(r["text"] for r in rows[:5]) + "."} if phrase else None
         if not best:
             return {"handled": True, "say": f"Es gibt keine offenen Aufgaben, {USER_TITLE}."}
         _q("UPDATE notes SET done=1, updated=? WHERE id=?", (time.time(), best["id"]))
@@ -16889,7 +16900,7 @@ async def tasks_add(request: Request):
                 files.append({"id": r["id"], "name": r["name"]})
     if not files and (_secrets_load().get("thoughts_mode") or "auto") == "dateien":
         return JSONResponse({"ok": True, "simple": True})
-    if not files and text and _WK_LIKELY.search(text.lower()):  # "Bau dir …" -> Werkstatt-Gedanke
+    if not files and text and _wk_will_bauen(text.lower()):  # "Bau dir …" -> Werkstatt-Gedanke
         jid = _wk_start(_re.sub(r"^\s*(jarvis[\s,]*)?(neue\s+funktion\s*:\s*)?", "", text, flags=_re.I).strip(), _device_id(request))
         tid = (_q("SELECT task FROM selfbuild WHERE id=?", (jid,), one=True) or {}).get("task")
         return JSONResponse({"ok": True, **(_task_view(tid) or {})})
@@ -22274,6 +22285,8 @@ def _plugin_load(slug: str, f: Path | None = None) -> str:
         return _plugins[slug]["error"]
     meta = getattr(mod, "META", {}) if isinstance(getattr(mod, "META", None), dict) else {}
     api = JarvisAPI(slug)
+    if hasattr(mod, "jarvis"):
+        mod.jarvis = api   # „jarvis = None“ oben im Modul: steht damit auch router und page() bereit
     entry = {"mod": mod, "meta": meta, "routes": [], "file": str(f), "error": "", "api": api}
     before = len(app.router.routes)
     router = getattr(mod, "router", None)
@@ -22298,7 +22311,25 @@ def _plugin_load(slug: str, f: Path | None = None) -> str:
     return ""
 
 
+# Selbst gebaute Funktionen, die im Repo berichtigt wurden: Merkmal des alten Stands. Sonst gewinnt die alte Kopie in data/plugins für immer.
+_WK_ABGELOEST = {"rpg_spiel": "Ich erinnere Sie morgen um 13:00 Uhr"}
+
+
+def _wk_abloesen() -> None:
+    for slug, merkmal in _WK_ABGELOEST.items():
+        alt = PLUGIN_DIRS[-1] / f"{slug}.py"
+        try:
+            if alt.is_file() and (PLUGIN_DIRS[0] / f"{slug}.py").is_file() and merkmal in alt.read_text("utf-8", "replace"):
+                ziel = DATA_DIR / "plugin-data" / slug / f"{slug}.alt.txt"   # nicht löschen, nur nicht mehr laden
+                ziel.parent.mkdir(parents=True, exist_ok=True)
+                alt.replace(ziel)
+                print(f"[werkstatt] {slug}: alte Fassung abgelegt ({ziel}), die berichtigte gilt", flush=True)
+        except OSError as exc:
+            print(f"[werkstatt] {slug} ablösen: {exc}", flush=True)
+
+
 def _plugins_load_all() -> None:
+    _wk_abloesen()
     off = set(_plugin_disabled())
     slugs = sorted({f.stem for d in PLUGIN_DIRS if d.is_dir() for f in d.glob("*.py") if _SLUG_RE.match(f.stem)})
     for slug in slugs:
@@ -22351,6 +22382,26 @@ def _wk_static_check(code: str) -> str:
         return "META fehlt"
     if not names & {"handle", "router", "page", "tick"}:
         return "Weder handle, router, page noch tick vorhanden"
+    return _wk_ehrlich_check(tree)
+
+
+def _wk_ehrlich_check(tree) -> str:
+    """Zwei Fehler, die Jarvis' eigener Code schon gemacht hat: ein Allerweltswort als Stichwort und ein fester „ist fertig“-Satz statt des echten Stands."""
+    for n in tree.body:
+        if isinstance(n, _ast.Assign) and any(getattr(t, "id", "") == "META" for t in n.targets):
+            try:
+                bef = [str(b).lower().strip() for b in (_ast.literal_eval(n.value).get("befehle") or [])]
+            except (ValueError, AttributeError):
+                bef = []
+            schlecht = [b for b in bef if b in _WK_ALLGEMEIN or len(b) < 3]
+            if schlecht:
+                return f"Zu allgemeines Stichwort in befehle: {', '.join(schlecht)}. Nimm eindeutige Wörter oder zwei Wörter zusammen, sonst fängt die Funktion fremde Sätze ab"
+        if isinstance(n, _ast.AsyncFunctionDef) and n.name == "handle":
+            for x in _ast.walk(n):
+                if isinstance(x, _ast.Return) and x.value is not None:
+                    fest = " ".join(str(c.value) for c in _ast.walk(x.value) if isinstance(c, _ast.Constant) and isinstance(c.value, str))
+                    if _re.search(r"\bich\s+(?:erinnere|melde\s+mich|sage?\b.*\bbescheid)\b", fest, _re.I) and not any(isinstance(c, _ast.Attribute) and c.attr == "set" for c in _ast.walk(n)):
+                        return "handle verspricht eine Erinnerung oder Meldung, speichert aber nichts dafür (jarvis.set). Versprich nur, was der Code wirklich tut"
     return ""
 
 
@@ -22388,7 +22439,8 @@ WK_GUIDE = '''Du bist Jarvis' Werkstatt. Du schreibst eine Erweiterung (ein einz
 Aufbau des Moduls (alles ausser META ist optional, mindestens eins von handle/router/page/tick):
 
 META = {"name": "Kurzer Name", "beschreibung": "Ein Satz, was es kann",
-        "befehle": ["stichwort", "noch ein stichwort"]}   # kleingeschrieben; enthaelt die Nutzer-Nachricht eins davon, wird handle gefragt
+        "befehle": ["stichwort", "noch ein stichwort"]}   # kleingeschrieben, eindeutig (nie Allerweltswoerter wie "spiel", "liste", "status");
+                                                     # steht eins davon als ganzes Wort in der Nachricht, wird handle gefragt
 
 async def handle(text: str, jarvis):   # Chat/Sprachbefehl. Rueckgabe: Antwort-Text (wird gesprochen), oder None = nicht zustaendig
     ...
@@ -22402,8 +22454,7 @@ def page() -> str:                     # eigenes Fenster im HUD (HTML, inline CS
 async def tick(jarvis):                # wird jede Minute aufgerufen (z. B. fuer Erinnerungen/Ueberwachung). Schnell bleiben.
     ...
 
-Das Objekt `jarvis` (nur dies benutzen; beim router: jarvis-Objekt gibt es dort nicht, nutze Modul-Variablen
-oder speichere es in handle/tick zwischen):
+Das Objekt `jarvis` (nur dies benutzen). Fuer router und page(): schreib oben im Modul `jarvis = None`, Jarvis setzt es beim Laden:
   await jarvis.ai(prompt, system="", max_tokens=600) -> str     KI fragen
   jarvis.announce(text, push_too=False)                          Jarvis sagt etwas im HUD (und optional aufs Handy)
   await jarvis.push(text) -> bool                                Nachricht aufs Handy
@@ -22421,7 +22472,9 @@ Regeln:
 - Verboten: subprocess, os.system, eval/exec, Dateien loeschen, sys, importlib, Zugriff auf Jarvis' eigene Dateien.
   Dateien nur ueber jarvis.path(). Beim Laden des Moduls nichts Langsames tun (kein Netz).
 - Fehler abfangen und freundlich melden statt abstuerzen.
-- Bei handle: pruefe selbst, ob die Nachricht wirklich gemeint ist, sonst None.
+- Bei handle: pruefe selbst, ob die Nachricht wirklich gemeint ist, sonst None. Bei Widerspruch, Rueckfragen und Fragen nach dem Stand immer None.
+- Nie ein fester Satz wie "ist fertig" oder "ist bereit": Antworten kommen aus echten Daten. Versprich keine Erinnerung, die der Code nicht speichert und ausfuehrt.
+- Fenster muessen am Handy gut gehen: Knoepfe mindestens 44 px hoch, kein waagrechtes Scrollen, kein alert/confirm/prompt.
 
 Antworte GENAU in diesem Format, ohne weiteren Text:
 SLUG: kleinbuchstaben_und_unterstrich (2-40 Zeichen, beginnt mit Buchstabe)
@@ -22806,7 +22859,7 @@ async def _wk_talk(text: str, low: str, dev: str) -> dict | None:
         if _plugin_public(slug)["page"]:
             return {"handled": True, "say": f"Bitte sehr, {USER_TITLE}.", "plugin_page": slug, "plugin_name": name}
         return {"handled": True, "say": f"„{name}“ hat kein eigenes Fenster, {USER_TITLE}. Sie reagiert auf: {', '.join(_plugin_public(slug)['befehle'][:4]) or 'nichts Bestimmtes'}."}
-    if _WK_LIKELY.search(low) and not _D3_NEWTPL.search(_d3_nums(low)):   # "Bau mir einen Ring" = 3D-Modell, keine Funktion
+    if _wk_will_bauen(low) and not _D3_NEWTPL.search(_d3_nums(low)):   # "Bau mir einen Ring" = 3D-Modell, keine Funktion
         wish = _re.sub(r"^\s*(jarvis[\s,]*)?(neue\s+funktion\s*:\s*)?", "", text, flags=_re.I).strip()
         if len(_wk_tasks) >= 2:
             return {"handled": True, "say": f"Ich baue gerade schon zwei Funktionen, {USER_TITLE}. Einen Moment."}
@@ -22816,28 +22869,99 @@ async def _wk_talk(text: str, low: str, dev: str) -> dict | None:
     return None
 
 
+# Eigene Funktionen reagieren auf Stichwörter. Sven, 31.12.: Eine davon fing jeden Satz mit „spiel“ ab und sagte immer denselben Satz („ist bereit“),
+# auch auf Widerspruch. Deshalb entscheidet hier Jarvis, ob die Funktion wirklich gemeint ist, und nicht die Funktion selbst:
+#   ganze Wörter statt Wortteile; Widerspruch, Fragen nach dem Stand und Bauaufträge gehören ins Gespräch; ein allgemeines Wort („spiel“) allein reicht
+#   nur als kurzer Befehl; „öffne …“ öffnet das Fenster wirklich; dieselbe Antwort kommt auf einen anderen Satz nicht noch einmal.
+_WK_ALLGEMEIN = set("spiel spiele spielen game games app apps programm programme funktion hilfe text bild bilder foto video musik licht wetter zeit datum uhr termin termine liste listen notiz notizen "
+                    "erinnerung erinnern status stand info infos test start starten stopp stop suche suchen frage fragen antwort datei dateien haus wohnung handy pc computer geld kosten essen trinken "
+                    "arbeit projekt web internet seite fenster system server update sprache stimme ton film filme buch heute morgen woche monat jahr tag abend nacht".split())
+_WK_FUELL = set("jarvis bitte mal jetzt doch einfach gleich mir mich uns ich du wir ein eine einen das der die den dem mein meine unser unsere und zu zum zur auf an am im in noch wieder neu neues eigenes "
+                "will möchte moechte würde wuerde gerne gern kannst lass öffne oeffne öffnen oeffnen zeig zeige zeigen starte start starten spiel spiele spielen los geh mach auf weiter weiterspielen funktion fenster".split())
+_WK_AUF = _re.compile(r"\b(?:(?:ö|oe)ffne\w*|zeig\w*|start\w*|spielen|weiterspielen|mach\w*\b.*\bauf|ruf\w*\b.*\bauf)\b", _re.I)
+_WK_WIDERSPRUCH = _re.compile(
+    r"^\W*(?:nein|nee|falsch|quatsch|h(?:ä|ae)+|was soll das)\b|\b(?:stimmt|passt|geht|klappt|funktioniert|l(?:ä|ae)uft|kommt|(?:ö|oe)ffnet|erscheint)\b[^.!?]{0,30}\bnicht\b|"
+    r"\b(?:steht|stehen|ist|sind|sehe?|finde?|gibt|kommt|war)\b[^.!?]{0,40}\b(?:nicht(?:s)?|kein\w*|nirgends|nirgendwo|falsch|weg|leer|kaputt)\b|\bnicht\s+(?:da|fertig|gemeint|bereit|richtig|erst)\b|"
+    r"\bwiederhol\w*\s+dich\b|\b(?:schon\s+wieder|immer\s+(?:noch\s+)?(?:nicht|das\s*selbe|das\s+gleiche))\b|\bich\s+(?:meinte?|wollte|habe?\s+(?:doch\s+)?gesagt)\b", _re.I)
+_WK_BAUEN = _re.compile(r"\b(?:bau|baue|bauen|baust|programmier\w*|entwickl\w*|entwickel\w*|implementier\w*|verbesser\w*|erweiter\w*|optimier\w*|reparier\w*|beheb\w*|recherchier\w*)\b|"
+                        r"\b(?:erstell|mach|schreib)\w*\s+(?:mir|uns|ein\w*)\b|\b(?:fertig\w*|fortschritt|programmier-?auftrag\w*)\b|^\W*(?:jarvis\W+)?(?:und\s+|aber\s+)?(?:warum|wieso|weshalb|wie\s+weit|hast\s+du|bist\s+du)\b", _re.I)
+_WK_STAND = _re.compile(r"\b(?:status|stand|termin\w*|liefer\w*|abgeben|frist|erinner\w*|wann|wo|was\s+ist\s+mit)\b", _re.I)
+_WK_WIEDER = 20 * 60
+_wk_zuletzt: dict[str, dict] = {}   # Gerät -> {"slug", "text", "say", "t"}
+
+
+def _wk_gemeint(text: str, meta: dict) -> bool:
+    """Meint dieser Satz wirklich die eigene Funktion?"""
+    t = " ".join(str(text or "").lower().split())
+    worte = _re.findall(r"[\wäöüß]+", t)
+    treffer = [w for w in (str(b).lower().strip() for b in (meta.get("befehle") or [])) if w and _re.search(r"(?<!\w)" + _re.escape(w) + r"(?:e|n|s|en|er|es)?(?!\w)", t)]
+    if not treffer or len(t) > 300 or _WK_WIDERSPRUCH.search(t) or _WK_BAUEN.search(t):
+        return False
+    if _WK_STAND.search(t) and _lw_treffer(t):   # daran wird gerade programmiert: Der echte Stand zählt, nicht der Satz der Funktion
+        return False
+    if any(w not in _WK_ALLGEMEIN for w in treffer):
+        return True
+    name = set(_re.findall(r"[\wäöüß]+", str(meta.get("name") or "").lower()))
+    return len(worte) <= 8 and all(w in _WK_FUELL or w in treffer or w in name for w in worte)
+
+
+def _wk_will_bauen(low: str) -> bool:
+    """„Bau mir …“ meint eine neue Fähigkeit von Jarvis. Geht es um ein eigenes Projekt, eine Webseite oder ein Repo, ist es ein Programmier-Auftrag dort."""
+    if not _WK_LIKELY.search(low):
+        return False
+    if _re.search(r"\b(?:f(?:ü|ue)r|in|im|auf|bei|zu)\s+(?:(?:mein|dein|unser|d)\w*\s+)?(?:web-?seite|homepage|website|projekt|repo\w*|pull\s?request)\b", low):
+        return False
+    try:
+        for n, x in _code_projekte().items():
+            for w in {n.split("~")[0].lower(), str(x.get("repo") or "").split("/")[-1].lower()}:
+                if len(w) > 3 and "jarvis" not in w and _re.search(r"(?<!\w)" + _re.escape(w).replace("_", "[ _-]?").replace("\\-", "[ _-]?") + r"(?:\.\w{2,3})?(?!\w)", low):
+                    return False
+    except Exception:  # noqa: BLE001 - PC-Client ohne Projekte
+        pass
+    return True
+
+
+async def _wk_handle(text: str, low: str, dev: str) -> dict | None:
+    for slug, p in list(_plugins.items()):
+        mod = p.get("mod")
+        if not mod or p.get("error") or not _wk_gemeint(text, p["meta"]):
+            continue
+        name, seite = str(p["meta"].get("name") or slug), callable(getattr(mod, "page", None))
+        if seite and _WK_AUF.search(low) and all(w in _WK_FUELL or w in name.lower() or any(w in str(b).lower() for b in p["meta"].get("befehle") or []) for w in _re.findall(r"[\wäöüß]+", low)):
+            return {"handled": True, "say": f"Bitte sehr, {USER_TITLE}. „{name}“ ist offen.", "plugin_page": slug, "plugin_name": name}
+        if not _insp_wk.iscoroutinefunction(getattr(mod, "handle", None)):
+            continue
+        try:
+            r = await asyncio.wait_for(mod.handle(text, p["api"]), 60)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[werkstatt] {slug}.handle: {exc!r}", flush=True)
+            grund = "sie hat nicht rechtzeitig geantwortet" if isinstance(exc, asyncio.TimeoutError) else str(exc)[:120] or type(exc).__name__
+            return {"handled": True, "say": f"Meine Funktion „{name}“ hatte einen Fehler, {USER_TITLE}: {grund}"}
+        r = {"say": r.strip()} if isinstance(r, str) else r if isinstance(r, dict) else {}
+        say = str(r.get("say") or r.get("display") or "").strip()
+        if not say:
+            continue
+        alt = _wk_zuletzt.get(dev) or {}
+        neu = {"slug": slug, "text": " ".join(low.split()), "say": say, "t": time.time()}
+        if len(say) > 40 and alt.get("say") == say and alt["text"] != neu["text"] and neu["t"] - alt["t"] < _WK_WIEDER:
+            event(f"„{name}“ hätte denselben Satz noch einmal gesagt, die KI antwortet")
+            continue   # anderer Satz, gleiche Antwort: Die Funktion versteht ihn nicht, das Gespräch schon
+        _wk_zuletzt[dev] = neu
+        if seite and not r.get("plugin_page") and _re.search(r"\b(?:(?:ö|oe)ffne\w*|fenster|im\s+hud)\b", say, _re.I):   # von einem Fenster nicht nur reden
+            r = {**r, "plugin_page": slug, "plugin_name": name}
+        return {"handled": True, **r}
+    return None
+
+
 async def phase2_intent(text: str, dev: str):  # noqa: F811
     low = (text or "").lower()
     if not PREFS_UPSTREAM:
         r = await _th_talk(low) or await _wk_talk(text, low, dev)
         if r:
             return r
-    for slug, p in list(_plugins.items()):
-        mod = p.get("mod")
-        if not mod or p.get("error") or not _insp_wk.iscoroutinefunction(getattr(mod, "handle", None)):
-            continue
-        words = [str(w).lower() for w in (p["meta"].get("befehle") or []) if str(w).strip()]
-        if not any(w in low for w in words):
-            continue
-        try:
-            r = await asyncio.wait_for(mod.handle(text, p["api"]), 60)
-        except Exception as exc:  # noqa: BLE001
-            print(f"[werkstatt] {slug}.handle: {exc}", flush=True)
-            return {"handled": True, "say": f"Meine Funktion „{p['meta'].get('name', slug)}“ hatte einen Fehler, {USER_TITLE}: {str(exc)[:120]}"}
-        if isinstance(r, dict) and (r.get("say") or r.get("display")):
-            return {"handled": True, **r}
-        if isinstance(r, str) and r.strip():
-            return {"handled": True, "say": r.strip()}
+    r = None if PREFS_UPSTREAM else await _wk_handle(text, low, dev)
+    if r:
+        return r
     return await _wk_prev_phase2(text, dev)
 
 
@@ -28358,6 +28482,7 @@ async def j_chat_stream(request: Request):
     links: list[dict] = []
     _LINKS_JETZT.set(links)
     system = await _chat_context(recent, text, dev) + ziel_datei_ctx(recent) + folge.get("hinweis", "")
+    _EG_TEXT_JETZT.set(eg_text_bitte([*raw_hist[:-1], {**raw_hist[-1], "content": text}]))
     lage = {} if PREFS_UPSTREAM else tx_lage([*raw_hist[:-1], {**raw_hist[-1], "content": text}])   # Text für jemanden schreiben oder daran feilen
     try:  # Bilder/Dateien, die im Gespräch angehängt wurden: Inhalt mitgeben (Sven, 17.12.: "Das Bild wurde nicht mitgeschickt")
         system += "" if lage else await _conv_files_ctx(raw_hist, text)
@@ -28444,7 +28569,7 @@ async def j_chat_stream(request: Request):
                                "via": "Home Assistant", "client": {"show": a["show"]} if a.get("show") else {}})
                     return
                 full_de = await sprache_richten(full, text)
-                ehrlich = regeln_text(rules_apply_text(wahr_text(full_de, text, dev), text), text)  # ohne Werkzeuge kann nichts passiert sein
+                ehrlich = eg_ende(regeln_text(rules_apply_text(wahr_text(full_de, text, dev), text), text))  # ohne Werkzeuge kann nichts passiert sein
                 yield sse({"t": "done", "text": ehrlich, **({"replace": True} if ehrlich != full else {}), "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
                 return
             async for ev in agent_events(convo, ctx, stream=True):
@@ -28466,6 +28591,7 @@ async def j_chat_stream(request: Request):
 # Die Antwort wird unabhaengig von der Verbindung erzeugt. Reisst die Verbindung ab (Handy gesperrt, WLAN weg,
 # Seite neu geladen), arbeitet Jarvis als Gedanke weiter. Das fertige Ergebnis kommt in den Verlauf und wird
 # beim naechsten Verbinden auf dem Geraet nachgereicht (/j/chat/late). "Stopp" im HUD beendet wirklich (/j/chat/stop).
+CHAT_STILL = 30 * 60             # so lange darf eine Antwort ganz ohne Lebenszeichen bleiben
 CHAT_DETACH_WAIT = 2.0          # so lange auf ein "Stopp" warten, bevor die Arbeit als Gedanke weiterlaeuft
 _chat_runs: dict[str, "_ChatRun"] = {}
 
@@ -28480,6 +28606,8 @@ class _ChatRun:
         self.stopped = False
         self.job = None
         self.zid = ""   # offene Bitte (ziel_chat_merken): geht nach einem Neustart weiter
+        self.t = time.time()   # letztes Lebenszeichen
+        self.still = False
 
     def start(self, agen) -> None:
         old = _chat_runs.get(self.dev)
@@ -28493,16 +28621,31 @@ class _ChatRun:
                     self._seen(b)
                     self.q.put_nowait(b)
             except asyncio.CancelledError:
-                self._ended(cancelled=True)
+                self._ended(cancelled=not self.still)
                 raise
             except Exception as exc:  # noqa: BLE001
-                print(f"Chat-Lauf: {exc}", flush=True)
+                print(f"Chat-Lauf: {exc!r}"[:300], flush=True)
+                self.fin = self.fin or {"t": "error", "text": (str(exc) or type(exc).__name__)[:200]}
             finally:
                 self.q.put_nowait(None)
             self._ended()
         self.task = asyncio.create_task(work())
+        asyncio.get_running_loop().call_later(60, self._wache)
+
+    def _wache(self) -> None:
+        """Hängt die Arbeit ganz ohne Lebenszeichen, ehrlich aufhören, statt dich ewig warten zu lassen."""
+        if not self.task or self.task.done():
+            return
+        if time.time() - self.t < CHAT_STILL:
+            asyncio.get_running_loop().call_later(60, self._wache)
+            return
+        self.still = True
+        self.fin = {"t": "error", "text": f"{int(CHAT_STILL / 60)} Minuten lang kam nichts mehr, ich habe abgebrochen. Sag „Versuche neu“, dann mache ich es noch einmal."}
+        self.q.put_nowait(("data: " + _json.dumps(self.fin, ensure_ascii=False) + "\n\n").encode())
+        self.task.cancel()
 
     def _seen(self, b: bytes) -> None:
+        self.t = time.time()
         try:
             d = _json.loads(b.decode()[5:])
         except Exception:  # noqa: BLE001
@@ -28607,19 +28750,35 @@ async def _chat_late_push(out: str) -> None:
 
 def _chat_late_add(dev: str, item: dict) -> None:
     lst = (_kv_get("chat_late:" + dev, []) or [])[-19:]
-    lst.append(item)
+    lst.append({**item, "id": item.get("id") or _secrets.token_hex(6)})
     _kv_set("chat_late:" + dev, lst)
 
 
 @app.get("/j/chat/late")
 async def chat_late(request: Request):
-    """Antworten, die fertig wurden, waehrend das Geraet weg war. Abholen leert die Liste."""
+    """Antworten, die fertig wurden, waehrend das Geraet weg war. Neue Oberflächen (?ack=1) bestätigen danach, was wirklich im Chat steht:
+    Reißt die Verbindung beim Abholen ab, ist die Antwort nicht verloren. Ältere leeren die Liste mit dem Abholen."""
     dev = _device_id(request)
     lst = _kv_get("chat_late:" + dev, []) or []
-    if lst and not request.query_params.get("schau"):
+    if lst and not request.query_params.get("schau") and not request.query_params.get("ack"):
         _kv_set("chat_late:" + dev, [])
     run = _chat_runs.get(dev)
     return JSONResponse({"items": lst, "running": bool(run and run.detached) or any(x.get("dev") == dev for x in _ziel_offene().values())}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/chat/late")
+async def chat_late_da(request: Request):
+    """{"ids": [...]}: Diese Antworten stehen jetzt im Chat des Geräts."""
+    try:
+        ids = set(map(str, (await request.json()).get("ids") or []))
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "ids (Liste) nötig"}, status_code=400)
+    k = "chat_late:" + _device_id(request)
+    alt = _kv_get(k, []) or []
+    rest = [x for x in alt if x.get("id") and x["id"] not in ids]
+    if len(rest) != len(alt):
+        _kv_set(k, rest)
+    return JSONResponse({"ok": True, "rest": len(rest)})
 
 
 @app.post("/j/chat/detach")
@@ -28853,7 +29012,7 @@ async def _ha_assist_senden(text: str, hist: list[dict], dev: str, ua: str) -> d
         a = await ai_chat(msgs, 600, 0.6, external=False, timeout=90.0)
         if not a.get("text"):
             return {"text": f"Ich erreiche gerade kein KI-Modell, {USER_TITLE}: {ziel_grund()}. Sag gleich „Versuche neu“, dann mache ich es.", "error": True}
-        return {"text": regeln_text(wahr_text(a["text"], text, dev), text), "via": "lokal"}
+        return {"text": eg_ende(regeln_text(wahr_text(a["text"], text, dev), text)), "via": "lokal"}
     if done.get("t") == "error":
         return {"text": f"Da ist etwas schiefgegangen, {USER_TITLE}: {done.get('text', '')}", "error": True}
     out = done.get("text") or full
@@ -115828,7 +115987,7 @@ async def _code_agent(aid: str) -> dict:
         _code_bezahl_frage(a, str(exc))
     except Exception as exc:  # noqa: BLE001
         a["status"] = "fehler"
-        a["fehler"] = str(exc)[:400]
+        a["fehler"] = str(exc)[:400] or type(exc).__name__
     finally:
         _CODE_CP.reset(tok)
         for x in (a.get("team") or {}).get("pakete") or []:
@@ -115899,10 +116058,9 @@ async def _code_agent(aid: str) -> dict:
         except Exception:  # noqa: BLE001
             pass
     try:
-        push_app(txt, title="Jarvis Programmieren", kind="code", level="warn" if a["status"] in ("fehler", "frage", "plan_wartet") else "info",
-                 url="/j/code/fenster")
-    except Exception:  # noqa: BLE001
-        pass
+        await _eg_auftrag_ende(a, txt)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code] Bescheid geben: {exc!r}"[:300], flush=True)
     try:
         fact_add(f"Programmier-Auftrag „{a['ziel'][:200]}“ im Projekt {_code_haupt(n)}: {a.get('zusammenfassung') or a['status']}", kind="projekt",
                  source="Programmieren", ref=f"code:auftrag:{aid}", unique_ref=True)
@@ -116007,6 +116165,9 @@ async def _code_worktree(n: str, info: dict, aid: str, branch: str = "", start: 
     wt = CODE_DIR / ".wt" / f"{h}-{aid}"
     wt.parent.mkdir(parents=True, exist_ok=True)
     b = branch or f"jarvis/wt-{aid}"
+    if (await _code_git(root, "rev-parse", "--verify", "-q", "HEAD"))[0] != 0:   # ganz neues Projekt ohne ersten Stand: davon lässt sich nichts abzweigen
+        await _code_git(root, "add", "-A", "--", ".", *_CODE_MUELL_PATHSPEC)
+        await _code_git(root, "-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost", "commit", "-q", "--allow-empty", "-m", "Erster Stand")
     rc, out = await _code_git(root, "worktree", "add", "-B", b, str(wt), start, timeout=300)
     if rc != 0:
         raise RuntimeError("Worktree ging nicht: " + out[-300:])
@@ -117020,7 +117181,7 @@ async def j_code_export(aid: str):
 async def j_code_stand(projekt: str = ""):
     p = _code_projekte()
     out = {"projekte": {k: {kk: vv for kk, vv in v.items() if kk != "protokoll"} | {"protokoll": (v.get("protokoll") or [])[-30:]} for k, v in p.items()},
-           "aktiv": _code_aktiv_name(), "einstellungen": code_cfg(), "auftraege": list(reversed(_code_auftraege()))[:15],
+           "aktiv": _code_aktiv_name(), "einstellungen": code_cfg(), "auftraege": [_eg_ansicht(a) for a in list(reversed(_code_auftraege()))[:15]],
            "prs": list(reversed(_kv_get("code_prs", []) or []))[:10], "plaene": _code_plaene(),
            "github": bool(_secrets_load().get("github_token")), "team": code_team_stand()}
     if p:
@@ -117140,6 +117301,11 @@ async def j_code_aktion(request: Request):
         if akt in ("freigeben", "fortsetzen"):
             code_auftrag_fortsetzen(str(b.get("id") or ""), str(b.get("text") or ""), freigeben=akt == "freigeben")
             return {"ok": True}
+        if akt == "ansehen":
+            v = await eg_vorschau(_code_auftrag_get(str(b.get("id") or "")) or {})
+            return {"ok": True, **v} if v.get("url") else {"ok": False, "meldung": v["grund"]}
+        if akt == "termin_weg":
+            return {"ok": True, "meldung": eg_termin_weg(str(b.get("id") or ""))}
         if akt == "verzweigen":
             return {"ok": True, **(await code_auftrag_verzweigen(str(b.get("id") or ""), str(b.get("ziel") or "")))}
         if akt == "zurueck":
@@ -117318,6 +117484,7 @@ pre{background:#050910;border:1px solid var(--line);border-radius:8px;padding:8p
 pre.wrap{white-space:pre-wrap}
 pre:empty{display:none}
 .add{color:var(--ok)}.del{color:var(--bad)}.hunk{color:var(--acc)}
+.frage{width:min(92vw,420px);box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--bg,#0b1520);color:inherit;font:inherit}.frage::backdrop{background:rgba(0,0,0,.6)}.frage form{display:grid;gap:12px}.frage textarea{width:100%;box-sizing:border-box}.frage .row{justify-content:flex-end}.frage button{min-height:44px;padding:0 16px}
 .au{border-top:1px solid var(--line);padding:8px 0}.au:first-child{border-top:0}
 .st{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}.st.laeuft{color:var(--acc)}.st.fertig{color:var(--ok)}
 .st.fehler,.st.frage,.st.grenze,.st.unterbrochen,.st.plan_wartet{color:var(--warn)}ol,ul{margin:4px 0 0 18px;padding:0}
@@ -117457,6 +117624,10 @@ async function eccTun(akt,text){const j=await post({aktion:akt,text},"/j/code/ec
  else if(akt==="pruefen")$("#ecc-out").innerHTML=`<div>${esc(j.meldung)}</div>`+(j.funde||[]).map(x=>`<div class="li"><span class="t"><span class="bad">${x.schwere==="critical"?"kritisch":"hoch"}</span> ${esc(x.titel)} <span class="mut">${esc(x.datei)}</span></span></div>`).join("");
  eccInfo();}
 const show=(id,t)=>{const e=$(id);e.hidden=false;e.textContent=t};
+/* Eigene Rückfrage: prompt()/confirm() öffnen sich im Jarvis-Fenster nicht, die Knöpfe taten dort nichts. null = abgebrochen */
+function frage(titel,text,ja,eingabe){return new Promise(r=>{const d=document.createElement("dialog");d.className="frage";
+ d.innerHTML=`<form method="dialog"><b>${esc(titel)}</b><div>${esc(text)}</div>${eingabe?'<textarea rows="3" aria-label="'+esc(text)+'"></textarea>':""}<div class="row"><button value="nein">Abbrechen</button><button class="pri" value="ja">${esc(ja)}</button></div></form>`;
+ d.onclose=()=>{const v=d.returnValue==="ja"?(eingabe?d.querySelector("textarea").value.trim():""):null;d.remove();r(v)};document.body.append(d);d.showModal();(d.querySelector("textarea")||d.querySelector(".pri")).focus();})}
 function diffHtml(d){return esc(d).split("\n").map(l=>l.startsWith("+")&&!l.startsWith("+++")?`<span class="add">${l}</span>`:l.startsWith("-")&&!l.startsWith("---")?`<span class="del">${l}</span>`:l.startsWith("@@")?`<span class="hunk">${l}</span>`:l).join("\n")}
 const STAT={laeuft:"läuft",fertig:"fertig",fehler:"Fehler",frage:"Rückfrage",grenze:"Schrittgrenze",gestoppt:"gestoppt",unterbrochen:"unterbrochen",plan_wartet:"Plan wartet"};
 function setTop(t){top_=t;$$("#top button").forEach(b=>b.classList.toggle("on",b.dataset.top===t));["projekt","repos","wissen","einst"].forEach(v=>$("#v-"+v).classList.toggle("hide",v!==t));
@@ -117471,7 +117642,8 @@ async function load(){const r=await fetch("/j/code/stand"+(sel?"?projekt="+encod
  const g=S.git||{};$("#pj-git").textContent=g.git?`⎇ ${g.branch}${g.offen?" · "+g.offen+" offen":""}${g.vor!=null?` · ↑${g.vor} ↓${g.hinter}`:""}`:"";
  if(p&&p.karte&&$("#karte").textContent==="–")$("#karte").textContent=p.karte;
  const d=S.diff||{};$("#diff").innerHTML=d.diff?esc(d.stat)+"\n\n"+diffHtml(d.diff):(d.fehler?esc(d.fehler):"Keine offenen Änderungen.");
- $("#au").innerHTML=(S.auftraege||[]).filter(a=>!sel||a.projekt===sel||a.projekt.startsWith(sel+"~")).map(a=>`<div class="au"><div class="row"><b style="flex:1">${esc((a.name||a.ziel).slice(0,140))}</b><span class="st ${a.status}">${esc(STAT[a.status]||a.status)}</span>${a.status==="laeuft"?`<button data-stop="${a.id}">Stopp</button>`:""}${a.status==="plan_wartet"?`<button class="pri" data-frei="${a.id}">Plan freigeben</button>`:""}${a.bezahl_frage&&a.status==="frage"?`<button class="pri" data-bez="nein" data-aid="${a.id}">Lokal weiter</button><button data-bez="ja" data-aid="${a.id}">Bezahl-KI nehmen</button>`:""}${["frage","grenze","unterbrochen","gestoppt","fehler","fertig"].includes(a.status)?`<button data-fort="${a.id}">Fortsetzen</button>`:""}${a.status!=="laeuft"?`<button data-fork="${a.id}">Verzweigen</button>`:""}<a href="/j/code/auftrag/${a.id}/export" target="_blank"><button>Export</button></a></div>
+ $("#au").innerHTML=(S.auftraege||[]).filter(a=>!sel||a.projekt===sel||a.projekt.startsWith(sel+"~")).map(a=>`<div class="au"><div class="row"><b style="flex:1">${esc((a.name||a.ziel).slice(0,140))}</b><span class="st ${a.status}">${esc(STAT[a.status]||a.status)}</span>${a.status==="laeuft"?`<button data-stop="${a.id}">Stopp</button>`:""}${a.status==="plan_wartet"?`<button class="pri" data-frei="${a.id}">Plan freigeben</button>`:""}${a.bezahl_frage&&a.status==="frage"?`<button class="pri" data-bez="nein" data-aid="${a.id}">Lokal weiter</button><button data-bez="ja" data-aid="${a.id}">Bezahl-KI nehmen</button>`:""}${["frage","grenze","unterbrochen","gestoppt","fehler","fertig"].includes(a.status)?`<button data-fort="${a.id}">Fortsetzen</button>`:""}${a.ansehen?`<button class="pri" data-ansehen="${a.id}">Ansehen</button>`:""}${a.status!=="laeuft"?`<button data-fork="${a.id}">Verzweigen</button>`:""}<a href="/j/code/auftrag/${a.id}/export" target="_blank"><button>Export</button></a></div>
+ ${a.termin&&!a.termin.geliefert?`<div class="row"><span>Termin: <b>${esc(a.termin.text||"")}</b></span><button data-terminweg="${a.id}">Termin löschen</button></div>`:""}${a.weiter_um&&a.status!=="laeuft"?`<div class="mut">Ich versuche es um ${new Date(a.weiter_um*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})} Uhr von selbst weiter.</div>`:""}
  ${teamHtml(a)}${!(a.team&&(a.team.pakete||[]).length)&&a.plan&&a.plan.length?`<ol>${a.plan.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>`:""}${a.zusammenfassung?`<div>${esc(a.zusammenfassung)}</div>`:""}${a.frage?`<div class="warn">Rückfrage: ${esc(a.frage)}</div>`:""}${a.fehler?`<div class="bad">${esc(a.fehler)}</div>`:""}
  ${a.tests?`<div class="${a.tests.ok?"ok":"bad"}">Tests (${esc(a.tests.befehl)}): ${a.tests.ok?"bestanden":"fehlgeschlagen"}${a.basis?` · vorher ${a.basis.ok===true?"bestanden":a.basis.ok===false?"fehlgeschlagen":"?"}`:""}</div>`:""}
  ${(a.offen||[]).length?`<div class="warn">Nicht erledigt:<ul>${a.offen.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}
@@ -117528,11 +117700,13 @@ document.addEventListener("click",async e=>{const a=e.target.closest("a[data-rw]
  else if(b.dataset.reakt){await post({aktion:"reaktivieren",name:b.dataset.reakt});say("Wieder aktiv");}
  else if(b.dataset.stop){await post({aktion:"stopp",id:b.dataset.stop});say("Stoppt nach dem laufenden Schritt");}
  else if(b.dataset.frei){await post({aktion:"freigeben",id:b.dataset.frei});say("Plan freigegeben");}
- else if(b.dataset.fort){const t=prompt("Antwort, Korrektur oder Hinweis (leer = einfach weiter)")??"";await post({aktion:"fortsetzen",id:b.dataset.fort,text:t});say("Läuft weiter");}
- else if(b.dataset.fork){const t=prompt("Neues Ziel für den Zweig");if(t){await post({aktion:"verzweigen",id:b.dataset.fork,ziel:t});say("Zweig läuft als Gedanke");}}
+ else if(b.dataset.ansehen){const j=await post({aktion:"ansehen",id:b.dataset.ansehen});if(j.url){if(parent!==window)parent.postMessage({jarvis:"fenster",titel:j.titel,url:j.url},location.origin);else window.open(j.url,"_blank","noopener")}else say(j.fehler||j.meldung||"Noch nichts zum Ansehen")}
+ else if(b.dataset.terminweg){const j=await post({aktion:"termin_weg",id:b.dataset.terminweg});say(j.meldung||"Termin gelöscht");load();}
+ else if(b.dataset.fort){const t=await frage("Weitermachen","Antwort, Korrektur oder Hinweis (leer = einfach weiter)","Weiter",1);if(t!==null){await post({aktion:"fortsetzen",id:b.dataset.fort,text:t});say("Läuft weiter");}}
+ else if(b.dataset.fork){const t=await frage("Verzweigen","Neues Ziel für den Zweig","Starten",1);if(t){await post({aktion:"verzweigen",id:b.dataset.fork,ziel:t});say("Zweig läuft als Gedanke");}}
  else if(b.dataset.fix){const j=await post({aktion:"prs",unter:"reparieren",nummer:+b.dataset.fix});say(j.meldung);}
  else if(b.dataset.pl){await post({aktion:"zeitplan",unter:b.dataset.an,plan:b.dataset.pl});}
- else if(b.dataset.issue){if(confirm("Issue #"+b.dataset.issue+" als Programmier-Auftrag bearbeiten lassen?")){await post({aktion:"issue_auftrag",nummer:+b.dataset.issue});say("Auftrag läuft");setPt("auftraege");}}
+ else if(b.dataset.issue){if(await frage("Issue #"+b.dataset.issue,"Als Programmier-Auftrag bearbeiten lassen?","Ja, bearbeiten")!==null){await post({aktion:"issue_auftrag",nummer:+b.dataset.issue});say("Auftrag läuft");setPt("auftraege");}}
  else if(b.dataset.fa){if(!datei)return say("Erst eine Datei wählen",1);b.disabled=true;$("#f-text").textContent="Prüft…";
   const j=b.dataset.fa==="nutzer"?await post({aktion:"nutzer",pfad:datei}):await post({aktion:"pruefen",art:b.dataset.fa,pfad:datei});$("#f-text").textContent=j.text;$("#f-text").classList.add("wrap");}
  else if(b.id==="b-q"){b.disabled=true;show("#q-out","Sucht im ganzen Repo…");const j=await post({aktion:"frage",frage:$("#q").value});show("#q-out",j.text);$("#q-src").textContent=j.quellen&&j.quellen.length?"Quellen: "+j.quellen.join(", "):"";}
@@ -117558,7 +117732,7 @@ document.addEventListener("click",async e=>{const a=e.target.closest("a[data-rw]
  else if(b.id==="b-br"){const j=await post({aktion:"branch",branch:$("#br").value});say(j.meldung);}
  else if(b.id==="b-brn"){const j=await post({aktion:"branch",branch:$("#br-neu").value,neu:true});say(j.meldung);$("#br-neu").value="";}
  else if(b.id==="b-pe"){await post({aktion:"projekt_einst",tests:$("#pe-tests").value,hook_aenderung:$("#pe-h1").value,hook_auftrag:$("#pe-h2").value,url:$("#pe-url").value,log:$("#pe-log").value});say("Gespeichert");}
- else if(b.id==="b-arch"){if(confirm("Projekt "+sel+" archivieren? Es wird nur ausgeblendet, nichts wird gelöscht.")){await post({aktion:"archivieren",name:sel});sel="";say("Archiviert");}}
+ else if(b.id==="b-arch"){if(await frage("Projekt "+sel+" archivieren?","Es wird nur ausgeblendet, nichts wird gelöscht.","Archivieren")!==null){await post({aktion:"archivieren",name:sel});sel="";say("Archiviert");}}
  else if(b.id==="b-wneu"){editW(null);}
  else if(b.id==="b-wedit"){editW(W.cur);}
  else if(b.id==="b-wcopy"){await navigator.clipboard.writeText(W.cur.inhalt);say("Kopiert");}
@@ -124853,7 +125027,7 @@ def code_stand_text() -> str:
                 or (frisch and a.get("pr_fehler")):
             wort = "Pull Request ging nicht" if a.get("pr_fehler") else _CODE_STATUS.get(a.get("status"), a.get("status"))
             z.append(f"Jarvis-Code-KI: „{(a.get('name') or a['ziel'])[:80]}“ – {wort}"
-                     + (f", {len(a.get('schritte') or [])} Schritte" if a.get("status") == "laeuft" else ""))
+                     + (f", {len(a.get('schritte') or [])} Schritte" if a.get("status") == "laeuft" else "") + _eg_kurz(a))
     for j in _cj_jobs().values():
         if j.get("status") in ("läuft", "wartet", "Grenze erreicht") and time.time() - j.get("ts", 0) < 14 * 86400:
             z.append(f"Claude: „{str(j.get('titel') or '')[:80]}“ – {j['status']}")
@@ -125567,7 +125741,7 @@ async def wahr_api(request: Request):
         text, asked = str(d.get("text") or "")[:20000], str(d.get("frage") or "")[:3000]
     except Exception:  # noqa: BLE001
         return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
-    neu = ziel_dateien(regeln_text(rules_apply_text(wahr_text(text, asked, _device_id(request)), asked), asked), asked)
+    neu = eg_ende(ziel_dateien(regeln_text(rules_apply_text(wahr_text(text, asked, _device_id(request)), asked), asked), asked))
     return JSONResponse({"text": neu, "geaendert": neu.strip() != text.strip()})
 
 
@@ -126812,7 +126986,7 @@ _CLU_R_SCHWER = _re.compile(r"\b(analysier\w*|vergleich\w*|recherchier\w*|unters
 def _clu_schwer_text(text: str, zusatz: str = "", schritte: int = 0) -> bool:
     """Braucht diese Chat-Frage das große Modell? zusatz = was Jarvis der KI zu dieser Frage mitgibt, schritte = Werkzeuge, die schon liefen."""
     t = str(text or "")
-    return bool(len(t) > 600 or _CLU_R_SCHWER.search(t) or schritte >= 3 or "PLAN für diesen Auftrag" in zusatz or "DASS ETWAS NICHT STIMMT" in zusatz)
+    return bool(len(t) > 600 or _CLU_R_SCHWER.search(t) or _KERN_KORREKTUR.search(t) or schritte >= 3 or "PLAN für diesen Auftrag" in zusatz or "DASS ETWAS NICHT STIMMT" in zusatz)
 
 
 def _clu_braucht_gross(aufgabe: str) -> bool:
@@ -133321,7 +133495,10 @@ for _i, _b in enumerate(TOOL_BEREICHE):
 # =====================================================================
 _KERN_KORREKTUR = _re.compile(_KERN_KORREKTUR.pattern + r"|\b(?:schief\s?(?:ge)?(?:laufen|gegangen|lief|ging)|(?:hat|ist|sind|haben)\s+(?:das\s+|es\s+|leider\s+|wieder\s+)*nicht\s+(?:geklappt|funktioniert|angekommen|richtig|da\b|drin\b)|"
                               r"immer\s+noch\s+(?:nicht|falsch|leer|kein\w*)|sieh(?:t|en)\s+(?:\w+\s+){0,2}gleich\s+aus|(?:ist|sind|war|waren)\s+(?:\w+\s+)?(?:leer|doppelt|durcheinander|verkehrt|falsch)\b|"
-                              r"(?:steht|stehen)\s+(?:da\s+|dort\s+|noch\s+)*(?:nichts|nicht)\b|behebe?\s+(?:das|es)\b|stimmt\s+(?:so\s+|noch\s+|immer\s+noch\s+)*nicht)", _re.I)
+                              r"(?:steht|stehen|kommt|passiert|erscheint)\s+(?:\w+\s+){0,3}?(?:nichts|nicht|nirgends|kein\w*)\b|"
+                              r"\bich\s+(?:sehe?|finde?)\s+(?:\w+\s+){0,3}?(?:nichts|nicht|nirgends|kein\w*)\b|\b(?:da|dort|hier)\s+(?:ist|war|sind)\s+(?:\w+\s+)?(?:nichts|nicht|kein\w*)\b|"
+                              r"\bdu\s+wiederholst\s+dich\b|\b(?:sagst|antwortest|schreibst)\s+(?:\w+\s+){0,2}immer\s+(?:nur\s+)?(?:das\s*selbe|das\s+gleiche)\b|\bdu\s+hast\s+(?:\w+\s+){0,4}?(?:nicht|nie)\b|"
+                              r"\bhast\s+du\s+(?:aber\s+|doch\s+)(?:\w+\s+){0,3}?nicht\b|behebe?\s+(?:das|es)\b|stimmt\s+(?:so\s+|noch\s+|immer\s+noch\s+)*nicht)", _re.I)
 _DL_GEHT_NICHT = _re.compile(
     r"\b(?:unterst(?:ü|ue)tzt|kennt|erlaubt|bietet)\b[^.!?\n]{0,60}\b(?:nicht|nur|kein\w*)\b|\b(?:kann|k(?:ö|oe)nnen)\s+(?:ich|wir)\b[^.!?\n]{0,80}\b(?:nicht|kein\w*)\b|"
     r"\bich\s+(?:kann|komme)\b[^.!?\n]{0,60}\b(?:nicht|kein\w*)\b|\bhabe?\s+(?:ich\s+)?[^.!?\n]{0,30}\bkein\w*\s+(?:\w+\s+)?(?:werkzeug|funktion|zugriff|zugang|m(?:ö|oe)glichkeit|schnittstelle)|\b(?:geht|ging|m(?:ö|oe)glich)\b[^.!?\n]{0,40}\bnicht\b|\bnicht\s+(?:m(?:ö|oe)glich|verf(?:ü|ue)gbar|abrufbar|lesbar)\b|"
@@ -141642,6 +141819,7 @@ ZIEL_PAUSEN = (3, 8, 15, 30)       # Sekunden bis zum nächsten Versuch, danach 
 ZIEL_GEDANKE = 20 * 60             # so lange versucht es ein Teilschritt einer Aufgabe
 ZIEL_CHAT = 10 * 60                # Gespräch im HUD (Status ist zu sehen, Stopp geht jederzeit)
 ZIEL_ORT = 40                      # Home Assistant, SMS, Telefon, Discord, rundes Display, Routinen: dort wartet jemand ohne Anzeige
+ZIEL_NACHHOLEN = 20 * 60           # so lange darf eine nachgeholte Antwort höchstens dauern
 ZIEL_OFFEN = 30 * 60               # ältere Chat-Bitten holt ein Neustart nicht mehr nach
 _ziel_lokal = asyncio.Semaphore(1)  # das Server-Modell rechnet eins nach dem anderen; gleichzeitige Gedanken liefen nur in die Zeitgrenze
 _ZIEL_FEST = _re.compile(r"HTTP 40[134]\b|insufficient|credit balance|guthaben|billing_hard|zu lang für das lokale", _re.I)
@@ -142061,7 +142239,8 @@ DATEI_REGEL += ("\n\nERGEBNIS-REGEL: Bittet der Nutzer um etwas Fertiges (Liste,
 _ZL_SACHE = (r"\b(?:\w*listen?|(?:\w+-?)?links?|urls?|adressen?|\w*datei(?:en)?|\w*skripte?|\w*scripts?|vorlagen?|tabellen?|playlists?|downloads?|feeds?|abos?|filter|\w*quellen|m3u8?|ics|csv|"
              r"programme?|codes?|befehle?|pl(?:a|ä)ne?|\w*text|anleitungen?)\b")
 _ZL_BITTE = _re.compile(r"\b(?:erstell\w*|mach\w*|gib|gebe|geben|such\w*|find\w*|schick\w*|bau\w*|schreib\w*|liefer\w*|stell\w*|brauch\w*|besorg\w*|generier\w*|hol\w*|h(?:ä|ae)tte|will|m(?:ö|oe)chte|nenn\w*|"
-                        r"zeig\w*)\b[^?]{0,200}?" + _ZL_SACHE, _re.I | _re.S)
+                        r"zeig\w*|optimier\w*|verbesser\w*|(?:ü|ue)berarbeite?\w*|erg(?:ä|ae)nz\w*|erneuer\w*)\b[^?]{0,200}?" + _ZL_SACHE
+                        + r"|" + _ZL_SACHE + r"[^.!?\n]{0,80}\b(?:optimieren|verbessern|(?:ü|ue)berarbeiten|erg(?:ä|ae)nzen|erneuern|erstellen|heraussuchen|zusammenstellen)\b", _re.I | _re.S)
 _ZL_LINK = _re.compile(r"\b(?:(?:\w+-?)?links?|urls?|adressen?\b(?=.*(?:web|seite|liste|feed|abo))|downloads?|feeds?|m3u8?|ics|rss|adguard|pi-?hole|ublock|(?:block|filter|sperr|black|white|allow)-?\s?list\w*)\b", _re.I | _re.S)
 _ZL_FILTER = _re.compile(r"\b(?:adguard|ad-?guard|pi-?hole|ublock|adblock\w*|(?:werbe|dns|sperr|filter|block|black)-?\s?(?:block|filter|sperr)?-?list\w*)\b", _re.I)
 _ZL_AUSREDE = _re.compile(
@@ -142354,8 +142533,17 @@ async def ziel_nach_neustart() -> None:
         if k not in jung and time.time() - x["t"] < 86400:
             _ziel_nachreichen(x, "Diese Bitte ist bei einem Neustart liegen geblieben. Sag „Versuche neu“, dann mache ich sie jetzt.", False)
     await asyncio.sleep(ZIEL_PAUSEN[0])
-    for k, x in jung.items():
-        await ziel_chat_nachholen(k, x)
+
+    async def eine(k: str, x: dict) -> None:   # nebeneinander: Hängt eine, warten die anderen nicht mit
+        try:
+            await asyncio.wait_for(ziel_chat_nachholen(k, x), ZIEL_NACHHOLEN)
+        except asyncio.TimeoutError:
+            if k in _ziel_offene() and not any(r.zid == k for r in _chat_runs.values()):
+                ziel_chat_fertig(k)
+                _ziel_nachreichen(x, "Das hat nach dem Neustart zu lange gedauert. Sag „Versuche neu“, dann mache ich es noch einmal.", False)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Ziel] nachholen: {exc!r}"[:300], flush=True)
+    await asyncio.gather(*(eine(k, x) for k, x in jung.items()))
 
 
 _ziel_start: set[asyncio.Task] = set()   # Verweis halten, sonst räumt Python die Aufgabe mittendrin weg
@@ -144260,6 +144448,839 @@ async def _kt_loop() -> None:
 async def _kt_start() -> None:
     if not IS_PC and os.environ.get("JARVIS_KI_TUNING", "1") != "0":
         asyncio.get_running_loop().create_task(_kt_loop())
+
+
+# =====================================================================
+# Ehrlich programmieren und antworten (Sven, 31.12.): „Status“ wurde von der KI erfunden, „bau lokal weiter und liefer mir in 1h einen Test“ blieb
+# ohne Folgen, ein Aussetzer des lokalen Modells beendete den ganzen Auftrag, und niemand lieferte zum genannten Termin.
+#  - Stand: kommt sofort und ohne KI aus den gespeicherten Aufträgen und Gedanken, mit Prozent und Restzeit, wo es dafür eine Grundlage gibt.
+#  - Termin: Eine genannte Lieferzeit wird gemerkt, bestätigt und eingehalten: Dann kommt der echte Stand in den Chat und aufs Handy, auch unfertig.
+#  - Weitermachen: Antwortet das lokale Modell nicht, wartet Jarvis und versucht es mit weniger Text noch einmal. Bleibt es dabei, setzt er den
+#    Auftrag später von selbst fort und sagt, wann.
+#  - Ansehen: Was der Auftrag bisher als Webseite oder Spiel gebaut hat, öffnet sich in einem abgeschotteten Fenster.
+# =====================================================================
+EG_PAUSEN = (15, 60, 180)                         # Sekunden bis zum nächsten Versuch, wenn das lokale Modell nicht antwortet
+EG_SPAETER = (5, 15, 45, 120, 240, 480)           # Minuten, bis ein stehen gebliebener Auftrag von selbst weitergeht
+EG_TAGE = 5                                       # ältere Aufträge fasst Jarvis nicht mehr von selbst an
+EG_FRAGE = 2 * 3600                               # so lange wartet die Frage nach der Bezahl-KI, dann geht es kostenlos lokal weiter
+EG_VORSCHAU_TAGE = 14
+_EG_DEV: contextvars.ContextVar[str] = contextvars.ContextVar("jarvis_eg_dev", default="")
+_eg_letzt: dict[str, tuple[str, float]] = {}      # Gerät -> (Auftrag, Zeit): worauf sich „warum erst morgen?“ bezieht
+_eg_tasks: set = set()
+_EG_KURZ = _re.compile(r"timeout|timed out|zeit(?:über|ueber)schreit|connect|disconnect|verbindung|nicht erreichbar|readerror|writeerror|protocolerror|reset by peer|HTTP 5\d\d|out of memory|overloaded|"
+                       r"nach \d+ minuten|richtigen format|antwortet(?:e)? nicht|nicht geantwortet|keine ki erreichbar", _re.I)
+_EG_VOLL = _re.compile(r"out of memory|HTTP 5\d\d", _re.I)
+
+
+def _eg_name(a: dict) -> str:
+    return " ".join(str(a.get("name") or a.get("ziel") or "").split())[:80]
+
+
+def _eg_klartext(f: str) -> str:
+    """Technische Fehler so sagen, dass man sie versteht."""
+    f = str(f or "").strip()
+    if _re.search(r"readtimeout|timed out|timeout", f, _re.I):
+        return "das lokale Modell hat zu lange nichts geschrieben"
+    if _re.search(r"nach (\d+) minuten", f, _re.I):
+        return "eine einzelne Antwort des lokalen Modells hat zu lange gedauert"
+    if _re.search(r"out of memory", f, _re.I):
+        return "dem Server fehlt gerade Arbeitsspeicher für das lokale Modell (out of memory)"
+    if _re.search(r"connect|disconnect|readerror|protocolerror|reset by peer|HTTP 5\d\d", f, _re.I):
+        return "das lokale Modell war nicht erreichbar"
+    return f
+
+
+# ---------------- Aussetzer des lokalen Modells überstehen ----------------
+_eg_prev_code_lokal = _code_lokal
+
+
+async def _code_lokal(msgs: list, max_tokens: int, temperature: float, json_mode: bool = False, modell: str = "") -> dict:  # noqa: F811
+    a = _CODE_JOB.get()
+    r = await _eg_prev_code_lokal(msgs, max_tokens, temperature, json_mode, modell)
+    if a is None or r.get("text"):
+        return r
+    for i, pause in enumerate(EG_PAUSEN):
+        f = str(r.get("error") or "")
+        if not f or not _EG_KURZ.search(f) or (_EG_VOLL.search(f) and i):   # voller Speicher: ein zweiter Versuch reicht, dann später
+            break
+        bg_note(f"Lokales Modell: {_eg_klartext(f)}. Neuer Versuch in {pause} Sekunden")
+        ende = time.time() + pause
+        while time.time() < ende:
+            if (_code_runs.get(a["id"]) or {}).get("stop"):
+                raise CodeStopp("gestoppt")
+            await asyncio.sleep(min(1.0, max(0.01, ende - time.time())))
+        zeichen = sum(len(str(m.get("content") or "")) for m in msgs)
+        kurz = _code_kuerzen(msgs, max(9000, int(zeichen * (0.6, 0.45, 0.35)[min(i, 2)])))   # weniger zu lesen: Das Einlesen dauert am längsten
+        r = await _eg_prev_code_lokal(kurz, max_tokens, temperature, json_mode, modell)
+        if r.get("text"):
+            return r
+    if r.get("error"):
+        r["error_roh"], r["error"] = r["error"], _eg_klartext(r["error"])
+    return r
+
+
+# ---------------- Stand ----------------
+def _eg_auftrag_fort(a: dict) -> tuple[int | None, float | None]:
+    """(Prozent, Restsekunden) eines Auftrags, None wo es keine ehrliche Grundlage gibt."""
+    pk = (a.get("team") or {}).get("pakete") or []
+    pct = int(100 * sum(p.get("status") == "fertig" for p in pk) / len(pk)) if pk else None
+    rest = None
+    if a.get("status") == "laeuft" and pct:
+        try:
+            t = next(iter(_q("SELECT * FROM tasks WHERE status='denkt' AND text=? ORDER BY id DESC LIMIT 1", (f"Programmieren: {(a.get('name') or a['ziel'])[:60]}",))), None)
+            rest = task_fort(t, {}, 0).get("rest") if t else None
+        except Exception:  # noqa: BLE001
+            rest = None
+    return pct, rest
+
+
+def _eg_kurz(a: dict) -> str:
+    """Zusatz für den Stand, den die KI im Gespräch kennt."""
+    pct, _rest = _eg_auftrag_fort(a)
+    tm = a.get("termin") or {}
+    return ((f", {pct} % der Pakete fertig" if pct is not None else "") + (f", {len(a.get('schritte') or [])} Schritte" if a.get("status") != "laeuft" and a.get("schritte") else "")
+            + (f", Liefertermin {_eg_wann(tm['ts'])}" if tm and not tm.get("geliefert") else "") + (f", Grund: {_eg_klartext(a['fehler'])[:120]}" if a.get("fehler") else "")
+            + (f", geht {_eg_wann(a['weiter_um'])} von selbst weiter" if a.get("weiter_um") and a.get("status") != "laeuft" else ""))
+
+
+def _eg_jetzt() -> _dt.datetime:
+    return _dt.datetime.now(_tz())   # Ortszeit des Nutzers, der Server läuft oft auf UTC
+
+
+def _eg_wann(ts: float) -> str:
+    return _fmt_when(_dt.datetime.fromtimestamp(float(ts), _tz()), _eg_jetzt())
+
+
+def _eg_vor(ts: float) -> str:
+    s = max(0, time.time() - float(ts or 0))
+    return "gerade eben" if s < 90 else f"vor {_fmt_dur(int(s // 60 * 60))}" if s < 86400 else f"vor {int(s // 86400)} {'Tag' if s < 172800 else 'Tagen'}"
+
+
+def eg_auftrag_zeile(a: dict) -> str:
+    """Ein Auftrag in ein, zwei ehrlichen Sätzen."""
+    st, n = a.get("status"), len(a.get("schritte") or [])
+    pct, rest = _eg_auftrag_fort(a)
+    pk = (a.get("team") or {}).get("pakete") or []
+    s = f"„{_eg_name(a)}“: "
+    if st == "laeuft":
+        akt = next((p["titel"] for p in pk if p.get("status") == "laeuft"), "")
+        s += (f"{pct} % ({sum(p.get('status') == 'fertig' for p in pk)} von {len(pk)} Paketen)" if pk else "läuft") + (f", gerade: {akt[:70]}" if akt else "")
+        s += f", {n} Schritte" if n else ", hat gerade erst angefangen"
+        s += f", {_fort_sagen(rest)}" if rest else ", Restzeit noch unbekannt"
+        letzter = float(((a.get("schritte") or [{}])[-1]).get("t") or 0)
+        if letzter and time.time() - letzter > 600:
+            s += f". Der letzte Schritt war {_eg_vor(letzter)}, das lokale Modell braucht gerade lange"
+    elif st == "fertig":
+        s += "fertig" + (f" ({_eg_vor(a['ende'])})" if a.get("ende") else "")
+        if a.get("offen"):
+            s += ", aber nicht erledigt: " + "; ".join(str(x) for x in a["offen"][:2])[:160]
+    else:
+        s += {"fehler": "steht still", "grenze": "kommt gerade nicht voran", "unterbrochen": "durch einen Neustart unterbrochen", "gestoppt": "gestoppt",
+              "frage": "wartet auf deine Antwort", "plan_wartet": "der Plan wartet auf dein Ja"}.get(st, str(st))
+        s += (f", {pct} % der Pakete fertig" if pct is not None else "") + (f", {n} Schritte bisher" if n else "")
+        if st == "fehler" and a.get("fehler"):
+            s += f". Grund: {_eg_klartext(a['fehler'])[:160]}"
+        if st == "frage" and a.get("frage"):
+            s += f": {a['frage'][:200]}"
+        if a.get("weiter_um"):
+            s += f". Ich mache {_eg_wann(a['weiter_um'])} von selbst weiter" if a["weiter_um"] > time.time() + 60 else ". Ich mache gleich von selbst weiter"
+        elif st in ("fehler", "grenze", "unterbrochen", "gestoppt"):
+            s += ". Sag „bau lokal weiter“, dann geht es kostenlos weiter"
+    tm = a.get("termin") or {}
+    if tm and not tm.get("geliefert"):
+        s += f". Termin: {tm.get('was') or 'Stand'} {_eg_wann(tm['ts'])}"
+    return s.rstrip(".") + "."
+
+
+def eg_stand(dev: str = "") -> dict:
+    """Alles, woran Jarvis gerade arbeitet, aus den gespeicherten Daten. {"say", "display", "leer"}"""
+    z, neu = [], ""
+    grenze = time.time() - 14 * 86400
+    alle = [a for a in reversed(_code_auftraege()) if float(a.get("ende") or a.get("start") or 0) > grenze]
+    for a in [x for x in alle if x.get("status") == "laeuft"] + [x for x in alle if x.get("status") not in ("laeuft", "fertig")][:3] \
+            + [x for x in alle if x.get("status") == "fertig" and time.time() - float(x.get("ende") or 0) < 86400][:2]:
+        z.append("Programmieren " + eg_auftrag_zeile(a))
+        neu = neu or a["id"]
+    if neu and dev:
+        _eg_letzt[dev] = (neu, time.time())
+    try:
+        run = [t for t in _q("SELECT id, text FROM tasks WHERE status='denkt' ORDER BY id DESC LIMIT 12") if not str(t["text"]).startswith(("Programmieren:", "Antwort für "))]
+        for t in run[:4]:
+            z.append(f"„{str(t['text'])[:70]}“: {task_fort_sagen(t['id']) or 'läuft, Restzeit noch unbekannt'}.")
+        if len(run) > 4:
+            z.append(f"Dazu {len(run) - 4} weitere Gedanken.")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Stand] Gedanken: {exc}", flush=True)
+    for x in _ziel_offene().values():
+        if x.get("dev") == dev:
+            z.append(f"Deine Bitte „{' '.join(str(x.get('text') or '').split())[:70]}“: Antwort kommt noch ({_eg_vor(x['t'])} gefragt).")
+    if not z:
+        return {"leer": True, "say": f"Gerade läuft nichts, {USER_TITLE}. Es ist auch nichts liegen geblieben.", "display": "Gerade läuft nichts, und es ist nichts liegen geblieben."}
+    return {"leer": False, "say": " ".join(z[:3]) + (f" Und {len(z) - 3} weitere, die stehen im Chat." if len(z) > 3 else ""), "display": "**Stand**\n\n" + "\n".join("- " + x for x in z)}
+
+
+# ---------------- Termine ----------------
+_EG_SACHE = r"(?:\w*test\w*|\w*demo\w*|\w*version\w*|\w*stand|\w*ergebnis\w*|\w*vorschau|prototyp\w*|beta\w*|entwurf|\w*spiel(?:e|s|chen)?|etwas\s+zum\s+(?:testen|spielen|ansehen)|was\s+zum\s+(?:testen|spielen|ansehen)|was\s+(?:fertiges|spielbares)|bescheid)"
+_EG_LIEFER = _re.compile(r"\b(?:(?:ab)?liefer\w*|zeig\w*|gib|geben|schick\w*|pr(?:ä|ae)sentier\w*|bring\w*|will|m(?:ö|oe)chte|brauch\w*|h(?:ä|ae)tte\s+gern\w*)\b(?:\s+\w+){0,6}?\s+(" + _EG_SACHE + r")\b", _re.I)
+_EG_TAG = r"(?:heute|(?:ü|ue)bermorgen|morgen)(?:\s+(?:fr(?:ü|ue)h|vormittag|mittag|nachmittag|abend|nacht))?"
+_EG_UHR = r"(?:um|gegen|bis|ab)?\s*(?:\d{1,2}[:.]\d{2}(?:\s*uhr)?|\d{1,2}\s*uhr(?:\s*\d{1,2})?)"
+_EG_ZEIT = _re.compile(r"(?:\b(?:bis|sp(?:ä|ae)testens|erst)\s+)*(?:\bin\s+" + _NUMW + r"\s*" + _UNIT + r"\b|\b" + _EG_TAG + r"\b(?:\s*,?\s*" + _EG_UHR + r")?|"
+                       r"(?:\b(?:am|zum)\s+)?(?<![\d.])\d{1,2}\.\s?\d{1,2}\.(?:\d{4}|\d{2})?(?:\s*,?\s*" + _EG_UHR + r")?|\b(?:am\s+)?(?:n(?:ä|ae)chsten?\s+)?(?:" + "|".join(_WD) + r")\b(?:\s*,?\s*" + _EG_UHR + r")?|"
+                       r"\b(?:um|gegen|bis)\s+\d{1,2}(?:[:.]\d{2})?(?:\s*uhr)?\b|\b\d{1,2}(?:[:.]\d{2})?\s*uhr\b|\b(?:um\s+)?halb\s+" + _NUMW + r"\b)", _re.I)
+_EG_FUELL = set("nein nee doch falsch sondern erst nicht jetzt ich meinte meine sagte wollte habe gesagt sag bis zum zur am um lieber besser der die das den dem termin ist war soll sollst sein es spaetestens "
+                "bitte und mir liefer lieferst abgeben fertig uhr schon dann aber ja ok okay stimmt gemeint mach verschieb verschiebe verschieben auf aendere test stand jarvis".split())
+_EG_WARUM = _re.compile(r"^\W*(?:jarvis\W+)?(?:und\s+|aber\s+)?(?:warum|wieso|weshalb|wie\s+kommst\s+du\s+auf)\s+(?:denn\s+|erst\s+|ausgerechnet\s+|gerade\s+)*(.{2,30}?)\W*$", _re.I)
+_EG_WANN = _re.compile(r"^\W*(?:jarvis\W+)?(?:und\s+)?(?:wann\s+(?:lieferst|ist|kommt|kriege?|bekomme?|bist|zeigst|wird)\b.*|(?:welcher|was\s+f(?:ü|ue)r\s+ein|gibt\s+es\s+einen)\s+(?:liefer)?termin.*)$", _re.I)
+_EG_TERMINWEG = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:(?:l(?:ö|oe)sch\w*|streich\w*|vergiss)\s+den\s+liefertermin|(?:ich\s+brauche\s+)?kein(?:en)?\s+(?:liefer)?termin\s+(?:mehr|n(?:ö|oe)tig))\W*$", _re.I)
+
+
+def eg_zeit(text: str) -> tuple[_dt.datetime | None, str]:
+    """Lieferzeit aus einem Satz lösen: (Zeitpunkt, Satz ohne die Zeitangabe)."""
+    t = str(text or "")
+    kern = _re.split(r"\bsondern\b", t, maxsplit=1, flags=_re.I)[-1]
+    if not _EG_ZEIT.search(kern):
+        return None, t
+    when = _parse_when(" ".join(m.group(0) for m in _EG_ZEIT.finditer(kern)), _eg_jetzt())
+    return when, " ".join(_EG_ZEIT.sub(" ", t).split())
+
+
+def _eg_liefer(text: str) -> tuple[_dt.datetime | None, str, str]:
+    """(Zeitpunkt, was geliefert werden soll, Rest des Satzes ohne Lieferwunsch)"""
+    when, rest = eg_zeit(text)
+    if when is None:
+        return None, "", text
+    m = _EG_LIEFER.search(rest)
+    if not m:
+        return when, "", rest
+    was = " ".join(m.group(1).split())
+    return when, was[:1].upper() + was[1:], _re.sub(r"(?:[,;]\s*)?\b(?:und|dann|danach|sowie)\s*[.!]*\s*$", "", (rest[:m.start()] + " " + rest[m.end():]).strip(), flags=_re.I).strip(" ,;.!")
+
+
+def eg_termin_setzen(a: dict, when: _dt.datetime, was: str = "", satz: str = "", dev: str = "") -> str:
+    alt = (a.get("termin") or {}) if not (a.get("termin") or {}).get("geliefert") else {}
+    a["termin"] = {"ts": when.timestamp(), "was": was or alt.get("was") or "Stand zum Testen", "satz": (" ".join(satz.split()) or alt.get("satz") or "")[:200], "gesagt": time.time(),
+                   "dev": dev or alt.get("dev") or a.get("dev") or ""}
+    _code_auftrag_save(a)
+    if a["termin"]["dev"]:
+        _eg_letzt[a["termin"]["dev"]] = (a["id"], time.time())
+    return f"Termin gemerkt: {a['termin']['was']} {_fmt_when(when, _eg_jetzt())}. Dann bekommst du hier und aufs Handy, was bis dahin da ist, auch wenn es noch nicht fertig ist."
+
+
+def eg_termin_weg(ref: str = "") -> str:
+    a = _code_auftrag_get(ref) if ref else next((x for x in reversed(_code_auftraege()) if x.get("termin") and not x["termin"].get("geliefert")), None)
+    if not a or not a.get("termin"):
+        return "Es ist kein Liefertermin eingetragen."
+    a.pop("termin")
+    _code_auftrag_save(a)
+    return f"Der Liefertermin für „{_eg_name(a)}“ ist gelöscht. Gebaut wird trotzdem weiter." if a.get("status") == "laeuft" else f"Der Liefertermin für „{_eg_name(a)}“ ist gelöscht."
+
+
+def _eg_termin_aus(a: dict, text: str, dev: str = "") -> bool:
+    """Steht im Auftrag selbst eine Lieferzeit („… und zeig mir am 1.1. um 13 Uhr einen Test“)? Nur mit klarem Lieferwunsch, sonst ist die Zeit Teil der Aufgabe."""
+    for satz in _re.split(r"(?<=[!?;])\s+|(?<=[a-zäöüß])\.\s+|\n+", str(text or "")[:4000]):
+        when, was, _rest = _eg_liefer(satz)
+        if when and was and when > _eg_jetzt():
+            eg_termin_setzen(a, when, was, satz, dev)
+            return True
+    return False
+
+
+async def _eg_melden(a: dict, text: str, level: str = "info", fenster: dict | None = None) -> None:
+    dev = (a.get("termin") or {}).get("dev") or a.get("dev") or str(_kv_get("last_active_device", "") or "")
+    if dev and dev not in (HA_ASSIST_DEV, "discord", SMS_DEV, TEL_DEV, "?", "jarvis"):
+        _chat_late_add(dev, {"ts": time.time(), "q": _eg_name(a), "text": text, "say": "", "ok": True, "via": "Jarvis Programmieren", **({"client": {"show": fenster}} if fenster else {})})
+        emit("chat-late", {"dev": dev})
+    push_app(text[:600], title="Jarvis Programmieren", kind="code", level=level, url="/j/code/fenster")
+
+
+async def eg_termin_liefern(a: dict) -> str:
+    """Zum Termin: was wirklich da ist. Unfertiges wird nicht als fertig verkauft."""
+    tm = a["termin"]
+    v = await eg_vorschau(a)
+    fertig = a.get("status") == "fertig" and not a.get("offen")
+    txt = (f"Dein Termin ({tm.get('was') or 'Stand'}): " + (_code_auftrag_text(a) if fertig else "noch nicht fertig. " + eg_auftrag_zeile({**a, "termin": None})))
+    txt += " Ich öffne dir, was schon da ist." if v.get("url") else f" Zum Ansehen: {v['grund']}" if not fertig or v.get("php") else ""
+    if not fertig and a.get("status") == "laeuft":
+        txt += " Ich baue weiter und melde mich, wenn es fertig ist."
+    tm["geliefert"] = time.time()
+    _code_auftrag_save(a)
+    await _eg_melden(a, txt, fenster={"type": "web", "title": v["titel"], "url": v["url"]} if v.get("url") else None)
+    return txt
+
+
+# ---------------- Von selbst weitermachen ----------------
+def _eg_darf_weiter(a: dict) -> bool:
+    """Lohnt es sich, diesen Auftrag ohne Zutun fortzusetzen? Kostenlos (lokal) und nur, wenn das Hindernis vorübergeht."""
+    if time.time() - float(a.get("ende") or a.get("start") or 0) > EG_TAGE * 86400 or a.get("modus") == "plan":
+        return False
+    if a.get("pr") and any(x.get("branch") == a["pr"].get("branch") and x.get("status") != "offen" for x in _kv_get("code_prs", []) or []):
+        return False
+    st, v = a.get("status"), int(a.get("eg_versuche") or 0)
+    if st == "unterbrochen":
+        return v < len(EG_SPAETER)
+    if st == "fehler":
+        return v < len(EG_SPAETER) and bool(_EG_KURZ.search(str(a.get("fehler") or ""))) and code_cfg()["ki"] != "auto"
+    if st == "grenze":
+        return v < 2 and bool(a.get("nur_lokal"))
+    return False
+
+
+def _eg_plan(a: dict) -> float:
+    """Wann geht es von selbst weiter? 0 = gar nicht. Ging es seit dem letzten Mal voran, beginnt das Zählen neu."""
+    letzter = float(((a.get("schritte") or [{}])[-1]).get("t") or 0)
+    if letzter > float(a.get("eg_t") or 0) + 5 and a.get("eg_versuche") and len(a.get("schritte") or []) - int(a.get("eg_n") or 0) >= 3:
+        a["eg_versuche"] = 0
+    if a.get("status") == "frage" and a.get("bezahl_frage"):
+        return float(a.get("ende") or time.time()) + EG_FRAGE
+    if not _eg_darf_weiter(a):
+        return 0.0
+    return float(a.get("ende") or a.get("start") or 0) + EG_SPAETER[min(int(a.get("eg_versuche") or 0), len(EG_SPAETER) - 1)] * 60
+
+
+async def _eg_auftrag_ende(a: dict, txt: str) -> None:
+    """Nach jedem Lauf eines Auftrags: Bescheid geben, wenn es etwas zu sagen gibt, und das Weitermachen planen."""
+    st = a.get("status")
+    a.pop("weiter_um", None)
+    um = _eg_plan(a)
+    if um:
+        a["weiter_um"] = max(um, time.time() + 60)
+    _code_auftrag_save(a)
+    if st in ("fehler", "grenze", "unterbrochen") and um:
+        if a.get("eg_gesagt"):
+            return   # dass es hakt, ist schon gesagt: nicht bei jedem Versuch das Handy klingeln lassen
+        a["eg_gesagt"] = True
+        _code_auftrag_save(a)
+        txt = eg_auftrag_zeile(a) + " Du musst nichts tun."
+    elif st != "gestoppt":
+        a.pop("eg_gesagt", None)
+        if (a.get("termin") or {}) and not a["termin"].get("geliefert") and st == "fertig":
+            a["termin"]["geliefert"] = time.time()   # früher fertig als versprochen
+        _code_auftrag_save(a)
+    level = "warn" if st in ("fehler", "frage", "plan_wartet") else "info"
+    if st == "gestoppt":   # hat Sven selbst gestoppt
+        return
+    if st == "fertig" and (await eg_vorschau(a)).get("url"):
+        txt += " Sag „zeig mir das Ergebnis“, dann öffne ich es."
+    await _eg_melden(a, txt, level)
+
+
+async def eg_wache() -> list[str]:
+    """Ein Rundgang: fällige Termine liefern, höchstens einen stehen gebliebenen Auftrag fortsetzen."""
+    getan = []
+    for a in _code_auftraege():
+        tm = a.get("termin") or {}
+        if tm and not tm.get("geliefert") and float(tm["ts"]) <= time.time():
+            try:
+                await eg_termin_liefern(a)
+                getan.append("termin:" + a["id"])
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Code] Termin: {exc!r}"[:300], flush=True)
+    lst = _code_auftraege()
+    if any(a.get("status") == "laeuft" for a in lst):
+        return getan   # das lokale Modell rechnet eins nach dem anderen
+    for a in reversed(lst):
+        um = _eg_plan(a)
+        if not um or um > time.time():
+            if um and a.get("weiter_um") != um and not a.get("weiter_um"):
+                a["weiter_um"] = um
+                _code_auftrag_save(a)
+            continue
+        a["eg_versuche"], a["eg_t"], a["eg_n"] = int(a.get("eg_versuche") or 0) + 1, time.time(), len(a.get("schritte") or [])
+        a.pop("weiter_um", None)
+        _code_auftrag_save(a)
+        hinweis = ("Du kamst zuletzt nicht voran. Geh die Sache anders an: kleinere Schritte, erst die Datei lesen, dann eine kurze Änderung." if a.get("status") == "grenze"
+                   else "Es gab eine Unterbrechung. Mach genau da weiter, wo du warst.")
+        try:
+            code_auftrag_fortsetzen(a["id"], hinweis, lokal=True)
+            event(f"Programmieren geht von selbst weiter: {_eg_name(a)[:60]}")
+            getan.append("weiter:" + a["id"])
+            break
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Code] Von selbst weiter: {exc!r}"[:300], flush=True)
+            a["eg_versuche"] = 99
+            _code_auftrag_save(a)
+    return getan
+
+
+@app.on_event("startup")
+async def _eg_start() -> None:
+    async def lauf():
+        await asyncio.sleep(300)   # erst Ollama und das Fortsetzen nach dem Neustart
+        while True:
+            try:
+                await eg_wache()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Code] Wache: {exc!r}"[:300], flush=True)
+            await asyncio.sleep(60)
+    if not IS_PC and not PREFS_UPSTREAM:
+        t = asyncio.create_task(lauf())
+        _eg_tasks.add(t)
+
+
+_eg_prev_start_async, _eg_prev_fortsetzen, _eg_prev_tool_run = code_auftrag_start_async, code_auftrag_fortsetzen, tool_run
+
+
+async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:  # noqa: F811 - merken, von welchem Gerät ein Auftrag kommt
+    tok = _EG_DEV.set(str((ctx or {}).get("dev") or "")) if str(name).startswith("code_") else None
+    try:
+        r = await _eg_prev_tool_run(name, args, ctx, confirmed)
+        if str(name) == "code_auftrag" and isinstance(args, dict) and _EG_DEV.get() and (a := _code_auftrag_get(str(args.get("auftrag") or ""))):
+            _eg_letzt[_EG_DEV.get()] = (a["id"], time.time())   # darauf bezieht sich gleich „Wie lange noch?“
+        return r
+    finally:
+        if tok is not None:
+            _EG_DEV.reset(tok)
+
+
+async def code_auftrag_start_async(ziel: str, *args, **kw) -> dict:  # noqa: F811 - Gerät und Liefertermin merken
+    r = await _eg_prev_start_async(ziel, *args, **kw)
+    a = next((x for x in _code_auftraege() if x["id"] == r["id"]), None)
+    if a:
+        a["dev"] = _EG_DEV.get()
+        _code_auftrag_save(a)
+        if _eg_termin_aus(a, ziel, a["dev"]):
+            r["termin"] = _eg_wann(a["termin"]["ts"])
+    return r
+
+
+def code_auftrag_fortsetzen(ref: str = "", text: str = "", *args, **kw) -> dict:  # noqa: F811
+    a = _eg_prev_fortsetzen(ref, text, *args, **kw)
+    if a.get("weiter_um") or (_EG_DEV.get() and not a.get("dev")):
+        a.pop("weiter_um", None)
+        a["dev"] = a.get("dev") or _EG_DEV.get()
+        _code_auftrag_save(a)
+    if text:
+        _eg_termin_aus(a, text, _EG_DEV.get())
+    return a
+
+
+# ---------------- Ansehen, was schon da ist ----------------
+_EG_ARTEN = {".html": "text/html", ".htm": "text/html", ".php": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml",
+             ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".ico": "image/x-icon", ".mp3": "audio/mpeg", ".ogg": "audio/ogg",
+             ".wav": "audio/wav", ".m4a": "audio/mp4", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".wasm": "application/wasm"}
+_EG_CSP = ("sandbox allow-scripts allow-forms allow-pointer-lock; default-src 'self' data: blob: https: 'unsafe-inline' 'unsafe-eval'; connect-src 'self' data: blob:; form-action 'none'; base-uri 'none'; "
+           "frame-ancestors 'self'")
+# Im abgeschotteten Fenster gibt es keinen Browser-Speicher: Spiele, die dort ihren Spielstand ablegen, brächen sonst sofort ab
+_EG_ERSATZ = ("<script>(()=>{for(const n of['localStorage','sessionStorage']){try{window[n].length}catch(e){const d={};Object.defineProperty(window,n,{configurable:true,value:{getItem:k=>k in d?d[k]:null,"
+              "setItem:(k,v)=>{d[k]=String(v)},removeItem:k=>{delete d[k]},clear:()=>{for(const k in d)delete d[k]},key:i=>Object.keys(d)[i]??null,get length(){return Object.keys(d).length}}})}}"
+              "window.alert=t=>console.log(t);window.confirm=()=>true;window.prompt=(t,v)=>v??''})()</script>")
+
+
+async def _eg_geaendert(a: dict) -> tuple[Path | None, list[str]]:
+    """Alle Dateien, die dieser Auftrag geändert oder angelegt hat (offen oder schon im eigenen Branch)."""
+    p = _code_projekte().get(a.get("projekt") or "")
+    if not p:
+        return None, []
+    root = _code_root(p)
+    if not root.is_dir():
+        return None, []
+    aus: list[str] = []
+    basis = str(p.get("pr_base") or p.get("branch") or "main")
+    for args in (("diff", "--name-only", "HEAD"), ("ls-files", "--others", "--exclude-standard"), *((("diff", "--name-only", f"origin/{basis}...HEAD"),) if p.get("worktree_von") or a.get("pr") or a.get("push_branch") else ())):
+        rc, out = await _code_git(root, "-c", "core.quotepath=off", *args)
+        if rc == 0:
+            aus += [z.strip() for z in out.splitlines() if z.strip()]
+    return root, [f for f in dict.fromkeys(aus) if not _CODE_GEHEIM.search(f) and not _CODE_MUELL.search(f) and (root / f).is_file()]
+
+
+def _eg_seite(roh: str) -> str:
+    """HTML einer Datei. PHP läuft hier nicht: nur der sichtbare Teil bleibt."""
+    return _re.sub(r"<\?(?:php|=).*?(?:\?>|\Z)", "", roh, flags=_re.S | _re.I)
+
+
+async def eg_vorschau(a: dict) -> dict:
+    """{"url", "titel"} zum Ansehen oder {"grund"}. Öffnet nur, was dieser Auftrag gebaut hat."""
+    if not a:
+        return {"grund": "Diesen Programmier-Auftrag gibt es nicht mehr."}
+    try:
+        root, dateien = await _eg_geaendert(a)
+    except OSError:   # Ordner gerade aufgeräumt
+        root, dateien = None, []
+    if root is None:
+        return {"grund": "Der Projektordner ist nicht mehr da."}
+    kand = []
+    for f in dateien:
+        if not f.lower().endswith((".html", ".htm", ".php")):
+            continue
+        try:
+            t = await asyncio.to_thread((root / f).read_text, "utf-8", "ignore")
+        except OSError:
+            continue
+        sicht = _eg_seite(t)
+        if not _re.search(r"<(?:html|body|canvas|div|main|section|button|h1)\b", sicht, _re.I):
+            continue
+        kand.append((2 * bool(_re.search(r"<canvas\b", sicht, _re.I)) + bool(_re.search(r"<script\b", sicht, _re.I)) + 2 * (f.lower().rsplit("/", 1)[-1].startswith("index.")) + bool(_re.search(r"<html\b", sicht, _re.I)), len(sicht), f))
+    if not kand:
+        return {"grund": "Es gibt noch keine Seite zum Öffnen" + (f", geändert sind bisher {len(dateien)} Dateien: {', '.join(dateien[:4])}." if dateien else ", bisher ist nichts gespeichert.")}
+    f = max(kand)[2]
+    v = _kv_get("code_vorschau", {}) or {}
+    jetzt = time.time()
+    v = {k: x for k, x in v.items() if jetzt - x.get("t", 0) < EG_VORSCHAU_TAGE * 86400}
+    tok = next((k for k, x in v.items() if x.get("id") == a["id"]), "") or _secrets.token_urlsafe(24)
+    v[tok] = {"id": a["id"], "projekt": a["projekt"], "datei": f, "t": jetzt}
+    _kv_set("code_vorschau", v)
+    return {"url": f"/j/code/vorschau/{tok}/{_urlquote(f, safe='/')}", "titel": _eg_name(a)[:50] or "Vorschau", "datei": f, "php": f.lower().endswith(".php")}
+
+
+def _eg_vorschau_schein(tok: str) -> dict | None:
+    """Gültiger Schlüssel einer Vorschau? Er gilt nur für diesen einen Auftrag und läuft ab."""
+    x = (_kv_get("code_vorschau", {}) or {}).get(str(tok or "")) if len(str(tok or "")) >= 24 else None
+    return x if x and time.time() - x.get("t", 0) <= EG_VORSCHAU_TAGE * 86400 else None
+
+
+@app.get("/j/code/vorschau/{tok}/{pfad:path}")
+async def j_code_vorschau(tok: str, pfad: str):
+    x = _eg_vorschau_schein(tok)
+    kopf = {"Content-Security-Policy": _EG_CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"}
+    weg = Response("Diese Vorschau gibt es nicht mehr. Sag „zeig mir das Ergebnis“, dann öffne ich sie neu.", status_code=404, media_type="text/plain", headers=kopf)
+    if not x:
+        return weg
+    p = _code_projekte().get(x["projekt"])
+    art = _EG_ARTEN.get(Path(pfad).suffix.lower())
+    if not p or not art or any(t.startswith(".") for t in pfad.split("/")):
+        return weg
+    root = _code_root(p)
+    try:
+        f = _code_path(root, pfad)
+        rel = f.relative_to(root).as_posix()
+    except Exception:  # noqa: BLE001 - außerhalb des Projekts oder Geheimnis
+        return weg
+    ordner = x["datei"].rsplit("/", 1)[0] + "/" if "/" in x["datei"] else ""
+    if not f.is_file() or f.stat().st_size > 40_000_000 or _CODE_GEHEIM.search(rel):
+        return weg
+    if rel.lower().endswith(".php") and rel != x["datei"]:
+        return weg
+    if (not ordner or not rel.startswith(ordner)) and rel != x["datei"]:   # sonst nur, was der Auftrag selbst gebaut hat
+        a = next((y for y in _code_auftraege() if y["id"] == x["id"]), None)
+        if not a or rel not in (await _eg_geaendert(a))[1]:
+            return weg
+    if art != "text/html":
+        return Response(await asyncio.to_thread(f.read_bytes), media_type=art, headers=kopf)
+    t = _eg_seite(await asyncio.to_thread(f.read_text, "utf-8", "ignore"))
+    vor = _EG_ERSATZ + ("" if _re.search(r"<meta[^>]+viewport", t, _re.I) else '<meta name="viewport" content="width=device-width,initial-scale=1">')
+    m = _re.search(r"<head\b[^>]*>", t, _re.I) or _re.search(r"<html\b[^>]*>", t, _re.I) or _re.search(r"<!doctype[^>]*>", t, _re.I)
+    t = t[:m.end()] + vor + t[m.end():] if m else "<!doctype html><meta charset=utf-8>" + vor + t
+    return Response(t, media_type="text/html; charset=utf-8", headers=kopf)
+
+
+def _eg_ansicht(a: dict) -> dict:
+    """Auftrag fürs Fenster Programmieren: Termin als Text, ob es etwas anzusehen gibt."""
+    tm = a.get("termin")
+    seiten = any(str(x.get("kurz") or "").lower().rstrip(")“ ").endswith((".html", ".htm", ".php")) or _re.search(r"\.(?:html?|php)\b", str(x.get("kurz") or ""), _re.I) for x in a.get("schritte") or [])
+    return {**a, "ansehen": bool(seiten), **({"termin": {**tm, "text": f"{tm.get('was') or 'Stand'} {_eg_wann(tm['ts'])}"}} if tm else {}), **({"fehler": _eg_klartext(a["fehler"])} if a.get("fehler") else {})}
+
+
+@_tool("code_termin", "Programmieren: Liefertermin für einen Programmier-Auftrag. aktion setzen (wann = Zeitangabe wie „morgen um 13 Uhr“ oder „in 2 Stunden“, was = was geliefert wird)|zeigen|loeschen|ansehen "
+       "(öffnet, was der Auftrag bisher als Seite oder Spiel gebaut hat). Zum Termin meldet Jarvis von selbst den echten Stand. Versprich nie eine Lieferzeit, ohne sie hier einzutragen.",
+       {"aktion": ("text", True, "setzen|zeigen|loeschen|ansehen"), "wann": ("text", False, "Zeitangabe"), "was": ("text", False, "z. B. Test, Demo, Stand"),
+        "auftrag": ("text", False, "Nummer (1 = neuester), Name oder Stichwort")}, "normal", group="Programmieren")
+async def _t_code_termin(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "zeigen")
+    x = _code_auftrag_get(a.get("auftrag") or "")
+    if not x:
+        return {"fehler": "Diesen Programmier-Auftrag gibt es nicht. Ohne Auftrag kann ich keinen Termin zusagen."}
+    if akt.startswith(("loesch", "weg")):
+        return {"ok": True, "meldung": eg_termin_weg(x["id"])}
+    if akt.startswith("anseh"):
+        v = await eg_vorschau(x)
+        return {"ok": True, "meldung": f"„{v['titel']}“ ist offen.", "client": {"show": {"type": "web", "title": v["titel"], "url": v["url"]}}} if v.get("url") else {"ok": True, "meldung": v["grund"]}
+    if akt.startswith("setz"):
+        when, _r = eg_zeit(str(a.get("wann") or ""))
+        if not when or when <= _eg_jetzt():
+            return {"fehler": "Die Zeit habe ich nicht verstanden oder sie ist schon vorbei (z. B. „morgen um 13 Uhr“)."}
+        return {"ok": True, "meldung": eg_termin_setzen(x, when, str(a.get("was") or "")[:60], str(a.get("wann") or ""), str(ctx.get("dev") or "")) + " " + eg_auftrag_zeile({**x, "termin": None})}
+    return {"ok": True, "meldung": eg_auftrag_zeile(x)}
+
+
+# ---------------- Sprache ----------------
+_EG_NOCH = r"(?:(?:jetzt|gerade|denn|noch|schon|so|aktuell|momentan|im\s+moment|damit|bald|endlich|heute|eigentlich|inzwischen|mittlerweile|da|bitte)\s*)*"
+_EG_STAND = _re.compile(
+    r"^\W*(?:hey\s+|hallo\s+)?(?:jarvis\W+)?(?:und\s+|bitte\s+)?(?:"
+    r"(?:(?:aktueller|kurzer|der|dein)\s+)?(?:status|stand|zwischenstand|statusbericht|status-?\s?update|fortschritt)(?:\s+(?:der\s+dinge|bitte|jetzt|von\s+(?:allem|dir)))?"
+    r"|(?:wie|was)\s+ist\s+" + _EG_NOCH + r"(?:der|dein)\s+(?:aktuelle\s+)?(?:stand|status|fortschritt)(?:\s+der\s+dinge)?\s*" + _EG_NOCH +
+    r"|(?:gib|sag|zeig|nenn)\w*\s+mir\s+(?:bitte\s+)?(?:mal\s+)?(?:den|deinen|einen)\s+(?:aktuellen\s+|kurzen\s+)?(?:stand|status\w*|zwischenstand|fortschritt)(?:\s+der\s+dinge)?"
+    r"|wie\s+weit\s+bist\s+du\s*" + _EG_NOCH +
+    r"|was\s+machst\s+du\s+(?:gerade|jetzt|aktuell|momentan|im\s+moment)\s*" + _EG_NOCH +
+    r"|(?:woran|an\s+was)\s+(?:arbeitest|baust|programmierst|sitzt)\s+du\s*" + _EG_NOCH +
+    r"|was\s+l(?:ä|ae)uft\s+(?:gerade|bei\s+dir)\s*" + _EG_NOCH +
+    r"|(?:arbeitest|baust|programmierst)\s+du\s+(?:(?:noch|gerade|(?:ü|ue)berhaupt|jetzt|wirklich|da|daran|dran|noch\s+daran)\s*)+"
+    r"|bist\s+du\s+" + _EG_NOCH + r"(?:fertig|dran|am\s+(?:arbeiten|bauen|programmieren))"
+    r"|wann\s+bist\s+du\s+" + _EG_NOCH + r"fertig"
+    r"|wie\s+lange\s+(?:dauert\s+(?:es|das)|brauchst\s+du)\s+" + _EG_NOCH +
+    r")\W*$", _re.I)
+# Ohne Namen („Ist das fertig?“, „Wie lange noch?“): nur, wenn dieses Gerät gerade über einen Auftrag spricht oder ihn gegeben hat
+_EG_BEZUG = _re.compile(
+    r"^\W*(?:jarvis\W+)?(?:und\s+)?(?:(?:ist|sind)\s+(?:das|es|die|sie)\s+" + _EG_NOCH + r"(?:fertig|soweit)|wann\s+(?:ist|sind|wird)\s+(?:das|es)\s+" + _EG_NOCH + r"(?:fertig|soweit)|wie\s+lange\s+(?:dauert\s+(?:das|es)\s+)?noch"
+    r"|kommst\s+du\s+" + _EG_NOCH + r"(?:gut\s+)?voran|wie\s+viele\s+schritte\b.*|warum\s+dauert\s+(?:das|es)\s+.*|gibt\s+es\s+(?:probleme|schwierigkeiten|neuigkeiten|etwas\s+neues)|was\s+ist\s+(?:schief\s?gelaufen|los|passiert)"
+    r"|(?:wie\s+steht\s+es\s+um|was\s+ist\s+mit|was\s+macht)\s+(?:dem|das|deinem?)\s+(?:projekt|auftrag|spiel|programm)|hast\s+du\s+(?:das|es)\s+" + _EG_NOCH + r"(?:erledigt|gemacht|fertig|gebaut))\W*$", _re.I)
+_EG_ANTWORT = _re.compile(r"^\W*(?:jarvis\W+)?(?:hast\s+du\s+(?:meine|die)\s+(?:frage|bitte|nachricht)\s+(?:vergessen|gesehen|bekommen)|(?:bekomme|kriege)\s+ich\s+" + _EG_NOCH + r"(?:eine|keine)\s+antwort(?:\s+mehr)?"
+                          r"|du\s+hast\s+(?:mir\s+)?(?:noch\s+|immer\s+)*nicht\s+geantwortet|wo\s+bleibt\s+(?:die|deine|meine)\s+antwort|antwortest\s+du\s+" + _EG_NOCH + r")\W*$", _re.I)
+_EG_DATEIEN = _re.compile(r"^\W*(?:jarvis\W+)?(?:zeig\w*\s+(?:mir\s+)?(?:die|deine)\s+(?:code-?\s?)?(?:(?:ä|ae)nderungen|diffs?)|(?:welche|was\s+f(?:ü|ue)r)\s+dateien\s+hast\s+du\s+(?:ge(?:ä|ae)ndert|angelegt|angefasst|bearbeitet)|was\s+hast\s+du\s+(?:am\s+code\s+)?ge(?:ä|ae)ndert)\W*$", _re.I)
+_EG_ZEIG = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:(?:zeig\w*|(?:ö|oe)ffne\w*|starte?|gib)\s+(?:mir\s+)?(?:mal\s+|bitte\s+|jetzt\s+)*|(?:ich\s+(?:will|m(?:ö|oe)chte)|lass\s+mich|kann\s+ich)\s+(?:mir\s+)?)(.{2,80}?)"
+                       r"(?:\s+(?:an)?sehen|\s+(?:aus)?probieren|\s+testen|\s+spielen|\s+(?:ö|oe)ffnen)?\W*$", _re.I)
+_EG_ERGEBNIS = _re.compile(r"\b(?:das\s+|ein\s+|die\s+|was\s+)?(?:(?:zwischen)?ergebnis|vorschau|demo|testversion|(?:den\s+|einen\s+)test|prototyp\w*|was\s+(?:du\s+)?(?:schon|bisher)\s+(?:gebaut|fertig|da|hast)\b.*)", _re.I)
+
+
+def _eg_offener(dev: str = "") -> dict | None:
+    """Der Auftrag, um den es ohne Namen geht: zuletzt besprochen, sonst laufend, sonst der neueste offene."""
+    lst = [a for a in reversed(_code_auftraege()) if time.time() - float(a.get("ende") or a.get("start") or 0) < 14 * 86400]
+    aid, t = _eg_letzt.get(dev) or ("", 0)
+    if aid and time.time() - t < 1800 and (a := next((x for x in lst if x["id"] == aid), None)):
+        return a
+    return next((a for a in lst if a.get("status") == "laeuft"), None) or next((a for a in lst if a.get("status") in _LW_OFFEN + ("plan_wartet",)), None)
+
+
+def _eg_fremd(rest: str) -> list[str]:
+    """Wörter, die weder zum Weiterbauen noch zum Liefern gehören. Bleiben welche übrig, muss der Auftrag sie kennen."""
+    return [w for w in _pc_norm(rest).split() if w not in _LW_WORT and w not in _EG_FUELL and len(w) > 2 and not _re.fullmatch(_EG_SACHE, w) and not _re.match(r"(?:liefer|zeig|schick|gib|bring|brauch|will|moecht|bescheid)", w)]
+
+
+async def _eg_sprache(t: str, dev: str) -> dict | None:
+    def sag(s: str, **mehr) -> dict:
+        return {"handled": True, "say": s, "display": s, **mehr}
+    if _EG_STAND.match(t):
+        r = eg_stand(dev)
+        if r["leer"] and not _re.search(r"\b(?:status\w*|stand|fortschritt|zwischenstand|arbeitest|baust|programmierst|fertig)\b", t, _re.I):
+            return None   # „Was machst du gerade?“ ohne laufende Arbeit ist Geplauder
+        return {"handled": True, "say": r["say"], "display": r["display"]}
+    letzt = _eg_letzt.get(dev) or ("", 0.0)
+    im_gespraech = letzt[0] if time.time() - letzt[1] < 1800 else ""
+    if _EG_BEZUG.match(t):
+        x = next((a for a in reversed(_code_auftraege()) if a["id"] == im_gespraech or (a.get("status") == "laeuft" and a.get("dev") == dev)), None)
+        return sag(eg_auftrag_zeile(x)) if x else None
+    if _EG_ANTWORT.match(t):
+        o = [x for x in _ziel_offene().values() if x.get("dev") == dev]
+        return sag("Nicht vergessen: " + " ".join(f"„{' '.join(str(x.get('text') or '').split())[:80]}“ ist noch in Arbeit ({_eg_vor(x['t'])} gefragt)." for x in o[:3]) + " Die Antwort kommt hier in den Chat.") if o else None
+    if _EG_DATEIEN.match(t):
+        x = next((a for a in reversed(_code_auftraege()) if a["id"] == im_gespraech), None) or next(
+            (a for a in reversed(_code_auftraege()) if time.time() - float(a.get("ende") or time.time()) < 86400 and a.get("schritte")), None)
+        if x:
+            _root, d = await _eg_geaendert(x)
+            _eg_letzt[dev] = (x["id"], time.time())
+            if not d:
+                return sag(f"An „{_eg_name(x)}“ ist bisher nichts gespeichert. {eg_auftrag_zeile(x)}")
+            try:
+                diff = (await code_diff(x["projekt"]))["diff"]
+            except Exception:  # noqa: BLE001
+                diff = ""
+            return sag(f"„{_eg_name(x)}“: {len(d)} {'Datei' if len(d) == 1 else 'Dateien'} geändert: {', '.join(d[:8])}" + (" …" if len(d) > 8 else "."),
+                       **({"show": {"type": "text", "title": "Änderungen: " + _eg_name(x)[:40], "text": "```diff\n" + diff[:20000] + "\n```"}} if diff else {}))
+    if _EG_TERMINWEG.match(t) and any(a.get("termin") and not a["termin"].get("geliefert") for a in _code_auftraege()):
+        return sag(eg_termin_weg())
+    offen = _eg_offener(dev)
+    # „Warum erst morgen?“ / „Wann lieferst du?“: aus dem gespeicherten Termin, nicht erfunden
+    ziel = offen or {}
+    tm = ziel.get("termin") or {}
+    if (m := _EG_WARUM.match(t)) and tm and _EG_ZEIT.search(m.group(1)):
+        return sag((f"Weil du am {_dt.datetime.fromtimestamp(tm['gesagt'], _tz()).strftime('%d.%m. um %H:%M')} Uhr gesagt hast: „{tm['satz']}“. " if tm.get("satz") else "")
+                   + f"Eingetragen ist {_eg_wann(tm['ts'])} ({tm.get('was')}). Passt das nicht, sag einfach die richtige Zeit, zum Beispiel „nein, heute um 18 Uhr“.")
+    if _EG_WANN.match(t) and tm and not tm.get("geliefert") and (not _eg_fremd(_re.sub(r"\b(?:wann|lieferst|kommt|bekomme?|kriege?|zeigst|wird|welcher|gibt)\b", " ", t, flags=_re.I)) or _lw_treffer(t) is not None):
+        return sag(eg_auftrag_zeile(ziel))
+    # Zeitangabe: weiterbauen mit Liefertermin, nur Termin, oder Termin berichtigen
+    when, was, rest = _eg_liefer(t)
+    if when is not None and not t.rstrip().endswith("?"):
+        bauen = _lw_will_lokal(rest) or (bool(_LW_WEITER.search(rest)) and not _LW_NICHT.search(rest))
+        fremd = _eg_fremd(rest)
+        x = _lw_treffer(" ".join(fremd), _LW_OFFEN + ("laeuft",)) if fremd else offen
+        if x and (bauen or was) and x.get("status") not in ("fertig", "plan_wartet"):
+            if when <= _eg_jetzt():
+                return sag(f"Diese Zeit ist schon vorbei ({_fmt_when(when, _eg_jetzt())}). Wann soll ich „{_eg_name(x)}“ liefern?")
+            s = ""
+            if x["status"] != "laeuft" and (x["status"] != "frage" or x.get("bezahl_frage")):
+                s = _lw_weiter(x) + " "
+                x = _code_auftrag_get(x["id"]) or x
+            elif x["status"] == "frage":
+                s = f"Dafür brauche ich noch deine Antwort: {x.get('frage', '')[:200]} "
+            else:
+                s = f"Ich arbeite schon daran: {eg_auftrag_zeile({**x, 'termin': None})} "
+            return sag(s + eg_termin_setzen(x, when, was, t, dev))
+        aid, zt = _eg_letzt.get(dev) or ("", 0)
+        if not fremd and not bauen and not was and aid and time.time() - zt < 1800 and x and x["id"] == aid and (tm or x.get("status") == "laeuft"):
+            if when <= _eg_jetzt():
+                return sag(f"Diese Zeit ist schon vorbei ({_fmt_when(when, _eg_jetzt())}). Welche meinst du?")
+            return sag("Verstanden. " + eg_termin_setzen(x, when, "", t, dev))
+    # „Zeig mir das Spiel“: was der Auftrag wirklich gebaut hat
+    if (m := _EG_ZEIG.match(t)) and not t.rstrip().endswith("?") or (m and _re.match(r"^\W*(?:jarvis\W+)?kann\s+ich\b", t, _re.I)):
+        sache = m.group(1)
+        x = _lw_treffer(sache) or (offen or next((a for a in reversed(_code_auftraege()) if a.get("status") == "fertig" and time.time() - float(a.get("ende") or 0) < 7 * 86400), None)
+                                   if _EG_ERGEBNIS.search(sache) and not _eg_fremd(_re.sub(r"\b(?:ergebnis|vorschau|zwischenergebnis|testversion|bisher|gebaut|hast)\b", " ", sache, flags=_re.I)) else None)
+        if x and not _re.search(r"\b(?:(?:ä|ae)nderungen|code|diff|plan|fenster|datei\w*|bild\w*|foto\w*|video\w*)\b", sache, _re.I):
+            v = await eg_vorschau(x)
+            if dev:
+                _eg_letzt[dev] = (x["id"], time.time())
+            if v.get("url"):
+                s = ("" if x.get("status") == "fertig" else "Noch nicht fertig, aber das ist schon da. ") + f"Ich öffne „{v['titel']}“." + (" Der Teil, der auf dem Webserver läuft (PHP), fehlt in der Vorschau." if v.get("php") else "")
+                return sag(s, show={"type": "web", "title": v["titel"], "url": v["url"]})
+            if any(_wk_gemeint(t, p["meta"]) for p in _plugins.values() if p.get("mod") and not p.get("error")):
+                return None   # dafür gibt es eine eigene Funktion mit Fenster
+            return sag(eg_auftrag_zeile(x) + " " + v["grund"])
+    return None
+
+
+_eg_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Stand, Liefertermine und Ansehen zuerst, aus gespeicherten Daten
+    t = " ".join(str(text or "").split())
+    if PREFS_UPSTREAM or IS_PC or dev == "discord" or not t or len(t) > 300 or _listen_active(dev) or _pending.get(dev):
+        return await _eg_prev_phase2(text, dev)
+    tok = _EG_DEV.set(dev)
+    try:
+        try:
+            r = await _eg_sprache(t, dev)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Stand] Sprache: {exc!r}"[:300], flush=True)
+            r = None
+        return r or await _eg_prev_phase2(text, dev)
+    finally:
+        _EG_DEV.reset(tok)
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+# ---------------- Versprechen, erfundener Stand und Texte (Wahrheitsprüfung, Teil 2) ----------------
+# Teil 1 (_wahr_art) kannte „Ich arbeite daran“, aber nicht „Zu 80 % fertig“, „Morgen liefere ich“, „Ich habe es getestet“ oder „Einen Moment, ich suche“.
+# Und er strich in Geschichten, Briefen und Bewerbungen Sätze wie „Ich habe das Tor geöffnet“, weil er sie für Aussagen von Jarvis hielt.
+_EG_TEXTBITTE = _re.compile(
+    r"\b(?:schreib\w*|formulier\w*|verfass\w*|dichte|reim\w*|erz(?:ä|ae)hl\w*|erfind\w*|(?:ü|ue)bersetz\w*|antworte?\s+(?!mir\b|mit\b|auf\s+deutsch|kurz|nur|bitte)\w+|entwirf|korrigier\w*|umschreib\w*)\b"
+    r"|\b(?:mach|erstell|bau|gib|brauche?)\w*\b[^.!?\n]{0,50}\b(?:gedicht|geschichte|brief|bewerbung|anschreiben|rede|dialog|songtext|liedtext|m(?:ä|ae)rchen|gl(?:ü|ue)ckwunsch\w*|text)\b", _re.I)
+_EG_KEINTEXT = _re.compile(r"\b(?:schreib\w*|trag\w*|setz\w*)\b[^.!?\n]{0,60}\b(?:auf\s+(?:die|meine|den)|in\s+(?:den|die|das|meinen?|meine)\s+(?:kalender|liste|notiz\w*|datei|einkauf\w*))|\bcode\b|\bskript\b|\bprogramm\b", _re.I)
+_EG_FEILEN = _re.compile(r"^\W*(?:(?:und|jetzt|bitte|mach\w*|es|das|den|text|ihn|sie|noch|etwas|ein|bisschen|viel|weniger|mehr|gern|nochmal|schreib\w*)\s+)*"
+                         r"(?:k(?:ü|ue)rzer|l(?:ä|ae)nger|weiter|anders|lustiger|ernster|sachlicher|h(?:ö|oe)flicher|freundlicher|dramatischer|spannender|pers(?:ö|oe)nlicher|einfacher|umschreiben|neu|fortsetz\w*|gef(?:ü|ue)hl\w*)\b", _re.I)
+_EG_TEXT_JETZT: contextvars.ContextVar[bool] = contextvars.ContextVar("eg_text_jetzt", default=False)
+# In einem Text zählt nur noch, was Jarvis über den Text selbst behauptet
+_EG_TEXTTAT = _re.compile(r"\bich\s+habe?\b[^.!?\n]{0,40}\b(?:den\s+(?:text|brief)|die\s+(?:nachricht|geschichte|bewerbung|datei|e-?mail)|das\s+(?:gedicht|dokument))\b[^.!?\n]{0,60}\b"
+                          r"(?:(?:ab)?ge(?:schickt|sendet)|ver(?:schickt|sendet)|gespeichert|hochgeladen)\b", _re.I)
+_EG_KOENNEN = _re.compile(r"\b(?:was\s+(?:alles\s+)?(?:kannst|machst|tust)\s+du|was\s+(?:sind|ist)\s+deine?|deine\s+(?:aufgaben|funktionen|f(?:ä|ae)higkeiten)|wobei\s+(?:kannst|hilfst)|wer\s+bist\s+du|wie\s+(?:arbeitest|funktionierst)\s+du)\b", _re.I)
+_EG_ZAHL = _re.compile(r"\b(?:zu|bei|etwa|rund|ca\.?|ungef(?:ä|ae)hr)\s+\d{1,3}\s?(?:%|prozent)(?=\W|$)[^.!?\n]{0,40}\b(?:fertig|erledigt|geschafft|abgeschlossen|umgesetzt)|\b\d{1,3}\s?(?:%|prozent)\s+(?:fertig|erledigt|geschafft|abgeschlossen)\b"
+                       r"|\bich\s+(?:brauche|ben(?:ö|oe)tige)\s+(?:noch|daf(?:ü|ue)r|dazu)\b[^.!?\n]{0,30}\b(?:minuten?|stunden?|tage?)\b", _re.I)
+_EG_ZEITWORT = (r"(?:in\s+(?:etwa\s+|ca\.?\s+|rund\s+)?(?:\d+|einer|ein(?:em)?\s+paar|wenigen|k(?:ü|ue)rze)\b|morgen\b|(?:ü|ue)bermorgen\b|heute\s+(?:abend|nacht|nachmittag|noch)|um\s+\d|bis\s+(?:\d|morgen|heute|sp(?:ä|ae)testens)|sp(?:ä|ae)ter\b|bald\b|sobald\b|sofort\s+wenn)")
+_EG_LIEFERT = r"(?:liefere|schicke|sende|erinnere|informiere|benachrichtige|zeige|pr(?:ä|ae)sentiere|melde|(?:ü|ue)bergebe)"
+_EG_VERSPRICHT = _re.compile(r"\bich\s+" + _EG_LIEFERT + r"\b[^.!?\n]{0,90}" + _EG_ZEITWORT + "|" + _EG_ZEITWORT + r"[^.!?\n]{0,50}\b" + _EG_LIEFERT + r"\s+ich\b"
+                             r"|\b(?:ich\s+werde|werde\s+ich)\b[^.!?\n]{0,120}\b(?:erinnern|liefern|informieren|benachrichtigen|bescheid\s+(?:geben|sagen)|melden|schicken|zusenden|fertigstellen)\b", _re.I)
+_EG_GETESTET = _re.compile(r"\b(?:ich\s+habe?|habe\s+ich|wurde|ist)\b[^.!?\n]{0,80}\b(?:getestet|durchgetestet|kompiliert|ausprobiert)\b", _re.I)
+_EG_IMHINTERGRUND = _re.compile(r"\bim\s+hintergrund\s+(?:l(?:ä|ae)uft|laufen|arbeite\w*|baue?|entsteht)\b|\bwird\s+(?:gerade|jetzt|derzeit|aktuell|nun)\b[^.!?\n]{0,60}\b(?:kompiliert|programmiert|gerendert|generiert|gebaut|erstellt|entwickelt)\b", _re.I)
+_EG_PASSIV = _re.compile(r"\b(?:e-?mails?|nachricht(?:en)?|termine?|erinnerung(?:en)?|dateien?|auftrag|bestellung|backup|liste)\b[^.!?\n]{0,60}\b(?:wurden?|ist|sind)\b[^.!?\n]{0,50}\b(?:(?:ab)?geschickt|verschickt|versendet|gesendet|"
+                         r"eingetragen|gespeichert|gel(?:ö|oe)scht|erstellt|angelegt|hochgeladen|aufgegeben)\s*(?:[.!,]|$)", _re.I)
+
+
+def eg_text_bitte(msgs: list[dict]) -> bool:
+    """Soll gerade ein Text entstehen (Geschichte, Brief, Übersetzung)? Auch „Mach es länger“ danach."""
+    fragen = [str(m.get("content") or "")[:1500] for m in msgs or [] if isinstance(m, dict) and m.get("role") == "user"][-4:]
+    for k, t in enumerate(reversed(fragen)):
+        if _EG_TEXTBITTE.search(t):
+            return not _EG_KEINTEXT.search(t)
+        if not (len(t) < 140 and _EG_FEILEN.match(t)):
+            return False
+    return False
+
+
+_eg_prev_wahr_art = _wahr_art
+
+
+def _wahr_art(satz: str, asked: str = "") -> str:  # noqa: F811
+    asked = asked or ""
+    if _EG_TEXT_JETZT.get() or eg_text_bitte([{"role": "user", "content": asked}]):
+        return "tat" if _EG_TEXTTAT.search(satz or "") and not _WA_KEINE.search(satz) else ""
+    art = _eg_prev_wahr_art(satz, asked)
+    if art in ("lauf", "stand") and _EG_KOENNEN.search(asked):
+        return ""   # „Ich erinnere dich an Termine“ zählt auf, was er kann
+    if art:
+        return art
+    s = _re.sub(r"`[^`]*`|„[^“”\"]*[“”\"]|\"[^\"\n]*\"", " x ", satz or "").strip()
+    if not s or s.endswith("?") or _WA_KEINE.search(s) or _EG_KOENNEN.search(asked):
+        return ""
+    auftrag = bool(_WA_AUFTRAG.search(asked) or _WA_FRAGT.search(asked))
+    if _EG_GETESTET.search(s) and _re.search(r"\bich\b", s, _re.I):
+        return "tat"
+    if _EG_ZAHL.search(s) and auftrag:
+        return "zahl"
+    if _EG_VERSPRICHT.search(s) or _EG_IMHINTERGRUND.search(s) and (_WA_AUFTRAG.search(asked) or _WA_ARBEIT.search(s) or _re.search(r"\bder\s+bau\b", s, _re.I)):
+        return "lauf"
+    if _EG_PASSIV.search(s) and asked.strip() and not asked.rstrip().endswith("?") and not _re.match(r"\W*(?:was|wann|wer|wo|wie|warum|welche\w*|ist|sind|hast|hat|wurde)\b", asked, _re.I):
+        return "tat"
+    return ""
+
+
+_eg_prev_wahr_beleg = _wahr_beleg
+
+
+def _wahr_beleg(art: str, log: list, asked: str, seit: float, dev: str) -> bool:  # noqa: F811
+    if art == "zahl":   # eine Zahl zum Fortschritt gilt nur, wenn gerade nachgesehen wurde
+        return any(x["ok"] for x in log or [])
+    return _eg_prev_wahr_beleg(art, log, asked, seit, dev)
+
+
+_eg_prev_wahr_text = wahr_text
+
+
+def wahr_text(text: str, asked: str = "", dev: str = "?", log: list | None = None, seit: float | None = None) -> str:  # noqa: F811
+    neu = _eg_prev_wahr_text(text, asked, dev, log, seit)
+    if neu != text and WAHR_NICHTS in neu and "Der Grund:" not in neu and _re.search(r"\b(?:bau|programmier|erstell|entwick|optimier|verbesser|such|liefer)\w*", asked or "", _re.I) and not str(asked).rstrip().endswith("?"):
+        neu += " Sag „Versuch es neu“, dann gehe ich es noch einmal an."
+    return neu
+
+
+# Nur angekündigt („Einen Moment, ich suche das heraus.“) und dann Schluss: Danach kam nie etwas
+_EG_ANKUENDIGUNG = _re.compile(
+    r"\b(?:einen?\s+(?:kleinen\s+)?(?:moment|augenblick)|bitte\s+(?:warte\w*|hab\w*\s+(?:etwas\s+)?geduld)|(?:etwas|ein\s+wenig)\s+geduld|gleich\s+geht\s+es\s+los)\b"
+    r"|^\W*(?:(?:gut|alles\s+klar|verstanden|okay|ok|gerne?|nat(?:ü|ue)rlich|sir)\W+)*(?:dann\s+)?(?:ich\s+(?:werde|suche|erstelle|baue|programmiere|schreibe|analysiere|pr(?:ü|ue)fe|schaue|recherchiere|bereite|sammle|beginne|fange|mache(?!\s+mir)|entwickle|optimiere|(?:ü|ue)berarbeite)"
+    r"|(?:werde|suche|erstelle|baue|programmiere|schreibe|analysiere|pr(?:ü|ue)fe|schaue|recherchiere|bereite|sammle|beginne|fange|mache|entwickle|optimiere|(?:ü|ue)berarbeite)\s+ich)\b[^.!?\n]*[.…:!]*\W*$", _re.I)
+
+
+def eg_vertroestet(text: str) -> bool:
+    """Endet die Antwort mit einer Ankündigung, statt etwas zu liefern?"""
+    t = str(text or "").strip()
+    if not t or _EG_TEXT_JETZT.get() or len(t) > 420 or "```" in t or t.startswith("{") or _re.search(r"(?m)^\s*(?:[-*•]|\d+[.)])\s|https?://", t):
+        return False
+    s = [x.strip() for x in _wahr_saetze(t) if x.strip()]
+    return len(s) <= 4 and bool(_EG_ANKUENDIGUNG.search(s[-1])) and not _re.search(r"\b(?:wenn|falls|sobald\s+du|sag|soll\s+ich)\b", s[-1], _re.I)
+
+
+EG_UNFERTIG = "Fertig ist es noch nicht. Sag „Versuch es neu“, dann gehe ich es noch einmal an."
+
+
+def eg_ende(text: str) -> str:
+    """Letzte Sicherung auf Wegen ohne Werkzeuge: eine leere Ankündigung bleibt nicht unkommentiert stehen."""
+    return str(text).rstrip() + " " + EG_UNFERTIG if not PREFS_UPSTREAM and eg_vertroestet(text) else text
+
+
+_eg_prev_ziel_folge = ziel_folge
+_EG_DANN_TU_ES = _re.compile(r"^\W*(?:(?:ja|dann|okay|ok|gut|bitte|jetzt|jarvis)\W+)*(?:mach|tu|setz|leg|fang|bau|erledig|starte?)\w*\s*(?:(?:es|das|bitte|jetzt|endlich|doch|mal|schon|um|los|an|gleich|sofort|fertig)\s*)*[\s.!]*$", _re.I)
+
+
+def ziel_folge(text: str, davor: list[dict]) -> dict:  # noqa: F811 - „Dann mach es jetzt“ nach „noch nicht passiert“ heißt: noch einmal
+    f = _eg_prev_ziel_folge(text, davor)
+    letzte = str((davor or [{}])[-1].get("content") or "")
+    if not f.get("neu") and len(text or "") <= 70 and (WAHR_NICHTS in letzte or EG_UNFERTIG in letzte) and _EG_DANN_TU_ES.match(" ".join((text or "").split())):
+        return _eg_prev_ziel_folge("Versuche es neu", davor)
+    return f
+
+
+_eg_prev_abnahme = ziel_abnahme
+
+
+async def ziel_abnahme(frage: str, antwort: str) -> str:  # noqa: F811
+    fehlt = await _eg_prev_abnahme(frage, antwort)
+    if not fehlt and not PREFS_UPSTREAM and eg_vertroestet(antwort):
+        return ("ERGEBNIS FEHLT (von Jarvis selbst, nicht vom Nutzer): Du hast nur angekündigt, was du tun willst. Nach deiner Antwort passiert nichts mehr von selbst. "
+                "Tu es jetzt mit den passenden Werkzeugen und liefere das fertige Ergebnis. Geht das nicht, sag in einem Satz, woran es liegt.")
+    return fehlt
+
+
+_eg_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811 - Texte erkennen, leere Ankündigungen nicht so stehen lassen
+    _EG_TEXT_JETZT.set(eg_text_bitte(convo))
+    async for ev in _eg_prev_agent_events(convo, ctx, stream):
+        if ev.get("t") == "done" and not ev.get("confirm") and not PREFS_UPSTREAM and eg_vertroestet(ev.get("text")) \
+                and not any(x.get("ok") and not x.get("lesend") for x in ctx.get("_wahr_log") or []):
+            ev = {**ev, "text": eg_ende(ev["text"]), "replace": True}
+        yield ev
 
 
 if __name__ == "__main__":

@@ -939,6 +939,14 @@ gefährlichen Befehlen fallen weg. Aus mit `JARVIS_ECC=0` (nicht installieren) o
   Neues tut, auch über Neustarts hinweg. Ist die Grenze mit einer Bezahl-KI erreicht, übernimmt das lokale Modell von selbst.
   „Dann soll sie auf lokale KIs ausweichen“ oder „Bau das RPG weiter“ setzt einen liegengebliebenen Auftrag fort, am Ende kommt der
   Pull Request. „Wie ist der Stand zum RPG-Spiel?“ nennt den echten Stand des Auftrags.
+- **Stand:** „Status“, „Was machst du gerade?“ oder „Wie weit bist du?“ antwortet sofort aus den gespeicherten Aufträgen und Gedanken, mit Prozent
+  und Restzeit, wo es dafür eine Grundlage gibt. Danach meinen „Wie lange noch?“ und „Ist das fertig?“ denselben Auftrag.
+- **Liefertermin:** „Bau lokal weiter und liefer mir in 2 Stunden einen Test“ baut weiter und merkt sich die Zeit. Dann kommt der echte Stand
+  in den Chat und aufs Handy, auch wenn es noch nicht fertig ist. Ändern: „Nein, morgen um 13 Uhr“. Löschen: „Lösch den Liefertermin“ oder im Fenster.
+- **Von selbst weiter:** Antwortet das lokale Modell nicht, versucht Jarvis es mehrmals mit weniger Text. Hilft das nicht, macht er nach 5 Minuten
+  bis 8 Stunden von selbst weiter und sagt, wann. Bleibt die Frage nach der Bezahl-KI 2 Stunden offen, geht es kostenlos lokal weiter.
+- **Ansehen:** „Zeig mir das Ergebnis“ oder der Knopf **Ansehen** öffnet, was der Auftrag als Webseite oder Spiel gebaut hat, in einem
+  abgeschotteten Fenster (auch am Handy). PHP läuft dort nicht, davon ist nur der sichtbare Teil zu sehen.
 - **Parallel:** Knopf **Parallel** oder ein zweiter Auftrag im selben Projekt läuft in eigenem Worktree, ohne den ersten zu stören.
 - **Projekt-Wissen:** `.claude/rules/*.md` (mit `paths:` nur für passende Dateien), `.claude/skills/<name>/SKILL.md`,
   `.claude/commands/<name>.md` als Slash-Befehl („/fix datei.py“, `$ARGUMENTS`), `@datei` im Auftrag gibt die Datei gleich mit.
