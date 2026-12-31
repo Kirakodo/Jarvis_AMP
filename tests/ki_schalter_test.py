@@ -284,9 +284,36 @@ async def main():
     h.IS_PC = False
 
     # Meldung bei HTTP 429 nennt den gefragten Anbieter (Sven 31.12.2026: bei OpenAI stand „Google meldet“)
-    check(h.ki_limit_text("openai").startswith("OpenAI meldet") and "Google" not in h.ki_limit_text("openai"), "Limit-Meldung bei OpenAI nennt OpenAI")
-    check(h.ki_limit_text("gemini").startswith("Google meldet") and "AI Studio" in h.ki_limit_text("gemini"), "Limit-Meldung bei Gemini bleibt bei Google")
+    lim, leer = h.ki_limit_text("openai", "HTTP 429: Rate limit reached"), h.ki_limit_text("openai", "HTTP 429: You exceeded your current quota, please check your plan and billing details.")
+    check("OpenAI meldet" in lim and "Google" not in lim and "Limit" in lim, "Limit-Meldung bei OpenAI nennt OpenAI")
+    check("Google meldet" in h.ki_limit_text("gemini") and "AI Studio" in h.ki_limit_text("gemini"), "Limit-Meldung bei Gemini bleibt bei Google")
     check(all("Google" not in h.ki_limit_text(p) for p in h.AI_PRESETS if p != "gemini"), "kein anderer Anbieter nennt Google")
+    check("kein Guthaben" in leer and "platform.openai.com" in leer and leer.startswith("Schlüssel gilt"), "leeres Guthaben wird als solches gemeldet")
+    check(all(len(h.ki_limit_text(p, x)) <= 200 for p in list(h.AI_PRESETS) + ["?"] for x in ("", "insufficient_quota")), "Limit-Meldungen passen in 200 Zeichen")
+
+    # Testen geht auch ohne Guthaben (Sven 31.12.2026): der Anbieter erkennt den Schlüssel, der Test besteht mit Hinweis
+    alt_m, alt_c, alt_s = h._ai_models, h._kis_prev_call, h._secrets_load()
+    h._secrets_save({**alt_s, "ai_openai_key": "sk-" + "t" * 40, "ai_openai_model": "gpt-test"})
+
+    async def _m(conf):
+        return ["gpt-test"]
+
+    def _aufruf(fehler):
+        async def _c(conf, messages, max_tokens, temperature, timeout):
+            h._ai_last_error[conf["provider"]] = fehler
+            return None
+        return _c
+    h._ai_models = _m
+    h._kis_prev_call = _aufruf("HTTP 429: You exceeded your current quota, please check your plan and billing details.")
+    r = await h.ki_key_test("openai")
+    check(r["ok"] and r.get("hinweis") and "kein Guthaben" in r["msg"], "Test besteht ohne Guthaben, mit Hinweis")
+    st = [x for x in await h.kik_stand() if x["anbieter"] == "openai"]
+    check(st and st[0]["ok"] and "kein Guthaben" in st[0]["text"], "devsven.de bekommt „gilt, kein Guthaben“ statt eines Fehlers")
+    h._kis_prev_call = _aufruf("HTTP 401: Incorrect API key provided")
+    r = await h.ki_key_test("openai")
+    check(not r["ok"], "ein falscher Schlüssel fällt weiter durch")
+    h._ai_models, h._kis_prev_call = alt_m, alt_c
+    h._secrets_save(alt_s)
 
 
 asyncio.run(main())
