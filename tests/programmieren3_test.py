@@ -180,6 +180,17 @@ async def main():
     (root / "pkg" / "kaputt.py").write_text("from pkg.b import erfunden\n", "utf-8")
     check("erfunden" in await h._code_syntax("", "pkg/kaputt.py"), "Erfundener Import-Name erkannt")
     (root / "pkg" / "kaputt.py").unlink()
+    js = root / "doppelt.js"
+    js.write_text("const knopf = document.getElementById('a');\nlet punkte = 0;\nfunction los() {\n    const knopf = 1;\n    return knopf;\n}\nconst knopf = document.getElementById('a');\nconst punkte = 5;\n", "utf-8")
+    s = h._code_js_aufraeumen(root, "doppelt.js")
+    t = js.read_text("utf-8")
+    check("knopf" in s and t.count("const knopf = document") == 1 and "    const knopf = 1;" in t and "const punkte = 5;" in t, f"Eine wortgleiche zweite Zeile fällt weg, der Rest bleibt: {t}")
+    if h.shutil.which("node"):
+        s = await h._code_syntax("", "doppelt.js")
+        check("punkte steht schon in Zeile 2 und noch einmal in Zeile 7" in s, f"Doppelte Namen werden mit Zeilen genannt: {s}")
+    js.write_text("const a = 1;\nconst b = `x\nconst a = 1;\n`;\n", "utf-8")
+    check(not h._code_js_aufraeumen(root, "doppelt.js"), "In mehrzeiligen Texten wird nichts entfernt")
+    js.unlink()
     diff = ("diff --git a/tests/x_test.py b/tests/x_test.py\n--- a/tests/x_test.py\n+++ b/tests/x_test.py\n@@ -1,2 +1,2 @@\n"
             "-    assert f(1) == 2\n+    pass\n+@pytest.mark.skip\ndiff --git a/conftest.py b/conftest.py\n--- a/conftest.py\n+++ b/conftest.py\n"
             "+def pytest_collection_modifyitems(items):\n")

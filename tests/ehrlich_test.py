@@ -585,6 +585,7 @@ async def main():
     check("vogel-seite" in (await frag("Welche Projekte hast du?") or ""), "Projekte werden aufgezählt")
     # Rückmeldung direkt nach dem Spielen, ohne den Namen zu nennen
     for q, start in (("Mach das Spiel schwerer", "Ändere"), ("Füge einen Ton hinzu", "Ändere"), ("Beim Tippen passiert nichts", "Fehler"), ("Man kann nicht nach links laufen", "Fehler"), ("Ich hätte gern mehr Gegner", "Ändere"),
+                     ("Mach ein Minispiel rein", "Ändere"), ("Mach mir ein Spiel für den Kindergeburtstag", ""), ("Mach mir eine App für den Garten", ""),
                      ("Ich hätte gern einen Tee", ""), ("Man kann nie wissen", ""), ("Ich will ein Bild von einem Hund", ""), ("Gib mir die Punkte der Liga", "")):
         h._kv_set("code_auftraege", [vogel])
         h._eg_letzt[DEV] = ("cv", time.time())
@@ -1427,6 +1428,16 @@ async def main():
         ok = w.day == n.day == 1 if z[1] else w.weekday() == n.weekday() == z[2] and (n.year * 12 + n.month) - (w.year * 12 + w.month) == 1 and (w.day > 21 if z[0] == "o:0:4" else 8 <= w.day <= 14 and 8 <= n.day <= 14)
         check(x["r"] == z[0] and ok and w.hour == n.hour, f"„{q}“: {s} danach {n:%d.%m.%Y %H:%M}")
         h._q("UPDATE items SET state='cancelled'")
+    await frag("Erinner mich morgen um 9 an den Müll")
+    s = await frag("Und übermorgen auch") or ""
+    z = sorted(i["due"] for i in offen())
+    check("Müll" in s and len(z) == 2 and dt.datetime.fromtimestamp(z[1], tz).hour == 9 and (dt.datetime.fromtimestamp(z[1], tz).date() - dt.datetime.fromtimestamp(z[0], tz).date()).days == 1, f"„Und übermorgen auch“ stellt dasselbe noch einmal: {s}")
+    s = await frag("Und morgen auch") or ""
+    check("schon gestellt" in s and len(offen()) == 2, f"Nichts wird doppelt gestellt: {s}")
+    s = await frag("Was ist alles gestellt?") or ""
+    check(s.count("Müll") == 2, f"„Was ist alles gestellt?“ zählt alles auf: {s}")
+    check(await frag("Morgen wird es auch kalt") != s and len(offen()) == 2, "Ein Erzählsatz stellt nichts")
+    h._q("UPDATE items SET state='cancelled'")
     h._ask(DEV, "mem_forget", {"ids": []}, "Soll ich das vergessen?")
     await frag("Weck mich morgen um 8")
     s = await frag("um 7") or ""
