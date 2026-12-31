@@ -5248,10 +5248,34 @@ _eg_gesagt: dict[str, tuple[str, float]] = {}   # Gerät -> letzte feste Antwort
 @app.post("/j/intent")
 async def intent(request: Request):
     """Feste Sprachbefehle. Merkt sich die Antwort für „Sag das nochmal“."""
-    r = await _intent_antwort(request)
+    offen = _pending.get(_device_id(request))
+    wann = (offen or {}).get("ts")
+    rk = None if PREFS_UPSTREAM or _device_id(request) == "?" else await rk_vor(request, _device_id(request), bool(offen) and eg_frage_offen(_device_id(request)))
+    if isinstance(rk, JSONResponse):
+        return rk
+    try:
+        r = await _intent_antwort(request)
+    except BaseException:
+        if rk:
+            _rk_jetzt.set(None)
+        raise
+    if rk:
+        try:
+            rk_nach(rk)
+        except Exception as exc:  # noqa: BLE001 - Merken fürs Rückgängigmachen darf nie eine Antwort kosten
+            print(f"Rückgängig merken: {exc!r}", flush=True)
     if not PREFS_UPSTREAM and isinstance(r, JSONResponse) and (dev := _device_id(request)) != "?":
         try:
-            s = str(_json.loads(r.body).get("say") or "").strip()
+            if offen and offen.get("question") and _pending.get(dev) is offen and offen.get("ts") == wann and _json.loads(r.body).get("handled"):
+                q = str((await request.json()).get("text") or "").strip()
+                if not q.endswith("?") and not _YES.search(q.lower()) and not _NO.search(q.lower()) and not _re.match(r"^\W*(?:jarvis\W+)?(?:was|wer|wie|wo|wann|welche\w*|warum|zeig\w*)\b", q, _re.I):
+                    _pending.pop(dev, None)   # Ein neuer Auftrag ist erledigt: ein „Ja“ oder „Doch nicht“ danach meint nicht mehr die alte Frage
+            voll = _json.loads(r.body)
+            if [k for k, v in voll.items() if v] == ["handled"]:   # nie einfach schweigen: sonst wirkt Jarvis kaputt
+                voll["say"] = voll["display"] = f"Dazu kam gerade kein Ergebnis zurück, {USER_TITLE}. Sag es bitte noch einmal oder etwas anders."
+                print(f"[Intent] leere Antwort auf: {str((_eu_letzt.get(dev) or ('?',))[0])[:80]}", flush=True)
+                r = JSONResponse(voll)
+            s = str(voll.get("say") or "").strip()
             if s:
                 _eg_gesagt[dev] = (s[:3000], time.time())
                 if s.startswith("Welchen Eintrag meinst du?") or " finde ich nicht. Geplant: " in s[:80]:
@@ -7525,7 +7549,10 @@ async def news_items(force: bool = False) -> list[dict]:
             if k not in seen:
                 seen.add(k)
                 uniq.append(it)
-        _news.update(t=time.time(), items=uniq[:150], errors=errs)
+        if uniq or not errs:
+            _news.update(t=time.time(), items=uniq[:150], errors=errs)
+        else:   # kein Internet: Meldungen von vorhin behalten und in einer Minute noch einmal versuchen
+            _news.update(t=time.time() - 840, errors=errs)
     topics = _news_topics(s)
     for it in _news["items"]:
         hay = (it["title"] + " " + it.get("summary", "")).lower()
@@ -7555,11 +7582,15 @@ async def news_summary(force: bool = False) -> str:
     if not items:
         return ""
     lines = "\n".join(f"- [{', '.join(i.get('topics') or ['Allgemein'])}] {i['title']}: {i.get('summary', '')[:160]}" for i in items[:30])
-    res = await ai_chat([
-        {"role": "system", "content": f"Du bist J.A.R.V.I.S., ein höflicher britischer KI-Butler, Deutsch, Anrede '{USER_TITLE}'. "
-                                      "Fasse die Nachrichten zum Vorlesen zusammen: nach Themen gruppiert, höchstens 8 Sätze, "
-                                      "keine Listen, kein Markdown, nur das Wichtigste, sachlich mit einem Hauch trockenem Humor."},
-        {"role": "user", "content": lines}], max_tokens=450, temperature=0.5, timeout=40)
+    try:
+        res = await ai_chat([
+            {"role": "system", "content": f"Du bist J.A.R.V.I.S., ein höflicher britischer KI-Butler, Deutsch, Anrede '{USER_TITLE}'. "
+                                          "Fasse die Nachrichten zum Vorlesen zusammen: nach Themen gruppiert, höchstens 8 Sätze, "
+                                          "keine Listen, kein Markdown, nur das Wichtigste, sachlich mit einem Hauch trockenem Humor."},
+            {"role": "user", "content": lines}], max_tokens=450, temperature=0.5, timeout=40)
+    except Exception as exc:  # noqa: BLE001 - ohne KI gibt es wenigstens die Schlagzeilen
+        print(f"[Nachrichten] {exc!r}", flush=True)
+        res = {}
     txt = " ".join((res.get("text") or "").split())
     if txt:
         _news.update(summary=txt, sum_t=time.time())
@@ -9548,7 +9579,8 @@ async def phase2_intent(text: str, dev: str) -> dict | None:
         return {"handled": True, "briefing": True, "say": ""}
     if _re.search(r"\b(nachrichten|schlagzeilen|news|was gibt es neues|was gibt's neues|was ist los in der welt)\b", low) and not _re.search(r"\b(mail|e-mail|whatsapp|postfach)\b", low):
         if not _SEARCH_EXPLICIT.search(low) and not _re.search(r"\büber\b|\bzu\b", low) and not tx_fremde_nachrichten(low):
-            return {"handled": True, "say": await news_summary()}
+            return {"handled": True, "say": await news_summary() or (f"Ich erreiche die Nachrichtenseiten gerade nicht, {USER_TITLE}. In einer Minute versuche ich es wieder, frag dann einfach noch einmal."
+                                                                     if _news["errors"] else f"Es gibt gerade keine neuen Meldungen, {USER_TITLE}.")}
     for fn in (_mail_intent, _calendar_intent, _ha_intent):
         r = await fn(text, low, dev)
         if r:
@@ -32748,8 +32780,8 @@ async def _nf_intent(text: str, low: str, dev: str) -> dict | None:
         rows = _q("SELECT name, ts FROM files ORDER BY ts DESC LIMIT 8")
         return say(("Die neuesten: " + ", ".join(f"{r['name']} ({_nf_ago(r['ts'])})" for r in rows) + ".") if rows else "Ich habe noch keine Dokumente.")
     if _NF_LOG.search(low):
-        rows = _q("SELECT ts, tool, decision FROM tool_log ORDER BY id DESC LIMIT 6")
-        return say(("Zuletzt: " + "; ".join(f"{_nf_ago(r['ts'])} {r['tool']} ({r['decision']})" for r in rows) + ".") if rows else eg_zuletzt(dev))
+        rows = _q("SELECT ts, tool, decision FROM tool_log WHERE decision!='unbekannt' ORDER BY id DESC LIMIT 6")
+        return say(("Zuletzt: " + "; ".join(f"{_nf_ago(r['ts'])} {eg_tat_wort(r['tool'], r['decision'])}" for r in rows) + ".") if rows and (_eg_getan.get(dev) or {}).get("t", 0) < rows[0]["ts"] else eg_zuletzt(dev))
     if _NF_HA_SYS.search(low):
         r = await _t_geraet_werte({"geraet": "Home Assistant"}, {"dev": dev})
         return say(r.get("fehler") or r["text"])
@@ -146664,6 +146696,13 @@ def eg_punkte(text: str) -> list[str]:
     return out[:30]
 
 
+def eg_tat_wort(tool: str, wie: str) -> str:
+    """Werkzeug aus dem Protokoll in Worten: „Routine „Guten Morgen““ statt „routine:Guten Morgen (ok)“."""
+    d = _re.split(r"\.\s|\s\(|:|\s[–-]\s|;", str((TOOLS.get(tool) or {}).get("desc") or ""))[0].strip(" .")
+    w = f"Routine „{tool[8:]}“" if tool.startswith("routine:") else d if 3 < len(d) <= 80 else tool.replace("_", " ")
+    return w + {"ok": "", "bestätigt": "", "fehler": " (hat nicht geklappt)", "abgelehnt": " (du wolltest es nicht)", "gefragt": " (wartet auf dein Ja)", "gesperrt": " (nicht erlaubt)", "abgewiesen": " (ging so nicht)"}.get(wie, f" ({wie})")
+
+
 def eg_zuletzt(dev: str) -> str:
     """„Was hast du gemacht?“, wenn noch kein Werkzeug lief: feste Befehle und Programmier-Aufträge zählen auch."""
     e = _eg_getan.get(dev) or {}
@@ -149728,6 +149767,161 @@ async def eg_einkauf(t: str, dev: str) -> str | dict | None:
     return neu or None
 
 
+# =====================================================================
+# Rückgängig: „Doch nicht“, „Mach das rückgängig“, „Stell ihn wieder“ nach jedem festen Befehl (Runde 35)
+#  Vorher wusste Jarvis nach „Lösch den Wecker“ nichts mehr davon, „Doch nicht“ blieb ohne Wirkung.
+#  Gemerkt wird nur der letzte Befehl je Gerät: Einträge, Notizen, Einkaufsliste, geplante Schaltungen und das Haus.
+# =====================================================================
+_rk_letzt: dict[str, dict] = {}   # Gerät -> {"t", "items", "notes", "ek", "haus", "plan"}
+_rk_jetzt: contextvars.ContextVar[dict | None] = contextvars.ContextVar("rk_jetzt", default=None)
+_RK_VOR = r"^\W*(?:(?:nein|nee|ach|oh|ups|halt|stopp?|sorry|jarvis|bitte|quatsch)\W+)*"
+_RK_KLAR = _re.compile(_RK_VOR + r"(?:(?:mach|nimm|dreh)\w*\s+(?:das|es)\s+(?:bitte\s+|wieder\s+)*(?:r(?:ü|ue)ckg(?:ä|ae)ngig|zur(?:ü|ue)ck)|r(?:ü|ue)ckg(?:ä|ae)ngig(?:\s+machen)?|(?:das\s+)?war\s+(?:ein\s+|aus\s+)?versehen"
+                       r"|(?:hol|bring|stell|setz|mach|trag|schreib)\w*\s+(?:sie|ihn|es|das)\s+(?:bitte\s+|doch\s+)*(?:wieder(?:\s+(?:her|ein|zur(?:ü|ue)ck|rein|drauf|hin|auf))?|zur(?:ü|ue)ck))(?:\s+(?:bitte|wieder))*\W*$", _re.I)
+_RK_DOCH = _re.compile(_RK_VOR + r"(?:doch\s+(?:nicht|wieder)|lieber\s+(?:doch\s+)?nicht|doch\s+lieber\s+nicht)(?:\s+bitte)?\W*$", _re.I)
+
+
+_RK_ALLE = _re.compile(_RK_VOR + r"(?:(?:stopp|stoppe|l(?:ö|oe)sch|beend|streich|entfern)\w*\s+(?:bitte\s+)?(?:sie\s+)?all?e(?:\s+(?:zwei|drei|davon))?|alle\s+(?:stoppen|l(?:ö|oe)schen|weg|beenden|aus))(?:\s+bitte)?\W*$", _re.I)
+_RK_LANGE = _re.compile(r"^\W*(?:und\s+|jarvis\W+)?(?:wie\s+lange\s+(?:(?:ist\s+(?:das|es)|dauert\s+(?:das|es))\s+)?noch(?:\s+(?:bis\s+dahin|denn))?|wann\s+ist\s+(?:das|es)(?:\s+(?:so\s?weit|denn))?)\W*$", _re.I)
+
+
+def _rk_stand() -> dict:
+    return {"items": {i["id"]: dict(i) for i in _q("SELECT * FROM items WHERE state='active'") or []}, "notes": {n["id"] for n in _q("SELECT id FROM notes WHERE done=0") or []},
+            "wdh": _kv_get("items_wdh", {}) or {}, "plan": _kv_get("haus_geplant", []) or []}
+
+
+def rk_haus(vorher: list[dict]) -> None:
+    """Zustand der Geräte, bevor sie geschaltet werden."""
+    if (j := _rk_jetzt.get()) is not None:
+        for st in vorher:
+            j["haus"].setdefault(st["entity_id"], {"state": st.get("state"), "a": dict(st.get("attributes") or {}), "name": _ha_name(st)})
+
+
+_rk_ek_vorher = ek_machen
+
+
+async def ek_machen(aktion: str, was: list[str] | None = None) -> dict:  # noqa: F811 - merkt sich, was eingetragen oder abgehakt wurde
+    r = await _rk_ek_vorher(aktion, was)
+    if (j := _rk_jetzt.get()) is not None and aktion != "zeigen" and r.get("geaendert"):
+        j["ek"].append((aktion, list(r["geaendert"])))
+    return r
+
+
+async def rk_vor(request: Request, dev: str, frage: bool):
+    """Vor jedem festen Befehl: Stand merken, oder den letzten Befehl zurücknehmen (dann fertige Antwort)."""
+    if _rk_jetzt.get() is not None:   # zweiter Teil von „Licht aus und Timer auf 3 Minuten“: gehört zum selben Befehl
+        return None
+    try:
+        t = " ".join(str((await request.json()).get("text") or "").split())
+        g = _rk_letzt.get(dev)
+        klar = bool(_RK_KLAR.match(t))
+        if g and not frage and _listen_active(dev) is None and (klar or _RK_DOCH.match(t)) and time.time() - g["t"] < (900 if klar else 180) and (_eg_antwort.get(dev) or ("", 0.0))[1] <= g["t"]:
+            _rk_letzt.pop(dev, None)
+            if s := await _rk_zurueck(g, klar):
+                _eg_getan[dev] = {"t": time.time(), "frage": t, "say": s, "ids": []}
+                _eg_gesagt[dev] = (s, time.time())
+                return JSONResponse({"handled": True, "say": s, "display": s})
+        e = _eg_getan.get(dev) or {}
+        if _RK_ALLE.match(t) and not frage and (_eg_antwort.get(dev) or ("", 0.0))[1] < (_eg_gesagt.get(dev) or ("", 0.0))[1] and time.time() - _eg_gesagt[dev][1] < 300 \
+                and (l := [i for i in _q("SELECT * FROM items WHERE state='active' ORDER BY due") or [] if _re.search({"timer": r"\btimer\b", "alarm": r"\bwecker\b", "reminder": r"\berinner"}.get(i["kind"], r"$^"), _eg_gesagt[dev][0], _re.I)]):
+            j = {"dev": dev, "vor": _rk_stand(), "ek": [], "haus": {}, "text": t}   # „Welche Timer laufen?“ – „Stopp alle“
+            for i in l:
+                _q("UPDATE items SET state='cancelled' WHERE id=?", (i["id"],))
+                emit("item-done", {"id": i["id"]})
+            s = "Gelöscht: " + "; ".join(_eg_eintrag(i, _eg_jetzt()) for i in l) + "."
+            rk_nach(j)
+            _eg_getan[dev] = {"t": time.time(), "frage": t, "say": s, "ids": []}
+            _eg_gesagt[dev] = (s, time.time())
+            return JSONResponse({"handled": True, "say": s, "display": s})
+        if _RK_LANGE.match(t) and not frage and e.get("ids") and time.time() - e["t"] < 3600 and (_eg_antwort.get(dev) or ("", 0.0))[1] <= e["t"] \
+                and (l := [i for x in e["ids"][:4] if (i := _q("SELECT * FROM items WHERE id=? AND state='active' AND kind!='timer'", (x,), one=True))]):
+            s = "; ".join(f"Noch {_fmt_dur(max(0, int(i['due'] - time.time())))}: {_eg_eintrag(i, _eg_jetzt())}" for i in l) + "."
+            return JSONResponse({"handled": True, "say": s, "display": s})
+        j = {"dev": dev, "vor": _rk_stand(), "ek": [], "haus": {}, "text": t}
+        _rk_jetzt.set(j)
+        return j
+    except Exception as exc:  # noqa: BLE001
+        print(f"Rückgängig: {exc!r}", flush=True)
+        return None
+
+
+def rk_nach(j: dict) -> None:
+    """Nach dem Befehl: Was hat sich geändert?"""
+    _rk_jetzt.set(None)
+    vor, nach = j["vor"], _rk_stand()
+    items = [("neu", i) for k, i in nach["items"].items() if k not in vor["items"]]
+    items += [("weg", i) for k, i in vor["items"].items() if k not in nach["items"] and (_q("SELECT state FROM items WHERE id=?", (k,), one=True) or {}).get("state") == "cancelled"]
+    items += [("anders", vor["items"][k]) for k, i in nach["items"].items() if k in vor["items"] and any(i[f] != vor["items"][k][f] for f in ("due", "text"))]
+    notes = [("neu", n) for n in nach["notes"] - vor["notes"]] + [("weg", n) for n in vor["notes"] - nach["notes"]]
+    plan = vor["plan"] if [x.get("id") for x in vor["plan"]] != [x.get("id") for x in nach["plan"]] else None
+    if items or notes or j["ek"] or j["haus"] or plan is not None:
+        _rk_letzt[j["dev"]] = {"t": time.time(), "items": items, "wdh": vor["wdh"], "notes": notes, "ek": j["ek"], "haus": j["haus"], "plan": plan}
+    elif not (j["text"].endswith("?") or _re.match(r"\W*(?:was|wer|wie|wo|wann|welche\w*|zeig\w*|danke|ok|okay|gut)\b|\W*(?:ups|oh|ach|hm+|mist|nein|oje|hoppla)(?:\W+(?:nein|je|mist))?\W*$", j["text"], _re.I)):
+        _rk_letzt.pop(j["dev"], None)   # inzwischen ging es um etwas anderes (antwortet die KI, zählt in rk_vor ihre Uhrzeit)
+
+
+async def _rk_zurueck(g: dict, klar: bool) -> str:
+    now, teile = _eg_jetzt(), []
+    if not klar and g["items"] and all(a == "neu" for a, _ in g["items"]) and not (g["ek"] or g["haus"] or g["notes"]):
+        return ""   # „Doch nicht“ nach einem neuen Eintrag kann schon eg_eintrag_folge
+    if not klar and g["plan"] is not None and len(_eh_geplant()) > len(g["plan"]) and not (g["items"] or g["ek"] or g["haus"] or g["notes"]):
+        return ""   # nach einer neuen Schaltung: _EH_DOCHNICHT
+    wdh = {**(_kv_get("items_wdh", {}) or {}), **{str(i["id"]): g["wdh"][str(i["id"])] for a, i in g["items"] if a != "neu" and str(i["id"]) in g["wdh"]}}
+    if any(a != "neu" for a, _ in g["items"]):
+        _kv_set("items_wdh", wdh)
+    for art, i in g["items"]:
+        if art == "neu":
+            _q("UPDATE items SET state='cancelled' WHERE id=? AND state='active'", (i["id"],))
+            emit("item-done", {"id": i["id"]})
+        elif i["due"] <= time.time():
+            teile.append(f"{_eg_eintrag(i, now)} ist inzwischen vorbei")
+            continue
+        else:
+            _q("UPDATE items SET state='active', due=?, text=? WHERE id=?", (i["due"], i["text"], i["id"]))
+            emit("item-new", dict(_q("SELECT * FROM items WHERE id=?", (i["id"],), one=True)))
+        teile.append(f"{_eg_eintrag(i, now)} ist {'wieder gelöscht' if art == 'neu' else 'wieder da' if art == 'weg' else 'wieder wie vorher'}")
+    for art, nid in g["notes"]:
+        _q("UPDATE notes SET done=? WHERE id=?", (1 if art == "neu" else 0, nid))
+        emit("notes", {"id": nid})
+        n = _q("SELECT text FROM notes WHERE id=?", (nid,), one=True) or {}
+        teile.append(f"„{str(n.get('text') or '')[:70]}“ ist wieder {'weg' if art == 'neu' else 'da'}")
+    for aktion, was in reversed(g["ek"]):
+        await _rk_ek_vorher("entfernen" if aktion == "hinzufuegen" else "hinzufuegen", was)
+        teile.append(f"{_ek_und(was[:8])} {'stehen' if len(was) > 1 else 'steht'} {'nicht mehr' if aktion == 'hinzufuegen' else 'wieder'} auf der Einkaufsliste")
+    if g["plan"] is not None:
+        _kv_set("haus_geplant", [x for x in g["plan"] if float(x.get("due") or 0) > time.time()])
+        teile.append("Die geplanten Schaltungen sind wieder wie vorher")
+    fehl, jetzt = [], {}
+    if g["haus"]:
+        jetzt = {st["entity_id"]: str(st.get("state")) for st in await ha_states()}
+    for eid, v in g["haus"].items():
+        dom, a, z = eid.split(".")[0], v["a"], str(v["state"])
+        try:
+            if dom == "climate":
+                if a.get("temperature") is not None:
+                    await ha_req("POST", "services/climate/set_temperature", {"entity_id": eid, "temperature": a["temperature"]})
+                if z != jetzt.get(eid) and z in (a.get("hvac_modes") or ["off", "heat", "auto"]):
+                    await ha_req("POST", "services/climate/set_hvac_mode", {"entity_id": eid, "hvac_mode": z})
+            elif dom == "cover":
+                if a.get("current_position") is not None:
+                    await ha_req("POST", "services/cover/set_cover_position", {"entity_id": eid, "position": a["current_position"]})
+                elif z in ("open", "closed"):
+                    await ha_req("POST", f"services/cover/{'open' if z == 'open' else 'close'}_cover", {"entity_id": eid})
+            elif z in ("on", "off"):
+                await ha_req("POST", f"services/{dom}/turn_{z}", {"entity_id": eid, **({"brightness": a["brightness"]} if dom == "light" and z == "on" and a.get("brightness") else {})})
+            else:
+                fehl.append(v["name"])
+        except Exception:  # noqa: BLE001
+            fehl.append(v["name"])
+    if g["haus"]:
+        _ha_cache["t"] = 0.0
+        da = [v["name"] for v in g["haus"].values() if v["name"] not in fehl]
+        if da:
+            teile.append(f"{_ek_und(da[:5])}{f' und {len(da) - 5} weitere' if len(da) > 5 else ''} {'sind' if len(da) > 1 else 'ist'} wieder wie vorher")
+        if fehl:
+            teile.append(f"Bei {_ek_und(fehl[:5])} hat es nicht geklappt")
+    return f"Zurückgenommen, {USER_TITLE}: " + ". ".join(teile) + "." if teile else ""
+
+
 _EL_FEHLT = "Es ist noch keine Einkaufsliste verbunden. Sie kommt aus Home Assistant (dort zum Beispiel Google Tasks), eintragen unter Einstellungen → Zugangsdaten."
 # =====================================================================
 # Haus schalten: Licht, Rollläden und Heizung mit Raum, sofort und ohne Raten (Runde 20)
@@ -149980,12 +150174,15 @@ async def _eh_tun(p: dict, states: list[dict], dev: str) -> str:
     """Führt einen Plan aus und sagt, was wirklich geschaltet wurde."""
     if p.get("name"):
         dom = p["name"]["entity_id"].split(".")[0]
+        rk_haus([p["name"]])
         await ha_req("POST", f"services/{dom}/turn_{'off' if p['aus'] else 'on'}", {"entity_id": p["name"]["entity_id"]})
         _ha_cache["t"] = 0.0
         return f"{_ha_name(p['name'])} ist {'aus' if p['aus'] else 'an'}"
     art, (akt, wert), ids = p["art"], p["akt"], p["ids"]
     sts = {st["entity_id"]: st for st in states if st["entity_id"] in ids}
     zusatz = ""
+    if akt != "stopp":
+        rk_haus(list(sts.values()))
 
     async def ruf(dom: str, svc: str, wer: list[str], **mehr) -> None:
         if wer:
@@ -150287,6 +150484,7 @@ async def eg_haus(text: str, dev: str, now: _dt.datetime | None = None) -> dict 
 
 
 _EH_AKKUS = _re.compile(r"^(?:jarvis\s+)?(?:(?:welche[rs]?|was\s+fuer)\s+(?:akkus?|batterien?|geraete?)\s+(?:ist|sind|hat|haben|muss|muessen)\s+(?:(?:gerade|bald|fast|denn|den|einen?|noch)\s+)*(?:leer|schwach|niedrig|laden|geladen\s+werden|leeren?\s+akkus?|wenig\s+akku|gewechselt\s+werden)|(?:sind|ist)\s+(?:irgendwo\s+|irgendwelche\s+|alle\s+|ein(?:e)?\s+)?(?:akkus?|batterien?)\s+(?:bald\s+|fast\s+)?(?:leer|schwach|voll|ok|in\s+ordnung)|(?:zeig\w*\s+(?:mir\s+)?|wie\s+(?:ist|sind)\s+)(?:alle\s+|die\s+|der\s+)?(?:akkustaende?|akkus|batterien|akkustand))$")
+_EH_PERSON = _re.compile(r"^(?:jarvis\s+)?(?:und\s+)?(?:ist\s+(?P<a>[a-z]{2,20})\s+(?:(?:gerade|jetzt|schon|noch|denn)\s+)*(?:zu\s?hause|daheim|da)|wo\s+(?:ist|steckt|bleibt)\s+(?:(?:gerade|denn)\s+)?(?P<b>[a-z]{2,20})(?:\s+(?:gerade|jetzt|denn))?)$")
 _EH_WER = _re.compile(r"^(?:jarvis\s+)?(?:und\s+)?wer\s+ist\s+(?:(?:gerade|jetzt|alles|denn|noch|schon)\s+)*(?:(?P<da>zu\s?hause|daheim|da|im\s+haus)|(?P<weg>unterwegs|weg|nicht\s+(?:da|zu\s?hause|daheim)))$")
 
 
@@ -150323,6 +150521,15 @@ async def _eh_einer(text: str, dev: str, now: _dt.datetime | None = None) -> dic
             return sag(f"In Home Assistant meldet gerade kein Gerät seinen Akkustand, {USER_TITLE}.")
         schwach = [f"{k} {v:g} %" for k, v in l if v < 20] + [x for x in leer if x not in werte]
         return sag(f"Schwach: {', '.join(schwach[:8])}" + (f" und {len(schwach) - 8} weitere" if len(schwach) > 8 else "") + f", {USER_TITLE}." if schwach else f"Kein Akku ist unter 20 Prozent, {USER_TITLE}. Am wenigsten: {', '.join(f'{k} {v:g} %' for k, v in l[:3])}.")
+    if (m := _EH_PERSON.match(n)) and (states := await ha_states()):
+        leute = [st for st in states if st["entity_id"].startswith("person.") and st.get("state") not in ("unknown", "unavailable")]
+        w = m.group("a") or m.group("b")
+        if w in ("jemand", "irgendwer", "irgendjemand", "einer") and leute:
+            da = [_ha_name(st) for st in leute if st.get("state") == "home"]
+            return sag(f"Ja, {_ek_und(da)}, {USER_TITLE}." if da else f"Laut Home Assistant ist niemand zu Hause, {USER_TITLE}.")
+        if hit := [st for st in leute if w == _norm_de(_ha_name(st)).split()[0]]:
+            x, name = str(hit[0]["state"]), _ha_name(hit[0])
+            return sag((f"Ja, {name} ist zu Hause" if m.group("a") else f"{name} ist zu Hause") + "." if x == "home" else (f"Nein, {name} ist " if m.group("a") else f"{name} ist ") + ("unterwegs." if x == "not_home" else f"hier: {x}."))
     if (m := _EH_WER.match(n)) and (states := await ha_states()):
         leute = [st for st in states if st["entity_id"].startswith("person.") and st.get("state") not in ("unknown", "unavailable")]
         if leute:
