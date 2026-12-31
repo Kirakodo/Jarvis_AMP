@@ -1133,6 +1133,42 @@ async def main():
     check(await h.eg_seitenfehler("gibtsnicht", "Fehler") == "", "Ohne Auftrag passiert nichts")
     h._kv_set("code_auftraege", [])
 
+    # ---- Kleine Modelle kopieren ungenau: die Änderung sitzt trotzdem, und Anhängen an eine fertige Seite landet auf der Seite ----
+    aw = tmp / "genau"
+    aw.mkdir()
+    alt_pr = h._code_projekte()
+    h._kv_set("code_projekte", {**alt_pr, "genau": {"pfad": str(aw), "ort": str(aw), "t": time.time()}})
+    (aw / "a.js").write_text("function lauf() {\n    if (x) {\n        gehe(1);\n    }\n}\nfunction ruh() {\n    gehe(2);\n}\n", encoding="utf-8")
+    h.code_aendern("genau", "a.js", "if (x) {\n    gehe(1);\n}", "if (x) {\n    gehe(7);\n    male();\n}")
+    s = (aw / "a.js").read_text(encoding="utf-8")
+    check("    if (x) {\n        gehe(7);\n        male();\n    }\n" in s, f"Andere Einrückung: Änderung sitzt und ist richtig eingerückt: {s!r}")
+    h.code_aendern("genau", "a.js", "    7  function ruh() {\n    8      gehe(2);", "    7  function ruh() {\n    8      gehe(3);")
+    s = (aw / "a.js").read_text(encoding="utf-8")
+    check("function ruh() {\n    gehe(3);\n}" in s and "8  " not in s, f"Mitkopierte Zeilennummern stören nicht: {s!r}")
+    fehl = []
+    for x, y in (("function ruh() {\n    gehe(99);\n}", "z"), ("etwas ganz anderes, das nirgends vorkommt", "z"), ("gibt es nicht mehr", "function ruh() {\n    gehe(3);")):
+        try:
+            h.code_aendern("genau", "a.js", x, y)
+            fehl.append("")
+        except RuntimeError as exc:
+            fehl.append(str(exc))
+    check("gehe(3);" in fehl[0] and "Am ähnlichsten" not in fehl[1] and "kommt in der Datei nicht vor" in fehl[1] and "schon in der Datei" in fehl[2], f"Sonst steht die gemeinte Stelle gleich dabei: {fehl}")
+    (aw / "b.js").write_text("  a();\n  b();\nx();\n    a();\n    b();\n", encoding="utf-8")
+    try:
+        h.code_aendern("genau", "b.js", "a();\n b();", "c();")
+        s = "geändert"
+    except RuntimeError as exc:
+        s = str(exc)
+    check("nicht vor" in s, f"Zwei mögliche Stellen: lieber nachfragen als raten: {s}")
+    (aw / "i.html").write_text("<!doctype html>\n<html><body>\n<div id=feld></div>\n<script src=\"a.js\"></script>\n</body>\n</html>\n", encoding="utf-8")
+    h.code_anhaengen("genau", "i.html", "<div id=kampf></div>\n</body>\n</html>")
+    s = (aw / "i.html").read_text(encoding="utf-8")
+    check(s.index("id=feld") < s.index("id=kampf") < s.index("<script") < s.index("</body>") and s.count("</html>") == 1, f"Angehängtes kommt vor das Skript: {s!r}")
+    h.code_anhaengen("genau", "i.html", "<script>los()</script>")
+    s = (aw / "i.html").read_text(encoding="utf-8")
+    check(s.index("a.js") < s.index("los()") < s.index("</body>"), f"Ein weiteres Skript kommt danach: {s!r}")
+    h._kv_set("code_projekte", alt_pr)
+
     # ---- Rund um den Baustart: abbrechen, ändern, Bedienung, was schon gebaut ist ----
     bd = tmp / "bediene"
     bd.mkdir()
@@ -1174,6 +1210,18 @@ async def main():
     s = await dazu("Kannst du noch Töne einbauen?", "fertig")
     h.code_auftrag_start_async = alt_st
     check(neu and neu[0][1] == "bediene" and "Töne einbauen" in neu[0][0], f"Nach dem Bau startet der Wunsch eine Änderung: {s} {neu}")
+    for q, z in (("Nimm die Wolken wieder raus", "Entferne die Wolken"), ("Nimm lieber eine andere Farbe", "Nimm eine andere Farbe"), ("Nimm blau statt rot", "Nimm blau statt rot"),
+                 ("Mach eine App daraus", "App fürs Handy"), ("Kannst du daraus eine App fürs Handy machen?", "manifest.webmanifest")):
+        neu.clear()
+        h.code_auftrag_start_async = merke
+        s = await dazu(q, "fertig")
+        h.code_auftrag_start_async = alt_st
+        check(len(neu) == 1 and neu[0][1] == "bediene" and z in neu[0][0], f"„{q}“ meint das Projekt von eben: {s} {neu}")
+    s = await dazu("Nimm die Wolken wieder raus", "laeuft")
+    check("Notiert" in s and "„Entferne die Wolken“" in s, f"Während des Baus kurz bestätigt: {s}")
+    s = [await dazu(q, "fertig") for q in ("Bist du sicher, dass es funktioniert?", "Zeig mir den Code", "Wo finde ich die Dateien?")]
+    check("Ballonfahrt" in s[0] and "Programmier-Fenster" in s[1] and "Jarvis-Server" in s[2], f"Sicher? Code? Dateien? ohne Namen: {s}")
+    check(not await dazu("Nimm das weg", "fertig"), "„Nimm das weg“ sagt nicht, was: das klärt die KI")
     s = await dazu("Kann ich das auf dem Handy spielen?", "fertig")
     check("Handy" in s, f"Am Handy: {s}")
     alt_stopp = dict(h._code_runs)
@@ -1353,6 +1401,41 @@ async def main():
     s = [await frag(q) or "" for q in ("Erinnere mich jeden Montag um 8 an die Tonne", "Nein, dienstags", "Und auch donnerstags", "Welche Erinnerungen habe ich?", "Die zweite löschen")]
     check("jeden Dienstag" in s[1] and "Donnerstag" in s[2] and "Montag" not in s[3] and "Gelöscht" in s[4] and len(offen()) == 1, f"Anderer Wochentag für eine Reihe: {s}")
     h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Stell einen Timer für die Pizza auf 12 Minuten", "Und einen für den Salat auf 3 Minuten", "Nenn den Salat-Timer Nachtisch", "Nenn den Timer Suppe")]
+    check("Timer Nachtisch" in s[2] and s[3].startswith("Welchen") and len(offen()) == 2, f"Timer umbenennen: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Erinnere mich übermorgen um 14 Uhr an die Friseurin", "Eine Stunde vorher auch")]
+    check("auch" in s[1] and "13:00" in s[1] and len(offen()) == 2, f"„Eine Stunde vorher auch“: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Erinnere mich morgen um 14 Uhr an die Friseurin", "Verschieb das auf übermorgen", "Verschieb es auf morgen um 9")]
+    check("14:00" in s[1] and "09:00" in s[2] and len(offen()) == 1, f"Nur der Tag verschoben, die Uhrzeit bleibt: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Weck mich morgen um 7", "Weck mich 10 Minuten früher")]
+    check("06:50" in s[1] and len(offen()) == 1, f"„10 Minuten früher“ ändert den Wecker, statt einen zweiten zu stellen: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Rechne 12 mal 14 plus 3", "Teil das durch 9", "Nimm das mal 2", "Zieh 8 ab", "Rechne 10 dazu")]
+    check(all(z in x for z, x in zip(("171", "19", "38", "30", "40"), s)), f"Weiterrechnen mit „das“: {s}")
+    tag = h._WDN[(dt.datetime.now(tz) + dt.timedelta(days=3)).weekday()]
+    s = await frag(f"Wie lange ist es noch bis {tag} 18 Uhr?") or ""
+    std = int(re.search(r"(\d+) Stunden", s).group(1)) if "Stunden" in s else 0
+    check(48 < std < 91, f"„bis {tag} 18 Uhr“ ist nicht heute 18 Uhr: {s}")
+    s = [await frag(q) or "" for q in ("Timer 7 Minuten", "Pausier ihn", "Lass ihn weiterlaufen", "Halt ihn kurz an", "Weiter")]
+    check("angehalten" in s[1] and "läuft weiter" in s[2] and "angehalten" in s[3] and "läuft weiter" in s[4] and len(offen()) == 1, f"Timer mit „ihn“ anhalten: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    h._eg_getan.pop(DEV, None)
+    s = [await frag(q) or "" for q in ("Pausier ihn", "Weiter", "Jeden Tag", "Hab ich erledigt")]
+    check(not any("Timer" in x or "Geändert" in x or "Sehr gut" in x for x in s), f"Ohne Eintrag davor ist damit etwas anderes gemeint: {s}")
+    s = [await frag(q) or "" for q in ("Weck mich morgen um halb sieben", "Nur an Werktagen", "Nein, jeden Tag", "Nicht am Wochenende", "Nur einmal")]
+    check("jeden Werktag" in s[1] and "jeden Tag" in s[2] and "jeden Werktag" in s[3] and "(" not in s[4] and "Geändert" in s[4] and len(offen()) == 1, f"Aus einem Wecker eine Reihe machen und zurück: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Erinnere mich in zwei Stunden an die Bügelwäsche", "Hab ich erledigt")]
+    check("erinnere nicht mehr" in s[1] and not offen(), f"„Hab ich erledigt“ nach der Erinnerung: {s}")
+    s = [await frag(q) or "" for q in ("Erinnere mich jeden Montag um 9 an die Biotonne", "Die Biotonne ist erledigt")]
+    check("nächste Mal" in s[1] and len(offen()) == 1 and offen()[0]["due"] - time.time() > 6 * 86400, f"Bei einer Reihe ist nur dieses Mal erledigt: {s}")
+    h._q("UPDATE items SET state='cancelled'")
+    s = [await frag(q) or "" for q in ("Notier dir, dass der Kellerschlüssel im Flur liegt", "Der Kellerschlüssel liegt jetzt in der Küche", "Wo ist der Kellerschlüssel?")]
+    check("Küche" in s[2] and "Dir" not in s[2] and "Flur" not in s[2], f"Neuer Platz gilt ab jetzt: {s}")
+    check(not await frag("Der Hund liegt jetzt auf dem Sofa"), "Erzähltes ohne Notiz dazu wird nicht notiert")
     s = [await frag(q) or "" for q in ("Timer 5 Minuten", "Wie viel Zeit ist noch drauf?", "Wie viel Fahrenheit sind 20 Grad?", "68 Grad in Celsius")]
     check("4 Minuten" in s[1] and "68" in s[2] and "20 °C" in s[3], f"Restzeit und Temperaturen: {s}")
     h._q("UPDATE items SET state='cancelled'")
@@ -1506,6 +1589,9 @@ async def main():
     s = await frag("Wie lange kann ich noch schlafen?") or ""
     check("7 Stunden und 59 Minuten" in s or "8 Stunden" in s, f"Restschlaf: {s}")
     h._q("UPDATE items SET state='cancelled'")
+    h._eg_letzt.pop(DEV, None)
+    s = await frag("Mach eine App daraus") or ""
+    check("Woraus" in s, f"Ohne Projekt davor wird gefragt, statt „App daraus“ zu bauen: {s}")
     s = await frag("Mach das Quiz blau")
     check(not s or "eigenes Projekt" not in s, f"„Mach das Quiz blau“ legt kein neues Projekt an: {s}")
 
