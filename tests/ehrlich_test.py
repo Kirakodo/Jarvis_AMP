@@ -60,7 +60,7 @@ class Ollama(BaseHTTPRequestHandler):
         t = DREH.pop(0) if DREH else {"werkzeug": "fertig", "args": {"zusammenfassung": "alles erledigt"}}
         self.send_response(200)
         self.end_headers()
-        self.wfile.write((json.dumps({"message": {"content": json.dumps(t)}, "done": True, "eval_count": 10, "eval_duration": 10 ** 9}) + "\n").encode())
+        self.wfile.write((json.dumps({"message": {"content": t if isinstance(t, str) else json.dumps(t)}, "done": True, "eval_count": 10, "eval_duration": 10 ** 9}) + "\n").encode())
 
 
 srv = ThreadingHTTPServer(("127.0.0.1", 0), Ollama)
@@ -208,6 +208,26 @@ async def main():
     check(a["status"] == "fertig" and (p_ / "rennen" / "index.html").is_file(), f"Zwei Aussetzer hintereinander beenden den Auftrag nicht: {a['status']} {a.get('fehler', '')}")
     late = spaet()
     check(len(late) == 1 and "fertig" in late[0]["text"] and len(pushes) == 1, "Das Ergebnis kommt in den Chat des Geräts und einmal aufs Handy")
+
+    # ---- Antwort an der Längengrenze: Geschriebenes bleibt, der Rest wird angefügt ----
+    zeilen = ["<!doctype html>", "<html><body>"] + [f'<p id="z{i}">Zeile "{i}" für Bärbel</p>' for i in range(60)] + ["</body></html>"]
+    voll = json.dumps(W("schreiben", pfad="lang/index.html", inhalt="\n".join(zeilen)), ensure_ascii=False)
+    schnitt = voll[:voll.index("Zeile \\\"40") + 7]
+    DREH[:] = [schnitt, W("anhaengen", pfad="lang/index.html", inhalt="\n".join(zeilen[41:])), W("fertig", zusammenfassung="Lange Seite steht.")]
+    anfragen.clear()
+    r = await h.code_auftrag_start_async("Bau eine lange Seite", "demo", name="Lange Seite")
+    a = await fertig(r["id"])
+    text = (p_ / "lang" / "index.html").read_text("utf-8").strip().split("\n")
+    bitte = [m["content"] for x in anfragen for m in x["messages"] if "abgeschnitten" in str(m["content"])]
+    check(a["status"] == "fertig" and text == zeilen, f"Abgeschnittene Datei wird fortgesetzt, ohne Lücke und ohne doppelte Zeilen: {a['status']} {len(text)} von {len(zeilen)}")
+    check(bitte and "ist aber noch NICHT fertig" in bitte[0] and "vollständig gespeichert" not in bitte[0] and anfragen[0]["options"]["num_predict"] >= 4000, "Das Modell erfährt, wo es weitergeht, und hat Platz für eine ganze Seite")
+    check(h._code_halbe_antwort('{"werkzeug": "lesen", "args": {"pfad": "a') == {} and h._code_halbe_antwort(json.dumps(W("fertig"))) == {}, "Nur halbe Dateien werden gerettet")
+    # Kontextgröße bleibt gleich, sonst lädt Ollama das Modell bei jedem Wechsel neu
+    h._kt_ctx.clear()
+    ctx = lambda n=0: (h._kt_body({"model": "m", "options": {"num_ctx": n} if n else {}}).get("options") or {}).get("num_ctx")  # noqa: E731
+    check([ctx(), ctx(32768), ctx(), ctx(16384), ctx(32768)] == [None, 32768, 32768, 32768, 32768], "Während eines Auftrags rechnet auch der Chat mit demselben Kontext")
+    h._kt_ctx["m"] = (32768, time.time() - 1300)
+    check(ctx() is None, "Danach gilt wieder die kleine Größe")
 
     modus["kaputt"] = 99
     pushes.clear()
@@ -874,6 +894,14 @@ async def main():
             s = await frag(q) or ""
             check(z in s if z else not s, f"„{q}“ -> {s}")
     await folge(("Stell einen Timer auf 10 Minuten", "10 Minuten"), ("Halbier den Timer", "noch 4 Minuten"), ("Verdoppel ihn", "noch 9 Minuten"), ("Doch nicht", "Gelöscht"))
+    await folge(("Teil 87,50 durch 3", "29,1667"), ("Runde das", "ergibt 29."), ("Mal 2", "58"), ("Plus Trinkgeld 10 Prozent", "63,8"))
+    await folge(("Welcher Tag ist in 100 Tagen", "In 100 Tagen ist"), ("Was für ein Datum war vor drei Wochen", "Vor drei Wochen war"), ("Wann ist der nächste Feiertag?", "Der nächste Feiertag ist"))
+    await folge(("Erinnere mich jeden Tag um 23:58 an die Tropfen", "jeden Tag"), ("Heute hab ich sie schon genommen", "wieder"), ("Welche Erinnerungen habe ich", "jeden Tag"), ("Ich hab heute schon gegessen", ""))
+    await folge(("Erinnere mich heute um 23:59 an die Blumen", "Blumen"), ("Ich hab die Blumen schon gegossen", "erledigt"))
+    check(not offen(), "Erledigtes steht nicht mehr an")
+    await folge(("Erinnere mich jeden zweiten Montag an die Papiertonne", "alle 2 Wochen"), ("Erinnere mich jeden zweiten Montag im Monat um 9 an den Filter", "im Monat"))
+    await folge(("Kannst du mir helfen, eine Mail zu schreiben", ""), ("Habe ich neue Mails", "E-Mail-Konto"))
+    await folge(("Hallo?", "Was kann ich tun"), ("Gut gemacht, Jarvis", "freut mich"), ("Tschüss", "Bis bald"), ("Hallo, wie geht es dir", ""))
     await folge(("Weck mich an Werktagen um 6", "jeden Werktag"), ("Am Wochenende um 9", "jedes Wochenende"))
     check(len(offen()) == 2 and all(h._eg_wdh_alle().get(str(i["id"])) for i in offen()), "Werktage und Wochenende sind zwei Reihen")
     for q in ("Lass den Wecker morgen ausfallen", "Ich hab morgen frei, mach den Wecker aus", "Morgen soll der Wecker nicht klingeln"):

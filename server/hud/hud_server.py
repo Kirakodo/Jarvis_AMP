@@ -9139,6 +9139,8 @@ async def _mail_intent(text: str, low: str, dev: str) -> dict | None:
     if not _re.search(r"\b(e-?mails?|mails?|posteingang|nachrichten im postfach|postf(?:a|ä)ch(?:er|ern|s)?)\b", low):
         return None
     if not _gmail_ready():
+        if _re.search(r"\b(?:hilf|helfen|formulier\w*|entwirf|entwurf|text|vorschlag|verfass\w*|(?:ü|ue)berarbeit\w*|korrigier\w*)\b", low):   # den Text kann Jarvis auch ohne Postfach schreiben
+            return None
         return {"handled": True, "say": f"Es ist noch kein E-Mail-Konto verbunden, {USER_TITLE}. Einstellungen, Zugangsdaten, E-Mail-Konten."}
     m = _re.search(r"\bantworte\w*\s+(?:auf\s+)?(?:die\s+)?(?:e-?mail|mail|nachricht)?\s*(?:von\s+)?(.+?)\s*[:,]\s*(.+)$", text, _re.I) or \
         _re.search(r"\bantworte\w*\s+(.+?)\s*[:,]\s*(.+)$", text, _re.I)
@@ -115667,6 +115669,7 @@ Werkzeuge:
 - lesen {"pfad": "…", "von": 1, "bis": 200}  – Datei mit Zeilennummern lesen (Notebooks: Zellen)
 - aendern {"pfad": "…", "alt": "genauer alter Text", "neu": "neuer Text"}  – Stelle ersetzen (alt muss genau einmal vorkommen)
 - schreiben {"pfad": "…", "inhalt": "ganze Datei"}  – neue Datei anlegen oder ganz neu schreiben
+- anhaengen {"pfad": "…", "inhalt": "nächster Teil"}  – hinten an eine Datei anfügen. Lange Dateien (über 200 Zeilen) so in Teilen schreiben: erst schreiben, dann anhaengen
 - zelle {"pfad": "x.ipynb", "nr": 3, "inhalt": "…", "art": "code|markdown"}  – Notebook-Zelle ersetzen (nr 0 = anhängen)
 - befehl {"befehl": "…"}  – Befehl im Projektordner (nur Tests, Prüfen, Bauen, Lesen; kein git push, keine Verkettung)
 - tests {}  – erkannte Tests laufen lassen
@@ -115693,7 +115696,7 @@ nennen statt beschönigen. Unsicher bei einer Stelle: in unsicher nennen. Keine 
 _CODE_PLAN_SYS = ("\n\nPLAN-MODUS: Du darfst noch NICHTS ändern (kein aendern/schreiben/zelle/befehl außer Lesen). Untersuche das Projekt "
                   "gründlich, dann gib mit plan einen genauen Plan (welche Dateien, was genau, wie getestet wird) und beende mit fertig "
                   "(zusammenfassung = der Plan in Worten). Der Nutzer gibt den Plan frei, erst dann wird umgesetzt.")
-_CODE_AENDERND = ("aendern", "ersetzen", "schreiben", "umformen", "zelle", "befehl", "tests")
+_CODE_AENDERND = ("aendern", "ersetzen", "schreiben", "anhaengen", "umformen", "zelle", "befehl", "tests")
 _CODE_NUR_LESEN = _re.compile(r"^\s*(?:ls|cat|head|tail|wc|git\s+(?:status|diff|log|show|branch))\b")
 
 
@@ -115962,6 +115965,8 @@ async def _code_do(n: str, w: str, a: dict, agent: bool = True) -> str:
         return code_aendern(n, a.get("pfad") or "", str(a.get("alt") or ""), str(a.get("neu") or ""), alle=bool(a.get("alle")))
     if w == "schreiben":
         return code_aendern(n, a.get("pfad") or "", inhalt=str(a.get("inhalt") or ""))
+    if w == "anhaengen":
+        return code_anhaengen(n, a.get("pfad") or "", str(a.get("inhalt") or ""))
     if w == "umformen":  # fertige Umformung durch Ruflo, ganz ohne KI
         return await code_umformen(n, a.get("pfad") or "", str(a.get("art") or ""))
     if w == "zelle":
@@ -116057,6 +116062,58 @@ async def _code_unteragenten(n: str, aufgaben: list) -> str:
             except Exception as exc:  # noqa: BLE001
                 res.append(exc)
     return "\n\n".join(f"[{i + 1}] {x}\n→ {r if not isinstance(r, Exception) else 'Fehler: ' + str(r)}" for i, (x, r) in enumerate(zip(aufgaben, res)))
+
+
+# ---------------- Lange Dateien in Teilen ----------------
+CODE_ANTWORT = 7000   # Token je Schritt. Mit 2500 passte eine ganze Spielseite nicht hinein: abgeschnitten, verworfen, noch einmal geschrieben
+
+
+def code_anhaengen(n: str, pfad: str, inhalt: str) -> str:
+    """Nächsten Teil einer Datei anfügen. Doppelte Zeilen an der Nahtstelle fallen weg, ein kompletter Neuanfang ersetzt die Datei."""
+    _n, info = _code_projekt(n)
+    p = _code_path(_code_root(info), pfad)
+    if not p.is_file():
+        return code_aendern(n, pfad, inhalt=inhalt)
+    alt = p.read_text("utf-8", "ignore")
+    if len(inhalt.strip()) < 1:
+        raise RuntimeError("inhalt fehlt")
+    if len(alt) > 60 and inhalt.lstrip()[:60] == alt.lstrip()[:60]:
+        return code_aendern(n, pfad, inhalt=inhalt)
+    za, zn = alt.rstrip("\n").split("\n"), inhalt.split("\n")
+    for k in range(min(12, len(za), len(zn)), 0, -1):
+        if [z.rstrip() for z in za[-k:]] == [z.rstrip() for z in zn[:k]] and (k > 1 or len(zn[0].strip()) > 6):
+            zn = zn[k:]
+            break
+    return code_aendern(n, pfad, inhalt="\n".join(za + zn))
+
+
+def _code_halbe_antwort(raw: str) -> dict:
+    """{"werkzeug": "schreiben", "args": {"pfad": …, "inhalt": "…  <- hier war Schluss. Macht daraus einen Schritt mit allem bis zur letzten ganzen Zeile."""
+    raw = raw or ""
+    w = _re.search(r'"(?:werkzeug|tool)"\s*:\s*"(schreiben|anhaengen)"', raw[:3000])
+    pf = _re.search(r'"pfad"\s*:\s*("(?:[^"\\]|\\.)+")', raw[:3000])
+    i = _re.search(r'"inhalt"\s*:\s*"', raw)
+    if not (w and pf and i):
+        return {}
+    roh = _re.match(r'(?:[^"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*', raw[i.end():]).group(0)
+    try:
+        inhalt, pfad = _json.loads('"' + roh + '"', strict=False), _json.loads(pf.group(1))
+    except ValueError:
+        return {}
+    inhalt = inhalt[:inhalt.rfind("\n") + 1]
+    if len(inhalt) < 200:
+        return {}
+    g = _re.search(r'"gedanke"\s*:\s*"([^"\\]{3,200})"', raw[:3000])
+    return {**({"gedanke": g.group(1)} if g else {}), "werkzeug": w.group(1), "args": {"pfad": pfad, "inhalt": inhalt}}
+
+
+def _code_halb_weiter(root, pfad: str) -> str:
+    try:
+        z = _code_path(root, pfad).read_text("utf-8", "ignore").rstrip("\n").split("\n")
+    except Exception:  # noqa: BLE001
+        return ""
+    return (f"\nDeine Antwort war zu lang und wurde abgeschnitten. Alles bis Zeile {len(z)} ist gespeichert, {pfad} ist aber noch NICHT fertig. Die letzten Zeilen sind:\n"
+            + "\n".join(z[-8:]) + "\nSchreib jetzt NUR den Rest ab der nächsten Zeile mit anhaengen, nichts davon noch einmal.")
 
 
 # ---------------- Compaction ----------------
@@ -116258,9 +116315,12 @@ async def _code_agent_lauf(a: dict) -> dict:
                 if run.get("stop"):
                     a["status"] = "gestoppt"
                     break
-                r = await _code_ki(msgs, max_tokens=auf["tok"], temperature=0.2, timeout=240, json_mode=True)
+                r = await _code_ki(msgs, max_tokens=max(auf["tok"], CODE_ANTWORT), temperature=0.2, timeout=240, json_mode=True)
                 raw = str((r or {}).get("text") or "")
                 d = _agent_json(raw)
+                halb = {} if d.get("werkzeug") or d.get("tool") or nur_plan else _code_halbe_antwort(raw)
+                if halb:   # mitten in der Datei an der Längengrenze: Geschriebenes behalten statt alles noch einmal schreiben zu lassen
+                    d = halb
                 w = _pc_norm(str(d.get("werkzeug") or d.get("tool") or "")).replace(" ", "_")
                 args = d.get("args") if isinstance(d.get("args"), dict) else {}
                 if not w:
@@ -116272,7 +116332,8 @@ async def _code_agent_lauf(a: dict) -> dict:
                         if (code_cfg()["ki"] == "sparsam" or a.get("nur_lokal")) and not a.get("bezahl_ok"):
                             raise CodeBezahlFrage("Das lokale Modell antwortet nicht im richtigen Format")
                         raise RuntimeError("Die KI antwortet nicht im richtigen Format" + ("" if raw.strip() else " (keine KI erreichbar)"))
-                    msgs += [{"role": "assistant", "content": raw[:2000]}, {"role": "user", "content": "Bitte nur EIN JSON-Objekt mit werkzeug und args."}]
+                    msgs += [{"role": "assistant", "content": raw[:2000]}, {"role": "user", "content": "Bitte nur EIN JSON-Objekt mit werkzeug und args." if len(raw) < 3000 else
+                              "Deine Antwort war zu lang und wurde abgeschnitten, es ist nichts passiert. Bitte EIN JSON-Objekt mit werkzeug und args, höchstens 150 Zeilen Inhalt. Den Rest danach mit anhaengen."}]
                     continue
                 fehl = 0
                 if d.get("gedanke"):
@@ -116327,13 +116388,13 @@ async def _code_agent_lauf(a: dict) -> dict:
                     try:
                         res = await _code_do(n, w, args, agent=True)
                         pf = str(args.get("pfad") or "")
-                        if w in ("lesen", "aendern", "ersetzen", "schreiben", "zelle") and pf:
+                        if w in ("lesen", "aendern", "ersetzen", "schreiben", "anhaengen", "zelle") and pf:
                             neu = [r_ for r_ in regeln_pfad if r_["name"] not in gezeigt and _code_regel_passt(r_, pf)]
                             for r_ in neu:
                                 gezeigt.add(r_["name"])
                             if neu:
                                 res += "\n\nRegeln für diesen Pfad:\n" + "\n".join(f"[{r_['name']}] {r_['text']}" for r_ in neu)
-                        if w in ("aendern", "ersetzen", "schreiben", "zelle", "umformen") and pf:
+                        if w in ("aendern", "ersetzen", "schreiben", "anhaengen", "zelle", "umformen") and pf and not halb:
                             try:
                                 rel_pf = _code_path(root, pf).relative_to(root).as_posix()
                             except Exception:  # noqa: BLE001
@@ -116344,6 +116405,8 @@ async def _code_agent_lauf(a: dict) -> dict:
                             res += await _code_hook(n, "aenderung", pf)
                     except Exception as exc:  # noqa: BLE001
                         res = f"FEHLER: {exc}"
+                if halb and not str(res).startswith("FEHLER"):
+                    res = str(res).replace(", vollständig gespeichert", "") + _code_halb_weiter(root, str(args.get("pfad") or ""))
                 res = str(res) + _ecc_bauhilfe(a, w, str(res))
                 a.setdefault("schritte", []).append({"t": time.time(), "w": w, "kurz": _code_kurz(w, args),
                                                      "ok": not str(res).startswith(("FEHLER", "Nicht erlaubt", "PLAN-MODUS", "NOCH NICHT"))
@@ -126243,6 +126306,7 @@ async def _code_lokal(msgs: list, max_tokens: int, temperature: float, json_mode
     await _ollama_installed_refresh()
     m = modell or code_modell()
     ctx = await _code_ctx(m)
+    max_tokens = min(max_tokens, ctx // 2)
     body = {"model": m, "messages": _code_kuerzen(msgs, max(6000, int((ctx - max_tokens - 300) * 3))), "stream": True, "think": False,
             "options": {"temperature": temperature, "num_predict": max_tokens, "num_ctx": ctx}}
     if json_mode:
@@ -144884,6 +144948,26 @@ def _kt_body(body: dict) -> dict:
     return {**body, "options": {"num_thread": x["kerne"], **(body.get("options") or {})}}
 
 
+_kt_ctx: dict[str, tuple[int, float]] = {}   # Modell -> (Kontext, zuletzt benutzt)
+_kt_prev_body = _kt_body
+
+
+def _kt_body(body: dict) -> dict:  # noqa: F811
+    """Gleicher Kontext wie zuletzt: Ollama lädt das Modell bei jedem Wechsel (Programmieren 32768, Chat 8192) neu, wartet dafür
+    auf laufende Antworten und vergisst alles Eingelesene. Nach 20 Minuten ohne große Aufträge gilt wieder die kleine Größe."""
+    body = _kt_prev_body(body)
+    o = body.get("options") or {}
+    m, soll = str(body.get("model") or ""), int(o.get("num_ctx") or KI_CTX)
+    ist, wann = _kt_ctx.get(m) or (0, 0.0)
+    if soll > KI_CTX and soll >= ist:
+        _kt_ctx[m] = (soll, time.time())
+    elif ist > soll and time.time() - wann < 1200:
+        if soll > KI_CTX:
+            _kt_ctx[m] = (ist, time.time())
+        return {**body, "options": {**o, "num_ctx": ist}}
+    return body
+
+
 def _kt_belegt() -> bool:
     return bool(_ki_live["n"] or _clu["lokal"] or _schutz["grund"] or _code_runs or _mdl_lock.locked())
 
@@ -146383,6 +146467,42 @@ def eg_klingelt(t: str, dev: str) -> dict | None:
     return {"handled": True, "say": s, "display": s}
 
 
+_EF_SCHON = _re.compile(r"^\W*(?:(?:ja|ok|okay|jarvis|danke|gut|hey)\W+)*(?:heute\s+habe?\s+ich|ich\s+habe?|habe?\s+ich)\s+(?P<w>[^?]{2,60}?)\s+(?P<v>\w{2,8}?ge\w{2,}(?:t|en)|ge\w{2,}(?:t|en)|erledigt)\W*$", _re.I)
+_EF_SCHON_WEG = {"heute", "schon", "bereits", "gerade", "eben", "vorhin", "doch", "ja", "auch", "sie", "es", "das", "ihn", "die", "der", "den", "dem", "meine", "meinen", "mein", "einen", "eine", "ein", "an", "zum", "zur", "fuer", "mit", "alles", "alle", "jetzt"}
+
+
+def eg_schon_getan(t: str, dev: str) -> dict | None:
+    """„Die Tabletten habe ich heute schon genommen“: die Erinnerung für heute auslassen. Eine Reihe läuft danach weiter, gelöscht wird nichts."""
+    if len(t) > 100 or t.rstrip().endswith("?"):
+        return None
+    m = _EF_SCHON.match(t) or _EF_SCHON.match(_re.sub(r"^\W*(?P<a>(?:die|den|das|der|meine?n?)\s+[\w-]+(?:\s+[\w-]+)?)\s+habe?\s+ich\s+(?P<b>.+)$", r"ich habe \g<a> \g<b>", t, flags=_re.I))
+    if not m or not _re.search(r"\b(?:heute|schon|bereits)\b", t, _re.I):
+        return None
+    now = _eg_jetzt()
+    ende = _dt.datetime.combine(now.date() + _dt.timedelta(days=1), _dt.time(3, 0), tzinfo=now.tzinfo).timestamp()
+    l = [i for i in _q("SELECT * FROM items WHERE kind='reminder' AND (state='active' AND due<? OR state='fired' AND fired>?) ORDER BY due", (ende, time.time() - 6 * 3600)) or []]
+    w = [x for x in _pc_norm(m.group("w")).split() if x not in _EF_SCHON_WEG and len(x) > 2]
+    if w:
+        l = [i for i in l if any(y.startswith(x[:max(4, len(x) - 2)]) for x in w for y in _pc_norm(i["text"] or "").split())]
+    else:   # „sie“ meint nur, wovon gerade die Rede war oder was eben geklingelt hat
+        eben = _eg_getan.get(dev) or {}
+        ids = set(eben.get("ids") or []) if time.time() - eben.get("t", 0.0) < 900 else set()
+        l = [i for i in l if i["id"] in ids] or [i for i in l if i["state"] == "fired"][-1:]
+    if len(l) != 1:
+        return None
+    i, weiter = l[0], ""
+    if i["state"] == "active" and (x := _eg_wdh_alle().get(str(i["id"]))):
+        due = eg_naechstes(i["due"], x["r"], max(i["due"], time.time()), x.get("tag") or 0)
+        _q("UPDATE items SET due=? WHERE id=?", (due, i["id"]))
+        emit("item-new", _q("SELECT * FROM items WHERE id=?", (i["id"],), one=True))
+        weiter = f" Ich erinnere Sie {_eg_am(_fmt_when(_dt.datetime.fromtimestamp(due, now.tzinfo), now))} wieder."
+    else:
+        _q("UPDATE items SET state='done' WHERE id=?", (i["id"],))
+        emit("item-done", {"id": i["id"]})
+    s = f"Gut, „{i['text']}“ ist für heute erledigt.{weiter}"
+    return {"handled": True, "say": s, "display": s}
+
+
 _EF_VERSION = _re.compile(r"^\W*(?:jarvis\W+)?(?:welche\s+version\s+(?:hast\s+du|bist\s+du|l(?:ä|ae)uft|ist\s+(?:das|installiert|drauf))|(?:gibt\s+es|hast\s+du)\s+(?:schon\s+|gerade\s+)?(?:ein\s+|eine\s+)?(?:neues?\s+)?(?:update|version)(?:\s+f(?:ü|ue)r\s+dich)?|bist\s+du\s+(?:auf\s+dem\s+neuesten\s+stand|aktuell))\W*$", _re.I)
 _EF_KI = _re.compile(r"^\W*(?:jarvis\W+)?(?:welche[sn]?\s+(?:ki|modell|sprachmodell)\s+(?:benutzt|nutzt|verwendest|nimmst|bist|l(?:ä|ae)uft)(?:\s+(?:du|gerade|denn|eigentlich|bei\s+dir))*|mit\s+welcher\s+ki\s+(?:arbeitest|antwortest)\s+du)\W*$", _re.I)
 _EF_NICHTS_LOS = _re.compile(r"^\W*(?:jarvis\W+)?(?:was\s+(?:machst|tust|treibst)\s+du\s+(?:(?:gerade|jetzt|so|denn|da)\s*)*|wie\s+weit\s+bist\s+du(?:\s+(?:schon|jetzt|damit))*|woran\s+arbeitest\s+du(?:\s+gerade)?|l(?:ä|ae)uft\s+(?:gerade\s+)?(?:noch\s+)?(?:was|etwas))\W*$", _re.I)
@@ -146459,7 +146579,7 @@ async def eg_gespraech(t: str, dev: str) -> dict | None:
         return {"handled": True, "say": s, "display": s}
     if len(t) > 100:
         return None
-    if r := eg_klingelt(t, dev):
+    if (r := eg_klingelt(t, dev)) or (r := eg_schon_getan(t, dev)):
         return r
     if _EF_VERSION.match(t) and not IS_PC:
         hier = _current_version()
@@ -146530,11 +146650,22 @@ def eg_notiz_erledigt(n: dict) -> None:
     emit("notes", {"id": n["id"]})
 
 
+_EG_HALLO = _re.compile(r"^\W*(?:(?:hallo|hi|hey|servus|moin|gr(?:ü|ue)(?:ß|ss)\s+dich|guten\s+tag|huhu|test|hallo\s+test|test\s+test)(?:\W+jarvis)?|jarvis)\W*$", _re.I)
+_EG_TSCHUESS = _re.compile(r"^\W*(?:tsch(?:ü|ue)(?:ss|ß)|bis\s+(?:sp(?:ä|ae)ter|bald|dann|morgen)|ciao|auf\s+wiedersehen|mach'?s\s+gut)(?:\W+jarvis)?\W*$", _re.I)
+_EG_LOB = _re.compile(r"^\W*(?:(?:das\s+(?:hast\s+du|war|ist)\s+)?(?:sehr\s+)?(?:super|gut|toll|klasse|prima|perfekt|stark)\s+(?:gemacht|gel(?:ö|oe)st)|gute\s+arbeit|gut\s+so)(?:\W+jarvis)?\W*$", _re.I)
+
+
 async def _eg_zusammenhang(t: str, dev: str) -> dict | None | bool:
     """Sätze, die sich auf eben Gesagtes beziehen. False = die KI soll antworten, feste Befehle würden es falsch verstehen."""
     def sag(s: str, **mehr) -> dict:
         return {"handled": True, "say": s, "display": s, **mehr}
     now, eben = _eg_jetzt(), _eg_getan.get(dev) or {}
+    if _EG_HALLO.match(t):   # „Hallo?“ wartete auf das große Modell
+        return sag(f"{'Guten Abend' if now.hour >= 18 else 'Hallo'}, {USER_TITLE}. Was kann ich tun?")
+    if _EG_TSCHUESS.match(t):
+        return sag(f"Bis bald, {USER_TITLE}.")
+    if _EG_LOB.match(t):
+        return sag(f"Das freut mich, {USER_TITLE}.")
     if _EG_DANKE.match(t):
         return sag(("Gern, {}.", "Sehr gern, {}.", "Jederzeit, {}.")[int(time.time()) % 3].format(USER_TITLE))
     if r := await eg_gespraech(t, dev):
@@ -147896,6 +148027,10 @@ def eg_feiertag(d: _dt.date) -> tuple[str, bool]:
     return "", False
 
 
+_ER_VORTAGEN = _re.compile(r"^(?=.*\b(?:datum|tag|wochentag|wievielte)\b)\W*(?:jarvis\W+)?(?:und\s+)?(?:(?:was|welche[rs]?|der\s+wievielte)\b[^?]{0,30}?\s)?(?P<r>vor|in)\s+(?P<n>" + _ER_ZAHL + r"|" + _NUMW.strip("()") + r")\s+(?P<e>tagen?|wochen?)\b(?:\s+(?:war|ist|haben|hatten|sind)?\s*(?:das|wir|es)?\s*(?:f(?:ü|ue)r\s+ein(?:en)?\s+)?(?:datum|tag|wochentag|der\s+wievielte))?\W*$", _re.I)
+_ER_NFEIER = _re.compile(r"^\W*(?:jarvis\W+)?(?:und\s+)?(?:wann\s+(?:ist|haben\s+wir)|was\s+ist|welcher\s+ist)\s+(?:denn\s+)?(?:der|den)\s+n(?:ä|ae)chsten?\s+feiertag\W*$", _re.I)
+_ER_JAHRREST = _re.compile(r"^\W*(?:jarvis\W+)?wie\s*viele?\s+(?:tage|wochen)\s+(?:hat|sind\s+(?:es\s+)?(?:noch\s+)?(?:in\s+)?)\s*(?:das|dieses|dem|diesem)\s+jahr\s+(?:noch|(?:noch\s+)?(?:ü|ue)brig)\W*$", _re.I)
+_ER_RUNDEN = _re.compile(r"^\W*(?:und\s+)?runde\s+(?:das|es|die\s+zahl)?\s*(?:mal\s+|bitte\s+)*(?:auf\s+(?P<s>ganze|volle|eine|zwei|zehner|hunderter)(?:\s+\w+)*?)?\s*(?P<a>auf|ab)?\W*$", _re.I)
 _ER_DAVON = _re.compile(r"^\W*(?:und\s+)?(?:was\s+(?:ist|sind)\s+)?(?:davon\s+(?:die\s+|das\s+|ein\s+)?(?:(?P<w>h(?:ä|ae)lfte|drittel|viertel|zehntel|doppelte)|(?P<p>" + _ER_ZAHL + r")\s*(?:%|prozent))|(?:die\s+|das\s+|ein\s+)?(?:(?P<w2>h(?:ä|ae)lfte|drittel|viertel|zehntel|doppelte)|(?P<p2>" + _ER_ZAHL + r")\s*(?:%|prozent))\s+davon)\W*$", _re.I)
 
 
@@ -147926,7 +148061,7 @@ def eg_rechnen(t: str, dev: str, now: _dt.datetime) -> dict | None:
             a, b = sorted((int(m.group("a")), int(m.group("b"))))
             s = f"{a + _secrets.randbelow(b - a + 1)}."
         return {"handled": True, "say": s, "display": s}
-    if len(t) > 160 or not _re.search(r"\d|\b(?:ein\w*|jahr|monat|mitternacht|stunden?|halb|tage?|wochen?|wann|sp(?:ä|ae)t|uhr\w*|und|datum|wievielte|kw|kalenderwoche|wurzel|mal|plus|minus|durch|bis|hoch|h(?:ä|ae)lfte|halbe\w*|viertel|drittel)\b", t, _re.I):
+    if len(t) > 160 or not _re.search(r"\d|\b(?:ein\w*|jahr|monat|mitternacht|stunden?|halb|tage?|wochen?|wann|sp(?:ä|ae)t|uhr\w*|und|datum|wievielte|kw|kalenderwoche|wurzel|mal|plus|minus|durch|bis|hoch|h(?:ä|ae)lfte|halbe\w*|viertel|drittel|runde|feiertag)\b", t, _re.I):
         return None
 
     def sag(s: str, art: str = "", *werte) -> dict:
@@ -148021,6 +148156,22 @@ def eg_rechnen(t: str, dev: str, now: _dt.datetime) -> dict | None:
         return sag(f"Es ist {_ER_MONAT[now.month - 1].capitalize()} {now.year}." if m.group("mon") else f"Wir haben {now.year}.")
     if _ER_HEUTE.match(t):
         return sag(f"Heute ist {_WDN[heute.weekday()]}, der {heute:%d.%m.%Y}.")
+    if m := _ER_VORTAGEN.match(t):   # „Was war vor 100 Tagen für ein Datum?“, „Welches Datum ist in 6 Wochen?“
+        n = _NUM.get(m.group("n").lower())
+        n = int(_er_num(m.group("n")) if n is None else n) * (7 if m.group("e").lower().startswith("w") else 1)
+        if n <= 40000:
+            vor = m.group("r").lower() == "vor"
+            d = heute + _dt.timedelta(days=-n if vor else n)
+            return sag(f"{_eg_gross(m.group('r'))} {m.group('n')} {m.group('e')} {'war' if vor else 'ist'} {_WDN[d.weekday()]}, der {d:%d.%m.%Y}.")
+    if _ER_NFEIER.match(t):
+        for i in range(1, 200):
+            n, alle = eg_feiertag(heute + _dt.timedelta(days=i))
+            if n and alle:
+                d = heute + _dt.timedelta(days=i)
+                return sag(f"Der nächste Feiertag ist {n} am {_WDN[d.weekday()]}, {d:%d.%m.%Y}" + (", also morgen." if i == 1 else f", in {i} Tagen."))
+    if _ER_JAHRREST.match(t):
+        n = (_dt.date(heute.year, 12, 31) - heute).days
+        return sag(f"Das Jahr hat noch {n} {'Tag' if n == 1 else 'Tage'}" + (f", das sind {n // 7} Wochen." if n >= 14 else ".") if n else "Heute ist der letzte Tag des Jahres.")
     if _ER_KW.match(t):
         return sag(f"Heute ist Kalenderwoche {now.isocalendar()[1]}.")
     if (m := _ER_ALTER.match(t)) and int(m.group("j")) <= heute.year:
@@ -148042,6 +148193,12 @@ def eg_rechnen(t: str, dev: str, now: _dt.datetime) -> dict | None:
         w, p = (m.group("w") or m.group("w2") or "").lower(), m.group("p") or m.group("p2")
         f = _er_num(p) / 100 if p else 1 / 2 if w[0] == "h" else 1 / 3 if w.startswith("drit") else 1 / 4 if w.startswith("vier") else 1 / 10 if w.startswith("zehn") else 2
         x, e = letzt[0] * f, letzt[1]
+    elif letzt and (m := _ER_RUNDEN.match(t)):
+        st = {"ganze": 0, "volle": 0, "eine": 1, "zwei": 2, "zehner": -1, "hunderter": -2}.get((m.group("s") or "ganze").lower(), 0)
+        x = _math.ceil(letzt[0]) if m.group("a") == "auf" else _math.floor(letzt[0]) if m.group("a") == "ab" else _math.floor(abs(letzt[0]) * 10 ** st + 0.5) / 10 ** st * (-1 if letzt[0] < 0 else 1)
+        return sag(f"Gerundet: Das ergibt {_er_sag(x)}{letzt[1]}.", "ergibt", x)
+    elif letzt and (m := _re.match(r"^\W*(?:und\s+)?plus\s+(?:trinkgeld\s+(?:von\s+)?)?(?P<p>" + _ER_ZAHL + r")\s*(?:%|prozent)(?:\s+(?:trinkgeld|mehrwertsteuer|mwst|steuer|aufschlag))?\W*$", t, _re.I)):
+        x, e = letzt[0] * (1 + _er_num(m.group("p")) / 100), letzt[1]
     elif letzt and (m := _re.match(r"^\W*(?:und\s+)?(?:das\s+)?(?:(?:ganze|alles)\s+)?(mal|plus|minus|hoch|(?:geteilt\s+)?durch)\s+(" + _ER_ZAHL + r"|" + _NUMW.strip("()") + r")(\s*(?:%|prozent))?\W*$", t, _re.I)):   # „Und mal 3?“
         z = _NUM.get(m.group(2).lower())
         z = _er_num(m.group(2)) if z is None else z
@@ -148270,6 +148427,9 @@ def eg_zeitsprache(t: str, now: _dt.datetime) -> str:
     for a, b in ((r"\bnen\b", "einen"), (r"\bne\b(?=\s+\w)", "eine"), (r"\bner\b", "einer"), (r"\bnem\b", "einem"), (r"\bma\b", "mal"), (r"\bhab\s+ich\b", "habe ich"), (r"\bwie\s+lang\b", "wie lange"), (r"\b(?:anhalb|ein\s+einhalb)\b", "eineinhalb"),
                  (r"\bfunf(?=\w*\b)", "fünf"), (r"\bzwolf\b", "zwölf"), (r"\bubermorgen\b", "übermorgen"), (r"\b(?:morgn|mogen)\b", "morgen"), (r"\b(?:minutn|minutten|miunten|mintuen)\b", "minuten"), (r"\b(?:stundn|studnen|studen)\b", "stunden")):
         sub(a, b)
+    # „jeden zweiten Montag“ stellte sonst nur einen einzelnen Termin
+    sub(r"\bjede[nrsm]?\s+(?P<n>zweiten?|dritten?|vierten?|2\.|3\.|4\.)\s+(?P<d>" + _EG_WTAG + r"|tag|woche)\b(?!\s+(?:im|des|eines|jeden)\b)",
+        lambda m: "alle " + {"z": "zwei", "2": "zwei", "d": "drei", "3": "drei"}.get(m.group("n")[0].lower(), "vier") + (" Tage" if m.group("d").lower() == "tag" else " Wochen" if m.group("d").lower() == "woche" else f" Wochen {m.group('d')}s"))
     sub(r"^\W*(?:jarvis\W+)?was\s+sind\s+(?:meine|die|alle)\s+(?:offenen\s+|n(?:ä|ae)chsten\s+|aktuellen\s+)?(wecker|timer|erinnerungen)\W*$", r"Welche \1 habe ich?")
     # „Nicht vergessen: morgen Müll rausbringen“
     if not t.rstrip().endswith("?") and (m := _re.match(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?P<v>nicht\s+vergessen|vergiss\s+(?:bitte\s+|mir\s+)*nicht|denk\w*\s+(?:bitte\s+)?da?ran)\W+(?!\W|mich\b|uns\b|dich\b)(?P<w>.{4,200}?)\W*$", t, _re.I)):
@@ -149055,6 +149215,9 @@ def _eh_plan(teil: str, states: list[dict], dev: str, art: str = "", akt=None) -
         an = [st for st in hier if st.get("state") == "on"] if art == "licht" else []
         letzt = _eh_letzt.get(dev) or {}
         zuletzt = [st for st in hier if letzt.get("art") == art and time.time() - letzt.get("t", 0) < 300 and st["entity_id"] in letzt.get("ids", []) and (len(letzt["ids"]) == 1 or letzt.get("raeume"))]
+        zuhause = str((_kv_get("haus_raum", {}) or {}).get(dev) or "")   # „Dieses Gerät steht im Wohnzimmer“
+        if zuhause and (dort := [st for st in hier if _eh_im_raum(st, zuhause)]):
+            return {"art": art, "akt": akt, "ids": [st["entity_id"] for st in dort], "raeume": [zuhause], "alle": False}
         if art == "licht" and akt[0] == "aus" and not an:
             return {"say": f"Es ist kein Licht an, {USER_TITLE}."}
         if zuletzt:
@@ -149062,7 +149225,7 @@ def _eh_plan(teil: str, states: list[dict], dev: str, art: str = "", akt=None) -
         elif len(an) == 1 and akt[0] != "an":
             hier = an
         else:
-            return {"frage": True, "say": f"In welchem Raum, {USER_TITLE}? " + (f"An ist es gerade hier: {_eh_wo(an)}." if art == "licht" and akt[0] == "aus" else f"{was} gibt es hier: {_eh_wo(hier)}.") + " Oder sag „alle“."}
+            return {"frage": True, "say": f"In welchem Raum, {USER_TITLE}? " + (f"An ist es gerade hier: {_eh_wo(an)}." if art == "licht" and akt[0] == "aus" else f"{was} gibt es hier: {_eh_wo(hier)}.") + " Oder sag „alle“." + ("" if _kv_get("haus_raum", {}) else " Mit „Dieses Gerät steht im Wohnzimmer“ merke ich mir den Raum.")}
     if not raeume and not woerter and alle and art == "licht" and akt[0] in ("aus", "heller", "dim"):
         an = [st for st in hier if st.get("state") == "on"]
         if not an and akt[0] == "aus":
@@ -149071,8 +149234,38 @@ def _eh_plan(teil: str, states: list[dict], dev: str, art: str = "", akt=None) -
     return {"art": art, "akt": akt, "ids": [st["entity_id"] for st in hier], "raeume": raeume, "alle": alle and not raeume and not woerter and len(hier) > 1}
 
 
+def _eh_benannt(teil: str, states: list[dict]) -> dict | None:
+    """Ein Gerät mit eigenem Namen: „den Fernseher aus“."""
+    m = _re.search(r"\b(?:schalt\w*|mach\w*|dreh\w*)\s+(.+?)\s+(an|ein|aus|ab)$", teil) or _re.search(r"^(.+?)\s+(an|ein|aus)$", teil)
+    if not m:
+        return None
+    st, sc = _ha_match(m.group(1), states, HA_TOGGLE - {"automation"})
+    return {"name": st, "aus": m.group(2) in ("aus", "ab"), "raeume": []} if st and sc >= HA_SURE else None
+
+
+def _eh_sauger(n: str, states: list[dict]) -> tuple[str, list[str], str] | None:
+    """„Starte den Saugroboter“, „Saugroboter zurück zur Station“."""
+    if not _re.search(r"\b(?:saugroboter|staubsauger|sauger|saugrobbi|wischroboter)\b", n) or len(n.split()) > 9:
+        return None
+    da = [st["entity_id"] for st in states if st["entity_id"].startswith("vacuum.")]
+    if not da or _eh_raeume_in(n)[0]:   # einzelne Räume kann nicht jeder Sauger: das klärt die KI
+        return None
+    if _re.search(r"\b(?:zurueck|heim|station|ladestation|hause|stopp?|aus|feierabend)\b", n):
+        return "return_to_base", da, "fährt zurück zur Station"
+    if _re.search(r"\b(?:pause|anhalten|warten)\b", n):
+        return "pause", da, "macht Pause"
+    if _re.search(r"\b(?:start\w*|los|losfahren|loslegen|an|schick\w*|saug(?:en)?|weiter)\b", n):
+        return "start", da, "fährt los"
+    return None
+
+
 async def _eh_tun(p: dict, states: list[dict], dev: str) -> str:
     """Führt einen Plan aus und sagt, was wirklich geschaltet wurde."""
+    if p.get("name"):
+        dom = p["name"]["entity_id"].split(".")[0]
+        await ha_req("POST", f"services/{dom}/turn_{'off' if p['aus'] else 'on'}", {"entity_id": p["name"]["entity_id"]})
+        _ha_cache["t"] = 0.0
+        return f"{_ha_name(p['name'])} ist {'aus' if p['aus'] else 'an'}"
     art, (akt, wert), ids = p["art"], p["akt"], p["ids"]
     sts = {st["entity_id"]: st for st in states if st["entity_id"] in ids}
     zusatz = ""
@@ -149224,7 +149417,7 @@ def _eh_status(n: str, states: list[dict]) -> str:
 
 def _eh_frisch(dev: str, t: float) -> bool:
     """Seit t kam keine andere Antwort und kein anderer fester Befehl."""
-    if (g := _eg_gesagt.get(dev)) and g[1] > t + 0.01 and (s := (_eh_letzt.get(dev) or {}).get("say") or "") and s not in str(g[0]):
+    if (g := _eg_gesagt.get(dev)) and g[1] >= t and (s := (_eh_letzt.get(dev) or {}).get("say") or "") and s not in str(g[0]):
         return False   # inzwischen ging es um etwas anderes („Stell den Wecker auf 7“)
     return time.time() - t < 300 and (_eg_antwort.get(dev) or ("", 0.0))[1] <= t and (_eg_getan.get(dev) or {}).get("t", 0) <= t + 2
 
@@ -149291,6 +149484,13 @@ async def eg_haus(text: str, dev: str, now: _dt.datetime | None = None) -> dict 
             return sag("Abgebrochen: " + "; ".join(zeile(x) for x in weg) + ".")
         if _re.search(r"\b(?:welche|was|zeig\w*|sind|ist|gibt)\b", n) and _re.search(r"schaltung|\bim\s+haus\b", n):
             return sag("Geplant: " + "; ".join(zeile(x) for x in liste) + "." if liste else f"Es ist keine Schaltung geplant, {USER_TITLE}.")
+    if (m := _re.match(r"^(?:jarvis\s+)?(?:dieses|das|dies)\s+(?:geraet|tablet|handy|display|echo|pc|computer)(?:\s+hier)?\s+(?P<k>steht|haengt|ist|liegt|gehoert)\s+(?P<n>nicht\s+mehr\s+)?(?:im|in|auf|ins)\b", n)) and len(n.split()) <= 9 and dev != "?":
+        raeume, rest = _eh_raeume_in(n)
+        if len(raeume) == 1 and not [w for w in rest.split()[3:] if w not in _EH_STOPP | {"nicht", "mehr"}]:
+            alle = dict(_kv_get("haus_raum", {}) or {})
+            alle.pop(dev, None) if m.group("n") else alle.update({dev: raeume[0]})
+            _kv_set("haus_raum", alle)
+            return sag(f"Gut, ich vergesse den Raum für dieses Gerät, {USER_TITLE}." if m.group("n") else f"Gemerkt: Dieses Gerät ist {_eh_ort(raeume[0])}. „Licht an“ meint hier ab jetzt diesen Raum.")
     fr = _eh_frage.pop(dev, None)
     if fr and _eh_frisch(dev, fr["t"]) and len(n.split()) <= 7 and not _eh_aktion(n, "licht") and (_eh_raeume_in(n)[0] or _re.search(r"\b(?:alle[ns]?|ueberall)\b", n)):
         text = fr["text"].rstrip(" .!?") + " " + _re.sub(r"[.!?]+$", "", text)
@@ -149300,9 +149500,11 @@ async def eg_haus(text: str, dev: str, now: _dt.datetime | None = None) -> dict 
         if an and _EH_LICHT.search(n):   # „Welche Lichter sind an?“ – „Mach sie aus“
             _eh_letzt[dev] = {"t": time.time(), "art": "licht", "akt": ("an", None), "ids": an, "say": s.rstrip(".")}
         return sag(s)
+    if _re.match(r"^(?:(?:ja|nein|ok|okay|also|aber|und|gestern|heute)\s+)*(?:ich|wir|er|man|jemand|mein\w*|unser\w*)\s", n):
+        return False if _re.search(r"\b(?:an|aus|ein|auf|zu)$", n) else None   # „Ich mach das Licht selber aus“ ist kein Auftrag
     if _EH_KOMPLIZIERT.search(n):
         return False if _EH_LICHT.search(n) or _EH_ROLLO.search(n) or _EH_HEIZ.search(n) or _re.search(r"\b(?:schalt\w*|mach\w*)\b", n) and _EH_ZEITWORT.search(text) else None
-    if text.rstrip().endswith("?") and not _re.search(r"\b(?:kannst|koenntest|wuerdest)\s+du\b", n):
+    if text.rstrip().endswith("?") and not _re.search(r"\b(?:kannst|koenntest|wuerdest)\s+du\b|\b(?:akku|batterie)", n):
         folge = _re.match(r"^und\s", n)
         if not folge:
             return None
@@ -149328,6 +149530,18 @@ async def eg_haus(text: str, dev: str, now: _dt.datetime | None = None) -> dict 
     n = _eh_norm(satz)
     if not _re.sub(r"\b" + _EH_AUFTAKT + r"\b", " ", n).strip():
         return None
+    if wann is None and not dauer and (sg := _eh_sauger(n, states)):
+        try:
+            await ha_req("POST", f"services/vacuum/{sg[0]}", {"entity_id": sg[1][0] if len(sg[1]) == 1 else sg[1]})
+        except Exception as exc:  # noqa: BLE001
+            return sag(f"Home Assistant meldet einen Fehler: {str(exc)[:200]}")
+        _ha_cache["t"] = 0.0
+        return sag(f"{_ek_und([_ha_name(st) for st in states if st['entity_id'] in sg[1]])} {sg[2]}, {USER_TITLE}.", geschaltet=True)
+    if (m := _re.search(r"\b(?:wie\s*viel|welchen|wie\s+voll)\b.*\b(?:akku|batterie|akkustand)\b.*?\b(?:hat|von|ist|vom)\s+(?P<w>.+)$", n)):   # „Wie viel Akku hat mein Handy noch?“
+        w = [x for x in _re.findall(r"[a-z0-9]+", m.group("w")) if x not in _EH_STOPP and x not in ("mein", "meine", "meinem", "meiner", "der", "die", "das", "dem", "akku", "batterie", "von", "vom")]
+        hit = [st for st in states if st["entity_id"].startswith("sensor.") and (st.get("attributes") or {}).get("device_class") == "battery" and w and all(any(tk.startswith(x[:-1] if len(x) > 4 else x) for tk in _norm_de(_ha_name(st)).split()) for x in w)]
+        if len(hit) == 1 and str(hit[0].get("state")) not in ("unknown", "unavailable"):
+            return sag(f"{_ha_name(hit[0])}: {hit[0]['state']} Prozent, {USER_TITLE}.")
     if _EH_MUSIK.search(n) and wann is None and not dauer and (m := _re.search(r"\b(aus|stopp?|pause|anhalten|leiser|lauter|weiter)$", n)):   # Lautsprecher in Home Assistant, die gerade spielen
         raeume, rest = _eh_raeume_in(n)
         spielt = [st for st in states if st["entity_id"].startswith("media_player.") and st.get("state") == ("paused" if m.group(1) == "weiter" else "playing") and (not raeume or any(_eh_im_raum(st, r) for r in raeume))]
@@ -149362,12 +149576,16 @@ async def eg_haus(text: str, dev: str, now: _dt.datetime | None = None) -> dict 
     teile = [n]
     if len(_re.findall(r"\b(?:an|aus|hoch|runter|heller|dunkler|prozent|grad)\b(?!\s+de[mr]\b)", n)) > 1 and " und " in n:
         teile = [x for x in _re.split(r"\s+und\s+", n) if x.strip()]
+    elif " und " in n and (m := _re.search(r"\s(an|ein|aus)$", n)) and not _eh_plan(n, states, dev):   # „Mach die Kaffeemaschine und den Fernseher aus“
+        teile = [x if x.endswith(m.group(0)) else x + m.group(0) for x in _re.split(r"\s+und\s+", n) if x.strip()]
     plaene, art, hier = [], "", []
     for x in teile:
-        if hier and not _eh_raeume_in(x)[0] and not _EH_MEHR.search(_re.sub(r"rol+l?aeden", "", x)):
+        if hier and (_EH_LICHT.search(x) or _EH_ROLLO.search(x) or _EH_HEIZ.search(x)) and not _eh_raeume_in(x)[0] and not _EH_MEHR.search(_re.sub(r"rol+l?aeden", "", x)):
             x += " im " + " im ".join(hier)   # „Im Schlafzimmer das Licht an und die Rollläden runter“ meint beide Male das Schlafzimmer
-        p = _eh_plan(x, states, dev, art)
+        p = _eh_plan(x, states, dev, art) if not (len(teile) > 1 and (b := _eh_benannt(x, states))) or _EH_LICHT.search(x) or _EH_ROLLO.search(x) or _EH_HEIZ.search(x) else b
         if not p:
+            if len(teile) > 1:
+                return False   # nur den halben Satz verstanden: nicht raten
             plaene = []
             break
         if p.get("say"):
@@ -149376,16 +149594,15 @@ async def eg_haus(text: str, dev: str, now: _dt.datetime | None = None) -> dict 
                 return sag(p["say"])
             return sag(p["say"])
         plaene.append(p)
-        art, hier = p["art"], p["raeume"]
+        art, hier = p.get("art") or art, p["raeume"]
     if not plaene and (wann or dauer):   # ein Gerät mit eigenem Namen: „den Fernseher um 23 Uhr aus“
-        m = _re.search(r"\b(?:schalt\w*|mach\w*|dreh\w*)\s+(.+?)\s+(an|ein|aus|ab)$", n) or _re.search(r"^(.+?)\s+(an|ein|aus)$", n)
-        st, sc = _ha_match(m.group(1), states, HA_TOGGLE - {"automation"}) if m else (None, 0.0)
-        if not st or sc < HA_SURE:
+        b = _eh_benannt(n, states)
+        if not b:
             return False
         if wann:
             _eh_planen(satz, wann.timestamp(), dev)
-            return sag(f"Mache ich: {_ha_name(st)} {_fmt_when(wann, now)} {'aus' if m.group(2) in ('aus', 'ab') else 'an'}, {USER_TITLE}. „Schaltung abbrechen“ sagt es ab.")
-        plaene = [{"name": st, "aus": m.group(2) in ("aus", "ab")}]
+            return sag(f"Mache ich: {_ha_name(b['name'])} {_fmt_when(wann, now)} {'aus' if b['aus'] else 'an'}, {USER_TITLE}. „Schaltung abbrechen“ sagt es ab.")
+        plaene = [b]
     if not plaene:
         return None
     if wann:
@@ -149397,17 +149614,11 @@ async def eg_haus(text: str, dev: str, now: _dt.datetime | None = None) -> dict 
         if len(plaene) > 1 or not name and (plaene[0]["art"] != "licht" or plaene[0]["akt"][0] not in gegen):
             return False
         an = not plaene[0]["aus"] if name else plaene[0]["akt"][0] == "an"
-        if name:
-            dom = name["entity_id"].split(".")[0]
-            await ha_req("POST", f"services/{dom}/turn_{'on' if an else 'off'}", {"entity_id": name["entity_id"]})
-            _ha_cache["t"] = 0.0
-            r = sag(f"{_ha_name(name)} ist {'an' if an else 'aus'}", geschaltet=True)
-        else:
-            r = await _eh_ausfuehren(plaene, states, dev, text)
+        r = await _eh_ausfuehren(plaene, states, dev, text)
         if r.get("geschaltet"):
             wieder = _re.sub(r"\b(an|ein|aus)(?=\w*\W*$)", "aus" if an else "an", " ".join(satz.split()), flags=_re.I)
             _eh_planen(wieder, time.time() + dauer, dev)
-            r["say"] = r["display"] = f"{r['say'].rstrip('.').removesuffix(', ' + USER_TITLE)}, in {_fmt_dur(dauer)} schalte ich es wieder {'aus' if an else 'ein'}, {USER_TITLE}."
+            r["say"] = r["display"] = f"{r['say'].rstrip('.').removesuffix(', ' + USER_TITLE)}, in {_fmt_dur(dauer)} schalte ich wieder {'aus' if an else 'ein'}, {USER_TITLE}."
         return r
     return await _eh_ausfuehren(plaene, states, dev, text)
 

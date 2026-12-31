@@ -112,6 +112,8 @@ async def main():
         check("Wohnzimmer Decke, Flur Licht" in r[0][0] and r[1][1] == [(ab, ["light.flur", "light.wz_decke"], {})], f"Nach der Liste „Mach sie aus“: {r}")
         r = await spiel("Mach alle Lichter an", "Stell den Wecker auf 7 Uhr", "Mach es aus")
         check(r[0][1] == [(an, licht5, {})] and not r[2][1], f"Nach einem anderen Thema meint „es“ nicht mehr das Licht: {r}")
+        r = await spiel("Dieses Gerät steht im Schlafzimmer", "Licht an", "Mach das Licht im Flur aus", "Mach das Licht aus", "Dieses Gerät ist nicht mehr im Schlafzimmer")
+        check("Schlafzimmer" in r[0][0] and r[1][1] == [(an, ["light.schlafzimmer"], {})] and r[2][1] == [(ab, ["light.flur"], {})] and "vergesse" in r[4][0] and not h._kv_get("haus_raum", {}), f"Raum des Geräts: {r}")
         # Helligkeit und Farbe
         r = await spiel("Dimm die Stehlampe auf 30 Prozent", "Mach das Licht im Wohnzimmer blau", "Mach das Licht im Wohnzimmer warmweiß", "Mach das Licht im Flur grün")
         check([x[1] for x in r] == [[(an, ["light.wz_steh"], {"brightness_pct": 30})], [(an, ["light.wz_decke"], {"color_name": "blue"})], [(an, ["light.wz_decke"], {"color_temp_kelvin": 2700})], []] and "nicht in der Farbe" in r[3][0], f"Dimmen und Farbe nur, was die Lampe kann: {r}")
@@ -126,6 +128,11 @@ async def main():
         check(r[0][0].startswith("Ja, Haustür ist geschlossen") and r[1][0].startswith("Ja, ") and r[2][0].startswith("Nein, Kaffeemaschine ist aus") and r[3][0].startswith("Ja, an ist im Wohnzimmer") and r[4][0].startswith("Nein, an sind") and not any(x[1] for x in r), f"Fragen mit Ja/Nein: {r}")
         r = await spiel("Mach die Musik leiser", "Mach die Musik aus", "Mach die Musik im Schlafzimmer aus")
         check(r[0][1][0][0] == "media_player/volume_down" and r[1][1] == [("media_player/media_pause", ["media_player.wz"], {})] and "keine Musik" in r[2][0], f"Musik: {r}")
+        r = await spiel("Mach den Fernseher aus und die Kaffeemaschine an", "Mach die Kaffeemaschine und den Fernseher aus", "Mach das Licht im Flur und die Kaffeemaschine an", "Mach den Fernseher und die Disco-Kugel aus")
+        tv, kaffee = lambda x: ("switch/turn_" + x, ["switch.tv"], {}), lambda x: ("switch/turn_" + x, ["switch.kaffee"], {})  # noqa: E731
+        check([x[1] for x in r] == [[tv("off"), kaffee("on")], [kaffee("off"), tv("off")], [(an, ["light.flur"], {}), kaffee("on")], []], f"Zwei Geräte mit eigenem Namen, halb Verstandenes schaltet nichts: {r}")
+        r = await spiel("Ich mach das Licht selber aus", "Gestern war das Licht im Kino aus", "Ich habe das Licht ausgemacht", "Zieh die Schuhe aus", "Wie stelle ich die Heizung sparsam ein")
+        check(not any(x[1] for x in r), f"Erzählen ist kein Auftrag: {r}")
         # Zeit
         h._kv_set("haus_geplant", [])
         r = await spiel("Schalt den Fernseher um 23:59 Uhr aus", "Schalte in 10 Minuten das Licht in der Küche an", "Welche Schaltungen sind geplant?", "Schaltung abbrechen")
