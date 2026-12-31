@@ -522,11 +522,135 @@ async def main():
     await h._eg_auftrag_ende(a, "Fertig.")
     check(len(starts) == 2 and "Überschrift" in starts[-1][0] and not a.get("danach"), f"Der vorgemerkte Wunsch startet nach dem Bau: {starts}")
     check("vogel-seite" in (await frag("Welche Projekte hast du?") or ""), "Projekte werden aufgezählt")
+    # Ansehen, mitnehmen, stoppen, reparieren
+    ordner = tmp / "vogel"
+    (ordner / "css").mkdir(parents=True, exist_ok=True)
+    (ordner / "index.html").write_text("<html><body><h1>Vögel</h1></body></html>", encoding="utf-8")
+    alt_ge = h._eg_geaendert
+    dateien = ["index.html"]
+
+    async def geaendert(a):
+        return ordner, list(dateien)
+    h._eg_geaendert = geaendert
+    h._kv_set("code_auftraege", [vogel])
+    r = await h.eg_paket(vogel)
+    check(r.get("name") == "index.html" and r["n"] == 1, f"Eine einzelne Seite kommt so, wie sie ist: {r}")
+    (ordner / "css" / "s.css").write_text("h1{color:red}", encoding="utf-8")
+    dateien.append("css/s.css")
+    s = await h._eg_benannt("Schick mir die Vogelseite als Datei", DEV)
+    fid = h._re.search(r"/j/files/(\d+)/raw", s["display"])
+    import io
+    import zipfile
+    pfad = h._q("SELECT path, name FROM files WHERE id=?", (int(fid.group(1)),), one=True)
+    check(pfad["name"] == "vogelseite.zip" and sorted(zipfile.ZipFile(io.BytesIO(open(pfad["path"], "rb").read())).namelist()) == ["css/s.css", "index.html"], "Mehrere Dateien kommen als ZIP")
+    check("noch nichts" in (await frag("Ist die Vogelseite schon online?") or ""), "Nicht veröffentlicht wird ehrlich gesagt")
+    n = len(starts)
+    s = await frag("Der Knopf auf der Vogelseite geht nicht") or ""
+    check(len(starts) == n + 1 and starts[-1][0].startswith("Fehler beheben"), f"Ein gemeldeter Fehler startet die Reparatur: {s}")
+    h._eg_letzt[DEV] = ("cv", time.time())
+    h._eg_antwort.pop(DEV, None)
+    await frag("Der Knopf geht nicht")
+    check(len(starts) == n + 2, "Direkt nach dem Ansehen ist auch ohne Namen klar, was gemeint ist")
+    h._eg_letzt.clear()
+    for satz in ("Mein Drucker funktioniert nicht", "Das Licht geht nicht", "Schick mir das Rezept als Datei", "Wo ist mein Schlüssel?", "Brich ab", "Vergiss die Musik"):
+        check(await h._eg_benannt(satz, DEV) is None, f"„{satz}“ meint kein Projekt")
+    h._kv_set("code_auftraege", [{**vogel, "status": "laeuft"}])
+    h._eg_letzt[DEV] = ("cv", time.time())
+    s = await frag("Brich ab") or ""
+    check("stoppe" in s and h._code_runs.pop("cv", {}).get("stop"), f"„Brich ab“ hält den laufenden Bau an: {s}")
+    check("Bescheid" in (await frag("Sag mir Bescheid, wenn die Vogelseite fertig ist") or ""), "Bescheid geben ist zugesagt und passiert von selbst")
+    h._eg_geaendert = alt_ge
     h.code_auftrag_start_async, h._code_projekte = alt_start, alt_pro
     h._kv_set("code_auftraege", alt_auf)
     h._eg_letzt.clear()
     h._q("DELETE FROM tasks")
     check(h.eg_punkte("Hier die Zutaten:\nTeig, Käse (gerieben), Zwiebeln und Butter für die Form.") == ["Teig", "Käse", "Zwiebeln", "Butter"], "Aufzählung im Fließtext")
+
+    # ---- Mehrere Einträge in einem Satz, Einträge beim Namen ----
+    def aktiv(art):
+        return h._q("SELECT * FROM items WHERE state='active' AND kind=? ORDER BY due", (art,)) or []
+
+    async def leer():
+        h._q("DELETE FROM items")
+        h._eg_getan.clear()
+        h._eg_antwort.clear()
+        h._eg_letzt.clear()
+    await leer()
+    await frag("Timer 4 Minuten für Eier und 9 Minuten für Reis")
+    check([(i["text"], round((i["due"] - time.time()) / 60)) for i in aktiv("timer")] == [("Eier", 4), ("Reis", 9)], "Zwei Timer in einem Satz werden nicht addiert")
+    check("Reis" in (await frag("Wie lange noch der Reis?") or ""), "Restzeit eines benannten Timers")
+    await frag("Stopp den Reis-Timer")
+    check([i["text"] for i in aktiv("timer")] == ["Eier"], "Benannter Timer mit Bindestrich wird gestoppt")
+    await frag("Timer 1 Stunde und 10 Minuten")
+    check(any(68 < (i["due"] - time.time()) / 60 < 71 for i in aktiv("timer")), "Eine zusammengesetzte Dauer bleibt ein Timer")
+    await leer()
+    await frag("Erinnere mich in einer Stunde an die Blumen und in 3 Stunden an den Kuchen")
+    check([i["text"] for i in aktiv("reminder")] == ["Blumen", "Kuchen"], f"Zwei Erinnerungen in einem Satz: {[i['text'] for i in aktiv('reminder')]}")
+    vorher = aktiv("reminder")[0]["due"]
+    await frag("Verschieb die Blumen um eine halbe Stunde")
+    check(abs(aktiv("reminder")[0]["due"] - vorher - 1800) < 2, "Eine Erinnerung wird beim Namen verschoben")
+    await frag("Blumen sind erledigt")
+    check([i["text"] for i in aktiv("reminder")] == ["Kuchen"], "Erledigtes erinnert nicht mehr")
+    await leer()
+    await frag("Erinnere mich jeden Tag um 8 und um 20 Uhr an die Tropfen")
+    check(len(aktiv("reminder")) == 2 and len({h._dt.datetime.fromtimestamp(i["due"], h._tz()).hour for i in aktiv("reminder")}) == 2 and all(h.eg_wdh_sagen(i["id"]) for i in aktiv("reminder")), "Zwei Uhrzeiten, eine Sache, beide wiederholt")
+    await frag("Erinnere mich morgen an Brot und Milch")
+    check(aktiv("reminder")[-1]["text"] == "Brot und Milch" or any(i["text"] == "Brot und Milch" for i in aktiv("reminder")), "„Brot und Milch“ bleibt eine Erinnerung")
+    await leer()
+    await frag("Weck mich morgen um 7")
+    await frag("Doch lieber acht")
+    check([h._dt.datetime.fromtimestamp(i["due"], h._tz()).hour for i in aktiv("alarm")] == [8], "„Doch lieber acht“ ändert den Wecker")
+    await frag("Stell jeden Werktag einen Wecker um 6")
+    check(len(aktiv("alarm")) == 2, "Ein neuer Wecker ändert nicht den vorhandenen")
+    await leer()
+    s = await frag("Weck mich morgen nicht") or ""
+    check(not aktiv("alarm") and "kein Wecker" in s, f"„Weck mich morgen nicht“ stellt keinen Wecker: {s}")
+    await frag("Weck mich jeden Tag um 7")
+    erst = aktiv("alarm")[0]["due"]
+    name = "heute" if h._dt.datetime.fromtimestamp(erst, h._tz()).date() == h._dt.datetime.now(h._tz()).date() else "morgen"
+    await frag(f"Weck mich {name} nicht")
+    check(len(aktiv("alarm")) == 1 and 80000 < aktiv("alarm")[0]["due"] - erst < 93000, "Eine Reihe wird nur an diesem Tag ausgelassen")
+    await leer()
+
+    # ---- Rechnen, Datum, Weltzeit ohne KI ----
+    jetzt_ = h._dt.datetime(2026, 12, 31, 14, 5, tzinfo=h._tz("Europe/Berlin"))
+
+    def rechne(satz):
+        return (h.eg_rechnen(satz, "rechner", jetzt_) or {}).get("say") or ""
+    for satz, soll in (("Was ist 15 Prozent von 80?", "sind 12."), ("Und von 120?", "sind 18."), ("100 Euro minus 20 Prozent", "80 Euro"), ("17 mal 23", "391"), ("Was ist drei mal sieben?", "21"), ("Was macht 1.250 plus 99,50?", "1.349,5"),
+                       ("Was ist 2 + 3 * 4?", "14"), ("Was ist 7 geteilt durch 0?", "null"), ("Wurzel aus 144", "12"), ("Wie viele Tage bis Ostern?", "87 Tage"), ("Und bis Weihnachten?", "358 Tage"), ("Wie viele Tage bis Silvester?", "heute"),
+                       ("Welcher Tag ist der 14. Februar?", "Sonntag"), ("Wann ist Pfingsten 2028?", "04.06.2028"), ("Welches Datum haben wir in 3 Wochen?", "21.01.2027"), ("Welche Kalenderwoche haben wir?", "53"), ("Wie viele Kilometer sind 5 Meilen?", "8,05"),
+                       ("100 Fahrenheit in Celsius", "37,8"), ("Wie spät ist es?", "14:05"), ("Wie alt ist jemand, der 1990 geboren ist?", "36")):
+        check(soll in rechne(satz), f"„{satz}“ -> {rechne(satz)}")
+    check("In Tokio" in rechne("Wie spät ist es in Tokio?") and "In Paris" in rechne("Und in Paris?"), "Weltzeit mit Nachfrage")
+    h._eg_antwort["rechner"] = ("In Paris sind es 12 Grad.", time.time() + 5)
+    for satz in ("Und in Rom?", "Was ist 24/7?", "0170 1234567", "Was ist 2026 passiert?", "Und von Anna?", "Was ist der Unterschied zwischen 1 und 2?", "Mach das Licht auf 50 Prozent", "Wie ist das Wetter in Paris?", "Was ist in 3 Tagen?", "31.12.2026"):
+        check(not rechne(satz), f"„{satz}“ ist keine Rechenaufgabe: {rechne(satz)}")
+    h._eg_antwort.clear()
+
+    # ---- Vergessen heißt vergessen, auch bei Notizen ----
+    n = h.note_add("note", "Lena mag keine Oliven")
+    f = h._q("SELECT * FROM facts WHERE ref=?", (f"note:{n['id']}",), one=True)
+    check(f and "Oliven" in f["text"], "Eine Notiz steht sofort im Gedächtnis")
+    h.mem_bulk_apply([f["id"]], "delete")
+    check(not h._q("SELECT id FROM notes WHERE id=? AND done=0", (n["id"],)), "Vergessenes kommt nicht über die Notiz zurück")
+    h.note_add("task", "Schuppen aufräumen")
+    check("Abgehakt" in (await frag("Schuppen ist aufgeräumt") or ""), "Eine Aufgabe wird mit eigenen Worten abgehakt")
+    h.note_add("task", "Schuppen streichen")
+    await frag("Schuppen ist aufgeräumt")
+    check(h._q("SELECT id FROM notes WHERE kind='task' AND done=0 AND text='Schuppen streichen'"), "Eine andere Aufgabe bleibt offen")
+    for satz, soll in (("Wie lange noch bis Mitternacht?", "9 Stunden und 55 Minuten"), ("Wie viele Stunden sind es bis 18 Uhr?", "3 Stunden und 55 Minuten"), ("Wie viele Tage sind es vom 1. März bis 15. April?", "45 Tage")):
+        check(soll in rechne(satz), f"„{satz}“ -> {rechne(satz)}")
+    check(rechne("Würfel mal")[:1] in "123456" and rechne("Wirf eine Münze") in ("Kopf.", "Zahl.") and 1 <= int(rechne("Nenn mir eine Zahl zwischen 1 und 10")[:-1]) <= 10, "Zufall kommt nicht von der KI")
+    check(not rechne("Würfel den Speck klein") and not rechne("Wie viele Würfel brauche ich?"), "Kochen ist kein Würfeln")
+    await leer()
+    await frag("Stell einen Countdown bis Mitternacht")
+    check(len(aktiv("timer")) == 1 and h._dt.datetime.fromtimestamp(aktiv("timer")[0]["due"], h._tz()).hour == 0, "Ein Countdown bis zu einer Uhrzeit")
+    await leer()
+    await frag("Kürzere Antworten bitte")
+    await frag("Antworte ausführlicher")
+    check(len([x for x in h.rules_all() if "stil_laenge" in (x.get("flags") or [])]) == 1, "Die neue Vorgabe zur Länge ersetzt die alte")
+    h._rules_save([])
 
     # ---- Geliefert ist geliefert: keine zweite Runde wegen einer Nachfrage am Ende ----
     wunsch, geliefert = "Ich brauche eine Packliste für den Urlaub", "Ich habe dir eine Packliste zusammengestellt.\n\n- Pass\n- Ladekabel\n- Zahnbürste\n\n"
