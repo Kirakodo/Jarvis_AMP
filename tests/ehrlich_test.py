@@ -644,6 +644,7 @@ async def main():
 
     async def leer():
         h._q("DELETE FROM items")
+        h._kv_set("items_wdh", {})
         h._eg_getan.clear()
         h._eg_antwort.clear()
         h._eg_letzt.clear()
@@ -760,6 +761,46 @@ async def main():
                       ("Mach die Musik lauter", ""), ("Leiser", ""), ("Mach schneller", "")):
         check(h._hud_match(satz) == akt, f"„{satz}“ -> {h._hud_match(satz)}")
     check([bool(h._R_VOL.search(x)) for x in ("Lautstärke auf 50", "Stell die Lautstärke auf 30 Prozent", "Welche Lautstärke ist gut?")] == [True, True, False] and h._R_MEDIA.match("Mach die Musik lauter") and not h._R_MEDIA.match("Mach das Licht aus"), "Lautstärke auch ohne das Wort Prozent")
+    # ---- Tippfehler, Umschweife, mehrere auf einmal ----
+    await leer()
+    for satz, soll in (("weker um 7", "07:00"), ("timer funf minuten", "5 Minuten"), ("erinere mich morgen an den Friseur um 10", "10:00 Uhr: Friseur"), ("wie spet ist es", "Es ist"), ("ähm, kannst du mir sagen, wie spät es ist?", "Es ist"),
+                       ("Weißt du, wie viel 20 Prozent von 80 sind?", "16"), ("Ich muss übermorgen um 8 zum Impfen, erinnere mich eine Stunde vorher", "07:00 Uhr: Zum Impfen"), ("ich habe morgen um 9 yoga erinnere mich 30 minuten vorher", "08:30 Uhr: Yoga"),
+                       ("Wann muss ich zum Friseur?", "10:00"), ("Was habe ich an Erinnerungen?", "Friseur"), ("stell drei timer auf 5 10 und 15 minuten", "5 Minuten, 10 Minuten und 15 Minuten"), ("Weck mich Montag bis Freitag um 6", "jeden Werktag um 06:00"),
+                       ("Weck mich von Montag bis Mittwoch um 7", "jeden Montag, Dienstag und Mittwoch"), ("Erinnere mich an jedem Ersten des Monats an die Miete", "„Miete“")):
+        s = await frag(satz) or ""
+        check(soll in s, f"„{satz}“ -> {s}")
+    # ---- Wecker und Termine absagen, mehrere Tage ----
+    for satz in ("Mach den Samstagswecker weg", "Den Wecker am Samstag brauch ich nicht", "lösch den samstag wecker", "Kannst du den Wecker am Samstag ausmachen?"):
+        await leer()
+        await frag("Weck mich am Samstag um 9")
+        vor, s = len(aktiv("alarm")), await frag(satz)
+        check(vor == 1 and not aktiv("alarm"), f"„{satz}“ löscht und stellt keinen neuen Wecker -> {s}")
+    await leer()
+    await frag("Weck mich morgen um 6")
+    check("klingelt" in (await frag("Wie lange noch bis zum Wecker?") or ""), "„Wie lange noch bis zum Wecker“ nennt die Dauer")
+    await frag("Und am Mittwoch auf halb 10")
+    check(sorted(f"{h._dt.datetime.fromtimestamp(i['due'], h._tz()):%H:%M}" for i in aktiv("alarm")) == ["06:00", "09:30"], "„Und am Mittwoch auf halb 10“ stellt einen zweiten Wecker")
+    s = await frag("Mach den Wecker aus")
+    check("„mach“" not in (s or ""), f"„Mach den Wecker aus“ sucht keinen Eintrag namens „mach“: {s}")
+    await leer()
+    await frag("Erinnere mich am 13., 15. und 17. März um 8 an das Training")
+    l = aktiv("reminder")
+    check(len(l) == 3 and {i["text"] for i in l} == {"Training"} and {f"{h._dt.datetime.fromtimestamp(i['due'], h._tz()):%d.%m. %H}" for i in l} == {"13.03. 08", "15.03. 08", "17.03. 08"}, f"Mehrere Tage in einem Monat: alle mit Uhrzeit und Text: {[(i['text'], i['due']) for i in l]}")
+    check("Training" in (await frag("Was sind meine Erinnerungen?") or ""), "„Was sind meine Erinnerungen“ nennt sie")
+    check(h.eg_zeitsprache("Sag den Zahnarzttermin ab", h._eg_jetzt()) == "Lösche den Termin Zahnarzt" and h.eg_zeitsprache("Der Zahnarzttermin war lang", h._eg_jetzt()) == "Der Zahnarzttermin war lang", "„Zahnarzttermin absagen“ meint den Termin Zahnarzt")
+    await leer()
+    await frag("Weck mich am Wochenende um 9")
+    check(sorted({h._dt.datetime.fromtimestamp(i["due"], h._tz()).weekday() for i in aktiv("alarm")}) in ([5, 6], [6]), "„Am Wochenende“ weckt am Samstag und Sonntag, nicht heute")
+    await leer()
+    check("löschen" not in (await frag("Kannst du mir sagen, wann mein nächster Termin ist?") or ""), "„Sagen“ ist nicht „absagen“")
+    h._q("DELETE FROM messages")
+    for rolle, satz in (("user", "Ich muss noch die Zelte lüften"), ("assistant", "Am besten bei Sonne."), ("user", "Erklär das einfacher"), ("user", "Mach daraus eine Tabelle")):
+        h._q("INSERT INTO messages(ts,device,role,content) VALUES(?,?,?,?)", (time.time(), DEV, rolle, satz))
+    check(h.eg_gemeint("Merk dir das", DEV) == "Ich muss noch die Zelte lüften" and h.eg_daran("Erinnere mich morgen daran", DEV) == "Zelte lüften", f"„das“ meint nie einen Satz, der selbst nur „das“ bearbeitet: {h.eg_gemeint('Merk dir das', DEV)} | {h.eg_daran('Erinnere mich morgen daran', DEV)}")
+    h._q("DELETE FROM messages")
+    for satz in ("Was sind die drei größten Städte?", "Erzähl mir eine Geschichte", "Mach das Licht an", "Ich will nach Hause", "Sag mal"):
+        check(not h.eg_klar(satz) or satz == "Sag mal", f"„{satz}“ bleibt, wie es ist: {h.eg_klar(satz)}")
+    check([h.eg_tippfehler(x) for x in ("Erinnerung an den Wecker", "Erinnern", "spat im Garten arbeiten")][:2] == ["Erinnerung an den Wecker", "Erinnern"], "Richtig Geschriebenes bleibt")
     for satz, soll in (("Wie viel Gramm hat ein Pfund?", "500 Gramm"), ("Wie viel ml sind 3 Esslöffel?", "45 ml"), ("Ist 2028 ein Schaltjahr?", "Ja, 2028"), ("Ist 2100 ein Schaltjahr?", "Nein, 2100"), ("Welches Jahr haben wir?", "Wir haben 20"),
                        ("Wie buchstabiert man Rhythmus?", "R, H, Y, T, H, M, U, S"), ("Wo bin ich?", "noch kein Standort"), ("Was läuft gerade?", "läuft")):
         s = await frag(satz) or ""
@@ -813,6 +854,20 @@ async def main():
         m = h._code_web_pruefen(w, diff)
         check(len(m) == 2 and "stil.css" in m[0] and "punkte" in m[1], f"Fehlende Dateien und Elemente fallen vor dem Abschluss auf: {m}")
         check(len(h._code_web_pruefen(w, diff, ["stil.css"])) == 1, "Was ein späteres Paket anlegt, fehlt noch nicht")
+        (w / "karten.js").write_text("const karten = [1, 2];")
+        d2 = "+++ b/karten.js\n+const karten = [1, 2];\n"
+        m = h._code_web_pruefen(w, d2)
+        check(len(m) == 1 and "karten.js wird von keiner Seite geladen" in m[0], f"Ein Skript, das keine Seite lädt, fällt vor dem Abschluss auf: {m}")
+        (w / "index.html").write_text((w / "index.html").read_text() + '<script src="karten.js"></script>')
+        check(not h._code_web_pruefen(w, d2), "Eingebundenes Skript: kein Mangel")
+        (w / ".env").write_text("GEHEIM=1")
+        st = h._team_stand(w, ["spiel.js"])
+        check("--- spiel.js (aktueller" in st and st.index("--- spiel.js") < st.index("--- karten.js") and "GEHEIM" not in st, "Der Entwickler bekommt den Inhalt kleiner Projekte gleich mit, ohne Geheimnisse")
+        (w / "gross.js").write_text("x" * 9000)
+        st = h._team_stand(w, [])
+        check("gross.js (9000 Zeichen)" in st and "--- gross.js" not in st and len(st) < 9000, "Große Dateien stehen nur mit Namen da")
+    with tempfile.TemporaryDirectory() as leer:
+        check("noch leer" in h._team_stand(h.Path(leer), []), "Leerer Ordner: gleich anfangen statt suchen")
 
     async def ki(*a, **k):
         return {"text": json.dumps({"pakete": [{"titel": t, "auftrag": t, "dateien": [d]} for t, d in (("Seite", "index.html"), ("Karten", "spiel.js"), ("Zeit", "spiel.js"))]})}
