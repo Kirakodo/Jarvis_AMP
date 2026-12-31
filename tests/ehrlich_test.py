@@ -652,6 +652,65 @@ async def main():
     check(len([x for x in h.rules_all() if "stil_laenge" in (x.get("flags") or [])]) == 1, "Die neue Vorgabe zur Länge ersetzt die alte")
     h._rules_save([])
 
+    # ---- Der Programmier-Agent vergisst nichts und merkt, was fehlt ----
+    h._kv_set("code_auftraege", [{"id": "live1", "projekt": "demo", "name": "Vogelspiel", "ziel": "Vogelspiel", "status": "laeuft", "schritte": []}])
+
+    async def arbeit(a):
+        x = h._code_auftrag_get("live1")                      # jemand merkt während der Arbeit etwas vor …
+        x.setdefault("danach", []).append("Mach den Vogel rot")
+        h._code_auftrag_save(x)
+        a["schritte"].append({"t": time.time(), "w": "schreiben", "kurz": "schreiben: index.html", "ok": True})
+        h._code_auftrag_save(a)                               # … und der Agent speichert danach seinen Stand
+        return {}
+    alt_lauf, h._code_agent_lauf = h._code_agent_lauf, arbeit
+    await h._code_agent("live1")
+    h._code_agent_lauf = alt_lauf
+    a = h._code_auftrag_get("live1")
+    check(a.get("danach") == ["Mach den Vogel rot"] and a["schritte"] and not h._code_live, "Vorgemerkte Wünsche überleben den nächsten Schritt des Agenten")
+    a["team"] = {"pakete": [{"titel": "Gerüst", "status": "laeuft"}, {"titel": "Logik", "status": "offen"}]}
+    z = h.eg_auftrag_zeile(a)
+    check("0 %" not in z and "Paket 1 von 2" in z and "index.html" in z, f"Vor dem ersten fertigen Paket steht da, was es schon gibt: {z}")
+    lang = {"werkzeug": "schreiben", "args": {"pfad": "spiel.js", "inhalt": "let punkte = 0;\n" * 900 + "// ENDE"}}
+    kurz = json.loads(h._code_verlauf_schritt(lang))
+    check(kurz["args"]["pfad"] == "spiel.js" and "ENDE" in kurz["args"]["inhalt"] and "vollständig" in kurz["args"]["inhalt"] and len(json.dumps(kurz)) < 4500, "Lange Dateien bleiben im Verlauf erkennbar vollständig")
+    check(json.loads(h._code_verlauf_schritt({"werkzeug": "lesen", "args": {"pfad": "a"}})) == {"werkzeug": "lesen", "args": {"pfad": "a"}}, "Kurze Schritte bleiben unverändert")
+    with tempfile.TemporaryDirectory() as web:
+        w = h.Path(web)
+        (w / "index.html").write_text('<link rel="stylesheet" href="stil.css">\n<script src="spiel.js"></script>\n<script src="https://example.org/x.js"></script>\n<div id="feld"></div>')
+        (w / "spiel.js").write_text("document.getElementById('feld'); document.querySelector('#punkte')")
+        diff = "".join(f"+++ b/{f.name}\n" + "".join(f"+{z}\n" for z in f.read_text().splitlines()) for f in sorted(w.iterdir()))
+        m = h._code_web_pruefen(w, diff)
+        check(len(m) == 2 and "stil.css" in m[0] and "punkte" in m[1], f"Fehlende Dateien und Elemente fallen vor dem Abschluss auf: {m}")
+        check(len(h._code_web_pruefen(w, diff, ["stil.css"])) == 1, "Was ein späteres Paket anlegt, fehlt noch nicht")
+
+    async def ki(*a, **k):
+        return {"text": json.dumps({"pakete": [{"titel": t, "auftrag": t, "dateien": [d]} for t, d in (("Seite", "index.html"), ("Karten", "spiel.js"), ("Zeit", "spiel.js"))]})}
+    alt_ki, h._code_ki = h._code_ki, ki
+    pk = await h._team_planen("demo", {"ziel": "Spiel"}, "Ziel: Spiel")
+    h._code_ki = alt_ki
+    check([x["titel"] for x in pk] == ["Seite", "Karten + Zeit"], f"Pakete an derselben Datei werden eines: {[x['titel'] for x in pk]}")
+    gestartet, alt_start = [], h.code_auftrag_start_async
+
+    async def start9(ziel, projekt="", **k):
+        gestartet.append(ziel)
+        neu = {"id": f"neu{len(gestartet)}", "projekt": projekt, "name": "Vogelspiel", "ziel": ziel, "status": "fertig", "schritte": []}
+        h._code_auftrag_save(neu)
+        return neu
+    h.code_auftrag_start_async = start9
+    a.update(status="fertig")
+    h._code_auftrag_save(a)
+    wie = [await h.eg_seitenfehler("live1", f"x{i} is not defined (spiel.js, Zeile 3)") for i in (1, 1, 2, 3)]
+    h.code_auftrag_start_async = alt_start
+    check(wie == ["behebt", "behebt", "genug", "genug"] and len(gestartet) == 2, f"Fehler im Browser behebt Jarvis selbst, aber nicht endlos: {wie}")
+    h._kv_set("code_seitenfehler", {})
+    pr = h._code_projekte()
+    h._kv_set("code_projekte", {**pr, "demo": {**pr["demo"], "repo": "wer/etwas"}})
+    check(await h.eg_seitenfehler("live1", "$ is not defined") == "gemerkt", "Seiten aus einem Repo werden nicht ungefragt umgebaut")
+    h._kv_set("code_projekte", pr)
+    check(await h.eg_seitenfehler("live1", "PROBE OK") == "geprobt", "Ein sauberer Proberun wird vermerkt")
+    check(await h.eg_seitenfehler("gibtsnicht", "Fehler") == "", "Ohne Auftrag passiert nichts")
+    h._kv_set("code_auftraege", [])
+
     # ---- Geliefert ist geliefert: keine zweite Runde wegen einer Nachfrage am Ende ----
     wunsch, geliefert = "Ich brauche eine Packliste für den Urlaub", "Ich habe dir eine Packliste zusammengestellt.\n\n- Pass\n- Ladekabel\n- Zahnbürste\n\n"
     check(not await h.ziel_abnahme(wunsch, geliefert + "Soll ich sie auf deine Einkaufsliste eintragen?"), "Eine fertige Liste mit Nachfrage gilt als geliefert")

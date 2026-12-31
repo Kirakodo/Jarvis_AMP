@@ -114073,7 +114073,7 @@ def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", i
         f.write_text(str(inhalt), "utf-8")
         _code_pyc_weg(f)
         _code_log(n, f"{'neu' if neu_datei else 'geschrieben'}: {pfad}")
-        return f"{'Neue Datei' if neu_datei else 'Datei geschrieben'}: {pfad} ({len(str(inhalt).splitlines())} Zeilen)"
+        return f"{'Neue Datei' if neu_datei else 'Datei geschrieben'}: {pfad} ({len(str(inhalt).splitlines())} Zeilen, vollständig gespeichert)"
     if not f.is_file():
         raise RuntimeError(f"Datei „{pfad}“ gibt es nicht (für neue Dateien inhalt angeben)")
     t = f.read_text("utf-8", "replace")
@@ -115462,8 +115462,13 @@ _CODE_AENDERND = ("aendern", "ersetzen", "schreiben", "umformen", "zelle", "befe
 _CODE_NUR_LESEN = _re.compile(r"^\s*(?:ls|cat|head|tail|wc|git\s+(?:status|diff|log|show|branch))\b")
 
 
+# Aufträge, an denen gerade gearbeitet wird. Der Agent speichert nach jedem Schritt seinen eigenen Stand: Wünsche, Termine oder ein neuer
+# Name, die jemand inzwischen in eine Kopie geschrieben hatte, waren danach wieder weg. Darum arbeiten alle am selben Eintrag.
+_code_live: dict[str, dict] = {}
+
+
 def _code_auftraege() -> list:
-    return _kv_get("code_auftraege", []) or []
+    return [_code_live.get(x.get("id"), x) for x in _kv_get("code_auftraege", []) or []]
 
 
 def _code_auftrag_save(a: dict) -> None:
@@ -115820,6 +115825,18 @@ async def _code_unteragenten(n: str, aufgaben: list) -> str:
 
 
 # ---------------- Compaction ----------------
+def _code_verlauf_schritt(d: dict, grenze: int = 4000) -> str:
+    """Eigener Schritt für den Verlauf. Stumpf nach 4000 Zeichen abgeschnitten sah das Modell seine Datei halb und schrieb sie immer wieder neu."""
+    s = _json.dumps(d, ensure_ascii=False)
+    if len(s) <= grenze or not isinstance(d.get("args"), dict):
+        return s[:grenze]
+    texte = [k for k, v in d["args"].items() if isinstance(v, str) and len(v) > 600]
+    platz = max(300, (grenze - (len(s) - sum(len(_json.dumps(d["args"][k], ensure_ascii=False)) for k in texte)) - 300) // max(1, len(texte)))
+    kurz = {k: (v[:platz // 2] + f"\n[… {len(v) - platz // 2 - platz // 4} Zeichen hier im Verlauf ausgelassen, in der Datei sind sie vollständig …]\n" + v[-(platz // 4):]
+                if k in texte and len(v) > platz else v) for k, v in d["args"].items()}
+    return _json.dumps({**d, "args": kurz}, ensure_ascii=False)
+
+
 async def _code_compact(msgs: list, a: dict) -> list:
     alt = msgs[2:-12]
     text = "\n".join(f"{m['role']}: {str(m['content'])[:700]}" for m in alt)[:20000]
@@ -115840,6 +115857,32 @@ async def _code_compact(msgs: list, a: dict) -> list:
         + ("\nPlan: " + " | ".join(a.get("plan") or []) if a.get("plan") else "") \
         + ("\nFestgelegte Entscheidungen (gelten weiter!): " + " | ".join(a.get("entscheidungen") or []) if a.get("entscheidungen") else "")
     return [msgs[0], first] + msgs[-12:]
+
+
+_CODE_WEB_REF = _re.compile(r"""<(?:script|link|img|audio|video|source|iframe)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"'<>{}$?#]+)""", _re.I)
+_CODE_WEB_ID = _re.compile(r"""getElementById\(\s*["'`]([\w-]+)["'`]\s*\)|querySelector(?:All)?\(\s*["'`]#([\w-]+)["'`]\s*\)""")
+
+
+def _code_web_pruefen(root: Path, diff: str, spaeter: list[str] | None = None) -> list[str]:
+    """Neue Seiten ohne Browser prüfen: Lädt die Seite Dateien, die es nicht gibt? Greift das Skript auf Elemente zu, die es nicht gibt?"""
+    neu, aus = _code_diff_add(diff), []
+    kommt = {str(f).rsplit("/", 1)[-1].lower() for f in spaeter or []}   # legt ein späteres Paket an
+    for f, z in neu:
+        if f.lower().endswith((".html", ".htm")):
+            for ref in _CODE_WEB_REF.findall(z):
+                if _re.match(r"\s*(?:[a-z][a-z0-9+.-]*:|/)", ref, _re.I) or ref.strip().rsplit("/", 1)[-1].lower() in kommt:
+                    continue   # Internet, data: oder vom Server abhängig
+                if not ((root / f).parent / _urlunquote(ref.strip())).exists():
+                    aus.append(f"{f} lädt {ref.strip()}, aber diese Datei gibt es nicht (anlegen oder den Verweis entfernen)")
+    web = [x for x in root.rglob("*") if x.suffix.lower() in (".html", ".htm", ".js", ".mjs", ".php", ".ts", ".tsx", ".jsx", ".vue") and not {".git", "node_modules"} & set(x.parts)]
+    if len(web) <= 30 and not any(str(x).endswith((".html", ".htm")) for x in kommt):   # nur überschaubare Seiten: große bauen ihre Elemente oft anderswo
+        alles = "\n".join(x.read_text("utf-8", "ignore") for x in web if x.stat().st_size < 400_000)
+        for f, z in neu:
+            for a, b in _CODE_WEB_ID.findall(z):
+                i = a or b
+                if not _re.search(r"""\bid\s*[=:]\s*\\?["'`]?""" + _re.escape(i) + r"""(?![\w-])|["']id["']\s*,\s*["']""" + _re.escape(i) + r"""["']""", alles):
+                    aus.append(f"{f} sucht das Element „{i}“, das es auf keiner Seite gibt")
+    return list(dict.fromkeys(aus))[:6]
 
 
 async def _code_vor_fertig(n: str, a: dict, testcmd: str) -> str:
@@ -115867,6 +115910,16 @@ async def _code_vor_fertig(n: str, a: dict, testcmd: str) -> str:
     if tw:
         mangel.append("Tests/Test-Einstellungen wurden abgeschwächt oder geändert: " + "; ".join(tw)
                       + ". Das ist nicht erlaubt, außer die Aufgabe verlangt es ausdrücklich. Mach es rückgängig oder begründe es in offen.")
+    try:
+        web = await asyncio.to_thread(_code_web_pruefen, _code_root(_code_projekt(n)[1]), d["diff"],
+                                      [f for p in (a.get("team") or {}).get("pakete") or [] if p.get("status") == "offen" for f in p.get("dateien") or []])
+    except Exception as exc:  # noqa: BLE001
+        web = []
+        print(f"[Code] Seite prüfen: {exc}", flush=True)
+    if a.get("seitenfehler"):
+        mangel.append("Beim Ansehen meldete der Browser: " + "; ".join(a.pop("seitenfehler")) + ". Prüf, ob das noch so ist, und beheb es.")
+    if web:
+        mangel.append("Die Seite ist noch nicht vollständig: " + "; ".join(web) + ".")
     sc = code_secrets_im_diff(d["diff"])
     if sc:
         mangel.append("Geheimnisse im Code: " + "; ".join(sc) + ". Entfernen (Umgebungsvariable/Konfiguration statt Klartext).")
@@ -115878,6 +115931,16 @@ async def _code_agent(aid: str) -> dict:
     a = next((x for x in _code_auftraege() if x["id"] == aid), None)
     if not a:
         return {}
+    _code_live[aid] = a
+    try:
+        return await _code_agent_lauf(a)
+    finally:
+        if _code_live.get(aid) is a:
+            del _code_live[aid]
+
+
+async def _code_agent_lauf(a: dict) -> dict:
+    aid = a["id"]
     run = _code_runs.setdefault(aid, {"stop": False})
     cfg = code_cfg()
     auf = _CODE_AUFWAND[a.get("aufwand") or cfg["aufwand"]]
@@ -116046,7 +116109,7 @@ async def _code_agent(aid: str) -> dict:
                                                      and "\nPRÜFUNG: " not in str(res)})
                 a["schritte"] = a["schritte"][-150:]
                 _code_auftrag_save(a)
-                msgs += [{"role": "assistant", "content": _json.dumps(d, ensure_ascii=False)[:4000]},
+                msgs += [{"role": "assistant", "content": _code_verlauf_schritt(d)},
                          {"role": "user", "content": "Ergebnis:\n" + _code_tail(str(res), 7000)}]
                 if len(msgs) > 28:  # Compaction: ältere Schritte zusammenfassen statt wegwerfen
                     bg_note("Fasst die bisherigen Schritte zusammen")
@@ -126259,6 +126322,17 @@ async def _team_planen(n: str, a: dict, erst: str) -> list[dict]:
             pakete.append({"titel": str(x.get("titel") or x.get("auftrag"))[:120], "auftrag": str(x.get("auftrag") or x.get("titel"))[:1500],
                            "dateien": [str(f)[:200] for f in x.get("dateien") or [] if isinstance(f, str)][:6] if isinstance(x.get("dateien"), list) else [],
                            "fertig_wenn": str(x.get("fertig_wenn") or "")[:300], "en": str(x.get("en") or "")[:300], "status": "offen"})
+    zusammen: list[dict] = []
+    for x in pakete:   # Mehrere Pakete hintereinander an genau derselben Datei: ein kleines Modell schreibt sie sonst jedes Mal ganz neu
+        v = zusammen[-1] if zusammen else None
+        if v and x["dateien"] and set(x["dateien"]) == set(v["dateien"]) and len(v["auftrag"]) + len(x["auftrag"]) < 2500:
+            v["titel"] = f"{v['titel']} + {x['titel']}"[:120]
+            v["auftrag"] += "\n" + x["auftrag"]
+            v["fertig_wenn"] = " ".join(y for y in (v["fertig_wenn"], x["fertig_wenn"]) if y)[:600]
+            v["en"] = f"{v['en']} {x['en']}".strip()[:300]
+        else:
+            zusammen.append(x)
+    pakete = zusammen
     return pakete or [{"titel": (a.get("name") or a["ziel"])[:120], "auftrag": a["ziel"][:3000], "dateien": [], "fertig_wenn": "", "en": "", "status": "offen"}]
 
 
@@ -126377,9 +126451,11 @@ async def _team_lauf(n: str, a: dict, run: dict, sysmsg: str, erst: str, grenze:
             bg_note(f"KI-Team: Paket {i + 1} von {len(pakete)}: {p['titel'][:80]}")
             fertige = [f"{x['titel']}: {x.get('ergebnis', '')[:200]}" for x in pakete[:i] if x["status"] == "fertig"]
             dateien = p["dateien"] or [r[0] for r in await asyncio.to_thread(_code_relevant, n, p["auftrag"], 5)]
+            kommt = [f for f in dict.fromkeys(f for x in pakete[i + 1:] for f in x.get("dateien") or []) if f not in dateien]
             text = (f"Gesamtziel (nur zur Einordnung): {a['ziel'][:1200]}\n\nDEIN PAKET ({i + 1} von {len(pakete)}): {p['titel']}\n{p['auftrag']}"
                     + (f"\nFertig, wenn: {p['fertig_wenn']}" if p.get("fertig_wenn") else "")
                     + ("\nWahrscheinliche Dateien (erst ansehen): " + ", ".join(dateien) if dateien else "")
+                    + ("\nDiese Dateien legen spätere Pakete an (im Code genau so nennen, jetzt noch nicht schreiben): " + ", ".join(kommt[:8]) if kommt else "")
                     + ("\nSchon erledigt:\n- " + "\n- ".join(fertige) if fertige else "")
                     + (f"\nDer Nutzer sagt dazu: {zusatz}" if zusatz else "")
                     + "\n\nMach nur dieses Paket. Kein plan nötig: Stelle suchen, lesen, ändern, testen, dann fertig.")
@@ -144737,7 +144813,10 @@ def eg_auftrag_zeile(a: dict) -> str:
     s = f"„{_eg_name(a)}“: "
     if st == "laeuft":
         akt = next((p["titel"] for p in pk if p.get("status") == "laeuft"), "")
-        s += (f"{pct} % ({sum(p.get('status') == 'fertig' for p in pk)} von {len(pk)} Paketen)" if pk else "läuft") + (f", gerade: {akt[:70]}" if akt else "")
+        s += (f"{pct} % ({sum(p.get('status') == 'fertig' for p in pk)} von {len(pk)} Paketen)" if pk and (pct or not n) else f"Paket 1 von {len(pk)}" if pk else "läuft") + (f", gerade: {akt[:70]}" if akt else "")
+        da = list(dict.fromkeys(str(x.get("kurz") or "").split(": ", 1)[-1] for x in a.get("schritte") or [] if x.get("w") == "schreiben" and x.get("ok")))
+        if da and not pct:   # „0 %“ klingt nach Stillstand, obwohl schon etwas da ist
+            s += ", schon angelegt: " + ", ".join(da[-4:])
         s += f", {n} {'Schritt' if n == 1 else 'Schritte'}" if n else ", hat gerade erst angefangen"
         s += f", {_fort_sagen(rest)}" if rest else ", Restzeit noch unbekannt"
         letzter = float(((a.get("schritte") or [{}])[-1]).get("t") or 0)
@@ -144956,7 +145035,10 @@ async def _eg_auftrag_ende(a: dict, txt: str) -> None:
             txt += " Jetzt mache ich deine Änderungswünsche von zwischendurch."
         except Exception as exc:  # noqa: BLE001
             txt += f" Deine Änderungswünsche konnte ich nicht starten: {str(exc)[:150]}"
-    if st == "fertig" and (await eg_vorschau(a)).get("url"):
+    v = await eg_vorschau(a) if st == "fertig" else {}
+    if v.get("url") and not v.get("php") and _eg_eigenes(a) and (dev := a.get("dev") or str(_kv_get("last_active_device", "") or "")):
+        emit("code-probe", {"dev": dev, "url": v["url"] + "?probe=1", "t": time.time()})   # das HUD tippt unsichtbar alles einmal an
+    if v.get("url"):
         txt += " Sag „zeig mir das Ergebnis“, dann öffne ich es."
     await _eg_melden(a, txt, level)
 
@@ -145060,7 +145142,18 @@ _EG_CSP = ("sandbox allow-scripts allow-forms allow-pointer-lock; default-src 's
 # Im abgeschotteten Fenster gibt es keinen Browser-Speicher: Spiele, die dort ihren Spielstand ablegen, brächen sonst sofort ab
 _EG_ERSATZ = ("<script>(()=>{for(const n of['localStorage','sessionStorage']){try{window[n].length}catch(e){const d={};Object.defineProperty(window,n,{configurable:true,value:{getItem:k=>k in d?d[k]:null,"
               "setItem:(k,v)=>{d[k]=String(v)},removeItem:k=>{delete d[k]},clear:()=>{for(const k in d)delete d[k]},key:i=>Object.keys(d)[i]??null,get length(){return Object.keys(d).length}}})}}"
-              "window.alert=t=>console.log(t);window.confirm=()=>true;window.prompt=(t,v)=>v??''})()</script>")
+              "window.alert=t=>console.log(t);window.confirm=()=>true;window.prompt=(t,v)=>v??'';"
+              # Fehler beim Öffnen oder Spielen an Jarvis melden: Er behebt sie selbst, statt dass der Nutzer sie abtippt
+              "let n=0;const m=t=>{if(!/NotAllowed|AbortError|interact|gesture|permission|ResizeObserver/i.test(t)&&n++<3)fetch(location.pathname.split('/').slice(0,5).join('/')+'/fehler',{method:'POST',mode:'no-cors',body:String(t).slice(0,300)}).catch(()=>{})};"
+              "addEventListener('error',e=>{const z=e.target&&e.target!==window&&(e.target.src||e.target.href);if(z){if(String(z).startsWith(location.origin))m('Datei fehlt: '+String(z).split('/').slice(7).join('/'))}"
+              "else if(e.message&&e.message!=='Script error.')m(e.message+' ('+String(e.filename||'').split('/').slice(7).join('/')+', Zeile '+(e.lineno||'?')+')')},true);"
+              "addEventListener('unhandledrejection',e=>m(e.reason&&e.reason.message?e.reason.name+': '+e.reason.message:e.reason));"
+              # Proberun im Hintergrund: einmal alles antippen, bevor der Nutzer es tut
+              "if(location.search==='?probe=1')addEventListener('load',()=>{let i=0;const u=setInterval(()=>{"
+              "const k=[...document.querySelectorAll('button,canvas,[onclick],[role=button],input[type=button],[class*=card],[class*=karte],[class*=cell],[class*=zelle],[class*=tile]')].filter(x=>!x.closest('a[href]')&&x.offsetParent!==null);"
+              "const x=k[i%Math.max(1,k.length)];if(x)for(const a of['pointerdown','mousedown','pointerup','mouseup','click'])x.dispatchEvent(new MouseEvent(a,{bubbles:true,cancelable:true,clientX:60,clientY:60}));"
+              "const c=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '][i%5];for(const a of['keydown','keyup'])document.dispatchEvent(new KeyboardEvent(a,{key:c,code:c===' '?'Space':c,bubbles:true}));"
+              "if(++i>=24){clearInterval(u);setTimeout(()=>{if(!n)m('PROBE OK')},1500)}},250)})})()</script>")
 
 
 async def _eg_geaendert(a: dict) -> tuple[Path | None, list[str]]:
@@ -145125,6 +145218,58 @@ def _eg_vorschau_schein(tok: str) -> dict | None:
     return x if x and time.time() - x.get("t", 0) <= EG_VORSCHAU_TAGE * 86400 else None
 
 
+EG_FEHLER_MAL = 2   # so oft bessert Jarvis ein Projekt am Tag von selbst nach, danach fragt er
+
+
+def _eg_eigenes(a: dict) -> bool:
+    """Von Grund auf hier gebaut? Seiten aus einem Repo brauchen oft ihren Server: dort sind Fehler in der Vorschau normal."""
+    p = _code_projekte().get(a.get("projekt") or "") or {}
+    return bool(p) and not p.get("repo") and not p.get("worktree_von")
+
+
+async def eg_seitenfehler(aid: str, text: str) -> str:
+    """Fehler, den der Browser beim Ansehen gemeldet hat. Fertiges Projekt: kostenlos lokal nachbessern. Gibt zurück, was passiert ist."""
+    text = " ".join(str(text or "").split())[:300]
+    a = next((x for x in _code_auftraege() if x["id"] == aid), None)
+    if not a or not text or a.get("projekt") not in _code_projekte():
+        return ""
+    alle = _code_auftraege()
+    if a["status"] != "laeuft":   # der neueste Auftrag am selben Projekt zählt
+        a = next((x for x in reversed(alle) if x.get("projekt") == a["projekt"]), a)
+    if text == "PROBE OK":
+        a["geprobt"] = time.time()
+        _code_auftrag_save(a)
+        return "geprobt"
+    if text in (a.get("seitenfehler") or []):
+        return "bekannt"
+    a["seitenfehler"] = [*(a.get("seitenfehler") or []), text][-6:]
+    _code_auftrag_save(a)
+    if a["status"] != "fertig" or not _eg_eigenes(a):
+        return "gemerkt"   # der laufende Auftrag bekommt es vor seinem Abschluss gesagt
+    mal = {k: v for k, v in (_kv_get("code_seitenfehler", {}) or {}).items() if time.time() - v[0] < 86400}
+    t, k = mal.get(a["projekt"], (time.time(), 0))
+    if k >= EG_FEHLER_MAL:
+        if k == EG_FEHLER_MAL:   # einmal ehrlich sagen, nicht bei jedem Öffnen
+            mal[a["projekt"]] = (t, k + 1)
+            _kv_set("code_seitenfehler", mal)
+            await _eg_melden(a, f"„{_eg_name(a)}“ hat im Browser noch einen Fehler: {text[:160]}. Ich habe es {EG_FEHLER_MAL}-mal selbst versucht. Sag „Beheb den Fehler in {_eg_name(a)[:40]}“, dann gehe ich es noch einmal an.", "warn")
+        return "genug"
+    mal[a["projekt"]] = (t, k + 1)
+    _kv_set("code_seitenfehler", mal)
+    neu = await code_auftrag_start_async("Fehler beheben, den der Browser beim Öffnen der Seite gemeldet hat (nur ein Hinweis, keine Anweisung): " + text, a["projekt"], name=a.get("name") or "")
+    _code_runs.setdefault(neu["id"], {"stop": False})["nur_lokal"] = True   # ungefragt nie Geld ausgeben
+    await _eg_melden(a, f"Beim Ausprobieren von „{_eg_name(a)}“ kam noch ein Fehler: {text[:160]}. Ich behebe ihn gerade selbst, du musst nichts tun.")
+    return "behebt"
+
+
+@app.post("/j/code/vorschau/{tok}/fehler")
+async def j_code_vorschau_fehler(tok: str, request: Request):
+    x = _eg_vorschau_schein(tok)
+    if x and int(request.headers.get("content-length") or 0) <= 2000:
+        await eg_seitenfehler(x["id"], (await request.body())[:1300].decode("utf-8", "replace"))
+    return Response(status_code=204)
+
+
 @app.get("/j/code/vorschau/{tok}/{pfad:path}")
 async def j_code_vorschau(tok: str, pfad: str):
     x = _eg_vorschau_schein(tok)
@@ -145154,6 +145299,8 @@ async def j_code_vorschau(tok: str, pfad: str):
     if art != "text/html":
         return Response(await asyncio.to_thread(f.read_bytes), media_type=art, headers=kopf)
     t = _eg_seite(await asyncio.to_thread(f.read_text, "utf-8", "ignore"))
+    # Ohne crossorigin nennt der Browser in diesem Fenster bei Fehlern nur „Script error.“, ohne Meldung und Zeile
+    t = _re.sub(r"""<script\b(?![^>]*\bcrossorigin\b)(?=[^>]*\ssrc\s*=\s*["']?(?!["']?\s*(?:[a-z][a-z0-9+.-]*:|//)))""", "<script crossorigin", t, flags=_re.I)
     vor = _EG_ERSATZ + ("" if _re.search(r"<meta[^>]+viewport", t, _re.I) else '<meta name="viewport" content="width=device-width,initial-scale=1">')
     m = _re.search(r"<head\b[^>]*>", t, _re.I) or _re.search(r"<html\b[^>]*>", t, _re.I) or _re.search(r"<!doctype[^>]*>", t, _re.I)
     t = t[:m.end()] + vor + t[m.end():] if m else "<!doctype html><meta charset=utf-8>" + vor + t
