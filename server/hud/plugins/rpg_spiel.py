@@ -1,48 +1,17 @@
-import json
+"""RPG Abenteuer: kleines Dungeon-Spiel im Browser. Der Stand wird gespeichert, das Fenster öffnet Jarvis („Öffne das RPG-Abenteuer“).
+Das größere Spiel, das Jarvis im Projekt programmiert, ist etwas anderes: Dessen Stand kommt aus dem Programmier-Auftrag."""
 import random
-from datetime import datetime, timedelta
 from fastapi import APIRouter
 
 META = {
     "name": "RPG Abenteuer",
-    "beschreibung": "Ein kleines browserbasiertes RPG-Spiel mit Erinnerung an die Fertigstellungsfrist.",
-    "befehle": ["rpg", "spiel", "abenteuer", "game"]
+    "beschreibung": "Kleines Dungeon-Spiel im Browser: Etagen erkunden, kämpfen, Beute sammeln. Der Spielstand bleibt gespeichert.",
+    "befehle": ["rpg abenteuer", "rpg-abenteuer", "dungeon abenteuer", "dungeon-abenteuer", "dungeon-spiel", "dungeon"]
 }
 
 router = APIRouter()
+jarvis = None   # setzt Jarvis beim Laden
 
-# ── Erinnerung ──────────────────────────────────────────────────────────────
-_jarvis_ref = None
-_reminded = False
-
-async def handle(text: str, jarvis):
-    global _jarvis_ref
-    _jarvis_ref = jarvis
-    t = text.lower()
-    if not any(w in t for w in ["rpg", "spiel", "abenteuer", "game"]):
-        return None
-    return (
-        f"Das RPG-Abenteuer ist bereit, {jarvis.user_title}. "
-        f"Öffnen Sie es im HUD unter 'RPG Abenteuer'. "
-        f"Ich erinnere Sie morgen um 13:00 Uhr, falls es noch nicht fertig sein sollte."
-    )
-
-async def tick(jarvis):
-    global _jarvis_ref, _reminded
-    _jarvis_ref = jarvis
-    if _reminded:
-        return
-    now = jarvis.now()
-    # Morgen 13:00 Uhr
-    target = (now + timedelta(days=1)).replace(hour=13, minute=0, second=0, microsecond=0)
-    # Prüfe ob wir in der Minute von 13:00 sind und es morgen ist
-    if now.hour == 13 and now.minute == 0 and now.date() == target.date():
-        jarvis.announce(
-            f"Erinnerung, {jarvis.user_title}: Das RPG-Spiel sollte jetzt fertig sein – "
-            f"bitte überprüfen Sie den Stand im HUD.",
-            push_too=True
-        )
-        _reminded = True
 
 # ── Spieldaten-Endpunkte ─────────────────────────────────────────────────────
 
@@ -65,17 +34,24 @@ def _default_state():
         "log": ["Willkommen im Dungeon! Viel Erfolg, tapferer Held."]
     }
 
+async def handle(text: str, jarvis):
+    st = jarvis.get(GAME_KEY, None)
+    if not st:
+        return f"Das kleine Dungeon-Spiel wartet auf dich, {jarvis.user_title}. Es ist noch kein Spielstand da."
+    p = st["player"]
+    return f"Dein Held {p['name']} ist auf Etage {st['floor']}, Level {p['level']}, mit {p['gold']} Gold, {jarvis.user_title}. Ich öffne das Fenster."
+
 def _get_state():
-    if _jarvis_ref is None:
+    if jarvis is None:
         return _default_state()
-    raw = _jarvis_ref.get(GAME_KEY, None)
+    raw = jarvis.get(GAME_KEY, None)
     if raw is None:
         return _default_state()
     return raw
 
 def _save_state(state):
-    if _jarvis_ref is not None:
-        _jarvis_ref.set(GAME_KEY, state)
+    if jarvis is not None:
+        jarvis.set(GAME_KEY, state)
 
 def _enemy_for_floor(floor):
     enemies = [
@@ -251,6 +227,7 @@ def page() -> str:
     cursor: pointer; font-size: 0.9rem; font-weight: bold; margin: 4px 4px 4px 0;
     transition: opacity .2s, transform .1s;
   }
+  .btn { min-height: 44px; }
   .btn:hover { opacity: 0.85; transform: scale(1.03); }
   .btn:active { transform: scale(0.97); }
   .btn-primary { background: #3ad6ff; color: #000; }
@@ -268,7 +245,7 @@ def page() -> str:
   .inv-item {
     display: inline-flex; align-items: center; gap: 6px;
     background: #222; border: 1px solid #333; border-radius: 5px;
-    padding: 4px 8px; margin: 3px; font-size: 0.82rem; cursor: pointer;
+    padding: 4px 12px; margin: 3px; min-height: 44px; font-size: 0.9rem; cursor: pointer;
     transition: background .2s;
   }
   .inv-item:hover { background: #2a3a4a; }
@@ -290,7 +267,7 @@ def page() -> str:
   .win-overlay h2 { color: #f1c40f; font-size: 2rem; text-align: center; }
   input[type=text] {
     background: #111; border: 1px solid #3ad6ff; color: #fff; border-radius: 5px;
-    padding: 6px 10px; font-size: 0.9rem; width: 140px;
+    padding: 6px 10px; font-size: 16px; min-height: 44px; width: 160px;
   }
   .combat-flash { animation: flash .4s; }
   @keyframes flash { 0%{background:#1a1a2e} 50%{background:#2a1a1a} 100%{background:#1a1a2e} }
@@ -335,14 +312,14 @@ def page() -> str:
     </p>
     <button class="btn btn-primary" id="btn-explore" onclick="explore()">⚔️ Erkunden & Kämpfen</button>
     <button class="btn btn-green"   id="btn-rest"    onclick="rest()">😴 Rasten (20 Gold)</button>
-    <button class="btn btn-danger"  onclick="confirmReset()">🔄 Neu starten</button>
+    <button class="btn btn-danger"  onclick="confirmReset(this)">🔄 Neu starten</button>
     <hr style="border-color:#2a2a4a;margin:12px 0;">
     <h2 style="margin-bottom:8px;">🎒 Inventar</h2>
     <div id="inventory">–</div>
   </div>
 
   <!-- Kampflog -->
-  <div class="card" style="grid-column: span 2;">
+  <div class="card" style="grid-column: 1 / -1;">
     <h2>📜 Kampflog</h2>
     <div class="log-box" id="log-box"></div>
   </div>
@@ -353,12 +330,12 @@ def page() -> str:
   <h2>💀 Du bist gefallen!</h2>
   <p style="color:#aaa">Du erwachst am Eingang des Dungeons...</p>
   <button class="btn btn-primary" onclick="dismissDead()">Weitermachen</button>
-  <button class="btn btn-danger"  onclick="confirmReset()">Neu starten</button>
+  <button class="btn btn-danger"  onclick="confirmReset(this)">Neu starten</button>
 </div>
 <div class="win-overlay" id="win-overlay">
   <h2>🏆 Dungeon bezwungen!</h2>
   <p style="color:#f1c40f;text-align:center;">Du hast alle 20 Etagen gemeistert!<br>Du bist eine Legende!</p>
-  <button class="btn btn-primary" onclick="confirmReset()">Neues Spiel</button>
+  <button class="btn btn-primary" onclick="confirmReset(this)">Neues Spiel</button>
 </div>
 
 <script>
@@ -509,9 +486,10 @@ async function rename() {
   busy = false;
 }
 
-function confirmReset() {
-  if (!confirm('Wirklich neu starten? Alle Fortschritte gehen verloren!')) return;
-  resetGame();
+function confirmReset(b) {
+  if (b.dataset.sicher) { delete b.dataset.sicher; b.textContent = b.dataset.alt; resetGame(); return; }
+  b.dataset.alt = b.textContent; b.dataset.sicher = 1; b.textContent = 'Wirklich? Alles weg. Noch mal tippen';
+  setTimeout(() => { if (b.dataset.sicher) { delete b.dataset.sicher; b.textContent = b.dataset.alt; } }, 4000);
 }
 
 async function resetGame() {

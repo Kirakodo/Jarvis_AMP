@@ -1,0 +1,335 @@
+"""Ehrlich programmieren und antworten: Stand ohne KI, Liefertermine, Aussetzer des lokalen Modells, Vorschau, nachgereichte Antworten.
+
+Alle Sätze sind erfunden. Aufruf: python tests/ehrlich_test.py
+"""
+import asyncio
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+tmp = Path(tempfile.mkdtemp(prefix="hud-ehrlich-"))
+QUELLE = Path(os.environ.get("HUD_QUELLE") or ROOT / "server" / "hud" / "hud_server.py")
+shutil.copy2(QUELLE, tmp / "hud_server.py")
+shutil.copytree(ROOT / "server" / "hud" / "plugins", tmp / "plugins")
+(tmp / "autoupdate.flag").write_text("0", encoding="ascii")
+for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
+    os.environ.pop(k)
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["HOME"] = os.environ["USERPROFILE"] = str(tmp / "home")
+(tmp / "home").mkdir()
+
+DREH: list = []
+anfragen: list = []
+modus = {"kaputt": 0, "grund": "HTTP"}
+
+
+class Ollama(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, d, code=200):
+        b = json.dumps(d).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        self._json({"models": [{"name": "qwen3.5:4b", "size": 3_000_000_000}]})
+
+    def do_POST(self):
+        d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path != "/api/chat":
+            return self._json({})
+        anfragen.append(d)
+        if modus["kaputt"] > 0:
+            modus["kaputt"] -= 1
+            self.close_connection = True
+            return self.connection.close()   # Verbindung reißt ab, wie bei einem Neustart des Modells
+        t = DREH.pop(0) if DREH else {"werkzeug": "fertig", "args": {"zusammenfassung": "alles erledigt"}}
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write((json.dumps({"message": {"content": json.dumps(t)}, "done": True, "eval_count": 10, "eval_duration": 10 ** 9}) + "\n").encode())
+
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Ollama)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+os.chdir(tmp)
+sys.path.insert(0, str(tmp))
+import hud_server as h  # noqa: E402
+
+h.OLLAMA = f"http://127.0.0.1:{srv.server_port}"
+h.LOCAL_MODEL = "qwen3.5:4b"
+pushes, fehler = [], []
+h.push_app = lambda text, **kw: pushes.append(text) or (True, "")
+W = lambda w, **a: {"werkzeug": w, "args": a}  # noqa: E731
+DEV = "handy-test"
+
+
+def check(ok, was):
+    print(("OK   " if ok else "FEHL ") + was, flush=True)
+    if not ok:
+        fehler.append(was)
+
+
+def auftrag(aid, name, status, **kw):
+    a = {"id": aid, "projekt": "demo", "ziel": name, "name": name, "status": status, "start": time.time() - 7200, "schritte": [], "plan": [], "modus": "direkt", **kw}
+    if status != "laeuft":
+        a.setdefault("ende", time.time() - 600)
+    h._code_auftrag_save(a)
+    return a
+
+
+async def sag(text, dev=DEV):
+    return await h.phase2_intent(text, dev) or {}
+
+
+async def fertig(aid, zeit=30):
+    t = time.time()
+    while time.time() - t < zeit:
+        a = h._code_auftrag_get(aid)
+        if a["status"] != "laeuft" and aid not in h._code_runs:
+            await asyncio.sleep(0.1)
+            return h._code_auftrag_get(aid)
+        await asyncio.sleep(0.05)
+    raise SystemExit(f"Auftrag hängt: {h._code_auftrag_get(aid)}")
+
+
+def spaet(dev=DEV):
+    lst = h._kv_get("chat_late:" + dev, []) or []
+    h._kv_set("chat_late:" + dev, [])
+    return lst
+
+
+async def main():
+    h._db_init(), h._notes_init(), h._listen_init(), h._p3_init(), h._thoughts_init(), h._agk_init()
+    h.CODE_DIR = tmp / "code"
+    leer = lambda *a, **k: asyncio.sleep(0)  # noqa: E731
+    h.learn_once = leer
+    h._ai_confs = lambda: []
+    h.code_cfg_set(ki="lokal", pruefen=False, team=False)
+    h.EG_PAUSEN = (0.05, 0.05, 0.05)
+    await h._ollama_installed_refresh(0)
+    ki = []
+
+    async def keine_ki(*a, **k):
+        ki.append(a)
+        return {"text": "erfunden: 73 % fertig", "source": "lokal"}
+
+    # ---- Zeitangaben ----
+    jetzt = dt.datetime(2026, 12, 30, 21, 15).astimezone()
+    p = lambda t: (h._parse_when(t, jetzt) or jetzt).strftime("%d.%m.%Y %H:%M")  # noqa: E731
+    check([p("in 1h"), p("in 2 h"), p("am 1.1. 13:00 Uhr"), p("1.1.27 um 13 Uhr"), p("morgen 9:30 Uhr"), p("am Freitag um 8")]
+          == ["30.12.2026 22:15", "30.12.2026 23:15", "01.01.2027 13:00", "01.01.2027 13:00", "31.12.2026 09:30", "01.01.2027 08:00"], "Zeitangaben: 1h, 13:00 Uhr ohne „um“, Datum ohne „am“")
+
+    # ---- Stand ohne KI ----
+    orig, h.ai_chat = h.ai_chat, keine_ki
+    r = await sag("Status")
+    check(r.get("handled") and "läuft nichts" in r["say"], "„Status“ ohne laufende Arbeit: ehrlich nichts")
+    pk = [{"titel": t, "status": s} for t, s in (("Karte zeichnen", "fertig"), ("Kampf", "fertig"), ("Inventar", "laeuft"), ("Speichern", "offen"))]
+    auftrag("c1", "Weltraum-Abenteuer bauen", "laeuft", team={"pakete": pk}, schritte=[{"t": time.time() - 60, "w": "lesen", "kurz": "lesen index.html", "ok": True}])
+    for satz in ("Status", "status bitte", "Wie ist der Stand?", "Was machst du gerade?", "Woran arbeitest du gerade?", "Wie weit bist du?", "Arbeitest du überhaupt daran?", "Bist du schon fertig?", "Jarvis, gib mir den aktuellen Stand"):
+        r = await sag(satz)
+        check("50 %" in r.get("say", "") and "Weltraum" in r["say"] and "Inventar" in r["say"], f"„{satz}“ nennt den echten Stand")
+    check(not ki, "Der Stand kommt ohne KI")
+    for satz in ("Status der Waschmaschine", "Wie ist der Stand der Aktien?", "Bist du ein Mensch?", "Wie weit ist es bis Bremen?"):
+        r = await h._eg_sprache(satz, DEV)
+        check(r is None, f"„{satz}“ ist keine Frage nach Jarvis' Arbeit")
+
+    # ---- Weiterbauen mit Lieferwunsch ----
+    h._kv_set("code_auftraege", [])
+    await h.code_projekt_neu("demo")
+    auftrag("c2", "Weltraum-Abenteuer bauen", "fehler", fehler="Das lokale Modell antwortet nicht (ReadTimeout)", nur_lokal=True)
+    gestartet = []
+    echt = h._code_agent
+
+    async def nichts(aid):
+        gestartet.append(aid)
+        return {"ok": True, "text": ""}
+    h._code_agent = nichts
+    r = await sag("Baue lokal weiter und liefer mir in 2h einen Test")
+    a = h._code_auftrag_get("c2")
+    await asyncio.sleep(0.1)
+    check(gestartet == ["c2"] and a["nur_lokal"] and abs(a.get("termin", {}).get("ts", 0) - time.time() - 7200) < 90 and "Termin gemerkt" in r.get("say", ""), "„Baue lokal weiter und liefer mir in 2h einen Test“ baut weiter und merkt den Termin")
+    a["termin"]["satz"] = "zeig mir morgen um 13 Uhr einen Test"
+    h._code_auftrag_save(a)
+    r = await sag("Warum erst morgen?")
+    check("Weil du" in r.get("say", "") and "zeig mir morgen" in r["say"], "„Warum erst morgen?“ zitiert, was gesagt wurde, statt etwas zu erfinden")
+    ziel = dt.datetime.now(h._tz()) + dt.timedelta(days=3)
+    r = await sag(f"Nein, am {ziel.day}.{ziel.month}. um 13 Uhr")
+    x = dt.datetime.fromtimestamp(h._code_auftrag_get("c2")["termin"]["ts"], h._tz())
+    check((x.day, x.hour, x.minute) == (ziel.day, 13, 0), "Termin berichtigen mit einem Satz")
+    r = await sag("Wann lieferst du?")
+    check("13:00 Uhr" in r.get("say", ""), "„Wann lieferst du?“ nennt den Termin")
+    for satz in ("Erinnere mich morgen um 9 an den Zahnarzt", "Zeig mir morgen um 8 den Stand der Aktien", "Stell einen Timer in 10 Minuten", "Morgen um 7 Uhr das Licht an", "Gib mir morgen um 6 Bescheid wegen der Pakete"):
+        check(await h._eg_sprache(satz, "anderes") is None, f"„{satz}“ bleibt, was es ist")
+    for satz in ("Wie lange noch?", "Ist das schon fertig?", "Hast du das schon erledigt?"):
+        r = await sag(satz)
+        check("Weltraum" in r.get("say", ""), f"„{satz}“ meint den Auftrag, über den gerade gesprochen wird: {r.get('say')}")
+        check(await h._eg_sprache(satz, "anderes") is None, f"„{satz}“ von einem anderen Gerät ist etwas anderes")
+    r = await sag("Lösch den Liefertermin")
+    check(not h._code_auftrag_get("c2").get("termin"), "Termin löschen")
+
+    # ---- Termin im Auftrag selbst ----
+    r = await h.code_auftrag_start_async("Bau ein kleines Autorennen als Webseite. Zeig mir in 3 Stunden eine spielbare Version", "demo", name="Autorennen")
+    a = h._code_auftrag_get(r["id"])
+    check(a.get("termin") and "Version" in a["termin"]["was"], "Lieferzeit aus dem Auftrag selbst")
+    r = await h.code_auftrag_start_async("Bau einen Countdown, der am 1.1. um 0 Uhr ein Feuerwerk startet", "demo", name="Countdown")
+    check(not h._code_auftrag_get(r["id"]).get("termin"), "Eine Zeit in der Aufgabe ist kein Liefertermin")
+    h._code_agent = echt
+
+    # ---- Aussetzer des lokalen Modells ----
+    h._kv_set("code_auftraege", [])
+    p_ = tmp / "code" / "demo"
+    if not (p_ / ".git").exists():
+        await h._code_git(p_, "init", "-q")
+    (p_ / "alt.txt").write_text("alt\n", "utf-8")
+    await h._code_git(p_, "add", "-A")
+    await h._code_git(p_, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "Start")
+    spiel = "<!doctype html><html><head><title>Rennen</title><link rel=stylesheet href=stil.css></head><body><canvas></canvas><script>localStorage.setItem('a','1')</script></body></html>"
+    DREH[:] = [W("schreiben", pfad="rennen/index.html", inhalt=spiel), W("schreiben", pfad="rennen/stil.css", inhalt="canvas{width:100%}"), W("fertig", zusammenfassung="Rennen ist spielbar.")]
+    modus["kaputt"] = 2
+    pushes.clear(), spaet()
+    tok = h._EG_DEV.set(DEV)
+    r = await h.code_auftrag_start_async("Bau ein kleines Autorennen als Webseite", "demo", name="Autorennen")
+    h._EG_DEV.reset(tok)
+    a = await fertig(r["id"])
+    check(a["status"] == "fertig" and (p_ / "rennen" / "index.html").is_file(), f"Zwei Aussetzer hintereinander beenden den Auftrag nicht: {a['status']} {a.get('fehler', '')}")
+    late = spaet()
+    check(len(late) == 1 and "fertig" in late[0]["text"] and len(pushes) == 1, "Das Ergebnis kommt in den Chat des Geräts und einmal aufs Handy")
+
+    modus["kaputt"] = 99
+    pushes.clear()
+    r = await h.code_auftrag_start_async("Bau eine Bestenliste dazu", "demo", name="Bestenliste")
+    a = await fertig(r["id"])
+    check(a["status"] == "fehler" and "Error" not in a["fehler"] and a.get("weiter_um", 0) > time.time() and len(pushes) == 1 and "von selbst weiter" in pushes[0], f"Bleibt das Modell weg: verständlicher Grund und Zeit des nächsten Versuchs: {pushes}")
+    a["ende"] = time.time() - 3600
+    h._code_auftrag_save(a)
+    check(await h.eg_wache() == ["weiter:" + a["id"]], "Die Wache setzt den Auftrag von selbst fort")
+    a = await fertig(a["id"])
+    check(len(pushes) == 1, "Weitere Fehlversuche klingeln nicht noch einmal")
+    modus["kaputt"] = 0
+    a["ende"] = time.time() - 90000
+    h._code_auftrag_save(a)
+    await h.eg_wache()
+    a = await fertig(a["id"])
+    check(a["status"] == "fertig" and len(pushes) == 2 and "fertig" in pushes[1], "Ist das Modell wieder da, wird der Auftrag fertig")
+    auftrag("alt", "Uraltes Vorhaben", "fehler", fehler="ReadTimeout", ende=time.time() - 9 * 86400)
+    auftrag("stopp", "Von Hand gestoppt", "gestoppt")
+    auftrag("rot", "Echter Fehler", "fehler", fehler="Projekt nicht gefunden")
+    check(await h.eg_wache() == [], "Altes, von Hand Gestopptes und echte Fehler fasst er nicht von selbst an")
+    auftrag("bez", "Wartet auf Geld-Frage", "frage", frage="Bezahl-KI?", bezahl_frage=True, ende=time.time() - 3 * 3600)
+    check(await h.eg_wache() == ["weiter:bez"] and h._code_auftrag_get("bez").get("nur_lokal"), "Unbeantwortete Frage nach der Bezahl-KI: nach zwei Stunden kostenlos lokal weiter")
+    await fertig("bez")
+
+    # ---- Vorschau ----
+    from fastapi.testclient import TestClient
+    h.PASSWORD = "geheim"
+    c = TestClient(h.app, client=("198.51.100.7", 5000))
+    r = await sag("Zeig mir das Autorennen")
+    url = (r.get("show") or {}).get("url", "")
+    check(url.startswith("/j/code/vorschau/"), f"„Zeig mir das Autorennen“ öffnet das Ergebnis: {r.get('say')}")
+    x = c.get(url)
+    check(x.status_code == 200 and "<canvas>" in x.text and "viewport" in x.text and "sandbox" in x.headers["content-security-policy"] and "allow-same-origin" not in x.headers["content-security-policy"], "Vorschau ist abgeschottet und fürs Handy eingestellt")
+    basis = url.rsplit("/", 1)[0]
+    check(c.get(basis + "/stil.css").status_code == 200, "Dateien daneben laden mit")
+    (p_ / "rennen" / "config.php").write_text("<?php $p='x';", "utf-8")
+    (p_ / "rennen" / ".env").write_text("A=1", "utf-8")
+    vor = url.split("/rennen/")[0]
+    check([c.get(vor + u).status_code for u in ("/rennen/config.php", "/rennen/.env", "/alt.txt", "/.git/config", "/%2e%2e/%2e%2e/hud_server.py", "/rennen/..%2f..%2f..%2fhud_server.py")] == [404] * 6, "Geheimnisse, fremde Dateien und Ordner darüber bleiben zu")
+    check(c.get(url.replace("vorschau/", "vorschau/x")).status_code == 404 and c.get("/j/code/stand").status_code == 401, "Ohne gültigen Schlüssel keine Vorschau, alles andere braucht die Anmeldung")
+    (p_ / "karte.php").write_text("<?php require 'geheim.php'; $db='pw123'; ?><div class=card><h1>Hallo</h1><?= $db ?><script>1</script></div>", "utf-8")
+    v = await h.eg_vorschau({"id": "php", "projekt": "demo", "name": "Karte"})
+    t = c.get(vor.rsplit("/", 1)[0] + "/" + v["url"].split("/")[4] + "/karte.php").text if v.get("datei") == "karte.php" else h._eg_seite((p_ / "karte.php").read_text("utf-8"))
+    check("Hallo" in t and "pw123" not in t and "<?" not in t, "PHP-Teile werden nie ausgeliefert")
+
+    # ---- Termin liefern ----
+    a = next(x for x in h._code_auftraege() if x["name"] == "Autorennen")
+    a.update(status="laeuft", ende=0, termin={"ts": time.time() - 5, "was": "Test", "satz": "", "gesagt": time.time() - 3600, "dev": DEV})
+    h._code_auftrag_save(a)
+    pushes.clear(), spaet()
+    g = await h.eg_wache()
+    late = spaet()
+    check(g == ["termin:" + a["id"]] and len(late) == 1 and "noch nicht fertig" in late[0]["text"] and late[0]["client"]["show"]["url"].startswith("/j/code/vorschau/") and len(pushes) == 1, "Zum Termin kommt der ehrliche Stand mit Vorschau, in den Chat und aufs Handy")
+    check(await h.eg_wache() == [] and not spaet(), "Der Termin wird nur einmal geliefert")
+
+    # ---- Nachgereichte Antworten gehen nicht verloren ----
+    h.PASSWORD = ""
+    kopf = {"X-Jarvis-Device": DEV}
+    h._chat_late_add(DEV, {"ts": 1, "q": "x", "text": "Antwort A", "ok": True})
+    i1 = c.get("/j/chat/late?ack=1", headers=kopf).json()["items"]
+    i2 = c.get("/j/chat/late?ack=1", headers=kopf).json()["items"]
+    h._chat_late_add(DEV, {"ts": 2, "q": "y", "text": "Antwort B", "ok": True})
+    c.post("/j/chat/late", json={"ids": [i1[0]["id"]]}, headers=kopf)
+    i3 = c.get("/j/chat/late", headers=kopf).json()["items"]
+    check(i1 == i2 and [x["text"] for x in i3] == ["Antwort B"] and not c.get("/j/chat/late", headers=kopf).json()["items"], "Antworten bleiben liegen, bis das Gerät sie bestätigt; alte Oberflächen gehen weiter")
+
+    h.CHAT_STILL = -1
+
+    async def haengt():
+        yield b'data: {"t": "status", "text": "denkt"}\n\n'
+        await asyncio.sleep(60)
+    run = h._ChatRun(DEV, "Erfundene Frage")
+    run.start(haengt())
+    await asyncio.sleep(0.05)
+    run._detach("getrennt")
+    run._wache()
+    await asyncio.sleep(0.2)
+    late = spaet()
+    check(run.task.done() and len(late) == 1 and "abgebrochen" in late[0]["text"] and not late[0].get("cancelled"), "Eine Antwort ohne Lebenszeichen endet mit einer ehrlichen Meldung")
+    h.CHAT_STILL = 1800
+    n = []
+
+    async def nachholen(k, x, fin=None):
+        n.append(k)
+        await asyncio.sleep(60 if k == "a" else 0)
+        h.ziel_chat_fertig(k)
+    alt_nach, h.ziel_chat_nachholen, h.ZIEL_PAUSEN, h.ZIEL_NACHHOLEN = h.ziel_chat_nachholen, nachholen, (0,), 0.5
+    h._kv_set("ziel_chat", {k: {"dev": DEV, "text": f"Frage {k}", "hist": [], "modell": "", "t": time.time(), "n": 0, "tat": []} for k in "ab"})
+    t0 = time.time()
+    await h.ziel_nach_neustart()
+    late = spaet()
+    check(set(n) == {"a", "b"} and time.time() - t0 < 5 and len(late) == 1 and not h._ziel_offene(), "Nach dem Neustart hält eine hängende Antwort die anderen nicht auf")
+    h.ziel_chat_nachholen = alt_nach
+
+    # ---- Fragen haken keine Aufgaben ab ----
+    h.note_add("task", "Reifen wechseln"), h.note_add("task", "Oma anrufen")
+    offen = lambda: sorted(x["text"] for x in h._q("SELECT text FROM notes WHERE kind='task' AND done=0"))  # noqa: E731
+    for satz in ("Hast du das schon erledigt?", "Das ist noch nicht erledigt", "Gartenhaus streichen erledigt"):
+        await h._notes_intent(satz, satz.lower())
+        check(len(offen()) == 2, f"„{satz}“ hakt keine fremde Aufgabe ab: {offen()}")
+    await h._notes_intent("Reifen wechseln ist erledigt", "reifen wechseln ist erledigt")
+    check(offen() == ["Oma anrufen"], "„Reifen wechseln ist erledigt“ hakt genau diese Aufgabe ab")
+    check(h._wk_will_bauen("bau mir einen würfel-befehl") and not h._wk_will_bauen("bau mir eine galerie für meine webseite") and not h._wk_will_bauen("bau mir ein quiz im projekt garten"),
+          "„Bau mir … für meine Webseite“ ist ein Programmier-Auftrag, keine neue Jarvis-Fähigkeit")
+
+    # ---- Einwände ----
+    for satz in ("Da steht aber nichts", "Ich sehe kein Spiel", "Du hast das nicht gemacht", "Du wiederholst dich", "Hast du aber nicht gemacht", "Da ist nichts"):
+        check(bool(h._KERN_KORREKTUR.search(satz)) and h._clu_schwer_text(satz), f"„{satz}“ ist ein Einwand")
+    for satz in ("Steht heute etwas im Kalender?", "Ich sehe gern Filme", "Hast du morgen Zeit?", "Da ist der Hund"):
+        check(not h._KERN_KORREKTUR.search(satz), f"„{satz}“ ist kein Einwand")
+
+    # ---- Eigene Funktionen fangen keine fremden Sätze ab ----
+    h._kv_set("code_auftraege", [])
+    h._plugins_load_all()
+    check(bool(h._plugins.get("rpg_spiel", {}).get("mod")), f"Die mitgelieferte Funktion lädt: {h._plugins.get('rpg_spiel', {}).get('error')}")
+    for satz in ("Bau mir ein Spiel mit Rittern", "Steht das Spiel jetzt da?", "Das Spiel ist nicht da", "Wie steht es im Spiel Bayern gegen Dortmund?", "Status zum RPG Spiel"):
+        check(await h._wk_handle(satz, satz.lower(), DEV) is None, f"„{satz}“ geht nicht an die Spiel-Funktion")
+    r = await h._wk_handle("Öffne das RPG Abenteuer", "öffne das rpg abenteuer", DEV) or {}
+    check(r.get("plugin_page") == "rpg_spiel", "„Öffne das RPG Abenteuer“ öffnet wirklich das Fenster")
+    h.ai_chat = orig
+    (tmp / "home").exists()
+
+
+asyncio.run(main())
+print(f"\n{'FEHLER: ' + str(len(fehler)) if fehler else 'Alles in Ordnung'}", flush=True)
+os._exit(1 if fehler else 0)

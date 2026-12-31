@@ -86,6 +86,7 @@ TESTS: list[dict] = [
     dict(name="Kein Englisch mitten in deutschen Antworten (alle Wege, Titel und Code bleiben)", cmd=[["py", "tests/sprache_test.py"]], s=40),
     dict(name="Nachrichten schreiben (Rückmeldungen, Aussagen gelten, Fragen, Gestrichenes bleibt draußen, alle Bilder)", cmd=[["py", "tests/texte_test.py"]], s=70),
     dict(name="Links immer selbst lesen (JavaScript-Seiten im Browser, jede Formulierung, Ersatzsuche, Heimnetz gesperrt)", cmd=[["py", "tests/link_lesen_test.py"], ["node", "tests/fragebogen_test.js"]], s=75),
+    dict(name="Ehrlich programmieren und antworten (Stand ohne KI, Liefertermine, Aussetzer des lokalen Modells, Vorschau, nichts geht verloren)", cmd=[["py", "tests/ehrlich_test.py"], ["node", "tests/ehrlich_hud_test.js"]], s=35),
     dict(name="Agenten-Kern (Planen, Selbstprüfung, Erfahrungen, Abläufe, Ziele, Sprache)", cmd=[["py", "tests/agent_kern_test.py"]], s=69),
     dict(name="Meeting-Modus (Themen, Info-Karten)", cmd=[["py", "tests/meeting_test.py"]], s=49),
     dict(name="Bild-, Video- und Datei-Analyse schneller (verkleinern, KI-Reihenfolge, sofort fertig)", cmd=[["py", "tests/bild_tempo_test.py"]], s=67),

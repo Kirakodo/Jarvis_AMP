@@ -14625,6 +14625,11 @@ const LINKS = {
 };
 $("#doc-bg").addEventListener("click", () => DOC.close());
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#doc-dlg").hidden) DOC.close(); });
+/* Das Fenster „Programmieren“ öffnet die Vorschau eines Auftrags als eigenes Fenster */
+window.addEventListener("message", e => {
+  if (e.origin !== location.origin || !e.data || e.data.jarvis !== "fenster" || !/^\/j\/code\/vorschau\//.test(e.data.url || "")) return;
+  SHOW.open({ type: "web", title: String(e.data.titel || "Vorschau").slice(0, 80), url: e.data.url });
+});
 window.addEventListener("message", e => {
   if (e.origin !== location.origin || !e.data || !e.data.jarvisDoc) return;
   if (e.data.jarvisDoc === "close") DOC.close();
@@ -17339,15 +17344,20 @@ const LATE = {
   async fetch() {
     if (this.busy) return; this.busy = true;
     try {
-      const j = await (await fetch("/j/chat/late", { cache: "no-store" })).json();
-      const items = (j && j.items) || []; if (!items.length) return;
+      const j = await (await fetch("/j/chat/late?ack=1", { cache: "no-store" })).json();
+      const alle = (j && j.items) || []; if (!alle.length) return;
+      /* Erst in den Chat schreiben, dann bestätigen: reißt die Verbindung dazwischen ab, kommt die Antwort noch einmal und wird hier nicht doppelt gezeigt */
+      let da = []; try { da = JSON.parse(localStorage.getItem("jarvis.late.da") || "[]"); } catch {}
+      const items = alle.filter(it => !it.id || !da.includes(it.id)), ids = alle.map(it => it.id).filter(Boolean);
+      const fertig = () => { try { localStorage.setItem("jarvis.late.da", JSON.stringify([...da, ...ids].slice(-80))); } catch {} jpost("/j/chat/late", { ids }).catch(() => {}); };
+      if (!items.length) { fertig(); return; }
       for (const it of items) {
         const t = new Date((it.ts || Date.now() / 1000) * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
         const held = CHATBG.unhold(it.q);   // war ein Gedanke nach einer neuen Frage: Überschrift, damit klar ist, wozu
         const txt = cleanReply(it.text || "");
         history.push({ role: "assistant", content: held ? CHATBG.head(it.q, txt) : txt, via: it.via || "", time: t, ts: it.ts, late: true, error: !it.ok });
       }
-      saveHistory(); renderMessages(); sfx("reply");
+      saveHistory(); fertig(); renderMessages(); sfx("reply");
       const last = items[items.length - 1];
       toast(items.length > 1 ? `${items.length} Antworten nachgereicht` : last.cancelled ? "Gedanke abgebrochen" : "Antwort nachgereicht");
       if (last.ok && last.confirm) CONFIRM.show(last.confirm);
