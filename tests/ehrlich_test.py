@@ -222,6 +222,17 @@ async def main():
     check(a["status"] == "fertig" and text == zeilen, f"Abgeschnittene Datei wird fortgesetzt, ohne Lücke und ohne doppelte Zeilen: {a['status']} {len(text)} von {len(zeilen)}")
     check(bitte and "ist aber noch NICHT fertig" in bitte[0] and "vollständig gespeichert" not in bitte[0] and anfragen[0]["options"]["num_predict"] >= 4000, "Das Modell erfährt, wo es weitergeht, und hat Platz für eine ganze Seite")
     check(h._code_halbe_antwort('{"werkzeug": "lesen", "args": {"pfad": "a') == {} and h._code_halbe_antwort(json.dumps(W("fertig"))) == {}, "Nur halbe Dateien werden gerettet")
+    # Ein leerer Inhalt oder der Platzhalter aus dem Verlauf darf keine fertige Datei überschreiben
+    for boese in ("", "  \n", "<html>\n[… 812 Zeichen hier im Verlauf ausgelassen, in der Datei sind sie vollständig …]\n</html>"):
+        try:
+            await h._code_do("demo", "schreiben", {"pfad": "lang/index.html", "inhalt": boese}, agent=True)
+            gut = False
+        except RuntimeError as exc:
+            gut = "bleibt unverändert" in str(exc)
+        check(gut and (p_ / "lang" / "index.html").read_text("utf-8").strip().split("\n") == zeilen, f"Schreiben ohne echten Inhalt ({boese[:12]!r}) lässt die Datei, wie sie ist")
+    s = await h._code_do("demo", "schreiben", {"pfad": "lang/index.html", "inhalt": "<html>\n<p>kurz</p>\n</html>"}, agent=True)
+    check("ACHTUNG" in s and "64 Zeilen" in s.replace("63", "64").replace("65", "64"), f"Schrumpft eine Datei stark, erfährt es das Modell: {s}")
+    check("Neue Datei" in await h._code_do("demo", "schreiben", {"pfad": "pkg/__init__.py", "inhalt": ""}, agent=True), "Eine leere __init__.py ist erlaubt")
     # Kontextgröße bleibt gleich, sonst lädt Ollama das Modell bei jedem Wechsel neu
     h._kt_ctx.clear()
     ctx = lambda n=0: (h._kt_body({"model": "m", "options": {"num_ctx": n} if n else {}}).get("options") or {}).get("num_ctx")  # noqa: E731
@@ -1072,6 +1083,43 @@ async def main():
     check(await h.eg_seitenfehler("live1", "$ is not defined") == "gemerkt", "Seiten aus einem Repo werden nicht ungefragt umgebaut")
     h._kv_set("code_projekte", pr)
     check(await h.eg_seitenfehler("live1", "PROBE OK") == "geprobt", "Ein sauberer Proberun wird vermerkt")
+    # Vor „fertig“ spielt Jarvis selbst: Fehler, die erst beim Herumlaufen kommen, gehen zurück an den Auftrag
+    sp = tmp / "selbstspiel"
+    sp.mkdir()
+    spiel = ("<!doctype html><html><head><title>Kisten</title></head><body><p id=f></p><script src=spiel.js></script></body></html>",
+             "let x=1,kisten=[{x:3},{x:5}];function malen(){document.getElementById('f').textContent=x+' '+kisten.map(k=>k.x)+(FALSCH?kisten[1].x:'')}"
+             "addEventListener('keydown',e=>{if(e.key==='ArrowRight')x++;if(e.key==='ArrowLeft'&&x>0)x--;kisten=kisten.filter(k=>k.x!==x);malen()});malen();")
+    (sp / "index.html").write_text(spiel[0], encoding="utf-8")
+    browser = next((b for b in (h._br_pfad(), "/opt/pw-browsers/chromium", *(h._shutil.which(x) for x in ("google-chrome", "chromium", "chrome"))) if b and Path(b).is_file()), "")
+    if browser:
+        alt_pfad, h._br_pfad = h._br_pfad, lambda: browser
+        (sp / "spiel.js").write_text(spiel[1].replace("FALSCH", "true"), encoding="utf-8")
+        kaputt = await asyncio.to_thread(h._eg_probe_sync, sp, "index.html", 60.0)
+        (sp / "spiel.js").write_text(spiel[1].replace("FALSCH", "false"), encoding="utf-8")
+        ganz = await asyncio.to_thread(h._eg_probe_sync, sp, "index.html", 60.0)
+        h._br_pfad = alt_pfad
+        check(kaputt and "undefined" in kaputt[0] and "spiel.js" in kaputt[0] and ganz == [], f"Der Proberun läuft herum und findet den Fehler nach dem Einsammeln: {kaputt} / {ganz}")
+    else:
+        print("---- Kein Browser: echter Proberun übersprungen")
+    alt_v, alt_ps, alt_vf, gespielt = h.eg_vorschau, h._eg_probe_sync, h._ep_vor_fertig, []
+
+    async def vorschau_da(a):
+        return {"url": "/x", "datei": "index.html", "php": False}
+
+    async def nichts(*a):
+        return ""
+    h.eg_vorschau, h._ep_vor_fertig = vorschau_da, nichts
+    h._eg_probe_sync = lambda root, datei, dauer=25.0: gespielt.append(datei) or ["kisten[1] is undefined (spiel.js, Zeile 1)"]
+    fa = {**a, "team": None}
+    m1 = await h._code_vor_fertig("demo", fa, "")
+    m2 = await h._code_vor_fertig("demo", {**fa, "team": {"pakete": [{"status": "offen"}]}}, "")
+    h._kv_set("code_projekte", {**pr, "demo": {**pr["demo"], "repo": "wer/etwas"}})
+    m3 = await h._code_vor_fertig("demo", fa, "")
+    h._kv_set("code_projekte", pr)
+    h._eg_probe_sync = lambda root, datei, dauer=25.0: None
+    m4 = await h._code_vor_fertig("demo", fa, "")
+    h.eg_vorschau, h._eg_probe_sync, h._ep_vor_fertig = alt_v, alt_ps, alt_vf
+    check("spiel.js" in m1 and not (m2 or m3 or m4) and len(gespielt) == 1, f"Fehler halten „fertig“ auf, aber nicht mitten im Bau, nicht bei fremden Repos und nicht ohne Browser: {m1[:80]!r} {m2!r} {m3!r} {m4!r}")
     check(await h.eg_seitenfehler("gibtsnicht", "Fehler") == "", "Ohne Auftrag passiert nichts")
     h._kv_set("code_auftraege", [])
 
@@ -1292,7 +1340,7 @@ async def main():
         return {"offen": list(zettel), "geaendert": was or [], "fehlt": []}
     h.ek_da, h.ek_machen = ek_da, ek_machen
     for q, soll in (("Schreib auf die Einkaufsliste milch und brot", ["Milch", "Brot"]), ("Setz Butter dazu", ["Milch", "Brot", "Butter"]), ("Und noch fünf äpfel", ["Milch", "Brot", "Butter", "5 Äpfel"]), ("Streich die Milch", ["Brot", "Butter", "5 Äpfel"]),
-                    ("Ich hab Brot gekauft", ["Butter", "5 Äpfel"]), ("Butter brauchen wir doch nicht", ["5 Äpfel"]), ("Und mach das Licht aus", ["5 Äpfel"]), ("Leer die Einkaufsliste", [])):
+                    ("Ich hab Brot gekauft", ["Butter", "5 Äpfel"]), ("Butter brauchen wir doch nicht", ["5 Äpfel"]), ("Und mach das Licht aus", ["5 Äpfel"]), ("Leer die Einkaufsliste", []), ("Schreib auf die Einkaufsliste Reis", ["Reis"]), ("Der Einkauf ist schon geplant", ["Reis"]), ("Einkauf erledigt", [])):
         s = await frag(q)
         check(zettel == soll, f"„{q}“: {s} {zettel}")
     await frag("Einkaufsliste Nudeln")

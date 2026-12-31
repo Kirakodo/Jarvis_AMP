@@ -115986,9 +115986,11 @@ async def _code_do(n: str, w: str, a: dict, agent: bool = True) -> str:
     if w == "lesen":
         return code_lesen(n, a.get("pfad") or "", int(a.get("von") or 1), int(a.get("bis") or 0))
     if w in ("aendern", "ersetzen"):
+        if _CODE_LUECKE.search(str(a.get("neu") or "")):
+            raise RuntimeError("Der Platzhalter „Zeichen hier im Verlauf ausgelassen“ gehört nicht in die Datei. Erst lesen, dann den echten Text nehmen.")
         return code_aendern(n, a.get("pfad") or "", str(a.get("alt") or ""), str(a.get("neu") or ""), alle=bool(a.get("alle")))
     if w == "schreiben":
-        return code_aendern(n, a.get("pfad") or "", inhalt=str(a.get("inhalt") or ""))
+        return _code_schreiben(n, a.get("pfad") or "", str(a.get("inhalt") or ""))
     if w == "anhaengen":
         return code_anhaengen(n, a.get("pfad") or "", str(a.get("inhalt") or ""))
     if w == "umformen":  # fertige Umformung durch Ruflo, ganz ohne KI
@@ -116090,6 +116092,25 @@ async def _code_unteragenten(n: str, aufgaben: list) -> str:
 
 # ---------------- Lange Dateien in Teilen ----------------
 CODE_ANTWORT = 7000   # Token je Schritt. Mit 2500 passte eine ganze Spielseite nicht hinein: abgeschnitten, verworfen, noch einmal geschrieben
+
+
+_CODE_LUECKE = _re.compile(r"\[… \d+ Zeichen hier im Verlauf ausgelassen")
+
+
+def _code_schreiben(n: str, pfad: str, inhalt: str) -> str:
+    """Ganze Datei schreiben, wie es das Modell verlangt. Ein kleines Modell schickte mitten im Bau einen leeren Inhalt, damit war die fertige Startseite weg."""
+    f = _code_path(_code_root(_code_projekt(n)[1]), pfad, schreiben=True)
+    try:
+        alt = f.read_text("utf-8", "replace") if f.is_file() else ""
+    except OSError:
+        alt = ""
+    if not inhalt.strip() and (alt.strip() or f.name not in ("__init__.py", ".gitkeep", ".nojekyll", "py.typed")):
+        raise RuntimeError(f"inhalt ist leer, {pfad} bleibt unverändert" + (f" ({len(alt.splitlines())} Zeilen)" if alt else "") + ". Schick den vollständigen Inhalt mit, oder ändere nur die eine Stelle mit aendern.")
+    if _CODE_LUECKE.search(inhalt):
+        raise RuntimeError(f"Der Platzhalter „Zeichen hier im Verlauf ausgelassen“ gehört nicht in die Datei, {pfad} bleibt unverändert. Ändere nur die eine Stelle mit aendern, oder lies die Datei zuerst.")
+    res = code_aendern(n, pfad, inhalt=inhalt)
+    a, b = len(alt.splitlines()), len(inhalt.splitlines())
+    return res + (f"\nACHTUNG: Vorher waren es {a} Zeilen, jetzt nur {b}. Fehlt etwas, das noch gebraucht wird, schreib es wieder dazu." if a > 30 and b < a * 0.4 else "")
 
 
 def code_anhaengen(n: str, pfad: str, inhalt: str) -> str:
@@ -126670,7 +126691,9 @@ def _team_muss(a: dict) -> list[str]:
 
 def _team_muss_text(a: dict) -> str:
     l = _team_muss(a)
-    return "\n\nAm Ende müssen alle diese Punkte wirklich funktionieren:\n" + "\n".join(f"{i + 1}. {x}" for i, x in enumerate(l)) if l else ""
+    return "\n\nAm Ende müssen alle diese Punkte wirklich funktionieren:\n" + "\n".join(f"{i + 1}. {x}" for i, x in enumerate(l)) + (
+        "\nHäufige Fehler, die du vermeidest: Listen werden beim Spielen kürzer, also immer mit find/some/forEach suchen, nie mit festen Nummern wie gegner[0]. "
+        "Nach jeder Änderung von Leben, Punkten oder Stufe die Anzeige neu schreiben. Figur, Gegner und Ziel stehen auf freien Feldern.") if l else ""
 
 
 def _team_an(a: dict, cfg: dict) -> bool:
@@ -145696,11 +145719,16 @@ _EG_ERSATZ = ("<script>(()=>{for(const n of['localStorage','sessionStorage']){tr
               "for(let e=x;e&&e!==B;e=e.parentElement){const c=s(e);if(c.position==='fixed'||(e!==x&&/auto|scroll/.test(c.overflowY)))return false}return true});"
               "if(w.length&&!n)m('Am Handy ('+innerWidth+' x '+innerHeight+') liegen Knöpfe oder Karten außerhalb des Bildschirms ('+w.length+') und die Seite lässt sich nicht scrollen (overflow hidden). Alles muss auf den Bildschirm passen oder scrollbar sein.')};"
               # Proberun im Hintergrund: einmal alles antippen, bevor der Nutzer es tut
-              "if(location.search==='?probe=1')addEventListener('load',()=>{let i=0;const u=setInterval(()=>{"
+              # und mit den Tasten herumlaufen: Fehler in Spielen kommen oft erst beim ersten Kampf oder bei der ersten Truhe
+              "if(location.search==='?probe=1')addEventListener('load',()=>{let i=0,z=7,h=null;const zu=()=>(z=(z*1103515245+12345)%2147483648)/2147483648,"
+              "T=[['ArrowRight','d'],['ArrowDown','s'],['ArrowLeft','a'],['ArrowUp','w']],K=(a,c)=>(document.activeElement||document.body||document).dispatchEvent(new KeyboardEvent(a,{key:c,"
+              "code:c===' '?'Space':c.length===1?'Key'+c.toUpperCase():c,keyCode:{ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,Enter:13}[c]||c.toUpperCase().charCodeAt(0),bubbles:true,cancelable:true}));"
+              "const u=setInterval(()=>{"
               "const k=[...document.querySelectorAll('button,canvas,[onclick],[role=button],input[type=button],[class*=card],[class*=karte],[class*=cell],[class*=zelle],[class*=tile]')].filter(x=>!x.closest('a[href]')&&x.offsetParent!==null);"
               "const x=k[i%Math.max(1,k.length)];if(x)for(const a of['pointerdown','mousedown','pointerup','mouseup','click'])x.dispatchEvent(new MouseEvent(a,{bubbles:true,cancelable:true,clientX:60,clientY:60}));"
-              "const c=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '][i%5];for(const a of['keydown','keyup'])document.dispatchEvent(new KeyboardEvent(a,{key:c,code:c===' '?'Space':c,bubbles:true}));"
-              "if(i===2||i===22)eng();if(++i>=24){clearInterval(u);setTimeout(()=>{if(!n)m('PROBE OK')},1500)}},250)})})()</script>")
+              "for(let j=0;j<8;j++){if(!h||zu()<.12){if(h)K('keyup',h);h=T[zu()*4|0][i%6===5?1:0]}K('keydown',h)}"
+              "const c=[' ','Enter','e','f'][i%4];K('keydown',c);K('keyup',c);"
+              "if(i===2||i===38)eng();if(++i>=40){clearInterval(u);if(h)K('keyup',h);setTimeout(()=>{if(!n)m('PROBE OK')},1200)}},200)})})()</script>")
 
 
 async def _eg_geaendert(a: dict) -> tuple[Path | None, list[str]]:
@@ -145723,6 +145751,116 @@ async def _eg_geaendert(a: dict) -> tuple[Path | None, list[str]]:
 def _eg_seite(roh: str) -> str:
     """HTML einer Datei. PHP läuft hier nicht: nur der sichtbare Teil bleibt."""
     return _re.sub(r"<\?(?:php|=).*?(?:\?>|\Z)", "", roh, flags=_re.S | _re.I)
+
+
+def _eg_einbauen(roh: str) -> str:
+    """Seite so, wie die Vorschau sie zeigt: ohne PHP, mit Speicher-Ersatz und Fehlermelder."""
+    t = _eg_seite(roh)
+    # Ohne crossorigin nennt der Browser in diesem Fenster bei Fehlern nur „Script error.“, ohne Meldung und Zeile
+    t = _re.sub(r"""<script\b(?![^>]*\bcrossorigin\b)(?=[^>]*\ssrc\s*=\s*["']?(?!["']?\s*(?:[a-z][a-z0-9+.-]*:|//)))""", "<script crossorigin", t, flags=_re.I)
+    vor = _EG_ERSATZ + ("" if _re.search(r"<meta[^>]+viewport", t, _re.I) else '<meta name="viewport" content="width=device-width,initial-scale=1">')
+    m = _re.search(r"<head\b[^>]*>", t, _re.I) or _re.search(r"<html\b[^>]*>", t, _re.I) or _re.search(r"<!doctype[^>]*>", t, _re.I)
+    return t[:m.end()] + vor + t[m.end():] if m else "<!doctype html><meta charset=utf-8>" + vor + t
+
+
+# ---------------- Jarvis spielt es selbst, bevor er „fertig“ sagt ----------------
+_EG_INTERNET = _re.compile(r"""<script\b[^>]*\ssrc\s*=\s*["']?(?:https?:)?//|\bimport\b[^;\n]*["']https?://|@import\s+(?:url\()?["']?https?://""", _re.I)
+
+
+def _eg_probe_sync(root: Path, datei: str, dauer: float = 25.0) -> list[str] | None:
+    """Seite im Browser des Servers öffnen, antippen und mit den Tasten herumlaufen. Fehlerliste, [] = sauber, None = ging nicht."""
+    import http.server  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+    exe = _br_pfad()
+    if not exe:
+        return None
+    vor, meldungen, fertig = "/j/code/vorschau/probe/", [], threading.Event()
+
+    class H(http.server.BaseHTTPRequestHandler):  # nur für diesen Test, nur auf diesem Rechner, nur dieser Ordner
+        def do_GET(self):  # noqa: N802
+            rel = _urlunquote(self.path.split("?")[0].removeprefix(vor)) if self.path.startswith(vor) else ""
+            art = _EG_ARTEN.get(Path(rel).suffix.lower())
+            try:
+                f = _code_path(root, rel) if rel and art and not any(t.startswith(".") for t in rel.split("/")) else None
+                raw = f.read_bytes() if f and f.is_file() and not _CODE_GEHEIM.search(rel) else None
+            except Exception:  # noqa: BLE001 - außerhalb des Projekts
+                raw = None
+            if raw is None:
+                self.send_error(404)
+                return
+            if art == "text/html":
+                raw = _eg_einbauen(raw.decode("utf-8", "ignore")).encode()
+            self.send_response(200)
+            for k, v in (("Content-Type", art + "; charset=utf-8" if art.startswith("text/") else art), ("Content-Length", str(len(raw))), ("Content-Security-Policy", _EG_CSP),
+                         ("Access-Control-Allow-Origin", "*"), ("Cache-Control", "no-store")):
+                self.send_header(k, v)
+            self.end_headers()
+            try:
+                self.wfile.write(raw)
+            except OSError:
+                pass
+
+        def do_POST(self):  # noqa: N802
+            t = " ".join(self.rfile.read(min(int(self.headers.get("content-length") or 0), 2000)).decode("utf-8", "replace").split())[:300]
+            self.send_response(204)
+            self.end_headers()
+            if self.path == vor + "fehler" and t:
+                if t != "PROBE OK":
+                    meldungen.append(t)
+                if t == "PROBE OK" or len(meldungen) >= 3:
+                    fertig.set()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    prof, proc = tempfile.mkdtemp(prefix="jarvis-probe-"), None
+    try:
+        proc = _subprocess.Popen([exe, "--headless", "--no-sandbox", "--remote-debugging-port=0", f"--user-data-dir={prof}", "--window-size=400,860", "--mute-audio", "--use-gl=angle",
+                                  "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--no-first-run", "--disable-extensions", "--disable-sync",
+                                  "--disable-background-networking", "--disable-dev-shm-usage", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+                                  f"http://127.0.0.1:{srv.server_address[1]}{vor}{_urlquote(datei, safe='/')}?probe=1"],
+                                 stdin=_subprocess.DEVNULL, stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
+        sauber = fertig.wait(dauer)
+        return list(dict.fromkeys(meldungen)) if meldungen or sauber else None   # keine Antwort: Browser startet nicht, nichts behaupten
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        if proc:
+            proc.kill()
+            proc.wait(10)
+        shutil.rmtree(prof, ignore_errors=True)
+
+
+async def _eg_selbst_spielen(a: dict) -> str:
+    """Mängel aus dem Proberun als Text für den Auftrag ('' = sauber oder nicht möglich)."""
+    if not _eg_eigenes(a) or any(p.get("status") == "offen" for p in (a.get("team") or {}).get("pakete") or []):
+        return ""
+    v = await eg_vorschau(a)
+    if not v.get("datei") or v.get("php"):
+        return ""
+    root = _code_root(_code_projekte()[a["projekt"]])
+    web = [x for x in root.rglob("*") if x.suffix.lower() in (".html", ".js", ".mjs", ".css") and not {".git", "node_modules"} & set(x.parts) and x.stat().st_size < 2_000_000]
+    if any(_EG_INTERNET.search(x.read_text("utf-8", "ignore")) for x in web[:60]):
+        return ""   # hier ohne Internet: fehlende Bibliotheken wären ein falscher Alarm
+    bg_note("Probiert das Ergebnis selbst aus")
+    fehler = await asyncio.to_thread(_eg_probe_sync, root, v["datei"])
+    if fehler == []:
+        a["geprobt"] = time.time()
+    return "Ich habe die Seite geöffnet, alles angetippt und mit den Pfeiltasten gespielt. Dabei meldete der Browser: " + "; ".join(fehler) + ". Such die Ursache in der genannten Zeile und beheb sie." if fehler else ""
+
+
+_ep_vor_fertig = _code_vor_fertig
+
+
+async def _code_vor_fertig(n: str, a: dict, testcmd: str) -> str:
+    mangel = await _ep_vor_fertig(n, a, testcmd)
+    try:
+        return "\n".join(x for x in (mangel, await _eg_selbst_spielen(a)) if x)
+    except Exception as exc:  # noqa: BLE001 - ausprobieren ist Zugabe, daran darf kein Auftrag scheitern
+        print(f"[Code] Ausprobieren: {exc!r}", flush=True)
+        return mangel
 
 
 async def eg_vorschau(a: dict) -> dict:
@@ -145845,12 +145983,7 @@ async def j_code_vorschau(tok: str, pfad: str):
             return weg
     if art != "text/html":
         return Response(await asyncio.to_thread(f.read_bytes), media_type=art, headers=kopf)
-    t = _eg_seite(await asyncio.to_thread(f.read_text, "utf-8", "ignore"))
-    # Ohne crossorigin nennt der Browser in diesem Fenster bei Fehlern nur „Script error.“, ohne Meldung und Zeile
-    t = _re.sub(r"""<script\b(?![^>]*\bcrossorigin\b)(?=[^>]*\ssrc\s*=\s*["']?(?!["']?\s*(?:[a-z][a-z0-9+.-]*:|//)))""", "<script crossorigin", t, flags=_re.I)
-    vor = _EG_ERSATZ + ("" if _re.search(r"<meta[^>]+viewport", t, _re.I) else '<meta name="viewport" content="width=device-width,initial-scale=1">')
-    m = _re.search(r"<head\b[^>]*>", t, _re.I) or _re.search(r"<html\b[^>]*>", t, _re.I) or _re.search(r"<!doctype[^>]*>", t, _re.I)
-    t = t[:m.end()] + vor + t[m.end():] if m else "<!doctype html><meta charset=utf-8>" + vor + t
+    t = _eg_einbauen(await asyncio.to_thread(f.read_text, "utf-8", "ignore"))
     return Response(t, media_type="text/html; charset=utf-8", headers=kopf)
 
 
@@ -149535,6 +149668,9 @@ _AF_ZEIG = _re.compile(r"^\W*(?:jarvis\W+)?(?:was\s+(?:muss|soll|wollte)\s+ich\s
 _NF_NEU = _re.compile(r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:(?:mach|erstell|schreib|leg)\w*\s+(?:(?:mir|bitte|mal|dir)\s+)*(?:ein(?:e|en)?\s+)?(?:neue\s+)?notiz(?:\s+an)?|neue\s+notiz)\s*[:,]?\s+(?:dass\s+|mit\s+dem\s+text\s+|(?:ü|ue)ber\s+)?(?P<w>.{3,400}?)\W*$", _re.I)
 
 
+_EL_FERTIG = _re.compile(r"^\W*(?:jarvis\W+)?(?:(?:der|mein|unser)\s+)?einkauf\s+(?:ist\s+)?(?:schon\s+|jetzt\s+)?(?:erledigt|fertig|gemacht|abgeschlossen)\W*$", _re.I)
+
+
 async def eg_einkauf(t: str, dev: str) -> str | dict | None:
     """Einkaufsliste, Aufgaben und Notizen in Alltagsworten: Satz in der festen Form oder die fertige Antwort."""
     def sag(s: str) -> dict:
@@ -149552,7 +149688,7 @@ async def eg_einkauf(t: str, dev: str) -> str | dict | None:
     neu = ""
     if (m := _EL_ADD.match(t) or _EL_ADD2.match(t)) and not t.endswith("?") and not _EG_DAS.match(m.group("w").strip()):
         neu = f"Setz {m.group('w')} auf die Einkaufsliste"
-    elif _EL_LEER.match(t) and ("einkauf" in t.lower() or frisch):
+    elif _EL_LEER.match(t) and ("einkauf" in t.lower() or frisch) or _EL_FERTIG.match(t) and not _q("SELECT id FROM notes WHERE kind='task' AND done=0 AND text LIKE '%einkauf%' LIMIT 1", one=True):
         if not await ek_da():
             return sag(_EL_FEHLT)
         offen = (await ek_machen("zeigen"))["offen"]
@@ -150150,6 +150286,10 @@ async def eg_haus(text: str, dev: str, now: _dt.datetime | None = None) -> dict 
     return {"handled": True, "say": s, "display": s, "geplant": True}
 
 
+_EH_AKKUS = _re.compile(r"^(?:jarvis\s+)?(?:(?:welche[rs]?|was\s+fuer)\s+(?:akkus?|batterien?|geraete?)\s+(?:ist|sind|hat|haben|muss|muessen)\s+(?:(?:gerade|bald|fast|denn|den|einen?|noch)\s+)*(?:leer|schwach|niedrig|laden|geladen\s+werden|leeren?\s+akkus?|wenig\s+akku|gewechselt\s+werden)|(?:sind|ist)\s+(?:irgendwo\s+|irgendwelche\s+|alle\s+|ein(?:e)?\s+)?(?:akkus?|batterien?)\s+(?:bald\s+|fast\s+)?(?:leer|schwach|voll|ok|in\s+ordnung)|(?:zeig\w*\s+(?:mir\s+)?|wie\s+(?:ist|sind)\s+)(?:alle\s+|die\s+|der\s+)?(?:akkustaende?|akkus|batterien|akkustand))$")
+_EH_WER = _re.compile(r"^(?:jarvis\s+)?(?:und\s+)?wer\s+ist\s+(?:(?:gerade|jetzt|alles|denn|noch|schon)\s+)*(?:(?P<da>zu\s?hause|daheim|da|im\s+haus)|(?P<weg>unterwegs|weg|nicht\s+(?:da|zu\s?hause|daheim)))$")
+
+
 async def _eh_einer(text: str, dev: str, now: _dt.datetime | None = None) -> dict | None | bool:
     """dict = erledigt oder gefragt, None = nicht unser Fall, False = zu schwierig für feste Befehle (nicht raten, KI fragen)."""
     if len(text) > 200:
@@ -150168,6 +150308,28 @@ async def _eh_einer(text: str, dev: str, now: _dt.datetime | None = None) -> dic
             return sag("Abgebrochen: " + "; ".join(zeile(x) for x in weg) + ".")
         if _re.search(r"\b(?:welche|was|zeig\w*|sind|ist|gibt)\b", n) and (_re.search(r"schaltung|\bim\s+haus\b", n) or liste and _re.match(r"^was\s+ist\s+(?:(?:alles|noch|gerade|denn)\s+)*geplant$", n)):
             return sag("Geplant: " + "; ".join(zeile(x) for x in liste) + "." if liste else f"Es ist keine Schaltung geplant, {USER_TITLE}.")
+    if _EH_AKKUS.match(n) and (states := await ha_states()):
+        werte: dict[str, float] = {}
+        for st in states:
+            at = st.get("attributes") or {}
+            v = st.get("state") if st["entity_id"].startswith("sensor.") and at.get("device_class") == "battery" else at.get("battery_level")
+            try:
+                werte[_re.sub(r"\s*(?:akku(?:stand)?|batterie(?:stand)?|battery(?:\s+level)?)\s*$", "", _ha_name(st), flags=_re.I) or _ha_name(st)] = float(v)
+            except (TypeError, ValueError):
+                pass
+        leer = [_ha_name(st) for st in states if st["entity_id"].startswith("binary_sensor.") and (st.get("attributes") or {}).get("device_class") == "battery" and st.get("state") == "on"]
+        l = sorted(werte.items(), key=lambda x: x[1])
+        if not l and not leer:
+            return sag(f"In Home Assistant meldet gerade kein Gerät seinen Akkustand, {USER_TITLE}.")
+        schwach = [f"{k} {v:g} %" for k, v in l if v < 20] + [x for x in leer if x not in werte]
+        return sag(f"Schwach: {', '.join(schwach[:8])}" + (f" und {len(schwach) - 8} weitere" if len(schwach) > 8 else "") + f", {USER_TITLE}." if schwach else f"Kein Akku ist unter 20 Prozent, {USER_TITLE}. Am wenigsten: {', '.join(f'{k} {v:g} %' for k, v in l[:3])}.")
+    if (m := _EH_WER.match(n)) and (states := await ha_states()):
+        leute = [st for st in states if st["entity_id"].startswith("person.") and st.get("state") not in ("unknown", "unavailable")]
+        if leute:
+            da, weg = [_ha_name(st) for st in leute if st.get("state") == "home"], [_ha_name(st) for st in leute if st.get("state") != "home"]
+            if m.group("weg"):
+                return sag(f"Unterwegs: {_ek_und(weg)}, {USER_TITLE}." if weg else f"Alle sind zu Hause: {_ek_und(da)}, {USER_TITLE}.")
+            return sag((f"Zu Hause: {_ek_und(da)}." if da else "Laut Home Assistant ist niemand zu Hause.") + (f" Unterwegs: {_ek_und(weg)}." if weg and da else ""))
     if (m := _re.match(r"^(?:jarvis\s+)?(?:dieses|das|dies)\s+(?:geraet|tablet|handy|display|echo|pc|computer)(?:\s+hier)?\s+(?P<k>steht|haengt|ist|liegt|gehoert)\s+(?P<n>nicht\s+mehr\s+)?(?:im|in|auf|ins)\b", n)) and len(n.split()) <= 9 and dev != "?":
         raeume, rest = _eh_raeume_in(n)
         if len(raeume) == 1 and not [w for w in rest.split()[3:] if w not in _EH_STOPP | {"nicht", "mehr"}]:
@@ -150422,6 +150584,23 @@ def sp_wunsch(t: str) -> str:
     return u + (" als Webseite" if klein or not _sp_bereit() else "")
 
 
+_SF_WIE = _re.compile(_SF_VOR + r"(?:wie\s+(?:spielt|bedient|steuert|geht|funktioniert)\s+(?:man\s+)?das(?:\s+(?:denn|eigentlich|nun))*|wie\s+(?:kann|muss|soll)\s+(?:ich|man)\s+(?:das\s+)?(?:spielen|steuern|laufen|k(?:ä|ae)mpfen|angreifen|gewinnen)|was\s+(?:muss|soll)\s+(?:ich|man)\s+(?:da\s+|hier\s+|dort\s+)?(?:machen|tun)|(?:erkl(?:ä|ae)r\w*\s+(?:mir\s+)?(?:das|die\s+steuerung|die\s+regeln))|(?:welche|was\s+sind\s+die)\s+tasten.{0,40})\W*$", _re.I)
+_SF_SCHWER = _re.compile(_SF_VOR + r"(?:ich\s+(?:sterbe?|verliere?)\s+(?:immer|st(?:ä|ae)ndig|dauernd|sofort|jedes\s+mal|gleich|zu\s+(?:schnell|oft)).{0,30}|(?:man|ich)\s+(?:hat|habe?)\s+keine\s+chance|(?:das|es)\s+ist\s+(?:nicht\s+zu\s+schaffen|unschaffbar|unm(?:ö|oe)glich))\W*$", _re.I)
+
+
+def _sp_regeln(s: dict) -> str:
+    """Worum es geht und welche Tasten es gibt: steht im Spiel selbst (starten({ text, steuerung }))."""
+    try:
+        kopf = SPIELE.code(s)[:6000]
+    except (OSError, RuntimeError, ValueError, KeyError):
+        return ""
+    aus = []
+    for k in ("text", "steuerung"):
+        if m := _re.search(r"\b" + k + r"\s*:\s*([\"'`])((?:(?!\1)[^\\]|\\.){3,400})\1", kopf):
+            aus.append(("Steuerung: " if k == "steuerung" else "") + _re.sub(r"\\(.)", r"\1", m.group(2)).strip().rstrip(".") + ".")
+    return " ".join(aus) + (" Am Handy laufen mit dem Kreis links, die Knöpfe sind rechts." if aus else "")
+
+
 def _sp_zeile(s: dict) -> str:
     n, letzt = f"„{s['titel']}“", str((s.get("schritte") or [{}])[-1].get("text") or "").rstrip(".")
     if SPIELE.laeuft(s):
@@ -150462,6 +150641,27 @@ async def _sp_folge(t: str, dev: str) -> dict | None:
     laeuft = SPIELE.laeuft(s)
     if (_SF_STAND.match(u) or _EG_BEZUG.match(u)) and (laeuft or nah or _re.search(r"\b(?:fertig|weit|gebaut|gemacht|stand|status)\b", u, _re.I)) or laeuft and (_ES_LAHM.match(u) or _ES_WEITER.match(u)):
         return sag(_sp_zeile(s))
+    if _EH_STAND.match(u) or laeuft and _EH_HAENGT.match(u):
+        z = _sp_zeile(s)
+        return sag(("Seit eben hat sich nichts geändert, ich bin aber dran. " if laeuft and z == (_eg_gesagt.get(dev) or ("", 0.0))[0] else "Ich arbeite noch daran. " if _EH_HAENGT.match(u) else "") + z)
+    if _EH_KOSTEN.match(u) and (code_cfg()["ki"] in ("sparsam", "lokal") or not _code_bezahl_kis()):
+        return sag(f"Nein, „{s['titel']}“ baut das lokale Modell auf deinem Server, das kostet nichts.")
+    if _SF_WIE.match(u) and s.get("version") and (z := _sp_regeln(s)):
+        return sag(f"„{s['titel']}“: {z}")
+    if (laeuft or s.get("version")) and not _EH_NICHT.search(u) and (m := _EH_WUNSCH.match(u)):
+        w = f"{m.group('a')} {m.group('av')}" if m.group("a") else m.group("b") or ("Ohne " + _re.sub(r"^(?:de[mnr]|die|das)\s+", "", m.group("c"), flags=_re.I) if m.group("c") else m.group("d"))
+        if not laeuft:
+            spiel_aendern(s["id"], w[:300])
+            return sag(f"Ich ändere „{s['titel']}“: „{w[:120]}“. Bis dahin kannst du die jetzige Version weiterspielen.")
+        _sp_danach(s["id"], w[:300])
+        return sag(f"Notiert für „{s['titel']}“: „{w[:120]}“. Das mache ich direkt nach dem, was gerade läuft.")
+    if s.get("version") and not frage and _SF_SCHWER.match(u):
+        t = u = "Das Spiel ist zu schwer: weniger oder schwächere Gegner, mehr Leben, am Anfang etwas Schonzeit"
+        if laeuft:
+            _sp_danach(s["id"], t)
+            return sag(f"Notiert. Sobald der laufende Schritt an „{s['titel']}“ fertig ist, mache ich es leichter.")
+        spiel_aendern(s["id"], t)
+        return sag(f"Ich mache „{s['titel']}“ leichter und melde mich. Bis dahin kannst du die jetzige Version weiterspielen.")
     if _SF_START.match(u) or _ES_SEHEN.match(u) or _ES_LINK.match(u):
         return sag(f"Ich öffne „{s['titel']}“, viel Spaß." + (" Die Änderung ist noch in Arbeit." if laeuft else ""), show=_sp_show("spiel", s["id"])) if s.get("version") else sag(_sp_zeile(s))
     if not frage and _SF_STOPP.match(u):
