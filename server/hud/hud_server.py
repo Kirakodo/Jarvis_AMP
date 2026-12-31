@@ -4154,6 +4154,20 @@ def _model_candidates(models: list[str], limit: int = 6) -> list[str]:
     return out[:limit] or models[:1]
 
 
+_KI_LIMIT_WO = {"gemini": ("Google", "im Google AI Studio unter „Usage“ bzw. „Billing“ prüfen."),
+                "openai": ("OpenAI", "auf platform.openai.com unter „Billing“ prüfen. Oft fehlt dort nur Guthaben."),
+                "anthropic": ("Claude", "in der Claude Console unter „Billing“ und „Limits“ prüfen."),
+                "openrouter": ("OpenRouter", "auf openrouter.ai unter „Credits“ prüfen."),
+                "apinex": ("APInex", "auf apinex.bond das Guthaben prüfen."),
+                "ionos": ("IONOS", "im IONOS-Konto das Limit prüfen.")}
+
+
+def ki_limit_text(prov: str) -> str:
+    """Meldung bei HTTP 429: nennt den Anbieter, der wirklich gefragt wurde (vorher stand überall „Google“)."""
+    name, wo = _KI_LIMIT_WO.get(prov, (_PROV_NAMES.get(prov, "Der Anbieter"), "beim Anbieter Limit und Guthaben prüfen."))
+    return f"{name} meldet: Kontingent erschöpft (HTTP 429). Kurz warten und erneut testen. Bleibt es, {wo}"
+
+
 async def ki_key_test(prov: str) -> dict:
     """Schlüssel eines KI-Anbieters mit einer kurzen Frage prüfen. Merkt sich ein funktionierendes Modell."""
     s = _secrets_load()
@@ -4196,8 +4210,7 @@ async def ki_key_test(prov: str) -> dict:
     if not order:
         return {"ok": False, "models": models[:400], "msg": "Keine Modell-Liste vom Anbieter. Schlüssel prüfen."}
     if any(e.startswith("HTTP 429") for e in errs.values()):
-        msg = ("Google meldet: Kontingent erschöpft (HTTP 429). Kurz warten und erneut testen. "
-               "Bleibt es, im Google AI Studio unter „Usage“ bzw. „Billing“ prüfen. Probiert: " + ", ".join(tried))
+        msg = ki_limit_text(prov) + " Probiert: " + ", ".join(tried)
     else:
         first = next(iter(errs.items()))
         msg = f"Keine Antwort ({', '.join(tried)}). Fehler bei {first[0]}: {first[1][:200]}"
