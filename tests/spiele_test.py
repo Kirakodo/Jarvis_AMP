@@ -265,9 +265,15 @@ async def main():
             check(teil in r.get("say", ""), f"„{satz}“ ({r.get('say')})")
         r = await sag("Wie spielt man das?")
         check("Steuerung: WASD" in r.get("say", "") and "Schätze" in r.get("say", ""), f"„Wie spielt man das?“ nennt Ziel und Tasten ({r.get('say')})")
+        for satz, teil in (("Was kann man da alles machen?", "Steuerung: WASD"), ("Worum geht es da?", "Schätze"), ("Geht das auch in 3D?", "schon in 3D"), ("Kann man das zu zweit spielen?", "für eine Person"), ("Bau noch eins", "Was für ein Spiel")):
+            r = await sag(satz)
+            check(teil in r.get("say", ""), f"„{satz}“ ({r.get('say')})")
+        h._eg_getan.pop("pc", None)
+        h._sp_letzt["pc"] = (s2["id"], time.time())
+        check(not h._SF_SCHWER.match("Ich schaffe das heute nicht"), "„Ich schaffe das heute nicht“ meint nicht das Spiel")
         r = await sag("Mach das rückgängig")
         check("wie in Version 1" in r.get("say", ""), f"zurück auf die Version davor ({r.get('say')})")
-        for satz, teil in (("Es ruckelt", "Behebe"), ("Der Held läuft viel zu langsam", "zu langsam"), ("Mach mehr Monster rein", "mehr Monster"), ("Ich kann nicht springen", "Behebe"), ("Der Held läuft nicht", "Behebe"), ("Ich sterbe immer", "zu schwer")):
+        for satz, teil in (("Es ruckelt", "Behebe"), ("Der Held läuft viel zu langsam", "zu langsam"), ("Mach mehr Monster rein", "mehr Monster"), ("Ich kann nicht springen", "Behebe"), ("Der Held läuft nicht", "Behebe"), ("Ich sterbe immer", "zu schwer"), ("Ich komme nicht über die Brücke", "zu schwer"), ("Ich schaffe die nächste Runde nicht", "zu schwer")):
             n = len(gefragt)
             r = await sag(satz)
             for _ in range(200):
