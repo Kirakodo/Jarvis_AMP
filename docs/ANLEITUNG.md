@@ -1967,10 +1967,12 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   (devsven.de selbst bleibt dabei unverändert). Strato-Datenbanken gehen automatisch über den SSH-Zugang.
   Sagen: „Welche Zugänge hast du?“, „Teste alle Zugänge“, „Was steht in der ChallengeMe-Datenbank?“. Lesen geht sofort,
   vor jeder Änderung fragt Jarvis nach. Die KI bekommt nie ein Passwort zu sehen.
-- **Externe KI:** Google Gemini, OpenRouter, Anthropic Claude, OpenAI oder eine eigene OpenAI-kompatible Adresse.
+- **Externe KI:** Google Gemini, OpenRouter, Anthropic Claude, OpenAI, IONOS AI Model Hub oder eine eigene OpenAI-kompatible Adresse.
   Jarvis fragt sie in der eingestellten Reihenfolge (Pfeile), fällt einer aus, nimmt er den nächsten, zuletzt das lokale
   Modell. Das gilt auch für die normale Unterhaltung im Chat. Unter jeder Antwort steht, wer geantwortet hat
   (z. B. „21:37 · Claude“ oder „· lokal“).
+  APInex steht als eigener Eintrag darunter und wird nur für kostenlose Modelle und nie für Privates benutzt (siehe „Gratis-KIs aus dem Internet“).
+  IONOS AI Model Hub (Server in Berlin) kostet nach Verbrauch und bleibt nach dem Eintragen aus, bis du es unter **Meine KIs** und **Wo bezahlte KI helfen darf** einschaltest.
 - **WhatsApp:** über den kostenlosen Dienst CallMeBot, nur an die eigene Nummer.
 - **Kalender:** private iCal-Links (nur lesen), einer pro Zeile.
 - **Benachrichtigungen:** Kanal wählbar (Home-Assistant-App, WhatsApp oder beide) und eine Ruhezeit des Servers: nachts nur Push,
@@ -3353,6 +3355,19 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 Unter **KI je Aufgabe** steht für jede Aufgabe (Gespräch, Programmieren, Bilder …), wer gerade antwortet und wer einspringt. Dort kannst du eine KI fest wählen oder **Internet erlaubt** ausschalten. Die Zahl oben zeigt, wie viel dein Server in den letzten 7 Tagen selbst beantwortet hat. Per Sprache: „Nur lokal“, „Lokal zuerst“, „Nimm Claude fürs Programmieren“, „Bilder nie ins Internet“, „Wie viel macht die lokale KI?“. Nur für eine Frage: „Frag Claude, …“ oder „Antworte lokal: …“. Ab 48 GB RAM bleibt das Modell 24 Stunden geladen, damit auch die erste Frage schnell geht (alter Wert: `JARVIS_KEEPALIVE_KEEP=1` in `jarvis/data/settings.env`).
 
 **Bezahlte KI ein- und ausschalten:** Unter **Einstellungen → Alle Geräte → KI → Wo bezahlte KI helfen darf** steht jede Stelle, an der Jarvis eine bezahlte KI fragen kann, mit einem eigenen Schalter. Am Anfang ist alles aus. Ist eine Stelle aus, arbeitet dort nur dein eigener Server, es entstehen keine Kosten. Dieselben Schalter stehen auch auf devsven.de unter **System → KI**.
+
+**Gratis-KIs aus dem Internet (APInex, OpenRouter):** Unter **Einstellungen → Alle Geräte → KI → Gratis-KIs aus dem Internet**. Jarvis ruft dort nur kostenlose Modelle auf (APInex `free/…`, OpenRouter `…:free`).
+
+1. Konto anlegen: [apinex.bond/register](https://apinex.bond/register) oder [openrouter.ai/keys](https://openrouter.ai/keys), dort einen Schlüssel erstellen.
+2. **Einstellungen → Zugangsdaten → Externe KI**: Schlüssel eintragen, **Speichern**, dann **Testen** (bei OpenRouter **Gratis testen**).
+   APInex gibt das volle Gratis-Kontingent laut eigener Seite erst nach einer Zahlung ab 7 $ und mit täglichem Check-in frei. Erst testen, dann entscheiden.
+3. Jarvis stellt jedem Modell drei kurze Aufgaben und nimmt nur die, die sie richtig lösen. Neue Modelle kommen zweimal am Tag dazu.
+
+- **Wofür:** allgemeine Fragen, Rechnen und Programmieren im Chat. Mit geht nur die Frage, nie Gedächtnis, Profil oder Dateien.
+- **Bleibt auf dem Server:** Gesundheit, Mails, Termine, Kontakte, Zugangsdaten, Geld, Zuhause, Namen und alles mit „ich“ oder „mein“. Die Sperre erkennt das an Wörtern und Mustern, im Zweifel antwortet der Server.
+- **Eigene Projekte:** Programmier-Aufträge gehen erst hinaus, wenn du **Auch für deine eigenen Projekte** einschaltest.
+- **Limit oder Ausfall:** Jarvis macht eine Pause, nimmt die nächste Gratis-KI oder deinen Server.
+- **Sprache:** „Schalte APInex aus“, „Welche Gratis-KIs laufen gerade?“, „Teste die Gratis-KIs neu“. „Nur lokal“ schaltet auch die Gratis-KIs ab.
 
 **Jarvis als KI für andere Programme:** Unter **Einstellungen → Zugangsdaten → Jarvis als KI** legst du eigene Schlüssel an, genau wie bei Claude oder Gemini. Am besten bekommt jede Funktion einen eigenen. Der Schlüssel wird nur einmal angezeigt und lässt sich jederzeit widerrufen. Es antworten nur die Modelle auf deinem Server, das kostet nichts.
 

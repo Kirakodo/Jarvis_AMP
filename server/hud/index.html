@@ -621,6 +621,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .kis-list .kis-z { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); cursor: pointer; }
   .kis-list .kis-z > span, .kiapi-z > span { flex: 1; min-width: 0; } .kis-list .kis-z b, .kiapi-z b { display: block; font-weight: 500; overflow-wrap: anywhere; }
   .kis-list .kis-z small, .kiapi-z small { display: block; font-size: 12px; color: var(--muted); line-height: 1.4; } .kis-list .kis-z .switch { flex: none; }
+  #gratis-list .kis-z { cursor: default; } #gratis-list .kis-z select { max-width: 50%; min-width: 0; } #gratis-list .kis-z .small-btn { margin-top: 6px; }
   .kiapi-z { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
   .kiapi-neu { border: 1px solid var(--ok, #34d399); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 13px; } .kiapi-neu[hidden] { display: none; } #kiapi-cm { overflow-wrap: anywhere; user-select: all; }
   .kiapi-neu code { display: block; margin: 6px 0 8px; overflow-wrap: anywhere; user-select: all; }
@@ -3216,8 +3217,11 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="ki-stat" id="ki-stat"></div>
     <div id="ki-warn"></div>
     <h4 class="set-sub">Wo bezahlte KI helfen darf</h4>
-    <p class="hint">Aus = es antwortet nur dein Server, das kostet nichts. Dieselben Schalter findest du auf devsven.de unter System › KI.</p>
+    <p class="hint">Aus = keine bezahlte KI, das kostet nichts. Dieselben Schalter findest du auf devsven.de unter System › KI.</p>
     <div class="kis-list" id="kis-list"></div>
+    <h4 class="set-sub">Gratis-KIs aus dem Internet</h4>
+    <p class="hint">Kostenlose Modelle von APInex und OpenRouter für allgemeine Fragen, Rechnen und Programmieren. Gesundheit, Mails, Termine, Zugangsdaten, Namen und Gedächtnis bleiben auf deinem Server, im Zweifel auch der Rest. Per Sprache: „Schalte APInex aus“, „Welche Gratis-KIs laufen gerade?“, „Teste die Gratis-KIs neu“.</p>
+    <div class="kis-list" id="gratis-list"></div>
     <h4 class="set-sub">KI je Aufgabe</h4>
     <p class="hint">Nicht jede KI kann alles gleich gut. „Automatisch“ nimmt für jede Aufgabe die passende. Du kannst auch selbst eine KI fest auswählen, zum Beispiel ein Programmier-Modell fürs Programmieren.</p>
     <div class="kia-list" id="kia-list"></div>
@@ -5885,7 +5889,7 @@ $("#btn-reset-layout").onclick = () => { jConfirm("Alle Kacheln zurück an ihren
   const keep = { custom: layout.custom || [], look: layout.look, tcfg: layout.tcfg }; layout = Object.assign(structuredClone(DEFAULT_LAYOUT), keep); saveLayout(); renderLayout(); syncSettingsUI(); try { applyMobileTiles(); DS.refresh(); } catch {} toast("Kacheln zurückgesetzt"); }); };
 
 /* ================= Einstellungen ================= */
-const openDrawer = on => { const was = document.body.classList.contains("drawer-open"); document.body.classList.toggle("drawer-open", on); if (on && typeof MDL !== "undefined") { MDL.load(); AIORD.load(); KIA.load(); KIS.load(); } if (on && !was && typeof CONN !== "undefined") CONN.load(true); };
+const openDrawer = on => { const was = document.body.classList.contains("drawer-open"); document.body.classList.toggle("drawer-open", on); if (on && typeof MDL !== "undefined") { MDL.load(); AIORD.load(); KIA.load(); KIS.load(); GRATIS.load(); } if (on && !was && typeof CONN !== "undefined") CONN.load(true); };
 $("#btn-settings").onclick = () => openDrawer(true);
 $("#btn-close-settings").onclick = $("#drawer-bg").onclick = () => openDrawer(false);
 document.addEventListener("keydown", e => { if (e.key === "Escape") { openDrawer(false); setEditing(false); if (document.body.classList.contains("lab-open")) openLab(false); } });
@@ -10769,7 +10773,7 @@ const KIA = (() => {
     const lad = wahlM && !wahlM.bereit && wahlM.zustand === "laden" ? `<small class="warn">${esc(wahlM.name)} wird geladen, bis dahin antwortet ${esc(j.name || "die nächste KI")}.</small>` : "";
     const zl = z && !z.ok && z.gewaehlt_name ? `<small class="warn">Zuletzt (${new Date(z.t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}) ist ${esc(z.antwort_name)} für ${esc(z.gewaehlt_name)} eingesprungen.</small>` : "";
     return `<div class="kia-a"><div><b>${esc(a.name)}</b><small>${esc(a.info)}</small>` +
-      (j.name ? `<span class="kia-wer">${ort(j.lokal)} ${esc(j.name)}</span><small>${j.lokal && j.wie === "auto" ? "" : esc(j.grund || "") + ". "}${e.name ? `Klappt es nicht, hilft ${esc(e.name)}${e.lokal ? "" : " (Internet)"}.` : "Kein Ersatz."}</small>` : `<small class="warn">Keine KI bereit.</small>`) + lad + zl + tip +
+      (j.name ? `<span class="kia-wer">${ort(j.lokal)} ${esc(j.name)}</span><small>${j.lokal && j.wie === "auto" ? "" : esc(j.grund || "") + ". "}${e.name ? `Klappt es nicht, hilft ${esc(e.name)}${e.lokal ? "" : " (Internet)"}.` : "Kein Ersatz."}</small>` : `<small class="warn">Keine KI bereit.</small>`) + (typeof GRATIS !== "undefined" && GRATIS.zeile(a.id) ? `<small>${esc(GRATIS.zeile(a.id))}</small>` : "") + lad + zl + tip +
       `</div><div class="kia-r"><select data-kia-auf="${esc(a.id)}" aria-label="KI für ${esc(a.name)}">${opts}</select>` +
       (d.modus === "lokal" ? "" : `<label class="kia-netz">Internet erlaubt<input type="checkbox" class="switch" data-ki-netz="${esc(a.id)}" ${a.netz !== false ? "checked" : ""}></label>`) + `</div></div>`;
   }
@@ -10831,7 +10835,7 @@ const KIA = (() => {
     const o = e.target.closest("[data-kia-opt]"); if (o && !o.disabled) { o.disabled = true; return send("/j/ki/optimieren", { messen: true }, "POST", () => "Alles steht auf Automatisch"); }
   });
   setTimeout(load, 2700);
-  return { load };
+  return { load, neu: () => render() };
 })();
 /* „Wo bezahlte KI helfen darf“: ein Schalter je Stelle, gleicher Stand wie devsven.de › System › KI */
 const KIS = {
@@ -10857,8 +10861,52 @@ document.addEventListener("change", e => {
   const k = e.target.closest && e.target.closest("[data-kis]"); if (!k) return;
   const n = k.closest(".kis-z").querySelector("b").textContent; KIS.setzen({ id: k.dataset.kis, an: k.checked }, `${n}: bezahlte KI ${k.checked ? "darf helfen" : "ist aus"}`);
 });
-document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-kis-aus]")) KIS.setzen({ alle: false }, "Alles aus, es antwortet nur dein Server"); });
+document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-kis-aus]")) KIS.setzen({ alle: false }, "Alles aus, nichts kostet Geld"); });
 setTimeout(() => KIS.load(), 2900);
+/* „Gratis-KIs aus dem Internet“: APInex und OpenRouter, nur kostenlose Modelle, nur für nichts Privates */
+const GRATIS = {
+  d: null, timer: null, offen: false,
+  zeile(a) { const x = this.d && this.d.an && !this.d.gesperrt && this.d.aufgaben.find(q => q.id === a && q.jetzt); return !x ? "" : this.d.reihe === "zuerst" ? `Allgemeine Fragen beantwortet zuerst ${x.jetzt} (gratis).` : `Antwortet dein Server nicht, hilft ${x.jetzt} (gratis).`; },
+  render(d) {
+    const E = escapeHtml, box = $("#gratis-list"); if (!box) return; this.d = d;
+    const sw = (attr, an, name, text, zusatz = "") => `<label class="kis-z"><span><b>${E(name)}</b>${text ? `<small>${E(text)}</small>` : ""}${zusatz}</span><input type="checkbox" class="switch" ${attr} aria-label="${E(name)}" ${an ? "checked" : ""}></label>`;
+    const wahl = (attr, name, text, opts, w) => `<div class="kis-z"><span><b>${E(name)}</b><small>${E(text)}</small></span><select ${attr} aria-label="${E(name)}">${opts.map(([v, t]) => `<option value="${E(v)}" ${v === w ? "selected" : ""}>${E(t)}</option>`).join("")}</select></div>`;
+    const da = d.quellen.some(q => q.schluessel), info = m => m.pause ? `Pause: ${m.pause}` : !Object.keys(m.note).length ? "noch nicht getestet" : (m.gut.length ? "gut für " + m.gut.join(", ") : "nicht gut genug, wird nicht benutzt") + ` · ${String(m.sek).replace(".", ",")} s`;
+    box.innerHTML = sw("data-gk-an", d.an, "Gratis-KIs benutzen", d.gesperrt ? `Gerade nicht: ${d.gesperrt}.` : "") + (!d.an ? "" :
+      d.quellen.map(q => sw(`data-gk-quelle="${E(q.id)}"`, q.an, q.name, q.text, q.knopf === "zugang" ? `<button class="small-btn" data-act="conn-open" data-gk-zugang>Schlüssel eintragen</button>` : q.knopf === "weiter" ? `<button class="small-btn" data-gk-weiter="${E(q.id)}">Jetzt wieder versuchen</button>` : "")).join("") + (!da ? "" :
+      wahl("data-gk-reihe", "Wann antworten sie?", "Nur bei Fragen ohne Privates", [["zuerst", "Vor deinem Server"], ["ersatz", "Nur als Ersatz"]], d.reihe) +
+      d.aufgaben.map(a => wahl(`data-gk-aufgabe="${E(a.id)}"`, a.name, a.wahl === "aus" ? "nur dein Server" : a.jetzt ? `gerade ${a.jetzt}` : "noch kein Modell gut genug", [["auto", "Automatisch"], ["aus", "Aus"], ...d.modelle.filter(m => m.an || m.id === a.wahl).map(m => [m.id, `${m.name} (${m.quelle === "apinex" ? "APInex" : "OpenRouter"}${m.note[a.id] ? ", Note " + m.note[a.id] : ""})`])], a.wahl)).join("") +
+      sw("data-gk-projekte", d.projekte, "Auch für deine eigenen Projekte", "Teile deines Programm-Codes gehen dann an APInex oder OpenRouter. Dateien mit Passwörtern und Daten bleiben hier.") +
+      `<div class="kis-kopf"><span>${d.messen ? "Modelle werden getestet, das Fenster kann zu sein." : ""}</span><button class="small-btn" data-gk-messen ${d.messen || d.gesperrt ? "disabled" : ""}>${d.messen ? "Testet …" : "Neu testen"}</button></div>` +
+      (d.modelle.length ? `<details class="ki-mehr" id="gk-mod" ${this.offen ? "open" : ""}><summary>Alle Modelle (${d.modelle.length})</summary>${d.modelle.map(m => sw(`data-gk-modell="${E(m.id)}"`, m.an, m.name, `${m.quelle === "apinex" ? "APInex" : "OpenRouter"} · ${info(m)}`)).join("")}</details>` : "")));
+    const det = $("#gk-mod"); if (det) det.ontoggle = () => { this.offen = det.open; };
+    clearTimeout(this.timer); if (d.messen && document.body.classList.contains("drawer-open")) this.timer = setTimeout(() => this.load(), 6000);
+  },
+  async load() {
+    if (!$("#gratis-list")) return;
+    try { const r = await fetch("/j/ki/gratis", { cache: "no-store" }); if (!r.ok) throw 0; this.render(await r.json()); KIA.neu(); }
+    catch { $("#gratis-list").innerHTML = `<div class="mdl-load">Nur mit Verbindung zum Server.</div>`; }
+  },
+  async setzen(b, text, url = "/j/ki/gratis", art = "PUT") {
+    try { const r = await jpost(url, b, art), j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); this.render(j); KIA.neu(); toast(text); }
+    catch (e) { toast("Ging nicht: " + (e.message || e)); this.load(); }
+  },
+};
+document.addEventListener("change", e => {
+  const t = e.target, z = t.closest && t.closest("#gratis-list .kis-z"); if (!z) return;
+  const n = z.querySelector("b").textContent, an = t.checked ? "an" : "aus", x = t.dataset;
+  if ("gkAn" in x) GRATIS.setzen({ an: t.checked }, `Gratis-KIs sind ${an}`);
+  else if (x.gkQuelle) GRATIS.setzen({ quelle: x.gkQuelle, quelle_an: t.checked }, `${n} gratis ist ${an}`);
+  else if (x.gkModell) GRATIS.setzen({ modell: x.gkModell, modell_an: t.checked }, `${n} ist ${an}`);
+  else if ("gkProjekte" in x) GRATIS.setzen({ projekte: t.checked }, t.checked ? "Gratis-KIs dürfen bei deinen Projekten helfen" : "Dein Projekt-Code bleibt auf dem Server");
+  else if ("gkReihe" in x) GRATIS.setzen({ reihe: t.value }, "Gespeichert");
+  else if (x.gkAufgabe) GRATIS.setzen({ aufgabe: x.gkAufgabe, ki: t.value }, `${n}: ${t.options[t.selectedIndex].text}`);
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("[data-gk-messen],[data-gk-weiter]"); if (!b || b.disabled) return;
+  b.disabled = true; GRATIS.setzen(b.dataset.gkWeiter ? { weiter: b.dataset.gkWeiter } : {}, "Test läuft", "/j/ki/gratis/messen", "POST");
+});
+setTimeout(() => GRATIS.load(), 3000);
 /* Zugangsdaten › „Jarvis als KI“: Schlüssel für andere Programme */
 const KIAPI = {
   async load() {
@@ -12293,9 +12341,11 @@ const CONN = {
   data: null,
   HELP: {
     gemini: `<li>Öffne <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> und melde dich mit deinem Google-Konto an.</li><li>Auf „API-Schlüssel erstellen“ klicken und den Schlüssel kopieren.</li><li>Hier einfügen, „Speichern“, dann „Testen“. Das Modell wählt Jarvis beim Test selbst.</li><li>Hinweis: Im kostenlosen Kontingent darf Google die Daten zur Verbesserung nutzen. Mit hinterlegter Zahlung nicht.</li>`,
-    openrouter: `<li>Öffne <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> und melde dich an.</li><li>„Create Key“ klicken, Namen „Jarvis“ eingeben, Schlüssel kopieren.</li><li>Unter „Credits“ Guthaben aufladen.</li><li>Hier einfügen, „Speichern“, dann „Testen“.</li>`,
+    openrouter: `<li>Öffne <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> und melde dich an.</li><li>„Create Key“ klicken, Namen „Jarvis“ eingeben, Schlüssel kopieren.</li><li>Hier einfügen, „Speichern“, dann „Gratis testen“. Kostenlose Modelle gehen ohne Guthaben, laut OpenRouter bis 50 Fragen am Tag.</li><li>Nur für bezahlte Modelle: unter „Credits“ Guthaben aufladen, dann „Testen“.</li><li>Gratis-Anbieter dürfen Fragen speichern. Jarvis schickt deshalb nichts Privates dorthin.</li>`,
+    apinex: `<li>Öffne <a href="https://apinex.bond/register" target="_blank" rel="noopener">apinex.bond/register</a> und lege ein Konto an. Nimm dafür ein eigenes Passwort, das du sonst nirgends benutzt.</li><li>Dort einen API-Schlüssel anlegen und kopieren.</li><li>Hier einfügen, „Speichern“, dann „Testen“. Die Adresse musst du nicht ändern.</li><li>Erst testen, noch nichts bezahlen. APInex schreibt selbst: Das volle Gratis-Kontingent gibt es erst nach einer Zahlung ab 7 $ und nur mit täglichem „Check-in“ auf der Webseite. Jarvis benutzt nur die Modelle „free/…“.</li><li>Wer APInex betreibt und ob Fragen gespeichert werden, ist nicht geklärt. Jarvis schickt deshalb nichts Privates dorthin.</li>`,
     anthropic: `<li>Öffne <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> und melde dich an.</li><li>„Create Key“ klicken, Schlüssel kopieren.</li><li>Unter „Billing“ Guthaben aufladen.</li><li>Hier einfügen, „Speichern“, dann „Testen“.</li>`,
     openai: `<li>Öffne <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a> und melde dich an.</li><li>„Create new secret key“ klicken, Schlüssel kopieren.</li><li>Unter „Billing“ Guthaben aufladen.</li><li>Hier einfügen, „Speichern“, dann „Testen“.</li>`,
+    ionos: `<li>Ohne IONOS-Konto: auf <a href="https://cloud.ionos.de" target="_blank" rel="noopener">cloud.ionos.de</a> für die IONOS Cloud anmelden (ein normaler Webhosting-Vertrag reicht nicht).</li><li>Im „Data Center Designer“ (<a href="https://dcd.ionos.com" target="_blank" rel="noopener">dcd.ionos.com</a>) oben „Management“, dann „Token Manager“ öffnen. Laufzeit 365 Tage wählen, Token erstellen und gleich kopieren, er wird nur einmal gezeigt. (<a href="https://docs.ionos.com/cloud/ai/ai-model-hub/how-tos/access-management" target="_blank" rel="noopener">Anleitung von IONOS</a>)</li><li>Hier einfügen, „Speichern“, dann „Testen“.</li><li>IONOS kostet nach Verbrauch und bleibt aus, bis du es einschaltest: Einstellungen → Alle Geräte → KI, dort unter „Meine KIs“ und unter „Wo bezahlte KI helfen darf“.</li><li>Nach spätestens 365 Tagen läuft der Token ab. Dann einen neuen erstellen und hier eintragen.</li>`,
     custom: `<li>Für einen eigenen Dienst mit OpenAI-kompatibler Schnittstelle: Adresse bis einschließlich <code>/v1</code> eintragen, dazu Schlüssel und Modellname.</li>`,
   },
   /* Fenster „Zugangsdaten“: nur Adressen, Schlüssel, Tokens, Passwörter. Alle anderen Einstellungen der Dienste stehen unter
@@ -12325,9 +12375,15 @@ const CONN = {
           <div><label>API-Schlüssel</label><input type="password" data-f="ai_${p}_key" placeholder="${escapeHtml(d["ai_" + p + "_key"] || "noch nicht eingetragen")}" autocomplete="new-password"></div>
           <div><label>Modell (leer = beim Test automatisch wählen)</label><input type="text" data-f="ai_${p}_model" value="${escapeHtml(d["ai_" + p + "_model"] || "")}" list="ml-${p}" placeholder="${escapeHtml(pr.model || "automatisch")}"><datalist id="ml-${p}"></datalist></div>
         </div>
-        <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="prov">Speichern</button><button class="small-btn" data-act="conn-test" data-what="ai">Testen</button><button class="small-btn" data-act="conn-clear" data-fields="ai_${p}_key,ai_${p}_model">löschen</button><span class="st"></span></div>
+        <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="prov">Speichern</button><button class="small-btn" data-act="conn-test" data-what="ai">Testen</button>${p === "openrouter" ? `<button class="small-btn" data-act="conn-test" data-what="gratis">Gratis testen</button>` : ""}<button class="small-btn" data-act="conn-clear" data-fields="ai_${p}_key,ai_${p}_model">löschen</button><span class="st"></span></div>
         <details><summary>So bekommst du den Schlüssel</summary><ol>${this.HELP[p] || ""}</ol></details></div>`;
-    }).join("");
+    }).join("") + (!("ai_apinex_key" in d) ? "" : `<div class="prov" data-prov="apinex"><div class="prov-head"><b><span class="set-dot ${d.set.ai_apinex_key ? "on" : ""}"></span>APInex (gratis)</b></div>
+        <div class="prov-grid">
+          <div><label>API-Schlüssel</label><input type="password" data-f="ai_apinex_key" placeholder="${escapeHtml(d.ai_apinex_key || "noch nicht eingetragen")}" autocomplete="new-password"></div>
+          <div><label>Adresse (leer = Standard)</label><input type="text" data-f="ai_apinex_url" value="${escapeHtml(d.ai_apinex_url || "")}" placeholder="https://api.apinex.bond/v1" inputmode="url" autocapitalize="off"></div>
+        </div>
+        <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="prov">Speichern</button><button class="small-btn" data-act="conn-test" data-what="gratis">Testen</button><button class="small-btn" data-act="conn-clear" data-fields="ai_apinex_key,ai_apinex_url">löschen</button><span class="st"></span></div>
+        <details><summary>So bekommst du den Schlüssel</summary><ol>${this.HELP.apinex}</ol></details></div>`);
     $("#c-wa-phone").value = ""; $("#c-wa-phone").placeholder = d.whatsapp_phone || "+491701234567";
     $("#c-wa-key").value = ""; $("#c-wa-key").placeholder = d.whatsapp_key || "noch nicht eingetragen";
     $("#c-push-timers").checked = !!d.push_timers;
@@ -12349,7 +12405,7 @@ const CONN = {
       if (j.model && prov && j.ok) { const inp = document.querySelector(`[data-f="ai_${prov}_model"]`); if (inp) inp.value = j.model; }
       st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; SFX.play(j.ok ? "confirm" : "error");
       if (what === "ical" && j.ok) loadCalendar();
-      ZP.nach({ ai: "ki", gmail: "mail" }[what] || what);
+      if (what === "gratis") GRATIS.load(); ZP.nach({ ai: "ki", gratis: "ki", gmail: "mail" }[what] || what);
     } catch { st.className = "st bad"; st.textContent = "Test fehlgeschlagen (Server nicht erreichbar)."; SFX.play("error"); }
   },
   async click(b) {
