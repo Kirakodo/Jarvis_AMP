@@ -246,7 +246,7 @@ async def main():
     (p_ / "rennen" / ".env").write_text("A=1", "utf-8")
     vor = url.split("/rennen/")[0]
     check([c.get(vor + u).status_code for u in ("/rennen/config.php", "/rennen/.env", "/alt.txt", "/.git/config", "/%2e%2e/%2e%2e/hud_server.py", "/rennen/..%2f..%2f..%2fhud_server.py")] == [404] * 6, "Geheimnisse, fremde Dateien und Ordner darüber bleiben zu")
-    check(c.get(url.replace("vorschau/", "vorschau/x")).status_code == 404 and c.get("/j/code/stand").status_code == 401, "Ohne gültigen Schlüssel keine Vorschau, alles andere braucht die Anmeldung")
+    check(c.get(url.replace("vorschau/", "vorschau/x")).status_code == 401 and c.get("/j/code/stand").status_code == 401, "Ohne gültigen Schlüssel keine Vorschau, alles andere braucht die Anmeldung")
     (p_ / "karte.php").write_text("<?php require 'geheim.php'; $db='pw123'; ?><div class=card><h1>Hallo</h1><?= $db ?><script>1</script></div>", "utf-8")
     v = await h.eg_vorschau({"id": "php", "projekt": "demo", "name": "Karte"})
     t = c.get(vor.rsplit("/", 1)[0] + "/" + v["url"].split("/")[4] + "/karte.php").text if v.get("datei") == "karte.php" else h._eg_seite((p_ / "karte.php").read_text("utf-8"))
@@ -311,6 +311,19 @@ async def main():
     check(offen() == ["Oma anrufen"], "„Reifen wechseln ist erledigt“ hakt genau diese Aufgabe ab")
     check(h._wk_will_bauen("bau mir einen würfel-befehl") and not h._wk_will_bauen("bau mir eine galerie für meine webseite") and not h._wk_will_bauen("bau mir ein quiz im projekt garten"),
           "„Bau mir … für meine Webseite“ ist ein Programmier-Auftrag, keine neue Jarvis-Fähigkeit")
+
+    # ---- Leere Versprechen und erfundener Stand, aber Texte bleiben heil ----
+    for frage, falsch in (("Bau mir ein Quiz", "Das Quiz ist zu 80 % fertig."), ("Bau mir ein Quiz", "Morgen früh liefere ich Ihnen die fertige Version."), ("Weck mich", "Ich werde Sie morgen um 7 Uhr erinnern."),
+                          ("Lauf mal drüber", "Ich habe alles getestet, es läuft."), ("Bau mir ein Quiz", "Das Spiel wird gerade kompiliert."), ("Mail an Tom", "Die E-Mail an Tom wurde verschickt.")):
+        check(h.WAHR_NICHTS in h.wahr_text(falsch, frage, "pc1", []), f"ohne Beleg nicht behaupten: {falsch}")
+    for frage, gut in (("Schreib eine Geschichte", "Der Ritter rief: Ich habe das Tor geöffnet! Ich melde mich morgen."), ("Formuliere eine Absage", "Leider muss ich absagen. Ich habe den Termin storniert."),
+                       ("Was sind deine Aufgaben?", "Ich erinnere Sie an Termine."), ("Wie koche ich Reis?", "Der Reis ist nach 15 Minuten fertig.")):
+        check(h.wahr_text(gut, frage, "pc1", []) == gut, f"„{frage}“ bleibt unverändert: {h.wahr_text(gut, frage, 'pc1', [])}")
+    check(h.eg_text_bitte([{"role": "user", "content": "Erzähl mir eine Geschichte"}, {"role": "user", "content": "Mach es länger"}]) and not h.eg_text_bitte([{"role": "user", "content": "Schreib Milch auf die Liste"}]),
+          "„Mach es länger“ gehört noch zur Geschichte, die Einkaufsliste ist keine")
+    check(h.eg_vertroestet("Einen Moment bitte, ich erstelle die Liste.") and not h.eg_vertroestet("Der Himmel ist blau.") and await h.ziel_abnahme("Erstell mir eine Liste", "Einen Moment bitte, ich erstelle die Liste."),
+          "Eine bloße Ankündigung reicht nicht als Antwort")
+    check(h.ziel_folge("Dann mach es jetzt", [{"role": "user", "content": "Bau mir ein Quiz"}, {"role": "assistant", "content": h.WAHR_NICHTS}]).get("neu") == "Bau mir ein Quiz", "„Dann mach es jetzt“ wiederholt die Bitte")
 
     # ---- Einwände ----
     for satz in ("Da steht aber nichts", "Ich sehe kein Spiel", "Du hast das nicht gemacht", "Du wiederholst dich", "Hast du aber nicht gemacht", "Da ist nichts"):

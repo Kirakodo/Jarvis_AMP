@@ -535,7 +535,9 @@ async def require_password(request: Request, call_next):
         if len(recent) >= MAX_FAILS:
             return _login_page(f"Zu viele Fehlversuche. Bitte in {FAIL_WINDOW // 60} Minuten erneut versuchen.", 429)
         return _login_page(f"Falsches Passwort ({len(recent)}/{MAX_FAILS}).")
-    if path in PUBLIC_PATHS or path.startswith(("/assets/fonts/", "/j/spiele/lib/", "/j/code/vorschau/")):  # offene Bibliotheken; Vorschau: der zufällige Schlüssel in der Adresse ist der Zugang
+    if path in PUBLIC_PATHS or path.startswith(("/assets/fonts/", "/j/spiele/lib/")):  # offene Bibliotheken
+        return await call_next(request)
+    if path.startswith("/j/code/vorschau/") and _eg_vorschau_schein(path.split("/")[4]):  # abgeschottetes Fenster ohne Cookies: der gültige, zufällige Schlüssel in der Adresse ist der Ausweis
         return await call_next(request)
     if request.headers.get("x-jarvis-helfer") and path in _HANDY_PFADE:  # altes Handy im Cluster: eigener Schlüssel, nur für diese drei Adressen
         if _handy_ausweis(request):
@@ -4045,7 +4047,7 @@ async def j_chat(request: Request):
                 a = await ha_agent(text, hist, _device_id(request))
                 return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"), "show": a.get("show"),
                                      "provider": x.get("provider"), "model": x.get("model"), "via": f"{wer} · Home Assistant"})
-            r = regeln_text(rules_apply_text(wahr_text(r, text, _device_id(request)), text), text)
+            r = eg_ende(regeln_text(rules_apply_text(wahr_text(r, text, _device_id(request)), text), text))
             return JSONResponse({"text": r, "provider": x.get("provider") or "ollama", "model": x.get("model"), "via": wer})
     elif hist and _flag(_secrets_load(), "chat_external", True):
         for conf in _ai_confs():
@@ -4058,7 +4060,7 @@ async def j_chat(request: Request):
                     return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"), "show": a.get("show"),
                                          "provider": conf["provider"], "model": conf["model"],
                                          "via": _PROV_NAMES.get(conf["provider"], conf["provider"]) + " · Home Assistant"})
-                r = regeln_text(rules_apply_text(wahr_text(r, text, _device_id(request)), text), text)  # dieser Weg hat keine Werkzeuge
+                r = eg_ende(regeln_text(rules_apply_text(wahr_text(r, text, _device_id(request)), text), text))  # dieser Weg hat keine Werkzeuge
                 return JSONResponse({"text": r, "provider": conf["provider"], "model": conf["model"],
                                      "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
             errors[conf["provider"]] = _ai_last_error.get(conf["provider"], "")
@@ -28480,6 +28482,7 @@ async def j_chat_stream(request: Request):
     links: list[dict] = []
     _LINKS_JETZT.set(links)
     system = await _chat_context(recent, text, dev) + ziel_datei_ctx(recent) + folge.get("hinweis", "")
+    _EG_TEXT_JETZT.set(eg_text_bitte([*raw_hist[:-1], {**raw_hist[-1], "content": text}]))
     lage = {} if PREFS_UPSTREAM else tx_lage([*raw_hist[:-1], {**raw_hist[-1], "content": text}])   # Text für jemanden schreiben oder daran feilen
     try:  # Bilder/Dateien, die im Gespräch angehängt wurden: Inhalt mitgeben (Sven, 17.12.: "Das Bild wurde nicht mitgeschickt")
         system += "" if lage else await _conv_files_ctx(raw_hist, text)
@@ -28566,7 +28569,7 @@ async def j_chat_stream(request: Request):
                                "via": "Home Assistant", "client": {"show": a["show"]} if a.get("show") else {}})
                     return
                 full_de = await sprache_richten(full, text)
-                ehrlich = regeln_text(rules_apply_text(wahr_text(full_de, text, dev), text), text)  # ohne Werkzeuge kann nichts passiert sein
+                ehrlich = eg_ende(regeln_text(rules_apply_text(wahr_text(full_de, text, dev), text), text))  # ohne Werkzeuge kann nichts passiert sein
                 yield sse({"t": "done", "text": ehrlich, **({"replace": True} if ehrlich != full else {}), "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
                 return
             async for ev in agent_events(convo, ctx, stream=True):
@@ -29009,7 +29012,7 @@ async def _ha_assist_senden(text: str, hist: list[dict], dev: str, ua: str) -> d
         a = await ai_chat(msgs, 600, 0.6, external=False, timeout=90.0)
         if not a.get("text"):
             return {"text": f"Ich erreiche gerade kein KI-Modell, {USER_TITLE}: {ziel_grund()}. Sag gleich „Versuche neu“, dann mache ich es.", "error": True}
-        return {"text": regeln_text(wahr_text(a["text"], text, dev), text), "via": "lokal"}
+        return {"text": eg_ende(regeln_text(wahr_text(a["text"], text, dev), text)), "via": "lokal"}
     if done.get("t") == "error":
         return {"text": f"Da ist etwas schiefgegangen, {USER_TITLE}: {done.get('text', '')}", "error": True}
     out = done.get("text") or full
@@ -125738,7 +125741,7 @@ async def wahr_api(request: Request):
         text, asked = str(d.get("text") or "")[:20000], str(d.get("frage") or "")[:3000]
     except Exception:  # noqa: BLE001
         return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
-    neu = ziel_dateien(regeln_text(rules_apply_text(wahr_text(text, asked, _device_id(request)), asked), asked), asked)
+    neu = eg_ende(ziel_dateien(regeln_text(rules_apply_text(wahr_text(text, asked, _device_id(request)), asked), asked), asked))
     return JSONResponse({"text": neu, "geaendert": neu.strip() != text.strip()})
 
 
@@ -144481,7 +144484,7 @@ def _eg_klartext(f: str) -> str:
     if _re.search(r"nach (\d+) minuten", f, _re.I):
         return "eine einzelne Antwort des lokalen Modells hat zu lange gedauert"
     if _re.search(r"out of memory", f, _re.I):
-        return "dem Server fehlt gerade Arbeitsspeicher für das lokale Modell"
+        return "dem Server fehlt gerade Arbeitsspeicher für das lokale Modell (out of memory)"
     if _re.search(r"connect|disconnect|readerror|protocolerror|reset by peer|HTTP 5\d\d", f, _re.I):
         return "das lokale Modell war nicht erreichbar"
     return f
@@ -144919,12 +144922,18 @@ async def eg_vorschau(a: dict) -> dict:
     return {"url": f"/j/code/vorschau/{tok}/{_urlquote(f, safe='/')}", "titel": _eg_name(a)[:50] or "Vorschau", "datei": f, "php": f.lower().endswith(".php")}
 
 
+def _eg_vorschau_schein(tok: str) -> dict | None:
+    """Gültiger Schlüssel einer Vorschau? Er gilt nur für diesen einen Auftrag und läuft ab."""
+    x = (_kv_get("code_vorschau", {}) or {}).get(str(tok or "")) if len(str(tok or "")) >= 24 else None
+    return x if x and time.time() - x.get("t", 0) <= EG_VORSCHAU_TAGE * 86400 else None
+
+
 @app.get("/j/code/vorschau/{tok}/{pfad:path}")
 async def j_code_vorschau(tok: str, pfad: str):
-    x = (_kv_get("code_vorschau", {}) or {}).get(tok)
+    x = _eg_vorschau_schein(tok)
     kopf = {"Content-Security-Policy": _EG_CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"}
     weg = Response("Diese Vorschau gibt es nicht mehr. Sag „zeig mir das Ergebnis“, dann öffne ich sie neu.", status_code=404, media_type="text/plain", headers=kopf)
-    if not x or time.time() - x.get("t", 0) > EG_VORSCHAU_TAGE * 86400:
+    if not x:
         return weg
     p = _code_projekte().get(x["projekt"])
     art = _EG_ARTEN.get(Path(pfad).suffix.lower())
@@ -145130,6 +145139,148 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Stand, Liefertermi
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+# ---------------- Versprechen, erfundener Stand und Texte (Wahrheitsprüfung, Teil 2) ----------------
+# Teil 1 (_wahr_art) kannte „Ich arbeite daran“, aber nicht „Zu 80 % fertig“, „Morgen liefere ich“, „Ich habe es getestet“ oder „Einen Moment, ich suche“.
+# Und er strich in Geschichten, Briefen und Bewerbungen Sätze wie „Ich habe das Tor geöffnet“, weil er sie für Aussagen von Jarvis hielt.
+_EG_TEXTBITTE = _re.compile(
+    r"\b(?:schreib\w*|formulier\w*|verfass\w*|dichte|reim\w*|erz(?:ä|ae)hl\w*|erfind\w*|(?:ü|ue)bersetz\w*|antworte?\s+(?!mir\b|mit\b|auf\s+deutsch|kurz|nur|bitte)\w+|entwirf|korrigier\w*|umschreib\w*)\b"
+    r"|\b(?:mach|erstell|bau|gib|brauche?)\w*\b[^.!?\n]{0,50}\b(?:gedicht|geschichte|brief|bewerbung|anschreiben|rede|dialog|songtext|liedtext|m(?:ä|ae)rchen|gl(?:ü|ue)ckwunsch\w*|text)\b", _re.I)
+_EG_KEINTEXT = _re.compile(r"\b(?:schreib\w*|trag\w*|setz\w*)\b[^.!?\n]{0,60}\b(?:auf\s+(?:die|meine|den)|in\s+(?:den|die|das|meinen?|meine)\s+(?:kalender|liste|notiz\w*|datei|einkauf\w*))|\bcode\b|\bskript\b|\bprogramm\b", _re.I)
+_EG_FEILEN = _re.compile(r"^\W*(?:(?:und|jetzt|bitte|mach\w*|es|das|den|text|ihn|sie|noch|etwas|ein|bisschen|viel|weniger|mehr|gern|nochmal|schreib\w*)\s+)*"
+                         r"(?:k(?:ü|ue)rzer|l(?:ä|ae)nger|weiter|anders|lustiger|ernster|sachlicher|h(?:ö|oe)flicher|freundlicher|dramatischer|spannender|pers(?:ö|oe)nlicher|einfacher|umschreiben|neu|fortsetz\w*|gef(?:ü|ue)hl\w*)\b", _re.I)
+_EG_TEXT_JETZT: contextvars.ContextVar[bool] = contextvars.ContextVar("eg_text_jetzt", default=False)
+# In einem Text zählt nur noch, was Jarvis über den Text selbst behauptet
+_EG_TEXTTAT = _re.compile(r"\bich\s+habe?\b[^.!?\n]{0,40}\b(?:den\s+(?:text|brief)|die\s+(?:nachricht|geschichte|bewerbung|datei|e-?mail)|das\s+(?:gedicht|dokument))\b[^.!?\n]{0,60}\b"
+                          r"(?:(?:ab)?ge(?:schickt|sendet)|ver(?:schickt|sendet)|gespeichert|hochgeladen)\b", _re.I)
+_EG_KOENNEN = _re.compile(r"\b(?:was\s+(?:alles\s+)?(?:kannst|machst|tust)\s+du|was\s+(?:sind|ist)\s+deine?|deine\s+(?:aufgaben|funktionen|f(?:ä|ae)higkeiten)|wobei\s+(?:kannst|hilfst)|wer\s+bist\s+du|wie\s+(?:arbeitest|funktionierst)\s+du)\b", _re.I)
+_EG_ZAHL = _re.compile(r"\b(?:zu|bei|etwa|rund|ca\.?|ungef(?:ä|ae)hr)\s+\d{1,3}\s?(?:%|prozent)(?=\W|$)[^.!?\n]{0,40}\b(?:fertig|erledigt|geschafft|abgeschlossen|umgesetzt)|\b\d{1,3}\s?(?:%|prozent)\s+(?:fertig|erledigt|geschafft|abgeschlossen)\b"
+                       r"|\bich\s+(?:brauche|ben(?:ö|oe)tige)\s+(?:noch|daf(?:ü|ue)r|dazu)\b[^.!?\n]{0,30}\b(?:minuten?|stunden?|tage?)\b", _re.I)
+_EG_ZEITWORT = (r"(?:in\s+(?:etwa\s+|ca\.?\s+|rund\s+)?(?:\d+|einer|ein(?:em)?\s+paar|wenigen|k(?:ü|ue)rze)\b|morgen\b|(?:ü|ue)bermorgen\b|heute\s+(?:abend|nacht|nachmittag|noch)|um\s+\d|bis\s+(?:\d|morgen|heute|sp(?:ä|ae)testens)|sp(?:ä|ae)ter\b|bald\b|sobald\b|sofort\s+wenn)")
+_EG_LIEFERT = r"(?:liefere|schicke|sende|erinnere|informiere|benachrichtige|zeige|pr(?:ä|ae)sentiere|melde|(?:ü|ue)bergebe)"
+_EG_VERSPRICHT = _re.compile(r"\bich\s+" + _EG_LIEFERT + r"\b[^.!?\n]{0,90}" + _EG_ZEITWORT + "|" + _EG_ZEITWORT + r"[^.!?\n]{0,50}\b" + _EG_LIEFERT + r"\s+ich\b"
+                             r"|\b(?:ich\s+werde|werde\s+ich)\b[^.!?\n]{0,120}\b(?:erinnern|liefern|informieren|benachrichtigen|bescheid\s+(?:geben|sagen)|melden|schicken|zusenden|fertigstellen)\b", _re.I)
+_EG_GETESTET = _re.compile(r"\b(?:ich\s+habe?|habe\s+ich|wurde|ist)\b[^.!?\n]{0,80}\b(?:getestet|durchgetestet|kompiliert|ausprobiert)\b", _re.I)
+_EG_IMHINTERGRUND = _re.compile(r"\bim\s+hintergrund\s+(?:l(?:ä|ae)uft|laufen|arbeite\w*|baue?|entsteht)\b|\bwird\s+(?:gerade|jetzt|derzeit|aktuell|nun)\b[^.!?\n]{0,60}\b(?:kompiliert|programmiert|gerendert|generiert|gebaut|erstellt|entwickelt)\b", _re.I)
+_EG_PASSIV = _re.compile(r"\b(?:e-?mails?|nachricht(?:en)?|termine?|erinnerung(?:en)?|dateien?|auftrag|bestellung|backup|liste)\b[^.!?\n]{0,60}\b(?:wurden?|ist|sind)\b[^.!?\n]{0,50}\b(?:(?:ab)?geschickt|verschickt|versendet|gesendet|"
+                         r"eingetragen|gespeichert|gel(?:ö|oe)scht|erstellt|angelegt|hochgeladen|aufgegeben)\s*(?:[.!,]|$)", _re.I)
+
+
+def eg_text_bitte(msgs: list[dict]) -> bool:
+    """Soll gerade ein Text entstehen (Geschichte, Brief, Übersetzung)? Auch „Mach es länger“ danach."""
+    fragen = [str(m.get("content") or "")[:1500] for m in msgs or [] if isinstance(m, dict) and m.get("role") == "user"][-4:]
+    for k, t in enumerate(reversed(fragen)):
+        if _EG_TEXTBITTE.search(t):
+            return not _EG_KEINTEXT.search(t)
+        if not (len(t) < 140 and _EG_FEILEN.match(t)):
+            return False
+    return False
+
+
+_eg_prev_wahr_art = _wahr_art
+
+
+def _wahr_art(satz: str, asked: str = "") -> str:  # noqa: F811
+    asked = asked or ""
+    if _EG_TEXT_JETZT.get() or eg_text_bitte([{"role": "user", "content": asked}]):
+        return "tat" if _EG_TEXTTAT.search(satz or "") and not _WA_KEINE.search(satz) else ""
+    art = _eg_prev_wahr_art(satz, asked)
+    if art in ("lauf", "stand") and _EG_KOENNEN.search(asked):
+        return ""   # „Ich erinnere dich an Termine“ zählt auf, was er kann
+    if art:
+        return art
+    s = _re.sub(r"`[^`]*`|„[^“”\"]*[“”\"]|\"[^\"\n]*\"", " x ", satz or "").strip()
+    if not s or s.endswith("?") or _WA_KEINE.search(s) or _EG_KOENNEN.search(asked):
+        return ""
+    auftrag = bool(_WA_AUFTRAG.search(asked) or _WA_FRAGT.search(asked))
+    if _EG_GETESTET.search(s) and _re.search(r"\bich\b", s, _re.I):
+        return "tat"
+    if _EG_ZAHL.search(s) and auftrag:
+        return "zahl"
+    if _EG_VERSPRICHT.search(s) or _EG_IMHINTERGRUND.search(s) and (_WA_AUFTRAG.search(asked) or _WA_ARBEIT.search(s) or _re.search(r"\bder\s+bau\b", s, _re.I)):
+        return "lauf"
+    if _EG_PASSIV.search(s) and asked.strip() and not asked.rstrip().endswith("?") and not _re.match(r"\W*(?:was|wann|wer|wo|wie|warum|welche\w*|ist|sind|hast|hat|wurde)\b", asked, _re.I):
+        return "tat"
+    return ""
+
+
+_eg_prev_wahr_beleg = _wahr_beleg
+
+
+def _wahr_beleg(art: str, log: list, asked: str, seit: float, dev: str) -> bool:  # noqa: F811
+    if art == "zahl":   # eine Zahl zum Fortschritt gilt nur, wenn gerade nachgesehen wurde
+        return any(x["ok"] for x in log or [])
+    return _eg_prev_wahr_beleg(art, log, asked, seit, dev)
+
+
+_eg_prev_wahr_text = wahr_text
+
+
+def wahr_text(text: str, asked: str = "", dev: str = "?", log: list | None = None, seit: float | None = None) -> str:  # noqa: F811
+    neu = _eg_prev_wahr_text(text, asked, dev, log, seit)
+    if neu != text and WAHR_NICHTS in neu and "Der Grund:" not in neu and _re.search(r"\b(?:bau|programmier|erstell|entwick|optimier|verbesser|such|liefer)\w*", asked or "", _re.I) and not str(asked).rstrip().endswith("?"):
+        neu += " Sag „Versuch es neu“, dann gehe ich es noch einmal an."
+    return neu
+
+
+# Nur angekündigt („Einen Moment, ich suche das heraus.“) und dann Schluss: Danach kam nie etwas
+_EG_ANKUENDIGUNG = _re.compile(
+    r"\b(?:einen?\s+(?:kleinen\s+)?(?:moment|augenblick)|bitte\s+(?:warte\w*|hab\w*\s+(?:etwas\s+)?geduld)|(?:etwas|ein\s+wenig)\s+geduld|gleich\s+geht\s+es\s+los)\b"
+    r"|^\W*(?:(?:gut|alles\s+klar|verstanden|okay|ok|gerne?|nat(?:ü|ue)rlich|sir)\W+)*(?:dann\s+)?(?:ich\s+(?:werde|suche|erstelle|baue|programmiere|schreibe|analysiere|pr(?:ü|ue)fe|schaue|recherchiere|bereite|sammle|beginne|fange|mache(?!\s+mir)|entwickle|optimiere|(?:ü|ue)berarbeite)"
+    r"|(?:werde|suche|erstelle|baue|programmiere|schreibe|analysiere|pr(?:ü|ue)fe|schaue|recherchiere|bereite|sammle|beginne|fange|mache|entwickle|optimiere|(?:ü|ue)berarbeite)\s+ich)\b[^.!?\n]*[.…:!]*\W*$", _re.I)
+
+
+def eg_vertroestet(text: str) -> bool:
+    """Endet die Antwort mit einer Ankündigung, statt etwas zu liefern?"""
+    t = str(text or "").strip()
+    if not t or _EG_TEXT_JETZT.get() or len(t) > 420 or "```" in t or t.startswith("{") or _re.search(r"(?m)^\s*(?:[-*•]|\d+[.)])\s|https?://", t):
+        return False
+    s = [x.strip() for x in _wahr_saetze(t) if x.strip()]
+    return len(s) <= 4 and bool(_EG_ANKUENDIGUNG.search(s[-1])) and not _re.search(r"\b(?:wenn|falls|sobald\s+du|sag|soll\s+ich)\b", s[-1], _re.I)
+
+
+EG_UNFERTIG = "Fertig ist es noch nicht. Sag „Versuch es neu“, dann gehe ich es noch einmal an."
+
+
+def eg_ende(text: str) -> str:
+    """Letzte Sicherung auf Wegen ohne Werkzeuge: eine leere Ankündigung bleibt nicht unkommentiert stehen."""
+    return str(text).rstrip() + " " + EG_UNFERTIG if not PREFS_UPSTREAM and eg_vertroestet(text) else text
+
+
+_eg_prev_ziel_folge = ziel_folge
+_EG_DANN_TU_ES = _re.compile(r"^\W*(?:(?:ja|dann|okay|ok|gut|bitte|jetzt|jarvis)\W+)*(?:mach|tu|setz|leg|fang|bau|erledig|starte?)\w*\s*(?:(?:es|das|bitte|jetzt|endlich|doch|mal|schon|um|los|an|gleich|sofort|fertig)\s*)*[\s.!]*$", _re.I)
+
+
+def ziel_folge(text: str, davor: list[dict]) -> dict:  # noqa: F811 - „Dann mach es jetzt“ nach „noch nicht passiert“ heißt: noch einmal
+    f = _eg_prev_ziel_folge(text, davor)
+    letzte = str((davor or [{}])[-1].get("content") or "")
+    if not f.get("neu") and len(text or "") <= 70 and (WAHR_NICHTS in letzte or EG_UNFERTIG in letzte) and _EG_DANN_TU_ES.match(" ".join((text or "").split())):
+        return _eg_prev_ziel_folge("Versuche es neu", davor)
+    return f
+
+
+_eg_prev_abnahme = ziel_abnahme
+
+
+async def ziel_abnahme(frage: str, antwort: str) -> str:  # noqa: F811
+    fehlt = await _eg_prev_abnahme(frage, antwort)
+    if not fehlt and not PREFS_UPSTREAM and eg_vertroestet(antwort):
+        return ("ERGEBNIS FEHLT (von Jarvis selbst, nicht vom Nutzer): Du hast nur angekündigt, was du tun willst. Nach deiner Antwort passiert nichts mehr von selbst. "
+                "Tu es jetzt mit den passenden Werkzeugen und liefere das fertige Ergebnis. Geht das nicht, sag in einem Satz, woran es liegt.")
+    return fehlt
+
+
+_eg_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811 - Texte erkennen, leere Ankündigungen nicht so stehen lassen
+    _EG_TEXT_JETZT.set(eg_text_bitte(convo))
+    async for ev in _eg_prev_agent_events(convo, ctx, stream):
+        if ev.get("t") == "done" and not ev.get("confirm") and not PREFS_UPSTREAM and eg_vertroestet(ev.get("text")) \
+                and not any(x.get("ok") and not x.get("lesend") for x in ctx.get("_wahr_log") or []):
+            ev = {**ev, "text": eg_ende(ev["text"]), "replace": True}
+        yield ev
 
 
 if __name__ == "__main__":
