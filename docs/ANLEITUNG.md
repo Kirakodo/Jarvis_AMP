@@ -1754,6 +1754,19 @@ Display auf „Jarvis …“ (gleiches Wachwort, gleiche Ruhezeit wie im HUD). S
 eigenen Server (`/stt`). Braucht Mikrofon und „Über anderen Apps einblenden“, zeigt dauerhaft das Mikro-Symbol
 und kostet Akku. Nach einem Neustart des Handys startet es erst wieder, wenn Jarvis einmal geöffnet wurde (Android-Regel).
 
+**KI auf diesem Handy** (Einstellungen → **KI auf diesem Handy**): Ab 8 GB Arbeitsspeicher und einem Prozessor ab etwa 2018 rechnet
+ein kleines Sprachmodell (Gemma 4 E2B, Apache 2.0, mit [llama.cpp](https://github.com/ggml-org/llama.cpp), MIT) direkt in der App.
+
+- Es lädt einmal 2,6 GB, von selbst nur im WLAN. Danach misst das Handy, mit wie vielen Prozessor-Kernen es am schnellsten schreibt.
+- **Automatisch:** Einfache Fragen (Übersetzen, Begriffe erklären, „Warum …?“, Unterschiede, Ideen) beantwortet das Handy selbst, wenn es schnell genug ist.
+  Alles mit deinen Daten, Geräten, aktuellen Infos, Bildern oder Programmieren geht weiter an den Server, ebenso alles, was das Handy nicht sicher weiß.
+- **Nur ohne Verbindung:** Das Handy antwortet nur, wenn der Server nicht erreichbar ist. **Aus:** nie, es lädt dann auch nichts.
+- Ohne Verbindung geht nur Text und nur, solange Jarvis noch offen ist (Oberfläche, Spracherkennung und Stimme kommen vom Server).
+  Antworten vom Handy landen im Verlauf, sobald der Server wieder da ist.
+- Nach 5 Minuten Ruhe, 1 Minute im Hintergrund oder bei knappem Speicher gibt die App den Arbeitsspeicher frei. Bei Hitze pausiert sie, im Energiesparmodus geht nur der Weg ohne Verbindung.
+- Sprache: „Handy-KI an/aus“, „Handy-KI nur ohne Verbindung“, „Lade die Handy-KI“, „Wie schnell ist die Handy-KI?“.
+- Code: `HandyKi.java`, `KiLokal.java`, HUD-Modul `HKI`. Tests: `tests/app_ki_test.py`, `tests/app_ki_hud_test.js`, im Emulator `tests/app_ki_emulator_test.py`.
+
 Selten Updates nötig: Die App ist nur ein Fenster mit Zertifikat-Prüfung. Alles andere kommt vom Server,
 neue HUD-Funktionen gehen also ohne App-Update. Das HUD sieht die App an `window.JarvisApp`
 (`api()` (4), `version()`, `openAssistantSettings()`, `features()`, `setFeature(name, an)`, `setPref("wake", json)`, `notify(titel, text)`, `vibrate(ms)`, `keepScreenOn(an)`, `openExternal(url)`, `toast(text)`, `openSetup()`).

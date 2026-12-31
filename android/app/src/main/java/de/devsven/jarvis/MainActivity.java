@@ -213,6 +213,7 @@ public class MainActivity extends Activity {
         long jetzt = SystemClock.elapsedRealtime();
         if (Pin.prefs(this).getInt("w_state", -1) != 0 || widgetT == 0 || jetzt - widgetT > 5 * 60_000) { widgetT = jetzt; Widgets.refresh(this); }
         visible = true;
+        if (!geraet()) HandyKi.von(this).sichtbar();
         BackgroundService.bubbleNow();
         BackgroundService.refresh(this, true);
         ui.postDelayed(this::askHideBgNote, 2500);
@@ -252,6 +253,7 @@ public class MainActivity extends Activity {
             BackgroundService.bubbleNow();  // Kreis direkt zeigen (ohne neuen Dienst-Start, den Android im Hintergrund verbieten kann)
             BackgroundService.refresh(this, false);
         }
+        if (!geraet()) HandyKi.von(this).hintergrund();
         if (web != null) web.onPause();
         ui.removeCallbacks(einschlafen);
         ui.postDelayed(einschlafen, SCHLAF_NACH);
@@ -266,6 +268,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        HandyKi.beenden();
         WebView w = web;
         web = null;
         if (w != null) {
@@ -427,6 +430,7 @@ public class MainActivity extends Activity {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND) HandyKi.beenden();  // größter Brocken zuerst
         if (level < TRIM_MEMORY_RUNNING_LOW || web == null) return;
         long now = System.currentTimeMillis();
         if (now - trimZuletzt < 30000) return;
@@ -1168,8 +1172,26 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.HPW&&HPW.devResult(" + JSONObject.quote(r) + ")", null);
     }
 
+    private void kiJs(String f, String id, String t) {
+        ui.post(() -> { if (web != null) web.evaluateJavascript("window." + f + "&&window." + f + "(" + JSONObject.quote(id) + "," + JSONObject.quote(t) + ")", null); });
+    }
+
     final class Bridge {
-        @JavascriptInterface public int api() { return 28; }
+        @JavascriptInterface public int api() { return 29; }
+        /** api 29: KI direkt auf diesem Handy (HandyKi). Antworten kommen als window.__kiTeil(id, text) und window.__kiEnde(id, json). */
+        @JavascriptInterface public String kiStand() { return HandyKi.von(MainActivity.this).stand(); }
+        @JavascriptInterface public void kiErlaubt(boolean an) { ui.post(() -> HandyKi.von(MainActivity.this).erlaubt(an)); }
+        @JavascriptInterface public String kiLaden(boolean auchMobil) { return HandyKi.von(MainActivity.this).laden(auchMobil); }
+        @JavascriptInterface public void kiAnhalten() { HandyKi.von(MainActivity.this).anhalten(); }
+        @JavascriptInterface public void kiLoeschen() { HandyKi.von(MainActivity.this).loeschen(); }
+        @JavascriptInterface public void kiWarm(String json) { HandyKi.von(MainActivity.this).warm(json); }
+        @JavascriptInterface public void kiStopp(String id) { HandyKi.von(MainActivity.this).stopp(id); }
+        @JavascriptInterface public void kiFrage(String id, String json) {
+            HandyKi.von(MainActivity.this).frage(id, json, new HandyKi.Raus() {
+                @Override public void teil(String t) { kiJs("__kiTeil", id, t); }
+                @Override public void ende(String j) { kiJs("__kiEnde", id, j); }
+            });
+        }
         /** api 27: Datei (z. B. Mail-Anhang, Base64) in Downloads/Jarvis speichern und öffnen. Antwort: Ablageort oder "Fehler: …". */
         @JavascriptInterface public String shareFile(String name, String mime, String b64) { return MainActivity.this.shareFile(name, mime, b64); }
         @JavascriptInterface public String saveFile(String name, String mime, String b64) { return MainActivity.this.saveFile(name, mime, b64); }
