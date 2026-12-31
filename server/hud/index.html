@@ -15322,6 +15322,15 @@ const S3 = (() => {
 document.querySelectorAll('input[name="s3-eng"]').forEach(r => r.addEventListener("change", () => S3.engine(r.value)));
 $("#s3-files").addEventListener("change", e => { S3.files(e.target.files); e.target.value = ""; });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && S3.isOpen) S3.open(false); });
+/* Fertig gebaute Seite einmal unsichtbar ausprobieren. Fehler meldet die Seite selbst an den Server, Jarvis behebt sie dann. */
+const PROBE = { start(d) {
+  if (!d || d.dev !== DEVICE_ID || document.hidden || Date.now() / 1000 - (d.t || 0) > 120 || !/^\/j\/code\/vorschau\/[\w-]{24,}\/[^?#]*\?probe=1$/.test(d.url || "")) return false;
+  document.querySelectorAll("iframe.jarvis-probe").forEach(x => x.remove());
+  const f = document.createElement("iframe"); f.className = "jarvis-probe"; f.setAttribute("sandbox", "allow-scripts"); f.setAttribute("aria-hidden", "true"); f.tabIndex = -1; f.allow = "autoplay 'none'";
+  f.style.cssText = "position:fixed;left:0;top:0;width:360px;height:640px;max-width:100vw;max-height:100vh;border:0;opacity:0;pointer-events:none;z-index:-1"; f.src = d.url;
+  document.body.appendChild(f); setTimeout(() => f.remove(), 12000); return true;
+} };
+{ const _prEv = onServerEvent; onServerEvent = function (e) { _prEv(e); if (e.type === "code-probe") PROBE.start(e.data); }; }
 { const _s3Ev = onServerEvent; onServerEvent = function (e) { _s3Ev(e); if (e.type === "scan3d") S3.event(e.data); }; }
 /* ================= Selbst gebaute Funktionen: eigenes Fenster (nur auf Zuruf: „Jarvis, öffne die Funktion …“) ================= */
 const WK = {
