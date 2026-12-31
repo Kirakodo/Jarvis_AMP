@@ -129,7 +129,7 @@ async def sag(t):
 
 async def main():
     h._db_init()
-    for f in ("_notes_init", "_listen_init", "_p3_init", "_as_init", "_thoughts_init", "_agk_init"):
+    for f in ("_notes_init", "_listen_init", "_p3_init", "_as_init", "_thoughts_init", "_agk_init", "_wk_init"):
         if hasattr(h, f):
             getattr(h, f)()
 
@@ -203,6 +203,111 @@ async def main():
     x = h.spiel_bauen("Ein Autorennen bei Nacht durch die Stadt")
     x = await warten(h.SPIELE, x["id"])
     check(x["status"] == "fertig" and x.get("vorlage") == "Nachtrennen" and "nicht hinbekommen" in pushes[-1][0], f"Rückfall auf Vorlage, ehrlich gesagt ({pushes[-1][0]})")
+    # --- Rollenspiel: eigene Vorlage, Pflichtpunkte; abgeschnittene Antworten werden zu Ende geschrieben statt weggeworfen ---
+    check(all(h._sp_vorlage(t) == "verlies" for t in ("Bau mir ein kleines RPG mit Schiffen", "Ein Rollenspiel im Wald", "Ein Abenteuer mit einem Ritter")) and
+          h._sp_vorlage("Ein Autorennen") == "rennen" and h._sp_vorlage("Verteidige die Burg gegen Zombies") == "abwehr", "Rollenspiele bekommen die Rollenspiel-Vorlage, andere nicht")
+    FRAGEN.clear()
+    ganz = h._sp_lies(h.SP_ASSETS / "vorlagen" / "verlies.js")
+    z = ganz.split("\n")
+    ANTWORT[:] = ["```js\n" + "\n".join(z[:40]) + "\n" + z[40][:12], "```js\n" + "\n".join(z[38:]) + "\n```"]
+    x = await warten(h.SPIELE, h.spiel_bauen("Ein kleines RPG mit Monstern und Schätzen")["id"])
+    check(x["status"] == "fertig" and not x.get("vorlage") and h.SPIELE.code(x).strip() == ganz.strip(), f"abgeschnitten: Rest geholt und nahtlos angefügt ({x.get('fehler')})")
+    check(len(FRAGEN) == 2 and "Mindestens drei Monster" in FRAGEN[0][-1]["content"] and "NUR den Rest" in FRAGEN[1][-1]["content"], "Pflichtpunkte stehen im Auftrag, danach wird nur der Rest verlangt")
+    check(h._sp_kleben("a\nb", "```js\nimport x from 'jarvis-spiel';\n```").count("jarvis-spiel") == 1 and h._sp_halb("```js\nkurz") == "" and h._sp_halb("```js\n" + ganz + "\n```") == "",
+          "von vorn angefangen: neue Antwort zählt; ganze oder winzige Antworten werden nicht geklebt")
+    # --- Gespräch über das Spiel: Stand, öffnen, Wünsche während des Baus, Rückmeldung nach dem Spielen, zurück, weg ---
+    if not ECHT:
+        vorher = [x["id"] for x in h.SPIELE.alle() if x.get("status") != "archiv"]
+        for i in vorher:
+            h.SPIELE.archiv(i, True)
+        r = await sag("Starte das Spiel")
+        check("Es gibt noch kein Spiel" in r.get("say", ""), f"ohne Spiel: sagt, wie es losgeht ({r})")
+        for satz, soll in (("Bau mir ein Snake", "Bau mir ein Snake als Webseite"), ("Programmier mir Tetris", "Bau mir ein Tetris als Webseite"), ("Kannst du mir ein RPG bauen?", "Bau mir ein RPG"),
+                           ("Ich will ein Rollenspiel haben", "Bau mir ein Rollenspiel"), ("Mach ein Quiz mit mir", ""), ("Schreib mir ein Quiz über Tiere", ""), ("Ich will ein Spiel kaufen", ""),
+                           ("Kannst du Schach spielen?", ""), ("Ich möchte ein neues Auto haben", ""), ("Bau mir ein Spiel", "")):
+            check(h.sp_wunsch(satz) == soll, f"„{satz}“ -> „{h.sp_wunsch(satz)}“")
+        n = len(h.SPIELE.alle())
+        await sag("Mach ein Foto vom Spiel")
+        check(len(h.SPIELE.alle()) == n, "„Mach ein Foto vom Spiel“ baut kein Spiel")
+        tor, prev_ki, gefragt = asyncio.Event(), h._sp_ki, []
+
+        async def langsam(system, user, max_tokens=9000):
+            gefragt.append(user)
+            await tor.wait()
+            return "```js\n" + ganz + "\n```"
+        h._sp_ki = langsam
+        r = await sag("Bau mir ein kleines RPG")
+        check("Ich baue das Spiel" in r.get("say", ""), f"„RPG“ ist ein Spiel, keine neue Jarvis-Funktion ({r.get('say')})")
+        await asyncio.sleep(0.1)
+        s2 = h.SPIELE.get()
+        check(h.SPIELE.laeuft(s2) and h._ki_baut(), "gilt als in Arbeit, Lernen wartet solange")
+        for satz in ("Wie weit bist du mit dem Spiel?", "Wie lange dauert es noch?", "Zeig mir das Spiel"):
+            r = await sag(satz)
+            check("noch in Arbeit" in r.get("say", ""), f"„{satz}“: ehrlicher Stand ({r.get('say')})")
+        r = await sag("Der Held soll schneller laufen")
+        check("Notiert" in r.get("say", "") and h._sp_danach(s2["id"]), f"Wunsch während des Baus wird gemerkt ({r.get('say')})")
+        for satz in ("Mach das Licht aus", "Der Wecker soll um 7 klingeln", "Die Heizung soll wärmer sein", "Wie wird das Wetter?", "Die Einkaufsliste soll leer sein", "Bau mir ein Spiel", "Wann ist das Spiel Bayern gegen Dortmund?"):
+            check(await h._sp_folge(satz, "pc") is None, f"„{satz}“ meint nicht das Spiel")
+        tor.set()
+        for _ in range(200):
+            s2 = h.SPIELE.get(s2["id"])
+            if s2["version"] == 2 and not h.SPIELE.laeuft(s2):
+                break
+            await asyncio.sleep(0.05)
+        check(s2["version"] == 2 and "schneller laufen" in gefragt[-1] and not h._sp_danach(s2["id"]), f"und direkt nach dem Bau eingebaut (Version {s2['version']})")
+        for satz, teil in (("Ist das Spiel fertig?", "ist fertig"), ("Wo finde ich das Spiel?", "Ich öffne"), ("Das Spiel ist langweilig", "anders machen"), ("Macht Spaß", "freut mich")):
+            r = await sag(satz)
+            check(teil in r.get("say", ""), f"„{satz}“ ({r.get('say')})")
+        r = await sag("Mach das rückgängig")
+        check("wie in Version 1" in r.get("say", ""), f"zurück auf die Version davor ({r.get('say')})")
+        for satz, teil in (("Es ruckelt", "Behebe"), ("Der Held läuft viel zu langsam", "zu langsam"), ("Mach mehr Monster rein", "mehr Monster"), ("Ich kann nicht springen", "Behebe")):
+            n = len(gefragt)
+            r = await sag(satz)
+            for _ in range(200):
+                if len(gefragt) > n and not h.SPIELE.laeuft(h.SPIELE.get(s2["id"])):
+                    break
+                await asyncio.sleep(0.05)
+            check(len(gefragt) == n + 1 and teil in gefragt[-1], f"„{satz}“ ändert das Spiel ({r.get('say')})")
+        h._eg_antwort["pc"] = ("Goethe war ein Dichter.", time.time() + 30)
+        check(await h._sp_folge("Es ist zu lang", "pc") is None, "nach einem anderen Thema meint „es“ nicht mehr das Spiel")
+        h._eg_antwort.pop("pc", None)
+        r = await sag("Lösch das Spiel")
+        check("Archiv" in r.get("say", "") and h.SPIELE.alle()[-1]["status"] == "archiv", f"weggeräumt, nicht gelöscht ({r.get('say')})")
+
+        # Neustart mitten im Bau: es geht von selbst weiter
+        lst = h.SPIELE.alle()
+        lst[-1].update(status="baut", start_t=time.time(), auftrag="Mehr Schätze", neustarts=0)
+        h._kv_set("spiele_liste", lst)
+        prev_wieder, wieder = h._sp_wieder, []
+
+        async def merk(*a):
+            wieder.append(a)
+        h._sp_wieder = merk
+        await h._sp_start()
+        await asyncio.sleep(0.05)
+        check(wieder and wieder[0][1] == "Mehr Schätze", "nach einem Neustart wird die angefangene Änderung wieder aufgenommen")
+        h._sp_wieder, n = prev_wieder, len(gefragt)
+        await h._sp_wieder(*wieder[0], warten=0)
+        for _ in range(200):
+            if len(gefragt) > n and not h.SPIELE.laeuft(h.SPIELE.get(wieder[0][0])):
+                break
+            await asyncio.sleep(0.05)
+        check(len(gefragt) == n + 1 and "Mehr Schätze" in gefragt[-1], "und wirklich zu Ende gebaut")
+
+        # Lokales Modell kurz weg: warten statt aufgeben
+        h._sp_ki, prev_code, prev_pausen, z = prev_ki, h._code_ki, h._SP_PAUSEN, [0]
+
+        async def wackelt(*a, **k):
+            z[0] += 1
+            if z[0] < 3:
+                raise RuntimeError("Das lokale Modell antwortet nicht (ReadTimeout)")
+            return {"text": "da"}
+        h._code_ki, h._SP_PAUSEN = wackelt, (0.01, 0.01, 0.01)
+        check(await h._sp_ki("a", "b") == "da" and z[0] == 3, "Aussetzer des lokalen Modells beendet den Bau nicht")
+        h._code_ki, h._SP_PAUSEN = prev_code, prev_pausen
+        h.SPIELE.archiv(wieder[0][0], True)
+        for i in vorher:
+            h.SPIELE.archiv(i, False)
     for v in h._SP_VORLAGEN:
         code = h._sp_lies(h.SP_ASSETS / "vorlagen" / f"{v}.js")
         try:
@@ -256,7 +361,7 @@ async def main():
     # --- HTTP ---
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app, client=("127.0.0.1", 5)), base_url="http://127.0.0.1", timeout=60) as c:
         st = (await c.get("/j/spiele/stand")).json()
-        check(st["bereit"] and st["blender"]["bereit"] and len(st["spiele"]) == 2 and str(tmp) not in json.dumps(st), "Stand für das Fenster")
+        check(st["bereit"] and st["blender"]["bereit"] and len(st["spiele"]) == 4 and str(tmp) not in json.dumps(st), "Stand für das Fenster")
         sp = next(z for z in st["spiele"] if z["id"] == s["id"])
         r = await c.get(sp["dateien"]["code"])
         check(r.status_code == 200 and r.headers["content-type"].startswith("text/plain") and r.headers.get("x-content-type-options") == "nosniff", "Spiel-Code nur als Text (nie als Skript der Jarvis-Seite)")

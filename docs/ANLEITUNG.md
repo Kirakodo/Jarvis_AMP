@@ -516,7 +516,10 @@ Jarvis wählt die Technik selbst und lädt je Spiel nur, was es braucht:
 
 - **Spielen, ändern:** „Starte das Spiel“, „Zeig mir meine Spiele“, „Ändere das Spiel: mehr Gegner und Nacht“. Jede Änderung
   ist eine neue Version, zurück geht immer. Misslingt eine Änderung, bleibt das Spiel, wie es war.
-- **Klappt ein neues Spiel gar nicht,** liegt dort die passende von fünf Vorlagen und Jarvis sagt das auch so.
+- **Einfach darüber reden:** „Wie weit ist das Spiel?“, „Der Held soll schneller laufen“, „Es ruckelt“, „Mach das rückgängig“,
+  „Stopp das Spiel“. Wünsche während des Baus kommen direkt danach dran. Nach einem Neustart baut Jarvis von selbst weiter.
+- **Klassiker** wie Snake, Tetris, Memory, Quiz oder Schach werden eine eigene Seite im Browser (Fenster Programmieren).
+- **Klappt ein neues Spiel gar nicht,** liegt dort die passende von sechs Vorlagen und Jarvis sagt das auch so.
 - **Fehler beim Spielen:** Im Fenster erscheint „Reparieren lassen“.
 - **Grafik:** automatisch, hoch, mittel oder niedrig. Jarvis senkt sie selbst, wenn das Gerät zu langsam ist.
 - **Sicher:** Spiele laufen abgeschottet, ohne Zugriff auf Jarvis, Anmeldung oder Internet.
