@@ -3260,11 +3260,14 @@ liegen auf der Grafikkarte, der Rest im Arbeitsspeicher. So läuft es auch, wenn
 
 Ein altes Handy gibt nur noch seine Rechenleistung an den Cluster und zeigt auf dem Bildschirm eine Konsole. Es liest Text aus Bildern
 und Scans (alte Handys kommen zuerst dran; ist eins zu langsam, liest der Server gleichzeitig selbst) und schreibt Aufnahmen ab 3 Minuten mit ab.
-Handys mit genug freiem Arbeitsspeicher (etwa 3,5 GB, z. B. Galaxy S10) laden zusätzlich das kleine Sprachmodell Qwen 3.5 (4B, 2,7 GB) und messen
-ihr Tempo selbst. Sie schreiben dann Hintergrund-Arbeit (Zusammenfassen, Lernen, Gedächtnis ordnen), wenn der Server beschäftigt ist. Antworten,
-auf die du wartest, Bilder und Programmieren bekommen sie nie. Nach 5 Minuten ohne Auftrag gibt das Handy den Speicher wieder frei. Im Fenster
-„Cluster“ steht je Handy das gemessene Tempo oder der Grund, warum das Modell dort nicht läuft. Die CPU-Anzeige steht meist bei 0 %, weil
-Texterkennung dort unter einer Sekunde dauert.
+Jedes Handy lädt zusätzlich das Sprachmodell, das in seinen freien Arbeitsspeicher passt, und misst sein Tempo selbst: Qwen 3.5 (4B, braucht
+3,3 bis 4,6 GB frei, z. B. Galaxy S10) oder Qwen 3.5 (2B, braucht 1,5 bis 2,1 GB frei, z. B. Galaxy S6). Ist der Speicher knapp, lädt es das Modell
+sparsam (rund ein Viertel weniger Speicher, etwa 5 % langsamer). Danach legt es beim Server eine kleine Prüfung mit 13 Aufgaben ab. Es bekommt nur
+die Arten von Aufgaben, bei denen es alles richtig hatte, und nur, wenn der Server beschäftigt ist. Das 4B-Modell besteht alles, das 2B-Modell
+nur „Kurze Entscheidungen“ und „Übersetzen“ (beim Zusammenfassen erfindet es Fakten). Antworten, auf die du wartest, Bilder und Programmieren
+bekommen Handys nie. Nach 5 Minuten ohne Auftrag gibt das Handy den Speicher wieder frei. Im Fenster „Cluster“ stehen je Handy Modell, Tempo
+und das Ergebnis der Prüfung oder der Grund, warum dort kein Modell läuft. Die CPU-Anzeige steht meist bei 0 %, weil Texterkennung dort unter
+einer Sekunde dauert.
 Dazwischen wartet es. Chat-Antworten macht es kaum schneller.
 
 1. Handy per USB-Datenkabel an einen PC oder Raspberry Pi mit Jarvis stecken.

@@ -238,7 +238,7 @@ class Api(BaseHTTPRequestHandler):
 
     def do_GET(self):
         code = self.path.strip("/")
-        b = probe if code in ("probe.bin", "ki.bin") else json.dumps(lineage(code, [f"lineage-23.0-20261220-nightly-{code}-signed.zip", "recovery.img", "vbmeta.img", "boot.img"])).encode()
+        b = probe if code in ("probe.bin", "ki.bin", "ki2.bin") else json.dumps(lineage(code, [f"lineage-23.0-20261220-nightly-{code}-signed.zip", "recovery.img", "vbmeta.img", "boot.img"])).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
@@ -1056,15 +1056,34 @@ else:
         check(bis(lambda: "zu wenig freien Arbeitsspeicher" in konsole(), 20) and not H["status"].get("ki") and "Arbeitsspeicher" in str(H["status"].get("ki_grund")),
               f"Handy mit wenig Arbeitsspeicher lädt kein KI-Modell und sagt warum: {H['status'].get('ki_grund')}")
         check(not (tmp / "app" / "starts.jsonl").exists(), "und startet dafür nichts")
+        # Sven 31.12.: „Baue gerne ein eigenes passendes Model“. Wenig Speicher: das kleinere Modell, sparsam geladen, und nur Arten, die es in der Prüfung besteht.
+        KLEIN = h._MDL_KLEIN
+        (tmp / "app" / "schwach").write_text("1")   # antwortet wie das echte 2B-Modell: erfindet beim Zusammenfassen Fakten
+        (tmp / "app" / "frei").write_text("2000")
+        check(bis(lambda: H["status"].get("ki") and list(H["status"].get("modelle") or {}) == [KLEIN], 40), "Handy mit knappem Arbeitsspeicher nimmt das kleinere Modell")
+        check("--no-repack" in json.loads((tmp / "app" / "starts.jsonl").read_text("utf-8").splitlines()[0])["args"], "und lädt es sparsam")
+        check(run(h._clu_wunsch(True)).get("ki_klein") == KLEIN and not h._clu_eignung(H, KLEIN) or H.get("eignung"), "Ohne Prüfung noch keine Arten")
+        check(bis(lambda: len(h._clu_eignung(H, KLEIN)) == 4, 60) and h._clu_eignung(H, KLEIN) == {"schnell": True, "uebersetzen": True, "hintergrund": False, "chat": False},
+              f"Prüfung am kleinen Modell: besteht nur, was es richtig löst {H.get('eignung')}")
+        fr = {"model": GROSS, "messages": [{"role": "user", "content": "Ordne ein"}], "stream": False, "think": False, "options": {"num_predict": 20}}
+        check(h._clu_welches(H, GROSS, fr, "schnell") == KLEIN and h._clu_welches(H, M, {**fr, "model": M}, "uebersetzen") == KLEIN, "Bestandene Arten gehen an das kleine Modell")
+        check(not h._clu_welches(H, GROSS, fr, "hintergrund") and not h._clu_welches(H, GROSS, fr, "chat") and not h._clu_welches(H, GROSS, fr, "code"),
+              "Nicht bestandene Arten bleiben beim Server")
+        g = next(x for x in h.clu_uebersicht()["geraete"] if x["id"] == hid)
+        check(g["ki_modell"] == KLEIN and g["eignung"]["hintergrund"][0] < g["eignung"]["hintergrund"][1] and g["eignung"]["schnell"] == [4, 4], f"Karte zeigt Modell und Prüfung {g['eignung']}")
+        check((h._kv_get("cluster_eignung", {}) or {}).get(hid, {}).get(KLEIN, {}).get("stand") == h.CLU_PRUEF_STAND, "Ergebnis der Prüfung bleibt über einen Neustart")
+        (tmp / "app" / "schwach").unlink()
         (tmp / "app" / "frei").write_text("4900")   # wie beim Galaxy S10
         check(bis(lambda: H["status"].get("ki") and M in (H["status"].get("modelle") or {}), 40), "Handy mit genug Arbeitsspeicher: KI-Modell geladen, geprüft und gemessen")
+        check(bis(lambda: h._clu_eignung(H, M) and all(h._clu_eignung(H, M).values()), 60), f"Das größere Modell besteht die ganze Prüfung {H.get('eignung')}")
         st = H["status"]
         check(st.get("ki_tempo") == 4.0 and st.get("ki_lesen") == 20.0 and H["tempo"].get(M) == 4.0, f"Tempo steht am Server: schreibt {st.get('ki_tempo')}, liest {st.get('ki_lesen')} Token/s")
-        start = json.loads((tmp / "app" / "starts.jsonl").read_text("utf-8").splitlines()[0])
+        start = next(x for x in map(json.loads, (tmp / "app" / "starts.jsonl").read_text("utf-8").splitlines()) if "qwen3.5:4b" in x["args"])
         ar = start["args"]
+        check("--no-repack" not in ar, "Bei reichlich Arbeitsspeicher lädt es die schnelle Art")
         check(start["key"] and ar[ar.index("--host") + 1] == "127.0.0.1" and ar[ar.index("-t") + 1] == "4" and ar[ar.index("--cache-ram") + 1] == "0" and ar[ar.index("-np") + 1] == "1",
               "KI-Programm: nur auf dem Handy erreichbar, mit Schlüssel, nur die schnellen Kerne, ohne Zwischenspeicher im RAM")
-        check(bis(lambda: not lebt(), 15) and bis(lambda: stand().startswith("bereit"), 10), "nach dem Messen gehört der Arbeitsspeicher wieder dem Handy")
+        check(bis(lambda: not lebt(), 30) and bis(lambda: stand().startswith("bereit"), 10), "nach dem Messen gehört der Arbeitsspeicher wieder dem Handy")
         g = next(x for x in h.clu_uebersicht()["geraete"] if x["id"] == hid)
         check(g["ki"] and g["ki_tempo"] == 4.0 and g["modelle"] == [M], "Karte im Cluster zeigt Modell und Tempo")
 
