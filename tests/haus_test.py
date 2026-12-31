@@ -113,6 +113,10 @@ async def main():
         r = await spiel("Schalte das Licht im Wohnzimmer um 22 Uhr aus", "Doch erst um 23 Uhr")
         check(len(h._eh_geplant()) == 1 and "23:00" in r[1][0], f"„Doch erst um 23 Uhr“ ändert die Schaltung: {r}")
         h._kv_set("haus_geplant", [])
+        r = await spiel("Mach den Rollladen im Wohnzimmer runter", "Und im Schlafzimmer hoch", "Nur halb", "Mach das Licht im Flur aus", "Und die Kaffeemaschine auch", "Und den Fernseher auch", "Und die Milch auch")
+        check(r[1][1] == [("cover/open_cover", ["cover.sz"], {})] and r[2][1] == [("cover/set_cover_position", ["cover.sz"], {"position": 50})] and r[4][1] == [("switch/turn_off", ["switch.kaffee"], {})] and r[5][1] == [("switch/turn_off", ["switch.tv"], {})] and not r[6][1], f"„Und im Schlafzimmer hoch“, „Und den Fernseher auch“: {r}")
+        r = await spiel("Ist im Schlafzimmer das Licht an?", "Mach es an", "Mach die Heizung im Bad auf 23", "Wie warm ist es dort?")
+        check(r[1][1] == [(an, ["light.schlafzimmer"], {})] and "20" in r[3][0], f"„Mach es an“ nach der Frage, „Wie warm ist es dort?“: {r}")
         r = await spiel("Ist die Haustür zu?", "Und ist sie abgeschlossen?", "Läuft der Marathon noch?")
         check("abgeschlossen" in r[1][0] and not r[2][0], f"„Und ist sie abgeschlossen?“: {r}")
         # ohne Raum

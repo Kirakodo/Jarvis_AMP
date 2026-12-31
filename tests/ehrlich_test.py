@@ -1269,7 +1269,7 @@ async def main():
     for q, z in (("Wie viele Zeilen Code sind das?", "Code in"), ("Welches Modell benutzt du dafür?", "lokale Modell"), ("Mach ein Backup davon", "als ZIP"), ("Kann ich das online stellen?", "Webspace"), ("Hör auf zu programmieren", "programmiere ich nichts")):
         s = await dazu(q, "fertig")
         check(z in s, f"„{q}“: {s}")
-    for q, ja in (("Programmier mir eine Zitateseite", True), ("Bau mir eine bunte Vereinsseite", True), ("Bau mir eine Rückseite für das Regal", False), ("Welche Buchseite war das?", False)):
+    for q, ja in (("Programmier mir eine Zitateseite", True), ("Bau mir eine bunte Vereinsseite", True), ("Bau mir eine Rückseite für das Regal", False), ("Schreib mir eine Titelseite für das Referat", False), ("Welche Buchseite war das?", False)):
         check(bool(h._EG_BAU_WEB.search(q)) == ja, f"„{q}“: {'eigene Seite' if ja else 'keine Webseite'}")
     s = await dazu("Das war nicht das, was ich wollte", "fertig")
     check("anders machen" in s, f"Nicht das Gewünschte: {s}")

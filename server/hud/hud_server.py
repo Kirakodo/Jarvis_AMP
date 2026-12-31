@@ -146798,7 +146798,7 @@ _EG_MISS = _re.compile(r"\b(?:(?:es\s+gibt|gibt\s+es)\s+kein\w*|nicht\s+(?:gekla
 _EG_LASS = _re.compile(r"^\W*(?:(?:ach|ok(?:ay)?|na\s+gut|nein|nee|jarvis)\W+)*(?:vergiss\s+(?:es|das)|(?:schon\s+)?gut|lass\s+(?:es|gut\s+sein|mal)|(?:ist\s+)?(?:schon\s+)?egal|(?:ist\s+)?nicht\s+so\s+wichtig|passt\s+schon|hat\s+sich\s+erledigt|(?<=nein\s)danke)(?:\s+(?:einfach|jarvis))*\W*$", _re.I)
 _EG_DAS = _re.compile(r"^(?:das|die|den|es|sie|alles|das\s+alles|die\s+(?:zutaten|sachen|liste|punkte|dinge)|diese(?:\s+(?:zutaten|sachen|liste|dinge))?)$", _re.I)
 _EG_BAU = _re.compile(r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:bitte\s+)?(?:bau\w*|programmier\w*|erstell\w*|entwick\w*|mach\w*|schreib\w*)\s+(?:(?:mir|uns|bitte|mal|jetzt|lokal|kostenlos)\s+)*(?=\S)(?P<was>.{4,900})$", _re.I | _re.S)
-_EG_BAU_WEB = _re.compile(r"\beine\s+(?:[a-zäöü]+e\s+){0,2}(?!(?:r(?:ü|ue)ck|vorder|innen|au(?:ß|ss)en|ober|unter|einstell|buch|gegen|kehr|schatten|sonnen|dach|haus|tage?buch|start|zeitungs|heft)\w*seite)[a-zäöüß]{3,}-?seite\b|\b(?:web-?(?:seite|app|site)|website|webanwendung|homepage|landing-?\s?page|internetseite|browser-?spiel|html(?:-?(?:seite|datei|spiel))?)\b", _re.I)
+_EG_BAU_WEB = _re.compile(r"\beine\s+(?:[a-zäöü]+e\s+){0,2}(?!(?:r(?:ü|ue)ck|vorder|innen|au(?:ß|ss)en|ober|unter|einstell|buch|gegen|kehr|schatten|sonnen|dach|haus|tage?buch|start|zeitungs|heft|titel|deck|inhalts|text|brief|doppel|arbeitsblatt|fach|probe|beispiel)\w*seite)[a-zäöüß]{3,}-?seite\b|\b(?:web-?(?:seite|app|site)|website|webanwendung|homepage|landing-?\s?page|internetseite|browser-?spiel|html(?:-?(?:seite|datei|spiel))?)\b", _re.I)
 _EG_BAU_NICHT = _re.compile(r"\b(?:f(?:ü|ue)r|in|im|auf|zu|von|an)\s+(?:mein\w*|dein\w*|unser\w*|der|die|das|dem|den)\s+(?:\w+\s+)?(?:web-?seite|website|homepage|projekt|repo\w*|webapp)\b|\b(?:screenshot|zusammenfassung|(?:ü|ue)bersicht|liste|link|foto|bild)\s+(?:von|der|zu)\b"
                            r"|\b(?:auf|zu|weiter|schneller|(?:ö|oe)ffne\w*|an|aus)\W*$|\bplane?\s+erst\b|\bjarvis\b", _re.I)
 
@@ -146941,6 +146941,8 @@ def eg_gemeint(t: str, dev: str, lieber_antwort: bool = False, nur_aussage: bool
 async def _eg_bauen(t: str, dev: str, thema: str = "") -> dict | None:
     """„Bau mir ein Quiz als Webseite“: eigenes Projekt anlegen und den Auftrag wirklich starten."""
     m = _EG_BAU.match(t)
+    if m and _re.match(r"^\W*(?:(?:jarvis|bitte)\W+)*(?:schreib|verfass|entw(?:e|i)rf|zeichne|mal)\w*\s", t, _re.I) and _re.search(r"\b(?!web)\w{3,}seite\b", t, _re.I) and not _re.search(r"\b(?:web\w*|website|homepage|html|browser|internet\w*|app)\b", t, _re.I):   # „Schreib mir eine Vereinsseite“ meint Text
+        return None
     if IS_PC or not m or t.rstrip().endswith("?") or _EG_BAU_NICHT.search(t) or _D3_NEWTPL.search(_d3_nums(t.lower())):
         return None
     if _EI_APP.match(t):   # „Mach eine App daraus“, ohne dass gerade etwas gebaut wurde
@@ -150228,6 +150230,10 @@ def eg_umformen(t: str, dev: str) -> str | dict | None:
         return f"Wie warm ist es {m.group('o')}?"
     if _EU_WARM.match(t):
         _eh_temp[dev] = time.time()
+        l = _eh_letzt.get(dev) or {}
+        ort = l["raeume"][0] if len(l.get("raeume") or []) == 1 and _eh_frisch(dev, l["t"]) else ""
+        if ort and _re.match(r"^\W*(?:jarvis\W+)?(?:und\s+)?wie\s+(?:warm|kalt)\s+ist\s+es\s+(?:(?:dort|da|denn|jetzt|gerade)\W*)+$", t, _re.I) and _re.search(r"\b(?:dort|da)\b", t, _re.I):
+            return f"Wie warm ist es {_eh_ort(ort)}?"
     ab = time.time() - 2 * 86400
     offen = next((a for a in reversed(_code_auftraege()) if a.get("status") in ("laeuft", *_LW_OFFEN, "plan_wartet") and float(a.get("ende") or a.get("start") or 0) > ab), None)
     if _EU_STATUS.match(t):
@@ -151428,11 +151434,30 @@ async def _eh_bezug(text: str, dev: str) -> str | dict:
         return f"Mach es {_eh_ort(ort) + ' ' if ort else ''}{'wärmer' if mehr else 'kälter'}"
     if _EH_NOCHWAS.match(n):
         return "Noch etwas"
+    kurz = _re.sub(r"^(?:(?:und|jarvis|bitte|nein|dann|ok|okay|doch|jetzt)\s+)+", "", n)
+    d_neu = bool(d.get("akt")) and time.time() - d["t"] < 300 and (_eg_antwort.get(dev) or ("", 0.0))[1] <= d["t"] and (_eg_getan.get(dev) or {}).get("t", 0) <= d["t"] + 2 and (_eg_gesagt.get(dev) or ("", 0.0))[1] <= d["t"] + 2
+    if letzt and _eh_frisch(dev, letzt["t"]) or d_neu:
+        raeume, rest = _eh_raeume_in(kurz)
+        if letzt.get("art") == "rollo":
+            if len(raeume) == 1 and (m := _re.match(r"^(?:im|in|der|die|auf|dem)?\s*(?P<w>hoch|runter|rauf|auf|zu|halb)(?:\s+(?:hoch|runter|auf))?$", " ".join(rest.split()))):   # „Und im Schlafzimmer hoch“
+                return f"Rollladen {_eh_ort(raeume[0])} {'halb runter' if m.group('w') == 'halb' else m.group('w')}"
+            if _re.match(r"^(?:mach\w*\s+(?:ihn|sie|es)\s+)?(?:nur\s+|lieber\s+)*(?:halb|zur\s+haelfte|bis\s+zur\s+haelfte)(?:\s+(?:runter|hoch|auf|zu))?$", kurz) and len(letzt.get("raeume") or []) <= 1:
+                da = [st for st in await ha_states() if st["entity_id"] in letzt["ids"]]
+                return f"Rollladen {_eh_ort(letzt['raeume'][0])} halb runter" if letzt.get("raeume") else f"Mach {_ha_name(da[0])} halb runter" if len(da) == 1 else text
+        akt = (letzt.get("akt") or ("",))[0]
+        if d_neu and d["t"] > letzt.get("t", 0):
+            akt = d["akt"]
+        if akt in ("an", "aus") and (m := _re.match(r"^(?:den|die|das)\s+(?P<n>[a-z0-9 -]{3,40}?)\s+(?:auch|ebenso|genauso)(?:\s+(?:noch|bitte))?$", kurz)):   # „Und die Kaffeemaschine auch“
+            st, sc = _ha_match(m.group("n"), await ha_states(), HA_TOGGLE - {"automation"})
+            if st and sc >= HA_SURE:
+                return f"Schalte {_ha_name(st)} {akt}"
     if letzt.get("art") == "heizung" and _eh_frisch(dev, letzt["t"]) and len(letzt.get("raeume") or []) == 1:
         if m := _EH_GRAD.match(n):
             return f"Heizung {_eh_ort(letzt['raeume'][0])} auf {m.group('g')} Grad"
     if not d or time.time() - d["t"] > 300 or letzt.get("t", 0) > d["t"] or (_eg_antwort.get(dev) or ("", 0.0))[1] > d["t"] + 2 or (_eg_getan.get(dev) or {}).get("t", 0) > d["t"] + 2:
         return text
+    if d.get("licht") and (m := _EH_IHN.match(n)):   # „Ist im Schlafzimmer das Licht an?“ „Mach es an“
+        return f"Licht {_eh_ort(d['raum'])} {m.group('r')}"
     if d["name"] and (m := _EH_IHN.match(n)):
         d["t"] = time.time()
         return "Schalte " + _re.sub(r"\b(?:dann|bitte|wieder|jetzt|gleich|doch|mal|auch)\s+", "", f"{d['name']} {m.group('r')}")
@@ -151462,6 +151487,8 @@ async def _ha_intent(text: str, low: str, dev: str) -> dict | None:  # noqa: F81
         if z != text:
             text, low = z, z.lower()
         r = await eg_haus(text, dev)
+        if isinstance(r, dict) and text.rstrip().endswith("?") and not r.get("geschaltet") and len(orte := _eh_raeume_in(_eh_norm(text))[0]) == 1 and _re.match(r"^(?:Ja|Nein), (?:im|in|auf|an) .*\blicht aus\b", str(r.get("say")), _re.I):
+            _eh_ding[dev] = {"t": time.time(), "raum": orte[0], "name": "", "licht": True}
         if isinstance(r, dict) and (m := _re.match(r"^(?:Ja|Nein), (?P<n>[^,]{3,40}) ist (?:geschlossen|offen|abgeschlossen|nicht abgeschlossen)\b", str(r.get("say")))):
             _eh_ding[dev] = {"t": time.time(), "raum": "", "name": "", "tuer": _re.sub(r"\s+(?:Schloss|Sensor|Kontakt)$", "", m.group("n"))}
     except Exception as exc:  # noqa: BLE001
@@ -151473,7 +151500,7 @@ async def _ha_intent(text: str, low: str, dev: str) -> dict | None:  # noqa: F81
     if r and " ist an, " in str(r.get("say")) or r and " ist aus, " in str(r.get("say")):
         r["geschaltet"] = True
         if m := _re.match(r"^(?P<n>[^,]{3,40}) ist (?:an|aus), ", str(r["say"])):
-            _eh_ding[dev] = {"t": time.time(), "raum": "", "name": m.group("n")}
+            _eh_ding[dev] = {"t": time.time(), "raum": "", "name": m.group("n"), "akt": "an" if " ist an, " in str(r["say"]) else "aus"}
     return r
 
 
