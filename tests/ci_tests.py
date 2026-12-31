@@ -74,6 +74,7 @@ TESTS: list[dict] = [
     dict(name="HUD-Passwort anzeigen (Bestätigung, einmalig, Protokoll, kein Klartext in Logs)", cmd=[["py", "tests/hud_passwort_test.py"]], s=85),
     dict(name="HA-Wissen (Sicherung vor Änderung, entity_id, Rückfragen, Gehirn)", cmd=[["py", "tests/ha_wissen_test.py"]], s=68),
     dict(name="Licht-Regeln (wann Jarvis über HA Licht schaltet: Zeit, Dunkel, Anwesend, Ruhezeit, Quellen, Ausnahmen)", cmd=[["py", "tests/licht_regeln_test.py"]], s=73),
+    dict(name="Haus schalten (Licht, Rollläden, Heizung mit Raum, Zeit und Folgesätzen, nie das falsche Gerät)", cmd=[["py", "tests/haus_test.py"]], s=25),
     dict(name="Status-Lampe (HA-Lampe je Auslöser: Muster, Farben, Anzahl, Anrufe Handy/Jarvis, Meldungen, Wichtigkeit)", cmd=[["py", "tests/statuslampe_test.py"]], s=60),
     dict(name="Cyber-Protokoll (Lockdown, stiller Alarm, Wache, Ghost, Stimm-Schlüssel, Dead-Man, Terminal)", cmd=[["py", "tests/cyber_test.py"]], s=76),
     dict(name="Cyber-Protokoll Netz (Radar, Sperren, Decoy, Signale, Bedrohungs-Feed, Datenleck)", cmd=[["py", "tests/cyber_netz_test.py"]], s=107),

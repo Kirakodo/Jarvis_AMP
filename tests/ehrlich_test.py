@@ -897,6 +897,32 @@ async def main():
     check(h._EL_KEIN_PRODUKT.search("davon die Hälfte") and h._EL_KEIN_PRODUKT.search("mal drei"), "Rechnen landet nicht auf der Einkaufsliste")
     await folge(("Notiz: Garagentor ölen", "Notiert"), ("Mach daraus eine Aufgabe", "Aufgabenliste"), ("Garagentor ist geölt", "Abgehakt"), ("Hab ich noch was offen?", "leer"), ("Notiz: Paket zur Post", "Notiert"), ("Mach daraus eine Erinnerung für morgen um 10", "10:00 Uhr: Paket zur Post"),
                 ("Welche Notizen hab ich?", "Paket"), ("Lösch die letzte", "ist weg"), ("Mein Nachbar hat am 3. Mai Geburtstag", ""), ("Notiz: Mein Nachbar hat am 3. Mai Geburtstag", "Notiert"), ("Erinnere mich jedes Jahr daran", "am 03.05."))
+    # Zwei Einträge in einem Satz, Reihen ohne „erinnere mich“, Datum mit Worten
+    await folge(("Weck mich morgen um 7 und erinner mich um 8 an die Tabletten", "morgen um 07:00"), ("Welche Wecker und Erinnerungen hab ich?", "Tabletten"))
+    check([(i["kind"], uhr(i)) for i in offen()] == [("alarm", "07:00"), ("reminder", "08:00")], "Wecker und Erinnerung sind zwei Einträge am selben Tag")
+    await folge(("Stell einen Timer auf 5 Minuten und weck mich morgen um 6", "morgen um 06:00"))
+    check(len(offen()) == 2, "Timer und Wecker in einem Satz")
+    await folge(("Erinnere mich übermorgen an Mama anrufen", "Mama"), ("Mama hab ich schon angerufen", "abgehakt"))
+    check(not offen(), "Erledigtes verschwindet auch bei Erinnerungen")
+    await folge(("Jeden Montag um 18 Uhr Mülltonne raus", "jeden Montag um 18:00"), ("Wann muss die Mülltonne raus?", "18:00"), ("Jeden Abend um 22 Uhr Licht aus", ""))
+    check(len(offen()) == 1, "Geräte schalten ist keine Erinnerung")
+    await folge(("Erinnere mich am ersten Februar an die Steuer", "01.02. um 09:00"), ("Was hab ich morgen alles?", "Kalender"))
+    # Zeiten und Punkte aus der letzten Antwort
+    async def nach_antwort(a, *paare):
+        await leer()
+        h._eg_antwort[DEV] = (a, time.time())
+        for q, z in paare:
+            s = await frag(q) or ""
+            check(z in s if z else not s, f"nach einer Antwort, „{q}“ -> {s}")
+        h._eg_antwort.pop(DEV, None)
+    await nach_antwort("250 g Mehl und 3 Eier verrühren, 20 Minuten ruhen lassen.", ("Stell einen Timer dafür", "über 20 Minuten"))
+    await nach_antwort("Nudeln 8 bis 10 Minuten kochen, die Soße 25 Minuten.", ("Stell mir dafür einen Timer", "10 Minuten oder 25 Minuten"), ("25 Minuten", "über 25 Minuten"))
+    await nach_antwort("Der Film startet morgen um 20:15 Uhr im Kino.", ("Erinnere mich eine Stunde vorher", "morgen um 19:15 Uhr"), ("Weck mich eine halbe Stunde vorher", "morgen um 18:45"))
+    await nach_antwort("Drei Ideen: 1. Zoo 2. Museum 3. Schwimmbad.", ("Notier das zweite", "Notiert"), ("Welche Notizen hab ich?", "Museum"))
+    await nach_antwort("Ein Tipp ohne Zeiten.", ("Stell einen Timer dafür", "Wie lange"))
+    h._q("INSERT INTO messages(ts,device,role,content) VALUES(?,?,'user','Ich muss morgen um halb acht los')", (time.time(), DEV))
+    await folge(("Weck mich eine Stunde vorher", "morgen um 06:30"), ("Uhrzeit", "Es ist"), ("Welches Datum haben wir?", "Heute ist"))
+    h._q("DELETE FROM messages")
     check(not await frag("Setz das Handy auf lautlos"), "„Lautlos“ ist kein Ort für die Standort-Simulation")
     h._q("UPDATE notes SET done=1")
     await leer()
