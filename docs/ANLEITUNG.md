@@ -3231,6 +3231,8 @@ Jarvis dieses. „KI entfernen“ löscht alles wieder.
 
 **Qwen 4 (35B):** das Hauptmodell. Am PC läuft es in llama.cpp statt in Ollama, mit `--moe-cache-fit`: Die gerade gebrauchten Teile des Modells
 liegen auf der Grafikkarte, der Rest im Arbeitsspeicher. So läuft es auch, wenn es nicht ganz auf die Karte passt.
+Wie viel auf die Karte kommt, rechnet Jarvis bei jedem Start selbst aus. Feste Werte aus Videos (`LLAMA_ARG_N_CPU_MOE`,
+`LLAMA_ARG_MOE_CACHE_MIB` …) musst du nicht eintragen, Jarvis beachtet sie für seine eigenen Programme nicht.
 
 - **Nötig:** NVIDIA oder AMD ab 6 GB Grafikspeicher, 32 GB RAM (kleinere Fassung) oder besser 64 GB RAM (gute Fassung), 45 GB freie Festplatte.
   Jarvis erkennt Karte, Treiber und Speicher selbst und sagt im Fenster Cluster, wenn es nicht passt.

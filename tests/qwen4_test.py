@@ -137,6 +137,8 @@ if os.path.exists(merk + ".blind") and "--mmproj" in a:
     print("clip: out of memory"); sys.exit(3)
 with open(merk, "a") as f:
     f.write(json.dumps(a) + "\n")
+with open(merk + ".env", "w") as f:
+    json.dump([k for k in os.environ if k.startswith("LLAMA_")], f)
 if os.path.exists(merk + ".eng") and int(w("--fit-target")) > int(open(merk + ".eng").read()):
     print("moe-cache-fit: the model does not fit in the device memory without its experts either, nothing is changed", flush=True)
 class H(BaseHTTPRequestHandler):
@@ -300,6 +302,7 @@ async def push(text, *a, **k):
 
 h.push = push
 starts = lambda: [json.loads(x) for x in MERK.read_text().splitlines()] if MERK.exists() else []  # noqa: E731
+os.environ.update(LLAMA_ARG_N_CPU_MOE="99", LLAMA_ARG_MOE_CACHE_MIB="3600", LLAMA_MOE_CACHE_IN_GRAPH="0")   # Tipp aus einem Video, gilt für 12-GB-Karten
 hp.start()
 check(bis(lambda: h._clu_bereit()), "PC meldet sich am Server")
 hid = hp.id
@@ -318,6 +321,8 @@ if os.name != "nt":
 x = starts()[0]
 check("--moe-cache-fit" in x and "--kv-unified" in x and x[x.index("--host") + 1] == "127.0.0.1" and x[x.index("-m") + 1].endswith("q-1.gguf"), "startet mit --moe-cache-fit, nur auf diesem PC erreichbar")
 check(x[x.index("--mmproj") + 1].endswith("auge.gguf") and x[x.index("--fit-target") + 1] == "2560", "Bild-Datei ist dabei, dafür bleibt mehr Platz auf der Karte frei")
+umg = json.loads(Path(str(MERK) + ".env").read_text())
+check(umg == ["LLAMA_API_KEY"], f"feste Werte aus Windows (LLAMA_ARG_…) überstimmen die Automatik nicht: {umg}")
 check(tu.key not in json.dumps(x), "Schlüssel steht nicht in der Befehlszeile")
 check(bis(lambda: h._clu_helfer[hid]["tempo"].get(jc.QWEN4), 25), f"Tempo wird von selbst gemessen: {h._clu_helfer[hid]['tempo']}")
 run(h._clu_turbo_auto())
