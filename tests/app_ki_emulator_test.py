@@ -32,6 +32,8 @@ const frage = (i, t, n) => new Promise(zu => { W[i] = { teile: [], zu: r => zu({
     await melde("geladen", { f, stand: s });
     melde("antwort", { r: await frage("a", "Once upon a time", 30), stand: st() });
     const p = frage("b", "Tell me a very long story", 1000); await warte(400); JarvisApp.kiStopp("b"); await melde("stopp", await p);
+    let zu; const fertig = new Promise(r => zu = r); window.__sprich = (i, was) => { if (was !== "start") zu(was); };
+    JarvisApp.sprich("s1", "Hallo, hier ist Jarvis.", 1, 1); await melde("stimme", await Promise.race([fertig, warte(40000).then(() => "nichts")]));
     await melde("danach", { r: await frage("c", "Once upon a time", 10), stand: st() });
   } catch (e) { melde("fehler", String(e)); }
 })();
@@ -118,6 +120,7 @@ check(bis(lambda: "antwort" in post, 90), "Antwort kam an")
 r = post.get("antwort", {}).get("r", {})
 check(r.get("text") and r.get("teile") and "".join(r["teile"]) == r["text"] and r.get("tempo", 0) > 0, f"Antwort Stück für Stück vom Handy: {str(r)[:300]}")
 check(bis(lambda: "stopp" in post, 60) and post["stopp"].get("fehler") == "abgebrochen", "Stopp bricht ab")
+check(bis(lambda: "stimme" in post, 60) and post["stimme"] in ("ende", "fehler"), f"Stimme vom Handy meldet sich: {post.get('stimme')} (fehler = der Emulator hat keine deutsche Stimme)")
 check(bis(lambda: "danach" in post, 60) and post["danach"]["r"].get("text") and post["danach"]["stand"]["laeuft"], "danach geht die nächste Frage")
 check("fehler" not in post, post.get("fehler", "keine Fehler in der Seite"))
 check(laeuft(), "KI-Programm läuft, solange die App offen ist")

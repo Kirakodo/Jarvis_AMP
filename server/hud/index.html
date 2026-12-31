@@ -4968,7 +4968,21 @@ const SPARBILD = (() => {
   return { takt };
 })();
 
-/* Android-App (WebView) hat keine Browser-Stimme: Ersatz, damit das HUD trotzdem startet (Sprache kommt von Piper) */
+/* Android-App (WebView) hat keine Browser-Stimme. Ab App-api 30 spricht dafür die Stimme vom Handy (nur wenn der Sprachdienst ausfällt
+   oder keine Verbindung da ist), sonst ein leerer Ersatz, damit das HUD trotzdem startet (Sprache kommt von Piper) */
+if (!("speechSynthesis" in window) && window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 30) {
+  const offen = new Map(); let nr = 0;
+  const fertig = (id, art) => { const x = offen.get(id); if (!x) return; clearTimeout(x.t); offen.delete(id); try { const f = x.u[art]; if (f) f.call(x.u); } catch {} };
+  window.__sprich = (id, was) => { const x = offen.get(id); if (!x) return; if (was === "start") { try { x.u.onstart && x.u.onstart(); } catch {} } else fertig(id, was === "ende" ? "onend" : "onerror"); };
+  window.speechSynthesis = { handy: true, get speaking() { return offen.size > 0; }, pending: false, onvoiceschanged: null, getVoices: () => [], pause() {}, resume() {},
+    cancel() { try { JarvisApp.sprichStopp(); } catch {} for (const id of [...offen.keys()]) fertig(id, "onerror"); },
+    speak(u) {
+      const id = "s" + Date.now() + "_" + (++nr), davor = [...offen.values()].reduce((n, x) => n + x.ms, 0), ms = 4000 + String(u.text).length * 160 / Math.max(.5, u.rate || 1);
+      offen.set(id, { u, ms, t: setTimeout(() => fertig(id, "onerror"), 8000 + davor + ms) });   // meldet sich die Stimme nie, geht es trotzdem weiter
+      try { JarvisApp.sprich(id, String(u.text), u.rate || 1, u.pitch || 1); } catch { setTimeout(() => fertig(id, "onerror"), 0); }
+    }, addEventListener() {}, removeEventListener() {} };
+  window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+}
 if (!("speechSynthesis" in window)) {
   window.speechSynthesis = { speaking: false, pending: false, onvoiceschanged: null, getVoices: () => [], cancel() {}, pause() {}, resume() {},
     speak(u) { setTimeout(() => { try { u.onend && u.onend(); } catch {} }, 0); }, addEventListener() {}, removeEventListener() {} };
@@ -8587,7 +8601,7 @@ Braucht die Antwort aktuelle Daten (Wetter, Nachrichten, Preise, Öffnungszeiten
     try {
       r = await this.frage([this.system(), ...vor, { role: "user", content: online ? this.kern(text) : text }], { signal: ctl.signal, erstes: online ? 4000 : 45000, teil: t => {
         if (ctl.bg) { if (spq) { SPQ.abort(); spq = false; } return; }
-        if (!fed) { if (online && settings.voice) { SPQ.begin(); spq = true; } setCore("thinking", "Antwortet…"); }
+        if (!fed) { if (settings.voice && (online || speechSynthesis.handy)) { SPQ.begin(); spq = true; } setCore("thinking", "Antwortet…"); }
         inhalt.innerHTML = renderMarkdown(t); box.scrollTop = box.scrollHeight;
         if (spq) SPQ.push(t.slice(fed)); fed = t.length || 1;
       } });
@@ -8615,7 +8629,7 @@ Braucht die Antwort aktuelle Daten (Wetter, Nachrichten, Preise, Öffnungszeiten
     const zeit = /^(wie ?viel uhr|wie spät)/i.test(t) ? `Es ist ${jetzt.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr.`
       : /^(welcher tag|welches datum|der wievielte|den wievielten)/i.test(t) ? `Heute ist ${jetzt.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}.` : "";
     const bot = { role: "assistant", content: zeit, time: nowTime() };
-    if (zeit) { history.push(bot); saveHistory(); renderMessages(); sfx("reply"); mirrorMsg(bot); setCore(""); return true; }
+    if (zeit) { history.push(bot); saveHistory(); renderMessages(); sfx("reply"); mirrorMsg(bot); setCore(""); if (settings.voice && speechSynthesis.handy) speak(zeit); return true; }
     if (!this.bereit(this.stand(), false)) return false;
     const box = $("#messages"), el = msgEl(bot); box.appendChild(el); box.scrollTop = box.scrollHeight;
     el.querySelector(".content").innerHTML = '<span class="hint">Keine Verbindung. Die KI auf dem Handy denkt nach…</span>';
@@ -8823,6 +8837,7 @@ function speechLevel() {
 
 /* ---- Lokale Synthese (Piper) ---- */
 async function synth(text) {
+  if (speechSynthesis.handy && HKI.offline()) throw new Error("keine Verbindung");   // gleich die Stimme vom Handy, nicht erst auf den Server warten
   const f = settings.fx;
   const r = await fetch("/tts/synthesize", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, length_scale: f.pitch / f.tempo, noise_scale: f.expr, noise_w_scale: 1.0, sentence_silence: f.pause,

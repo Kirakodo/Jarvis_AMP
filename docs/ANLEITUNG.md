@@ -1761,7 +1761,8 @@ ein kleines Sprachmodell (Gemma 4 E2B, Apache 2.0, mit [llama.cpp](https://githu
 - **Automatisch:** Einfache Fragen (Übersetzen, Begriffe erklären, „Warum …?“, Unterschiede, Ideen) beantwortet das Handy selbst, wenn es schnell genug ist.
   Alles mit deinen Daten, Geräten, aktuellen Infos, Bildern oder Programmieren geht weiter an den Server, ebenso alles, was das Handy nicht sicher weiß.
 - **Nur ohne Verbindung:** Das Handy antwortet nur, wenn der Server nicht erreichbar ist. **Aus:** nie, es lädt dann auch nichts.
-- Ohne Verbindung geht nur Text und nur, solange Jarvis noch offen ist (Oberfläche, Spracherkennung und Stimme kommen vom Server).
+- Ohne Verbindung liest die Stimme vom Handy vor (Android-Sprachausgabe, klingt anders als Jarvis). Fragen musst du tippen, denn die Spracherkennung
+  läuft auf dem Server, und Jarvis muss noch offen sein.
   Antworten vom Handy landen im Verlauf, sobald der Server wieder da ist.
 - Nach 5 Minuten Ruhe, 1 Minute im Hintergrund oder bei knappem Speicher gibt die App den Arbeitsspeicher frei. Bei Hitze pausiert sie, im Energiesparmodus geht nur der Weg ohne Verbindung.
 - Sprache: „Handy-KI an/aus“, „Handy-KI nur ohne Verbindung“, „Lade die Handy-KI“, „Wie schnell ist die Handy-KI?“.
