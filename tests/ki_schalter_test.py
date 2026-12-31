@@ -251,6 +251,15 @@ async def main():
         check(h._re.fullmatch(r"jarvis-[A-Za-z0-9_-]{40}", key) and key not in json.dumps(h._kv_get("ki_api_keys")), "Schlüssel im richtigen Format, gespeichert nur als Fingerabdruck")
         check(not (await c.post("/j/ki/keys", json={"aktion": "neu", "name": "Devsven galerie"})).json()["ok"], "gleicher Name abgelehnt")
         check(key not in (await c.get("/j/ki/keys")).text, "Liste zeigt den Schlüssel nicht")
+        # später erneut kopieren (Sven 31.12.2026)
+        kk = (await c.get("/j/ki/keys")).json()["keys"][0]
+        r2 = (await c.post("/j/ki/keys", json={"aktion": "kopie", "id": kk["id"]})).json()
+        check(kk["kopie"] and r2["ok"] and r2["key"] == key, "bestehenden Schlüssel erneut kopieren")
+        check((await fremd.post("/j/ki/keys", json={"aktion": "kopie", "id": kk["id"]})).status_code == 401, "Kopieren nur angemeldet")
+        s0 = h._secrets_load(); h._secrets_save({**s0, "ki_api_klar": {}})
+        r3 = (await c.post("/j/ki/keys", json={"aktion": "kopie", "id": kk["id"]})).json()
+        check(not r3["ok"] and "key" not in r3 and not (await c.get("/j/ki/keys")).json()["keys"][0]["kopie"], "älterer Schlüssel ohne Klartext: klare Absage")
+        h._secrets_save(s0)
         hd = {"Authorization": "Bearer " + key}
         check((await fremd.get("/api/ki/v1/models", headers=hd)).json()["data"][0]["id"] == "jarvis", "Modell-Liste mit Schlüssel")
         check((await fremd.get("/api/ki/v1/models")).status_code == 401 and (await fremd.get("/j/status", headers=hd)).status_code == 401, "ohne Schlüssel nichts, Schlüssel öffnet sonst nichts")
