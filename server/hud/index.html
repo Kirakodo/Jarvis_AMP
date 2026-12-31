@@ -627,7 +627,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   @media (pointer: coarse) { .kis-list .kis-w select, .kis-list .kis-plus { min-height: 44px; } }
   .kis-list .kis-k > span, .kiapi-z > span { flex: 1; min-width: 0; } .kis-list .kis-z b, .kiapi-z b { display: block; font-weight: 500; overflow-wrap: anywhere; }
   .kis-list .kis-z small, .kiapi-z small { display: block; font-size: 12px; color: var(--muted); line-height: 1.4; } .kis-list .kis-z .switch { flex: none; }
-  #gratis-list .kis-z { cursor: default; } #gratis-list .kis-z select { max-width: 50%; min-width: 0; } #gratis-list .kis-z .small-btn { margin-top: 6px; }
+  #gratis-list .kis-z { display: flex; align-items: center; justify-content: space-between; gap: 12px; } #gratis-list label.kis-z { cursor: pointer; } #gratis-list .kis-z > span { flex: 1; min-width: 0; } #gratis-list .kis-z select { max-width: 50%; min-width: 0; } #gratis-list .kis-z .small-btn { margin-top: 6px; }
   .kiapi-z { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
   .kiapi-neu { border: 1px solid var(--ok, #34d399); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 13px; } .kiapi-neu[hidden] { display: none; } #kiapi-cm { overflow-wrap: anywhere; user-select: all; }
   .kiapi-neu code { display: block; margin: 6px 0 8px; overflow-wrap: anywhere; user-select: all; }
