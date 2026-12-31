@@ -90,3 +90,9 @@ jobs:
           timeout 300 sh -c 'until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
       - name: App starten und die KI auf dem Handy fragen
         run: python tests/app_ki_emulator_test.py apk/app-handy-debug.apk
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: bilder-app-android-${{ matrix.api }}
+          path: bilder
+          if-no-files-found: ignore

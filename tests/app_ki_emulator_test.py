@@ -69,6 +69,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):  # noqa: N802
+        print("     GET", self.path, flush=True)
         self.antwort(200, SEITE.encode(), "text/html") if self.path.split("?")[0] == "/" else self.antwort(404, b"{}")
 
     def do_POST(self):  # noqa: N802
@@ -91,6 +92,8 @@ srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 laeuft = lambda: "libjarvis_ki" in adb("shell", "ps -A -o NAME,ARGS")  # noqa: E731
+# Direkt nach dem Start hat der Emulator oft noch kein Netz
+check(bis(lambda: "1 received" in adb("shell", "ping -c 1 -W 2 10.0.2.2"), 90), "Emulator hat Netz")
 print(adb("install", "-r", "-g", sys.argv[1], timeout=300))
 adb("logcat", "-c")
 (tmp / "t.json").write_text(json.dumps(TEST) + "\n")
@@ -98,7 +101,16 @@ adb("push", str(tmp / "t.json"), "/data/local/tmp/t.json")
 print(adb("shell", f"run-as {PAKET} sh -c 'mkdir -p files; cat /data/local/tmp/t.json > files/ki_test.json; cat files/ki_test.json'"))
 print(adb("shell", "am", "start", "-W", "-n", f"{PAKET}/.MainActivity", "--es", "einrichten_url", f"https://10.0.2.2:{srv.server_address[1]}", "--es", "einrichten_fp", fp))
 
-check(bis(lambda: "start" in post, 60), "App startet und zeigt das HUD")
+if not bis(lambda: "start" in post, 90):
+    check(False, "App startet und zeigt das HUD")
+    Path("bilder").mkdir(exist_ok=True)
+    with open("bilder/start.png", "wb") as f:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=f, timeout=60)
+    pid = adb("shell", "pidof", PAKET).strip()
+    print(adb("logcat", "-d", f"--pid={pid}")[-9000:])
+    print("\n".join(z for z in adb("logcat", "-d").splitlines() if "chromium" in z.lower() or "cr_" in z or "webview" in z.lower())[-6000:])
+    sys.exit(1)
+check(True, "App startet und zeigt das HUD")
 s = post.get("start", {})
 check(s.get("api", 0) >= 29 and s.get("stand", {}).get("geht") is True, f"KI-Programm passt zu diesem Handy: {s}")
 check(bis(lambda: "geladen" in post, 150) and post["geladen"]["f"] == "" and post["geladen"]["stand"]["da"] and not post["geladen"]["stand"]["fehler"], "Modell geladen und geprüft")
