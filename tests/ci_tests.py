@@ -231,6 +231,8 @@ TESTS: list[dict] = [
          cmd=[["node", "tests/fenster_browser_test.js"]], s=150),
     dict(name="Bedienung am Handy (jedes Fenster, jeder Reiter, alle Einstellungen: erreichbar, groß genug, nicht abgeschnitten)", on="linux",
          cmd=[["node", "tests/handy_bedienung_test.js"]], s=240),
+    dict(name="Einstellungen: alles aus der Suche ist auch beim Durchscrollen zu finden (alle Einstellungsfenster, echter Browser)", on="linux",
+         cmd=[["node", "tests/einstellungen_finden_test.js"]], s=40),
     dict(name="Am PC wie zuletzt öffnen: Funktion mit Reiter, Gruppen-Seite, freie Fenster (echter Browser)", on="linux",
          cmd=[["node", "tests/zuletzt_test.js"]], s=60),
     dict(name="Am PC wie zuletzt öffnen: Platz, Größe, Bildschirm, maximiert, Vollbild (unter Windows mit echtem Edge)",
