@@ -3742,7 +3742,7 @@ body.mobile #holo .ho-tag span{display:none}
     <h4 class="set-grp" data-scope="all">Wetter und Internet</h4>
     <section class="set-sec" data-scope="all" data-sec="wetter">
     <h3>Wetter</h3>
-    <div class="row"><label for="opt-city">Stadt (wenn kein Standort da ist)</label><input type="text" id="opt-city" placeholder="z. B. Berlin"></div>
+    <div class="row"><label for="opt-city">Stadt (wenn kein Standort da ist)</label><input type="text" id="opt-city" placeholder="Nuthetal"></div>
     <div class="row"><label for="opt-wx-forecast">Vorhersage (12 Stunden, 7 Tage)</label><input type="checkbox" class="switch" id="opt-wx-forecast"></div>
     <div class="row"><label for="opt-wx-radar">Regen-Radar</label><input type="checkbox" class="switch" id="opt-wx-radar"></div>
     <div class="row"><label for="opt-wx-warn">Unwetterwarnungen (DWD)</label><input type="checkbox" class="switch" id="opt-wx-warn"></div>
@@ -5035,7 +5035,7 @@ const DEFAULT_LAYOUT = {
   hidden: [],
   widthLeft: 300, widthRight: 400,
 };
-const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "", kiosk: false, mobile: "auto",
+const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Nuthetal", model: "", kiosk: false, mobile: "auto",
   greet: "tageszeit", boot: "auto", bootTon: "m5", sfx: true, sfxVol: 0.6, uiClick: false, wakeWord: "Jarvis", wakeSens: 1, followup: 8, stille: 6, barge: true, bargeWake: false, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
   wx: { forecast: true, radar: true, warn: true } };
 let TITLE = "Sir";
@@ -5175,7 +5175,7 @@ const GSIM = (() => {
     const p = cur(); if (!p || ghost() || typeof jpost === "undefined") return;
     if (lastPost && Math.abs(lastPost[0] - p.latitude) < 0.0005 && Math.abs(lastPost[1] - p.longitude) < 0.0005 && Date.now() - lastPost[2] < 600000) return;
     lastPost = [p.latitude, p.longitude, Date.now()];
-    jpost("/j/location", { lat: p.latitude, lon: p.longitude, label: p.label || "" }).catch(() => {});
+    jpost("/j/location", { lat: p.latitude, lon: p.longitude, label: p.label || "", sim: true }).catch(() => {});
   }
   setTimeout(() => { load(); }, 800);
   setInterval(() => { if (!document.hidden) load(); }, 30000);
@@ -5941,7 +5941,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") { openDrawer
 function syncSettingsUI() {
   $("#w-left").value = layout.widthLeft; $("#w-right").value = layout.widthRight;
   $("#opt-voice").checked = settings.voice;
-  $("#opt-autosend").checked = settings.autosend; $("#opt-geo").checked = settings.geo; $("#opt-city").value = settings.city;
+  $("#opt-autosend").checked = settings.autosend; $("#opt-geo").checked = settings.geo; $("#opt-city").value = heimStadt();
   $("#opt-kiosk").checked = !!settings.kiosk; $("#opt-mobile").value = settings.mobile || "auto";
   updateVoiceButton();
 }
@@ -5958,7 +5958,7 @@ $("#opt-mobile").onchange = e => {
 };
 $("#opt-kiosk").onchange = e => { settings.kiosk = e.target.checked; saveSettings(); if (settings.kiosk) enterFullscreen(); };
 $("#opt-geo").onchange = e => { settings.geo = e.target.checked; saveSettings(); loadWeather(); };
-$("#opt-city").onchange = e => { settings.city = e.target.value.trim(); saveSettings(); loadWeather(); };
+$("#opt-city").onchange = e => { settings.city = e.target.value.trim(); settings.cityOk = true; saveSettings(); loadWeather(); };
 $("#opt-voice-name").onchange = e => { settings.voiceName = e.target.value; saveSettings(); speak("So klinge ich jetzt, Sir."); };
 
 /* ================= Uhr ================= */
@@ -6017,15 +6017,26 @@ const WMO = { 0: ["Klar", "☀"], 1: ["Überwiegend klar", "🌤"], 2: ["Teilwei
 /* Standort: zuletzt bekannte Position merken. Nur neu orten, wenn der Browser es ohne Nachfrage erlaubt
    (Freigabe "granted") oder noch nie ein Standort bekannt war. So fragt Jarvis nicht bei jedem Start. */
 async function permState(name) { try { return (await navigator.permissions.query({ name })).state; } catch { return "unknown"; } }
+/* Nur wirklich gemessene Positionen (WLAN/GPS) zählen. Ein PC ohne WLAN wird über die Internet-Adresse geschätzt,
+   das ist oft eine andere Stadt (Genauigkeit in Kilometern). Dann gilt der Standard-Ort. */
+const ORT_GENAU = 2500, ORT_ALT = 2 * 3600e3;
+function gemessenerOrt() {
+  try { const o = JSON.parse(localStorage.getItem("jarvis.pos") || "null"); return o && o.acc > 0 && o.acc <= ORT_GENAU && Date.now() - o.t < ORT_ALT ? o : null; } catch { return null; }
+}
+/* "Berlin" war früher fest voreingestellt: zählt nur, wenn es selbst eingetragen ist */
+function heimStadt() { const c = settings.city || ""; return !c || (c === "Berlin" && !settings.cityOk) ? "Nuthetal" : c; }
 function getPosition() {
   const sp = GSIM.cur(); if (sp) return Promise.resolve(sp);   // Standort-Simulation an: das ist jetzt "GPS"
-  let last = null; try { last = JSON.parse(localStorage.getItem("jarvis.pos") || "null"); } catch {}
+  const last = gemessenerOrt(); let gefragt = false; try { gefragt = !!localStorage.getItem("jarvis.pos"); } catch {}
   const fresh = () => new Promise((res, rej) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => {
-    localStorage.setItem("jarvis.pos", JSON.stringify({ latitude: p.coords.latitude, longitude: p.coords.longitude, t: Date.now() })); res(p.coords);
+    const o = { latitude: p.coords.latitude, longitude: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() };
+    if (!(o.acc > 0 && o.acc <= ORT_GENAU)) { if (!gefragt) localStorage.setItem("jarvis.pos", JSON.stringify(o)); last ? res(last) : rej(new Error("zu ungenau")); return; }
+    localStorage.setItem("jarvis.pos", JSON.stringify(o)); res(o);
   }, e => last ? res(last) : rej(e), { timeout: 10000, maximumAge: 1800000 }) : (last ? res(last) : rej()));
-  return permState("geolocation").then(st => (st === "granted" || !last) && st !== "denied" ? fresh() : (last ? last : Promise.reject()));
+  return permState("geolocation").then(st => (st === "granted" || !gefragt || window.JarvisApp) && st !== "denied" ? fresh() : (last ? last : Promise.reject()));
 }
 async function geocodeCity(name) {
+  if (/^nuthetal$/i.test(name.trim())) return { latitude: 52.35, longitude: 13.1, label: "Nuthetal" };   // wie HEIM im Server
   const j = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=de&name=${encodeURIComponent(name)}`)).json();
   if (!j.results || !j.results.length) throw new Error("Stadt nicht gefunden");
   return { latitude: j.results[0].latitude, longitude: j.results[0].longitude, label: j.results[0].name + (j.results[0].country_code ? ", " + j.results[0].country_code : "") };
@@ -6040,11 +6051,11 @@ async function loadWeather() {
   let pos = null, label = "";
   try {
     const sp = GSIM.cur();
-    if (sp) { pos = { latitude: sp.latitude, longitude: sp.longitude }; label = sp.label || await reverseName(sp.latitude, sp.longitude); }
-    else if (settings.geo) { const c = await getPosition(); pos = { latitude: c.latitude, longitude: c.longitude }; label = await reverseName(c.latitude, c.longitude); }
+    if (sp) { pos = { latitude: sp.latitude, longitude: sp.longitude, sim: true }; label = sp.label || await reverseName(sp.latitude, sp.longitude); }
+    else if (settings.geo) { const c = await getPosition(); pos = { latitude: c.latitude, longitude: c.longitude, acc: c.acc }; label = await reverseName(c.latitude, c.longitude); }
   } catch {}
   try {
-    if (!pos) { const g = await geocodeCity(settings.city || "Berlin"); pos = g; label = g.label + (settings.geo ? " (Ortung aus)" : ""); }
+    if (!pos) { const g = await geocodeCity(heimStadt()); pos = g; label = g.label; }
     /* Eigener WeatherNow-Server zuerst (echte DWD-Messwerte + Regen-Vorhersage), sonst Open-Meteo */
     let c = null, desc = "–", icon = "·", nowcast = "", wnData = null;
     try {
@@ -12503,7 +12514,12 @@ function renderWN(d) {
 async function loadWeatherExtra(pos, label) {
   lastPos = pos;
   const loc = JSON.stringify({ lat: +pos.latitude.toFixed(3), lon: +pos.longitude.toFixed(3) });
-  if (localStorage.getItem("jarvis.lastLoc") !== loc) { localStorage.setItem("jarvis.lastLoc", loc); jpost("/j/location", { lat: pos.latitude, lon: pos.longitude, label }).catch(() => {}); }
+  /* Nur gemessene Orte melden, der Standard-Ort gilt am Server von selbst. Stündlich wieder, sonst hält er ihn für alt */
+  let war = null; try { war = JSON.parse(localStorage.getItem("jarvis.lastLoc") || "null"); } catch {}
+  if ((pos.acc || pos.sim) && (!war || war.loc !== loc || !(Date.now() - war.t < 3600e3))) {
+    localStorage.setItem("jarvis.lastLoc", JSON.stringify({ loc, t: Date.now() }));
+    jpost("/j/location", { lat: pos.latitude, lon: pos.longitude, label, acc: pos.acc || 0, sim: !!pos.sim }).catch(() => {});
+  }
   const wx = settings.wx || {};
   try {
     if (wx.forecast !== false) {
@@ -28135,7 +28151,7 @@ const RUND = (() => {
   function wlans(g, i) {
     if (!(g.stufe >= 3)) return g.online ? `<details><summary>WLANs</summary>${GK.mut("Mehrere WLANs merken kann das Display mit der neuen Firmware. Bitte erst aktualisieren.")}</details>` : "";
     const n = g.netze || [], aus = g.online ? "" : "disabled";
-    return `<details><summary>WLANs (${n.length} gemerkt)</summary>${n.map(s => `<div class="wn-row"><span class="rund-netz">${E(s)}${s === g.wlan_an && g.online ? " · verbunden" : ""}</span>${GK.btn("Vergessen", "rund-netzweg", { ...i, s }, "", n.length < 2 ? "disabled" : aus)}</div>`).join("")}
+    return `<details><summary>WLANs (${n.length} gemerkt)</summary>${g.ort ? `<p>Ort aus den WLANs ringsum: ${E(g.ort)}</p>` : ""}${n.map(s => `<div class="wn-row"><span class="rund-netz">${E(s)}${s === g.wlan_an && g.online ? " · verbunden" : ""}</span>${GK.btn("Vergessen", "rund-netzweg", { ...i, s }, "", n.length < 2 ? "disabled" : aus)}</div>`).join("")}
       <div class="wn-row"><input type="text" id="rund-nn-${E(g.id)}" placeholder="WLAN-Name" maxlength="32" autocomplete="off" aria-label="Name des neuen WLANs"><input type="password" id="rund-np-${E(g.id)}" placeholder="Passwort" maxlength="63" autocomplete="new-password" aria-label="Passwort des neuen WLANs"></div>
       <div class="gk-row">${GK.btn("WLAN hinzufügen", "rund-netzneu", i, "", aus)}${GK.btn("Am Display öffnen", "rund-tun", { ...i, t: "wlan_zeigen" }, "", aus)}</div>
       ${GK.mut("Bis zu 8 WLANs. Das Display nimmt das stärkste, das gerade da ist (nur 2,4 GHz).")}</details>`;
@@ -29985,7 +30001,8 @@ const SPOTFACE = (() => {
     if (typeof VISI !== "undefined") VISI.slots(el());
   }
   async function fetchData() {
-    try { F.data = await (await fetch("/j/spot/face?geraet=" + geraet(), { cache: "no-store" })).json(); F.fetchT = Date.now(); } catch {}
+    const o = gemessenerOrt();
+    try { F.data = await (await fetch("/j/spot/face?geraet=" + geraet() + (o ? `&lat=${o.latitude}&lon=${o.longitude}` : ""), { cache: "no-store" })).json(); F.fetchT = Date.now(); } catch {}
     draw();
   }
   /** kurz = Jarvis verdeckt die Uhr nur für ein Gespräch: danach kommt sie wieder. Sonst wechselt nichts von selbst (Sven 30.12.). */
@@ -32699,7 +32716,7 @@ const SHARED = (() => {
       }
       if (!changed) return;
       saveSettings();
-      try { syncP1Settings(); } catch {} const c = $("#opt-city"); if (c) c.value = settings.city || "";
+      try { syncP1Settings(); } catch {} const c = $("#opt-city"); if (c) c.value = heimStadt();
       try { if (wake) buildWakeMatcher(); } catch {}
       try { if (wx) loadWeather(); } catch {}
       try { if (voice) { applyFx(); renderLab(); renderPiperVoices(); } } catch {}

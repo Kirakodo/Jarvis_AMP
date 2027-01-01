@@ -249,7 +249,7 @@ async def assist(text, hist, dev="", ua="", wer=""):
     return {"text": "**Es** ist sonnig 🌞", "say": "", "confirm": None}
 
 
-async def wetter():
+async def wetter(loc=None):
     return {"temp": 3, "feel": -1, "desc": "Regen", "icon": "🌦", "max": 5, "min": -2, "rain": 70, "wind": 18, "hum": 88, "place": "Test"}
 
 
@@ -1131,6 +1131,44 @@ with TestClient(h.app) as c:
     e = seite(c.get(T3, headers=K2).json(), "aufgaben")
     t = tipp3(e["hoch"])
     check(e["hoch"] == "x:v:aufgaben" and seite(t, "aufgaben")["v"] != e["v"] and g.arg_von("aufgaben") == "1" and not g.offen, "Feste Seite blättert")
+
+    # Ort: Nuthetal, außer die WLANs ringsum sagen etwas anderes. Der Ort vom Handy gilt hier nicht.
+    h._kv_set("location", {"lat": 53.55, "lon": 9.99, "label": "Hamburg", "t": time.time()})
+    netz = {"antwort": {"location": {"lat": 48.137, "lng": 11.575}, "accuracy": 40}, "gefragt": []}
+
+    class Beacon:
+        def __init__(self, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def post(self, url, json=None):
+            netz["gefragt"].append(json)
+            return types.SimpleNamespace(status_code=200 if netz["antwort"] else 404, json=lambda: netz["antwort"])
+
+    async def platz(lat, lon):
+        return "München, Deutschland"
+
+    async def wetter_da(loc=None):
+        return {**await wetter(), "place": (loc or h._standort())["label"]}
+    echt = h.httpx.AsyncClient, h._geo_place, h._widget_weather
+    h.httpx.AsyncClient, h._geo_place, h._widget_weather = Beacon, platz, wetter_da
+
+    def funk(ende, **antwort):
+        netz["antwort"] = antwort
+        lauf(g.ereignis("funk", "", 0, {"text": f"a0b1c2d3e4{ende},-50,6;a4b1c2d3e5{ende},-60,11;a2b1c2d3e6{ende},-40,1;kaputt"}))
+        return g.hier(lauf(h._rund().daten(True)))["wetter"]["place"]
+    beruehrt = g.beruehrt
+    check(g.hier(lauf(h._rund().daten(True)))["wetter"]["place"] == "Nuthetal", "Wetter am Display: Nuthetal, nicht der Ort vom Handy")
+    fern = {"location": {"lat": 48.137, "lng": 11.575}}
+    check(funk("01", **fern, accuracy=40).startswith("München") and g.bericht()["ort"].startswith("München") and g.beruehrt == beruehrt, "Ort aus den WLANs ringsum")
+    check(len(netz["gefragt"][0]["wifiAccessPoints"]) == 2 and netz["gefragt"][0]["fallbacks"]["ipf"] is False, "Gefragt wird nur mit festen Routern, nie nach der Internet-Adresse")
+    check(funk("02", **fern, accuracy=30000) == "Nuthetal", "Zu ungenau: Nuthetal")
+    funk("01", **fern, accuracy=40)
+    check(funk("03", **fern, accuracy=40, fallback="ipf") == "Nuthetal", "Aus der Internet-Adresse geschätzt: Nuthetal")
+    funk("01", **fern, accuracy=40)
+    check(funk("04") == "Nuthetal" and not g.g["ort"], "WLANs unbekannt: wieder Nuthetal")
+    check(funk("05", location={"lat": 52.36, "lng": 13.11}, accuracy=30) == "Nuthetal", "Zu Hause: Nuthetal")
+    h.httpx.AsyncClient, h._geo_place, h._widget_weather = echt
+    h._rund().vergessen()
 
     # Tastatur am Gerät
     check(any(f[4] == "tipp:aufgaben:Neue Aufgabe" for f in e["f"]), "Knopf + Neu")

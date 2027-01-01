@@ -114,11 +114,11 @@ async def main():
     check(r and r.get("handled") and "eingerichtet" in r["say"] and "Sven" in r["say"], f"Einrichtung per Chat: {r and r.get('say')}")
     check(h._secrets_load().get("rb_token") == TOKEN, "Token gespeichert")
 
-    # Suche ohne Standort: kein lat/lon
+    # Suche ohne gemeldeten Standort: rund um den Standard-Ort
     anfragen.clear()
     r = await h.phase2_intent("Wo gibt es Shishakohle?", dev)
-    check("lat" not in anfragen[-1][2], "ohne Standort keine Koordinaten")
-    h._kv_set("location", {"lat": 52.52, "lon": 13.405, "label": "Berlin"})
+    check("52.35" in str(anfragen[-1][2].get("lat")), "ohne Standort: Standard-Ort Nuthetal")
+    h._kv_set("location", {"lat": 52.52, "lon": 13.405, "label": "Berlin", "t": h.time.time()})
     r = await h.phase2_intent("Wo bekomme ich hier Shishakohle", dev)
     say = (r or {}).get("say", "")
     check("OBI" in say and "2 Leute" in say and "4,99" in say, f"bestätigter Laden zuerst: {say}")
