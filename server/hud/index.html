@@ -785,6 +785,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .set-tabs button small { font: 500 10.5px var(--mono); opacity: .8; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .set-tabs button.on { background: rgba(var(--acc-rgb),.15); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
   .set-tools.searching .set-tabs { opacity: .45; }
+  .drawer .set-bereich { margin: 14px 2px 2px; font-size: 16px; color: var(--text); }
+  .drawer .set-bereich[data-scope=all] { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line-strong); }
+  .drawer .set-bereich[hidden] { display: none; }
+  .drawer[aria-label='Einstellungen'] .drawer-body { position: relative; }   /* hält die unsichtbaren Vorlese-Texte in der Liste, sonst schiebt ein Sprung den Kopf mit der Suche weg */
   :is(.drawer,.dlg,.lab,.ds) .set-sec { border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; padding: 0 12px; background: rgba(255,255,255,.015); }
   :is(.drawer,.dlg,.lab,.ds) .set-sec > h3 { margin: 0 -12px; padding: 12px; cursor: pointer; display: flex; align-items: center; gap: 8px; user-select: none; color: var(--text); font-size: 12.5px; }
   :is(.drawer,.dlg,.lab,.ds) .set-sec > h3::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; }
@@ -834,6 +838,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .set-x .set-hit, .set-x .set-hit label { color: var(--accent); }
   .lab .lab-col > .set-sec > h3, .ds .set-sec > h3 { font-size: 12px; }
   .ds.set-searching [data-dspane] { display: block !important; }
+  .ds.set-searching [data-dspane].set-leer { display: none !important; }
+  .ds-wo { display: none; } .ds.set-searching .ds-wo { display: block; margin: 14px 0 6px; }
   .ds.set-searching .ds-tabs { opacity: .45; }
   body.mobile #conn-dlg, body.mobile #as-dlg { left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; }
   body.mobile #conn-dlg .drawer-head, body.mobile #as-dlg .drawer-head, body.mobile #lab .drawer-head { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
@@ -1894,7 +1900,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body.mobile .mic-ctl .mc-s input { width: 64px; }
   /* Einstellungen aufgeräumt (21.12.): kurze Titel, Erklärung darunter, Vorsilben nur für die Suche, Mikrofon-Feinwerte nur bei „Eigene Einstellung“ */
   .set-sec .mic-pre { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .drawer:not(.set-searching) .set-sec .mic-grp:not([data-p="eigen"]) .mic-fine { display: none; }
+  .drawer:not(.set-searching) .set-sec:not(.mic-alle) .mic-grp:not([data-p="eigen"]) .mic-fine { display: none; }
   .set-sec .mic-grp { border-left: 2px solid var(--line); padding-left: 10px; margin: 4px 0 8px; }
   .set-sec p.set-intro { margin: -4px 0 8px; }
   .set-sec .row label small { display: block; font-size: .82em; opacity: .62; margin-top: 2px; line-height: 1.35; font-weight: normal; }
@@ -3102,9 +3108,8 @@ body.mobile #holo .ho-tag span{display:none}
   </div>
   <div class="drawer-body">
     <p class="set-empty hint" hidden>Nichts gefunden. Du kannst Jarvis auch fragen, z. B. „Stell die Lautstärke auf 50 Prozent“.</p>
+    <h2 class="set-bereich" data-scope="dev">Dieses Gerät</h2>
     <p class="hint set-scope-hint" data-scope="dev">Gilt nur auf diesem Gerät. Jedes Handy, Tablet und jeder PC hat hier eigene Werte.</p>
-    <p class="hint set-scope-hint" data-scope="all">Gilt für alle Geräte gleich und liegt auf dem Server. Änderst du hier etwas, übernehmen es alle anderen Geräte von selbst.</p>
-    <button class="wide-btn set-zd-btn" data-scope="all" data-act="conn-open"><svg class="i"><use href="#i-plug"/></svg> Zugangsdaten (Adressen, Schlüssel, Passwörter)…</button>
 
     <!-- ======== Dieses Gerät ======== -->
     <section class="set-sec" data-scope="dev" data-sec="geraet">
@@ -3146,6 +3151,7 @@ body.mobile #holo .ho-tag span{display:none}
     <p class="hint">Training: Jarvis hört, wie er auf diesem Gerät dein „Jarvis“ versteht, und lernt die Varianten. Reagiert er fälschlich, sag „Fehlalarm“ oder tippe auf „Das war kein Jarvis“ unter dem Kern. Hören mehrere Geräte das Wachwort, antwortet nur das, das dich am lautesten und deutlichsten hört.</p>
     <h4 class="set-sub">Empfindlichkeit je Nutzung</h4>
     <p class="hint">Für jede Nutzung einzeln. „Leise sprechen“ und „Vortrag“ lassen Jarvis auch leise oder entfernte Sprache verstehen. Geht auch per Sprache: „Mikrofon empfindlicher“, „Vortragsmodus“, „Mikrofon für Meeting auf leise“, „Empfindlichkeit für Zuhören auf 3“. Beim Zuhören und im Meeting auch direkt in der Leiste oben. Die Empfindlichkeit fürs Wachwort steht unter Wachwort-Erkennung.</p>
+    <button type="button" class="wide-btn" aria-expanded="false" onclick="const an = this.closest('.set-sec').classList.toggle('mic-alle'); this.textContent = an ? 'Feinwerte ausblenden' : 'Feinwerte zeigen'; this.setAttribute('aria-expanded', an)">Feinwerte zeigen</button>
     <div class="mic-grp" data-use="wake">
     <div class="row"><label for="opt-mic-wake-p">Wachwort und Sprachbefehle<span class="mic-pre">: Profil</span></label><select id="opt-mic-wake-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
     <div class="row mic-fine"><label for="opt-mic-wake-g"><span class="mic-pre">Wachwort und Sprachbefehle: </span>Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-wake-g" min="1" max="8" step="1"></div>
@@ -3230,6 +3236,9 @@ body.mobile #holo .ho-tag span{display:none}
     </section>
 
     <!-- ======== Alle Geräte (Server) ======== -->
+    <h2 class="set-bereich" data-scope="all">Alle Geräte</h2>
+    <p class="hint set-scope-hint" data-scope="all">Gilt für alle Geräte gleich und liegt auf dem Server. Änderst du hier etwas, übernehmen es alle anderen Geräte von selbst.</p>
+    <button class="wide-btn set-zd-btn" data-scope="all" data-act="conn-open"><svg class="i"><use href="#i-plug"/></svg> Zugangsdaten (Adressen, Schlüssel, Passwörter)…</button>
     <h4 class="set-grp" data-scope="all">KI und Gedächtnis</h4>
     <section class="set-sec" data-scope="all" data-sec="ki">
     <h3>KI</h3>
@@ -32575,16 +32584,25 @@ const UPDALL = (() => {
 { const _cl3 = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl3(c); if (c && c.update_all) UPDALL.start(); }; }
 { const _ti = tryIntent; tryIntent = async function (text, full) { const j = await _ti(text, true); if (j && j.update_all) UPDALL.start(); return full ? j : (j ? (j.say || "Erledigt.") : null); }; }
 /* ================= Einstellungen aufgeräumt =================
-   Reiter „Dieses Gerät“ (gilt nur hier, data/devices/<id>.json) und „Alle Geräte“ (Server),
-   aufklappbare Abschnitte und eine Suche über alles. Werte unter „Alle Geräte“, die bisher je Gerät lagen
+   Bereiche „Dieses Gerät“ (gilt nur hier, data/devices/<id>.json) und „Alle Geräte“ (Server) untereinander,
+   die Reiter oben springen hin, aufklappbare Abschnitte und eine Suche über alles. Werte unter „Alle Geräte“, die bisher je Gerät lagen
    (Wachwort, Begrüßung, Ruhezeit, Wetter …), gleichen sich über /j/hud/shared auf allen Geräten ab. */
 const SETUI = (() => {
   const dw = document.querySelector(".drawer[aria-label='Einstellungen']"); if (!dw) return null;
   const body = dw.querySelector(".drawer-body"), q = dw.querySelector(".set-q"), qx = dw.querySelector(".set-q-x"), tools = dw.querySelector(".set-tools");
   const secs = [...dw.querySelectorAll(".set-sec")];
-  const OPEN_KEY = "jarvis.setOpen", TAB_KEY = "jarvis.setTab";
+  const OPEN_KEY = "jarvis.setOpen";
   let open = new Set(); try { open = new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || "[]")); } catch {}
-  let tab = localStorage.getItem(TAB_KEY) === "all" ? "all" : "dev";
+  let tab = "dev";   // welcher Bereich gerade zu sehen ist
+  /* Alles steht in einer Liste, damit man beim Durchscrollen dasselbe findet wie mit der Suche. Die Reiter springen nur zum Bereich. */
+  const kopf = t => dw.querySelector(`.set-bereich[data-scope="${t}"]`);
+  const abstand = el => el.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  function reiter() { dw.querySelectorAll("[data-settab]").forEach(b => { b.classList.toggle("on", b.dataset.settab === tab); b.setAttribute("aria-selected", b.dataset.settab === tab); }); }
+  function springe(t) { body.scrollTop = t === "dev" ? 0 : body.scrollTop + abstand(kopf(t)); tab = t; reiter(); }
+  body.addEventListener("scroll", () => {
+    if (q.value.trim() || !body.clientHeight) return;
+    const t = abstand(kopf("all")) < body.clientHeight / 3 ? "all" : "dev"; if (t !== tab) { tab = t; reiter(); }
+  }, { passive: true });
   const norm = t => String(t || "").toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/\s+/g, " ");
   const textOf = el => {
     let t = el.textContent || "";
@@ -32600,14 +32618,13 @@ const SETUI = (() => {
     const query = norm(q.value.trim()), words = query.split(" ").filter(Boolean);
     tools.classList.toggle("searching", !!words.length); qx.hidden = !words.length;
     dw.classList.toggle("set-searching", !!words.length);
-    dw.querySelectorAll("[data-settab]").forEach(b => { b.classList.toggle("on", b.dataset.settab === tab); b.setAttribute("aria-selected", b.dataset.settab === tab); });
-    dw.querySelectorAll(".set-scope-hint").forEach(p => p.hidden = !!words.length || p.dataset.scope !== tab);
-    dw.querySelectorAll(".set-grp, .set-zd-btn").forEach(g => g.hidden = !!words.length || g.dataset.scope !== tab);
+    reiter();
+    dw.querySelectorAll(".set-scope-hint, .set-zd-btn").forEach(p => p.hidden = !!words.length);
     let hits = 0;
     for (const sec of secs) {
       const kids = [...sec.children].filter(c => c.tagName !== "H3");
       kids.forEach(c => c.classList.remove("set-miss", "set-hit"));
-      if (!words.length) { sec.hidden = sec.dataset.scope !== tab; sec.classList.toggle("open", open.has(sec.dataset.sec)); continue; }
+      if (!words.length) { sec.hidden = false; sec.classList.toggle("open", open.has(sec.dataset.sec)); continue; }
       const head = norm(sec.querySelector("h3").textContent), all = head + " " + textOf(sec);
       const ok = words.every(w => all.includes(w));
       sec.hidden = !ok; if (!ok) continue;
@@ -32618,21 +32635,28 @@ const SETUI = (() => {
       if (match.length) kids.forEach(c => { if (match.includes(c)) c.classList.add("set-hit"); else if (!c.classList.contains("upd-box")) c.classList.add("set-miss"); });
     }
     dw.querySelector(".set-empty").hidden = !words.length || !!hits;
+    /* Überschriften bleiben über jedem Treffer stehen: So sieht man, wo er in der Liste steht */
+    let grp = null, ber = null;
+    for (const el of dw.querySelectorAll(".set-bereich, .set-grp, .set-sec")) {
+      if (el.classList.contains("set-bereich")) { ber = el; grp = null; el.hidden = !!words.length; }
+      else if (el.classList.contains("set-grp")) { grp = el; el.hidden = !!words.length; }
+      else if (!el.hidden) { if (ber) ber.hidden = false; if (grp) grp.hidden = false; }
+    }
     const n = dw.querySelector(".set-devname"); if (n) n.textContent = (typeof settings !== "undefined" && settings.deviceName) || (DEVICE_ID.startsWith("handy-") ? "dieses Handy" : "dieser PC");
   }
   dw.addEventListener("click", e => {
     const t = e.target.closest("[data-settab]");
-    if (t) { tab = t.dataset.settab; localStorage.setItem(TAB_KEY, tab); if (q.value) q.value = ""; render(); body.scrollTop = 0; return; }
+    if (t) { if (q.value) { q.value = ""; render(); } springe(t.dataset.settab); return; }
     const h = e.target.closest(".set-sec > h3");
     if (h && !q.value.trim()) { const sec = h.parentElement; setOpen(sec, !sec.classList.contains("open")); }
   });
   q.addEventListener("input", render);
   q.addEventListener("keydown", e => { if (e.key === "Escape" && q.value) { e.stopPropagation(); q.value = ""; render(); } });
   qx.onclick = () => { q.value = ""; render(); q.focus(); };
-  /* Zu einer Überschrift springen (Kachel groß → Einstellungen): richtigen Reiter wählen und aufklappen */
-  function reveal(h3, tabOnly) {
+  /* Zu einer Überschrift springen (Kachel groß → Einstellungen): aufklappen und hinscrollen */
+  function reveal(h3) {
     const sec = h3 && h3.closest(".set-sec"); if (!sec) return;
-    q.value = ""; tab = sec.dataset.scope; localStorage.setItem(TAB_KEY, tab); if (!tabOnly) setOpen(sec, true); render();
+    q.value = ""; tab = sec.dataset.scope; setOpen(sec, true); render(); body.scrollTop += abstand(sec);
   }
   /* Nur beim Öffnen (zu -> auf) Suche leeren, Gerätename aktuell. Andere Body-Klassen (z. B. hide-cursor) ändern sich
      ständig, während man tippt; früher wurde die Suche dabei jedes Mal geleert. */
@@ -32745,7 +32769,7 @@ const SETX = (() => {
     const boxes = () => (o.boxes || []).flatMap(sel => [...root.querySelectorAll(sel)]);
     function build() { for (const b of boxes()) secs.push(...wrap(b, o.key, o.groups)); if (open === null) open = o.openAll ? secs.map(s => s.dataset.sec) : []; }
     build();
-    const firstBox = boxes()[0] || root.querySelector(o.flat || "*:last-child"); if (firstBox) firstBox.prepend(empty);
+    const firstBox = boxes()[0] || root.querySelector(o.flat || "*:last-child"); if (firstBox) (o.panes ? root.querySelector(".ds-body") : firstBox).prepend(empty);
     const save = () => localStorage.setItem(KEY, JSON.stringify(open));
     function filterFlat(box, words) {
       let any = false;
@@ -32780,7 +32804,22 @@ const SETX = (() => {
         if (!words.length) f.querySelectorAll(".set-miss, .set-hit").forEach(c => c.classList.remove("set-miss", "set-hit"));
         else if (filterFlat(f, words)) hits++;
       }
+      if (o.panes && !reiterZeigen(words.length)) hits = 0;
       empty.hidden = !words.length || !!hits;
+    }
+    /* Fenster mit Reitern: Über den Treffern steht, in welchem Reiter sie liegen. Antippen öffnet ihn. */
+    function reiterZeigen(sucht) {
+      const tab0 = root.querySelector("[data-dstab]"); let treffer = false;
+      for (const p of root.querySelectorAll("[data-dspane]")) {
+        const tab = root.querySelector(`[data-dstab="${p.dataset.dspane}"]`); let wo = p.querySelector(":scope > .ds-wo");
+        if (tab && !wo) { wo = document.createElement("button"); wo.type = "button"; wo.className = "wide-btn ds-wo"; wo.onclick = () => { q.value = ""; render(); tab.click(); }; p.prepend(wo); }
+        if (tab) wo.textContent = `Reiter „${tab.textContent.trim()}“ öffnen`;
+        p.classList.remove("set-leer");
+        const da = secs.some(s => !s.hidden && p.contains(s)) || [...p.querySelectorAll(o.flat)].some(f => [...f.querySelectorAll(".set-hit")].some(h => h.checkVisibility() && (h.innerText.trim() || h.matches("input, select"))));
+        const hier = !tab === !!tab0.closest("nav").hidden;   // anderes Gerät gewählt: nur dessen Einstellungen, sonst nur die eigenen
+        p.classList.toggle("set-leer", !!sucht && !(hier && da)); if (hier && da) treffer = true;
+      }
+      return treffer;
     }
     root.addEventListener("click", e => {
       const h = e.target.closest(".set-sec > h3"); if (!h || !root.contains(h) || q.value.trim()) return;
@@ -32797,7 +32836,7 @@ const SETX = (() => {
   function setupAll() {
     enhance(document.getElementById("conn-dlg"), { key: "zd", head: ".drawer-head", boxes: [".dlg-body"], groups: true, ph: "Dienst suchen …" });
     enhance(document.getElementById("lab"), { key: "lab", head: ".drawer-head", boxes: [".lab-col"], openAll: true, ph: "Stimme, Regler oder Klang suchen …" });
-    enhance(document.getElementById("ds"), { key: "ds", head: ".ds-head", boxes: ["[data-dspane='look']", "[data-dspane='presets']", "#ds-add-main"], openAll: true, flat: "#ds-tiles", ph: "Im Designer suchen …" });
+    enhance(document.getElementById("ds"), { key: "ds", head: ".ds-head", boxes: ["[data-dspane='look']", "[data-dspane='presets']", "#ds-add-main"], openAll: true, flat: "#ds-tiles, #ds-bar, #ds-visi, #ds-fremd, #ds-dev", panes: true, ph: "Im Designer suchen …" });
     enhance(document.getElementById("as-dlg"), { key: "as", head: ".drawer-head", flat: "#as-body", ph: "Werkzeug oder Einstellung suchen …" });
   }
   setupAll();
