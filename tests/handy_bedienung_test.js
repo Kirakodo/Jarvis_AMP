@@ -169,6 +169,12 @@ function reiter(i) {
     for (const b of ["dev", "all"]) if (!NUR.length || NUR.includes("settings")) arbeit.push(["Einstellungen " + b, s => einstellungen(s, b)]);
     if (!NUR.length || NUR.includes("haupt")) arbeit.unshift(["Hauptansichten", async s => { for (const t of ["core", "tiles", "chat"]) { await zu(s); await s.js(t => { setMobileTab(t); }, t); await warte(800); await pruefe(s, "Hauptansicht " + t); }
       await s.js(() => { setMobileTab("more"); }); await warte(500); await pruefe(s, "Menü Mehr"); }]);
+    // Antwortet der Server langsam, darf die Monitorwand nicht nachträglich über der nächsten Funktion aufgehen
+    if (!NUR.length || NUR.includes("wall")) arbeit.push(["Monitorwand, langsamer Server", async s => { await zu(s);
+      await s.js(() => { const f = window.fetch; window.fetch = async (u, ...a) => { if (String(u).startsWith("/j/sim")) await new Promise(r => setTimeout(r, 1500)); return f(u, ...a); }; window._f0 = f; runAct("wall"); });
+      await warte(300); await s.js(() => { runAct("assist"); }); await warte(2800);
+      const offen = await s.js(() => !document.getElementById("wall-bar").hidden); await s.js(() => { window.fetch = window._f0; }); await zu(s);
+      if (offen) funde.push({ wo: "Monitorwand", art: "zu spät auf", was: "liegt über der nächsten Funktion", in: "#wall-bar", mehr: "" }); }]);
     const arbeiter = async (s) => { for (;;) { const w = arbeit.shift(); if (!w) return; let uhr; const t0 = Date.now();
       try { await Promise.race([w[1](s), new Promise((_, j) => { uhr = setTimeout(() => j(new Error("hängt länger als 2 Min.")), 120000); })]); } catch (e) { funde.push({ wo: w[0], art: "Fehler im Test", was: String(e.message || e).slice(0, 200), in: "", mehr: "" }); s = await seite(); }
       clearTimeout(uhr); if (process.env.ZEIT) console.log(`${((Date.now() - t0) / 1000).toFixed(0)} s ${w[0]}`); } };

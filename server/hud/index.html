@@ -39584,14 +39584,17 @@ const VIEWS = (() => {
   /* Menü/Leiste öffnet eine Funktion: letzten Stand wieder herstellen */
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-mact]"); if (!b || typeof ACTS === "undefined") return;
+    wallNr++;
     const a = ACTS.find(a => a.m === b.dataset.mact), f = a && FE(a.id); if (f && !isOpenF(f) && !want.has(f.id)) restoreSoon(f.id);
   }, true);
   /** Menü "Monitorwand": abgelegte Wand zurückholen, sonst Kameras + laufende Sims, sonst leere Wand mit "Hinzufügen" */
+  let wallNr = 0;   // zählt hoch, sobald etwas anderes geöffnet wird: eine noch ladende Wand geht dann nicht mehr auf
   async function wallMenu() {
-    const ws = WALL.wins();
+    const nr = ++wallNr, ws = WALL.wins();
     if (ws.length) { ws.forEach(W => SHOW.restore(W.id)); bar(); return; }
     try { await EXTCAM.load(); } catch {}
     const sd = await simList(), run = (sd.sims || []).filter(s => !/fertig|gestoppt|beendet/.test(String(s.status || "")));
+    if (nr !== wallNr) return;
     if ((EXTCAM.list || []).length || run.length) return WALL.open();
     EMPTY = true; bar(); popEl.dataset.k = "add"; popEl.hidden = false; await popAdd();
   }
@@ -39599,10 +39602,11 @@ const VIEWS = (() => {
   document.addEventListener("click", e => { const b = e.target.closest('[data-mact="wall"]'); if (b) { e.preventDefault(); e.stopPropagation(); wallMenu(); } }, true);
   document.addEventListener("click", e => {
     if (!mob() || !e.target.closest("#m-nav [data-mtab], #m-nav [data-mact=mem]")) return;
+    wallNr++;
     const ws = WALL.wins().filter(W => !W.min); if (!ws.length && !EMPTY) return;
     EMPTY = false; ws.forEach(W => SHOW.minimize(W.id)); if (popEl) popEl.hidden = true; addRecent("wall"); bar();
   }, true);
-  { const _ra = runAct; runAct = function (id) { const f = FE(id); if (f && !isOpenF(f) && !want.has(id)) restoreSoon(id); return _ra.apply(this, arguments); }; }
+  { const _ra = runAct; runAct = function (id) { wallNr++; const f = FE(id); if (f && !isOpenF(f) && !want.has(id)) restoreSoon(id); return _ra.apply(this, arguments); }; }
 
   /* ---------- Funktion als Anzeige-Fenster (PC frei, Monitorwand) ---------- */
   const winOf = id => SHOW.list().find(W => W.data.type === "fn" && W.data.fn === id);
