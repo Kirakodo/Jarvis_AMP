@@ -153129,6 +153129,1146 @@ async def _gk_start():
     asyncio.create_task(lauf())
 
 
+# =====================================================================
+# Alexa-Befehle (Sven 01.01.: „über Alexa Befehle geben wie Lockdown, Silvester, Abriegelung, alles einstellbar … lass mich auch eigene erstellen“).
+# Ein Befehl = Name + Schritte + Ende. Die HA-Integration holt die Liste (GET /j/alexa/szenen) und macht aus jedem Befehl eine Szene,
+# Szenen sieht Alexa: „Alexa, aktiviere Lockdown“. Den Ablauf führt der Server, dieselben Befehle gehen auch bei Jarvis per Sprache und im Fenster.
+#   - Sicher: Alexa erkennt keine Stimme, sie hört auch durchs offene Fenster. Was etwas öffnet (Schloss, Tor, Alarmanlage aus), und jedes
+#     Beenden, das nicht freigegeben ist, braucht deshalb einen Druck auf „Ja“ am Handy. Lockdown aufheben behält seinen Stimm-Schlüssel.
+#   - „Alles wie vorher“: Vor dem ersten Schritt merkt sich Jarvis die Zustände und stellt sie beim Beenden wieder her. Schlösser und Tore nie auf.
+# kv: alexa_befehle (Liste), alexa_laeuft {id: Stand}, alexa_log, alexa_weg (Gelöschtes), alexa_auto {id: Tag}, alexa_ha (Szenen in HA)
+# =====================================================================
+PUSH_KINDS.setdefault("alexa", "Alexa-Befehle (Ergebnis, Rückfragen)")
+PLAIN_FIELDS |= {"push_k_alexa"}
+_ALX_URL = "/j/alexa/fenster"
+_ALX_JA_S = 600           # so lange gilt der Ja-Knopf am Handy
+_ALX_TAKT = 20.0
+_ALX_SEK = 1.0            # Lichtshow: nie schneller (Blitzlicht kann Anfälle auslösen)
+_alx_jobs: dict[str, asyncio.Task] = {}
+_alx_neben: set = set()
+_alx_kette: contextvars.ContextVar[tuple] = contextvars.ContextVar("jarvis_alx_kette", default=())
+
+# tun -> (Name, {Bereich: HA-Dienst}, Feld für den Wert, nötiger Wert)
+ALX_TUN = {
+    "an": ("einschalten", {**{d: f"{d}/turn_on" for d in ("light", "switch", "fan", "input_boolean", "siren", "humidifier", "automation", "media_player", "climate")}}, ""),
+    "aus": ("ausschalten", {**{d: f"{d}/turn_off" for d in ("light", "switch", "fan", "input_boolean", "siren", "humidifier", "automation", "media_player", "climate")}}, ""),
+    "zu": ("schließen", {"cover": "cover/close_cover", "valve": "valve/close_valve"}, ""),
+    "auf": ("öffnen", {"cover": "cover/open_cover", "valve": "valve/open_valve"}, ""),
+    "position": ("auf Position fahren (0 = zu, 100 = offen)", {"cover": "cover/set_cover_position"}, "position"),
+    "abschliessen": ("abschließen", {"lock": "lock/lock"}, ""),
+    "aufschliessen": ("aufschließen", {"lock": "lock/unlock"}, ""),
+    "temperatur": ("Temperatur stellen", {"climate": "climate/set_temperature"}, "temperature"),
+    "lautstaerke": ("Lautstärke stellen (Prozent)", {"media_player": "media_player/volume_set"}, "volume_level"),
+    "play": ("abspielen", {"media_player": "media_player/media_play"}, ""),
+    "pause": ("anhalten", {"media_player": "media_player/media_pause", "vacuum": "vacuum/pause"}, ""),
+    "start": ("starten", {"scene": "scene/turn_on", "script": "script/turn_on", "button": "button/press", "input_button": "input_button/press",
+                          "vacuum": "vacuum/start", "automation": "automation/trigger"}, ""),
+    "zurueck": ("zur Station schicken", {"vacuum": "vacuum/return_to_base"}, ""),
+    "scharf": ("scharf schalten (abwesend)", {"alarm_control_panel": "alarm_control_panel/alarm_arm_away"}, ""),
+    "scharf_da": ("scharf schalten (zu Hause)", {"alarm_control_panel": "alarm_control_panel/alarm_arm_home"}, ""),
+}
+ALX_BEREICHE = {"light": "Lichter", "cover": "Rollläden", "lock": "Schlösser", "switch": "Steckdosen und Schalter", "media_player": "Musik und Fernseher",
+                "fan": "Lüfter", "climate": "Heizungen", "siren": "Sirenen", "vacuum": "Saugroboter", "alarm_control_panel": "Alarmanlage", "scene": "Szenen",
+                "script": "Skripte", "automation": "Automationen", "input_boolean": "Helfer-Schalter", "humidifier": "Luftbefeuchter", "button": "Tasten",
+                "input_button": "Helfer-Tasten", "valve": "Ventile"}
+_ALX_ALLE = ("light", "cover", "lock", "media_player", "fan", "climate")   # „alle …“ nur, wo es ungefährlich und sinnvoll ist (nie alle Steckdosen)
+_ALX_TORE = {"garage", "gate", "door"}
+ALX_SHOW = {"alarm": ("Roter Alarm", [(255, 0, 0), (60, 0, 0)]), "blaulicht": ("Blaulicht", [(0, 40, 255), (0, 5, 60)]),
+            "warnung": ("Gelbe Warnung", [(255, 150, 0), (70, 35, 0)]), "party": ("Party", [(255, 0, 120), (0, 120, 255), (0, 255, 90), (255, 190, 0), (150, 0, 255)]),
+            "feuerwerk": ("Feuerwerk", [(255, 215, 120), (255, 30, 30), (255, 255, 255), (60, 120, 255), (40, 255, 120), (20, 10, 40)])}
+ALX_ARTEN = {"ha": "Geräte schalten", "ansage": "Etwas ansagen", "push": "Meldung ans Handy", "lichtshow": "Lichtshow", "pruefen": "Türen und Fenster prüfen",
+             "pc": "PCs sperren", "fotos": "Kamerafotos machen", "ghost": "Ghost-Modus", "lockdown": "Lockdown-Protokoll", "kontakt": "Vertrauensperson benachrichtigen",
+             "jarvis": "Jarvis etwas sagen", "warten": "Warten"}
+_ALX_TAGE = ("mo", "di", "mi", "do", "fr", "sa", "so")
+
+
+def _alx_ha(ziel, tun, **kw) -> dict:
+    return {"art": "ha", "ziel": [ziel] if isinstance(ziel, str) else ziel, "tun": tun, **kw}
+
+
+def _alx_b(bid: str, name: str, info: str, saetze: list, schritte: list, ende: dict | None = None, **kw) -> dict:
+    return {"id": bid, "name": name, "info": info, "saetze": saetze, "schritte": schritte, "ende": ende or {"art": "nichts"}, **kw}
+
+
+# Die ersten drei sind von Anfang an da, der Rest steht im Fenster unter „Vorlagen“.
+ALX_VORLAGEN = [
+    _alx_b("lockdown", "Lockdown", "Das Lockdown-Protokoll aus „Sicherheit“: PCs sperren, Rollläden und Schlösser zu, Kamerafotos, Alarm, Türwache.",
+           ["protokoll lockdown"], [{"art": "lockdown"}], {"art": "zurueck", "alexa": False}),
+    _alx_b("silvester", "Silvester", "Schutz vor Raketen und Lärm: Rollläden zu, Lüfter aus, offene Fenster melden. Morgens wieder alles wie vorher.",
+           ["silvester abriegelung", "silvester modus", "raketenschutz"],
+           [_alx_ha("alle:cover", "zu"), _alx_ha("alle:fan", "aus"), {"art": "pruefen"},
+            {"art": "ansage", "text": "Silvester-Modus ist an. {offen} Guten Rutsch!", "wo": ["jarvis"]}],
+           {"art": "zurueck", "um": "08:00", "alexa": True}, auto={"an": False, "datum": "31.12.", "um": "22:00", "tage": []}),
+    _alx_b("abriegelung", "Abriegelung", "Alles dicht, aber ohne Alarm: Rollläden zu, Türen abschließen, PCs sperren, offene Fenster melden.",
+           ["abriegeln", "alles dicht"],
+           [_alx_ha("alle:cover", "zu"), _alx_ha("alle:lock", "abschliessen"), {"art": "pc"}, {"art": "pruefen"},
+            {"art": "ansage", "text": "Alles ist abgeriegelt. {offen}", "wo": ["jarvis"]}], {"art": "zurueck", "alexa": False}),
+    _alx_b("ablieferung", "Ablieferung", "Der Paketbote ist da: Jarvis macht Kamerafotos, schaltet Licht ein und schreibt dir. Nach 10 Minuten ist alles wie vorher.",
+           ["paket ist da", "paketbote"],
+           [_alx_ha([], "an", hell=100), {"art": "fotos"}, {"art": "push", "text": "Ablieferung um {zeit} Uhr. Fotos der Kameras sind gespeichert."}],
+           {"art": "zurueck", "nach_min": 10, "alexa": True}),
+    _alx_b("feierabend", "Feierabend", "PCs sperren, warmes Licht, danach der kurze Lagebericht.", ["ich mache feierabend"],
+           [{"art": "pc"}, _alx_ha([], "an", hell=45, farbe="#ffb46b"), {"art": "jarvis", "text": "Welche Termine habe ich morgen?"}]),
+    _alx_b("filmabend", "Filmabend", "Rollläden zu, Licht gedimmt, nicht gestört werden.", ["kino", "kinomodus"],
+           [_alx_ha("alle:cover", "zu"), _alx_ha("alle:light", "an", hell=8, farbe="#ff8c3a")], {"art": "zurueck", "alexa": True}),
+    _alx_b("urlaub", "Urlaub", "Haus sichern, wenn du länger weg bist: Lichter und Musik aus, Türen zu, offene Fenster aufs Handy.", ["wir sind weg", "wir fahren weg"],
+           [_alx_ha("alle:light", "aus"), _alx_ha("alle:media_player", "aus"), _alx_ha("alle:lock", "abschliessen"), {"art": "pc"}, {"art": "pruefen"},
+            {"art": "push", "text": "Haus ist gesichert. {offen}"}], {"art": "nichts"}, bedingung={}),
+    _alx_b("nachtwache", "Nachtwache", "Alles aus, Türen zu, offene Fenster melden. Morgens zurück.", ["nachtruhe"],
+           [_alx_ha("alle:light", "aus"), _alx_ha("alle:media_player", "aus"), _alx_ha("alle:cover", "zu"), _alx_ha("alle:lock", "abschliessen"), {"art": "pc"}, {"art": "pruefen"}]),
+    _alx_b("roter-alarm", "Roter Alarm", "Wie auf der Brücke: rote Lichter, Ansage auf allen Geräten.", ["alarmstufe rot"],
+           [{"art": "ansage", "text": "Roter Alarm! Alle Mann auf ihre Posten.", "wo": ["jarvis"]}, {"art": "lichtshow", "muster": "alarm", "dauer": 20, "ziel": ["alle:light"]}]),
+    _alx_b("countdown", "Countdown", "Mitternacht: Jarvis zählt herunter, dann Feuerwerk mit allen Lichtern.", ["mitternacht"],
+           [{"art": "ansage", "text": "Zehn. Neun. Acht. Sieben. Sechs. Fünf. Vier. Drei. Zwei. Eins. Frohes neues Jahr!", "wo": ["jarvis"]}, {"art": "warten", "sekunden": 11},
+            {"art": "lichtshow", "muster": "feuerwerk", "dauer": 60, "ziel": ["alle:light"]}]),
+    _alx_b("party", "Party", "Bunte Lichter für zehn Minuten, mit „Party beenden“ früher Schluss.", ["partymodus"],
+           [{"art": "lichtshow", "muster": "party", "dauer": 600, "ziel": ["alle:light"]}], {"art": "zurueck", "alexa": True}),
+    _alx_b("hilfe", "Hilfe holen", "Für den Notfall zu Hause: Vertrauensperson benachrichtigen, alle Lichter an, Alarm aufs Handy. Ersetzt keinen Notruf.", ["ich brauche hilfe"],
+           [{"art": "kontakt", "text": "Hier ist Jarvis: Zu Hause wurde um {zeit} Uhr „Hilfe holen“ ausgelöst. Bitte melde dich sofort oder sieh nach."},
+            _alx_ha("alle:light", "an", hell=100), {"art": "push", "text": "„Hilfe holen“ wurde um {zeit} Uhr ausgelöst.", "wichtig": True}]),
+]
+_ALX_START = ("lockdown", "silvester", "abriegelung")
+
+
+# ---------------- Befehle: prüfen, lesen, speichern ----------------
+def _alx_zahl(v, lo: float, hi: float, std: float) -> int:
+    try:
+        return int(max(lo, min(hi, float(str(v).replace(",", ".")))))
+    except (TypeError, ValueError, OverflowError):
+        return int(std)
+
+
+def _alx_uhr(v) -> str:
+    m = _re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", str(v or ""))
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m and int(m.group(1)) < 24 and int(m.group(2)) < 60 else ""
+
+
+def _alx_ziele(v) -> list[str]:
+    return list(dict.fromkeys(z for z in (v if isinstance(v, list) else []) if isinstance(z, str)
+                              and (_re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", z) or z in {f"alle:{d}" for d in _ALX_ALLE})))[:60]
+
+
+def alx_schritt(s) -> dict | None:
+    """Ein Schritt vollständig und gültig, sonst None."""
+    if not isinstance(s, dict) or s.get("art") not in ALX_ARTEN:
+        return None
+    a, o = s["art"], {"art": s["art"]}
+    if a == "ha":
+        if s.get("tun") not in ALX_TUN:
+            return None
+        o.update(ziel=_alx_ziele(s.get("ziel")), tun=s["tun"])
+        if o["tun"] == "an":
+            if str(s.get("hell") or "").strip():
+                o["hell"] = _alx_zahl(s["hell"], 1, 100, 100)
+            if _re.fullmatch(r"#[0-9a-fA-F]{6}", str(s.get("farbe") or "")):
+                o["farbe"] = s["farbe"].lower()
+        elif ALX_TUN[o["tun"]][2]:
+            lo, hi, std = {"position": (0, 100, 50), "temperatur": (5, 30, 20), "lautstaerke": (0, 100, 30)}[o["tun"]]
+            o["wert"] = _alx_zahl(s.get("wert"), lo, hi, std)
+    elif a in ("ansage", "push", "kontakt", "jarvis"):
+        o["text"] = " ".join(str(s.get("text") or "").split())[:500]
+        if not o["text"]:
+            return None
+        if a == "ansage":
+            o["wo"] = [w for w in (s.get("wo") if isinstance(s.get("wo"), list) else []) if w == "jarvis" or _re.fullmatch(r"(?:notify\.|dienst:)[a-z0-9_]+", str(w))][:20] or ["jarvis"]
+        if a == "push":
+            o["wichtig"] = bool(s.get("wichtig"))
+    elif a == "lichtshow":
+        o.update(ziel=[z for z in _alx_ziele(s.get("ziel")) if z == "alle:light" or z.startswith("light.")],
+                 muster=s.get("muster") if s.get("muster") in ALX_SHOW else "alarm", dauer=_alx_zahl(s.get("dauer"), 3, 1800, 20))
+    elif a == "warten":
+        o["sekunden"] = _alx_zahl(s.get("sekunden"), 1, 3600, 5)
+    return o
+
+
+def alx_norm(raw: dict) -> dict:
+    """Befehl vollständig und gültig machen. ValueError mit einem Satz für Sven, wenn etwas fehlt."""
+    raw = raw if isinstance(raw, dict) else {}
+    name = " ".join(_re.sub(r"[^\w äöüÄÖÜß&+.-]", " ", str(raw.get("name") or "")).split())[:40]
+    if not _re.search(r"[A-Za-zäöüÄÖÜß]", name):
+        raise ValueError("Der Befehl braucht einen Namen, so wie du ihn zu Alexa sagst.")
+    alle = raw.get("schritte") if isinstance(raw.get("schritte"), list) else []
+    dic = lambda k: raw[k] if isinstance(raw.get(k), dict) else {}  # noqa: E731
+    tage = lambda v: [t for t in _ALX_TAGE if t in (v if isinstance(v, list) else [])]  # noqa: E731
+    e, b, a = dic("ende"), dic("bedingung"), dic("auto")
+    datum = _re.fullmatch(r"\s*(\d{1,2})\.(\d{1,2})\.?\s*", str(a.get("datum") or ""))
+    d = {"id": str(raw.get("id") or "") if _re.fullmatch(r"[a-z0-9-]{1,40}", str(raw.get("id") or "")) else "b-" + _secrets.token_hex(4),
+         "name": name, "info": str(raw.get("info") or "").strip()[:300], "an": raw.get("an") is not False, "alexa": raw.get("alexa") is not False,
+         "saetze": list(dict.fromkeys(x for x in (" ".join(str(s).split())[:80] for s in (raw.get("saetze") if isinstance(raw.get("saetze"), list) else [])) if x))[:10],
+         "schritte": [x for x in map(alx_schritt, alle[:30]) if x],
+         "ende": {"art": "zurueck" if e.get("art") == "zurueck" else "nichts", "nach_min": _alx_zahl(e.get("nach_min"), 0, 10080, 0), "um": _alx_uhr(e.get("um")),
+                  "alexa": bool(e.get("alexa")), "schritte": [x for x in map(alx_schritt, (e.get("schritte") if isinstance(e.get("schritte"), list) else [])[:20]) if x]},
+         "bedingung": {"von": _alx_uhr(b.get("von")), "bis": _alx_uhr(b.get("bis")), "tage": tage(b.get("tage")),
+                       "zuhause": b.get("zuhause") if b.get("zuhause") in ("jemand", "niemand") else ""},
+         "auto": {"an": bool(a.get("an")), "um": _alx_uhr(a.get("um")), "tage": tage(a.get("tage")),
+                  "datum": f"{int(datum.group(1)):02d}.{int(datum.group(2)):02d}." if datum and 1 <= int(datum.group(1)) <= 31 and 1 <= int(datum.group(2)) <= 12 else ""},
+         "nachfrage": raw.get("nachfrage") if raw.get("nachfrage") in ("immer", "nie") else "auto",
+         "meldung": raw.get("meldung") if raw.get("meldung") in ("immer", "nie") else "fehler"}
+    if len(d["schritte"]) < len(alle[:30]):
+        raise ValueError("Ein Schritt ist noch nicht fertig ausgefüllt (zum Beispiel fehlt der Text).")
+    if not d["schritte"]:
+        raise ValueError("Der Befehl braucht mindestens einen Schritt.")
+    if d["auto"]["an"] and not d["auto"]["um"]:
+        raise ValueError("Für „von selbst starten“ fehlt die Uhrzeit.")
+    return d
+
+
+def alx_befehle() -> list[dict]:
+    lst = _kv_get("alexa_befehle")
+    if lst is None:
+        lst = [v for v in ALX_VORLAGEN if v["id"] in _ALX_START]
+    out = []
+    for b in lst:
+        try:
+            out.append(alx_norm(b))
+        except ValueError as exc:
+            print(f"[Alexa] Befehl übersprungen: {exc}", flush=True)
+    return out
+
+
+def alx_finde(q: str) -> dict | None:
+    """Nach id, Name oder Satz. Nur eindeutig, ein Lockdown darf nie aus Versehen loslaufen."""
+    n = _pc_norm(str(q or "")).strip()
+    return next((b for b in alx_befehle() if n and (b["id"] == q or n in [_pc_norm(x).strip() for x in (b["name"], *b["saetze"])])), None)
+
+
+def alx_speichern(raw: dict) -> dict:
+    b, lst = alx_norm(raw), alx_befehle()
+    neu = {_pc_norm(x).strip() for x in (b["name"], *b["saetze"])}
+    for x in lst:
+        if x["id"] != b["id"] and (doppelt := neu & {_pc_norm(y).strip() for y in (x["name"], *x["saetze"])}):
+            raise ValueError(f"„{doppelt.pop()}“ gibt es schon beim Befehl „{x['name']}“. Alexa könnte die beiden nicht unterscheiden.")
+    if not any(x["id"] == b["id"] for x in lst) and len(lst) >= 60:
+        raise ValueError("Mehr als 60 Befehle gehen nicht.")
+    lst = [b if x["id"] == b["id"] else x for x in lst] if any(x["id"] == b["id"] for x in lst) else [*lst, b]
+    _kv_set("alexa_befehle", lst)
+    emit("alexa", {"id": b["id"]})
+    try:
+        if fact_add(f"{_cy_name()} hat den Alexa-Befehl „{b['name']}“: {alx_kurz(b)}.", "fakt", "Alexa-Befehle", f"alexa:{b['id']}", "ok", unique_ref=True):
+            _graph_cache["t"] = 0.0
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Alexa] Gehirn: {exc}", flush=True)
+    return b
+
+
+def alx_loeschen(bid: str) -> dict:
+    lst = alx_befehle()
+    b = next((x for x in lst if x["id"] == bid), None)
+    if not b:
+        return {"fehler": "Diesen Befehl gibt es nicht."}
+    if bid in _alx_laeuft():
+        return {"fehler": f"„{b['name']}“ ist gerade aktiv. Bitte erst beenden."}
+    _kv_set("alexa_befehle", [x for x in lst if x["id"] != bid])
+    _kv_set("alexa_weg", [*[x for x in _kv_get("alexa_weg", []) or [] if x["id"] != bid], b][-30:])   # nichts geht verloren
+    emit("alexa", {"id": bid})
+    return {"ok": True, "meldung": f"„{b['name']}“ ist gelöscht. Unter „Vorlagen“ kannst du ihn zurückholen."}
+
+
+def alx_hat_ende(b: dict) -> bool:
+    return b["ende"]["art"] == "zurueck" or bool(b["ende"]["schritte"]) or any(s["art"] in ("lockdown", "ghost") for s in b["schritte"])
+
+
+def _alx_zielname(z: str, namen: dict) -> str:
+    return f"alle {ALX_BEREICHE[z[5:]]}" if z.startswith("alle:") else namen.get(z) or _ha_name(_ha_state_of(z) or {"entity_id": z})
+
+
+def alx_schritt_text(s: dict, namen: dict | None = None) -> str:
+    a = s["art"]
+    if a in ("ha", "lichtshow"):
+        ziel = ", ".join(_alx_zielname(z, namen or {}) for z in s["ziel"][:6]) + (f" und {len(s['ziel']) - 6} weitere" if len(s["ziel"]) > 6 else "") or "noch kein Gerät gewählt"
+        if a == "lichtshow":
+            return f"Lichtshow „{ALX_SHOW[s['muster']][0]}“, {s['dauer']} Sekunden: {ziel}"
+        w = f" ({s['wert']}{' Grad' if s['tun'] == 'temperatur' else ' %'})" if "wert" in s else f" ({s['hell']} %)" if s.get("hell") else ""
+        return f"{ziel} {ALX_TUN[s['tun']][0].split(' (')[0]}{w}"
+    if a in ("ansage", "push", "kontakt", "jarvis"):
+        return {"ansage": "Ansage", "push": "Aufs Handy", "kontakt": "Vertrauensperson", "jarvis": "Jarvis"}[a] + ": „" + s["text"].replace("{offen}", "[was offen ist]").replace("{zeit}", "[Uhrzeit]")[:80] + "“"
+    return f"{s['sekunden']} Sekunde{'n' if s['sekunden'] != 1 else ''} warten" if a == "warten" else ALX_ARTEN[a] + (" an" if a == "ghost" else "")
+
+
+def alx_kurz(b: dict) -> str:
+    return "; ".join(alx_schritt_text(s) for s in b["schritte"])
+
+
+# ---------------- Geräte auflösen ----------------
+def _alx_ids(ziel: list[str], sts: list[dict], tun: str = "") -> list[str]:
+    """Ziele zu echten Geräten. „Alle Rollläden“ öffnet nie Garage oder Tore, die muss man einzeln auswählen."""
+    out = []
+    for z in ziel:
+        if not z.startswith("alle:"):
+            out.append(z)
+            continue
+        for st in sts:
+            at = st.get("attributes") or {}
+            if not st["entity_id"].startswith(z[5:] + ".") or st.get("state") == "unavailable":
+                continue
+            if z == "alle:cover" and tun in ("auf", "position") and at.get("device_class") in _ALX_TORE:
+                continue
+            if z == "alle:light" and isinstance(at.get("entity_id"), list):   # Gruppen: ihre Lampen stehen einzeln da
+                continue
+            out.append(st["entity_id"])
+    return list(dict.fromkeys(out))
+
+
+def _alx_oeffnet(b: dict, schritte: list[dict], sts: list[dict]) -> bool:
+    """Öffnet der Ablauf etwas, das nach draußen führt? Skripte und freie Sätze können alles tun, die zählen hier nicht."""
+    kl = {s["entity_id"]: (s.get("attributes") or {}).get("device_class") for s in sts}
+    for s in schritte:
+        if s["art"] == "ha" and (s["tun"] == "aufschliessen" or s["tun"] in ("auf", "position") and any(kl.get(z) in _ALX_TORE for z in s["ziel"])):
+            return True
+    return False
+
+
+# ---------------- Zustand merken und zurückstellen ----------------
+def _alx_foto(ids: list[str], sts: list[dict]) -> list[dict]:
+    da, out = {s["entity_id"]: s for s in sts}, []
+    for i in ids:
+        st = da.get(i)
+        if st and i.split(".")[0] in ("light", "switch", "fan", "input_boolean", "humidifier", "automation", "cover", "climate", "media_player", "lock", "siren") \
+                and st.get("state") not in ("unavailable", "unknown"):
+            at = st.get("attributes") or {}
+            out.append({"id": i, "z": st["state"], "a": {k: at[k] for k in ("brightness", "rgb_color", "color_temp_kelvin", "color_mode", "current_position", "temperature",
+                                                                         "volume_level", "device_class") if at.get(k) is not None}})
+    return out
+
+
+def _alx_zurueck(v: dict, jetzt: str) -> tuple[str, dict] | None:
+    """HA-Dienst, der ein Gerät auf den gemerkten Zustand bringt. Aufschließen und Tore öffnen gibt es hier nicht."""
+    dom, z, a = v["id"].split(".")[0], v["z"], v["a"]
+    if dom == "light" and z == "on":
+        d = {"brightness": a["brightness"]} if a.get("brightness") else {}
+        if a.get("color_mode") == "color_temp" and a.get("color_temp_kelvin"):
+            d["color_temp_kelvin"] = a["color_temp_kelvin"]
+        elif a.get("rgb_color") and a.get("color_mode") not in ("brightness", "onoff"):
+            d["rgb_color"] = a["rgb_color"]
+        return "light/turn_on", d
+    if dom == "climate":
+        return ("climate/set_temperature", {"temperature": a["temperature"], "hvac_mode": z}) if a.get("temperature") and z != "off" else ("climate/set_hvac_mode", {"hvac_mode": z}) if z != jetzt else None
+    if dom == "cover":
+        zu = z in ("closed", "closing") or a.get("current_position") == 0
+        if zu:
+            return "cover/close_cover", {}
+        if a.get("device_class") in _ALX_TORE:
+            return None
+        p = a.get("current_position")
+        return ("cover/set_cover_position", {"position": p}) if isinstance(p, (int, float)) and p < 100 else ("cover/open_cover", {})
+    if dom == "lock":
+        return ("lock/lock", {}) if z in ("locked", "locking") and jetzt != "locked" else None
+    if dom == "media_player":
+        if z == "off":
+            return ("media_player/turn_off", {}) if jetzt != "off" else None
+        return ("media_player/volume_set", {"volume_level": a["volume_level"]}) if a.get("volume_level") is not None and jetzt != "off" else None
+    return (f"{dom}/turn_{z}", {}) if z in ("on", "off") and z != jetzt else None
+
+
+async def _alx_stelle_zurueck(vorher: list[dict]) -> str:
+    sts = {s["entity_id"]: s.get("state") for s in await ha_states(force=True)}
+    platz, schlecht, n = asyncio.Semaphore(6), [], 0
+
+    async def eins(v):
+        d = _alx_zurueck(v, str(sts.get(v["id"]) or ""))
+        if not d:
+            return 0
+        async with platz:
+            try:
+                await ha_req("POST", f"services/{d[0]}", {"entity_id": v["id"], **d[1]})
+                return 1
+            except Exception as exc:  # noqa: BLE001
+                schlecht.append(f"{v['id']} ({str(exc)[:60]})")
+                return 0
+    n = sum(await asyncio.gather(*(eins(v) for v in vorher)))
+    _ha_cache["t"] = 0.0
+    if schlecht:
+        raise RuntimeError("Nicht zurückgestellt: " + ", ".join(schlecht[:5]))
+    return f"{n} Geräte zurückgestellt" if n != 1 else "1 Gerät zurückgestellt"
+
+
+# ---------------- Schritte ausführen ----------------
+async def _alx_text(t: str, b: dict) -> str:
+    if "{offen}" in t:
+        try:
+            w = await cy_wache()
+            o = "" if w.get("fehler") or not w["sensoren"] else "Noch offen: " + ", ".join(x["name"] for x in w["offen"][:8]) + "." if w["offen"] else "Alle Türen und Fenster sind zu."
+        except Exception:  # noqa: BLE001
+            o = ""
+        t = t.replace("{offen}", o)
+    return " ".join(t.replace("{zeit}", _dt.datetime.now(_tz()).strftime("%H:%M")).replace("{name}", b["name"]).split())
+
+
+async def _alx_ha_schritt(s: dict) -> str:
+    sts = await ha_states(force=True)
+    if _ha_cache.get("error") and not sts:
+        raise RuntimeError("Home Assistant antwortet nicht")
+    ids = _alx_ids(s["ziel"], sts, s["tun"])
+    if not ids:
+        if s["ziel"]:
+            return "keine passenden Geräte gefunden"
+        raise RuntimeError("noch kein Gerät gewählt")
+    bekannt, gut, schlecht = {x["entity_id"]: x for x in sts}, 0, []
+    dienste, feld = ALX_TUN[s["tun"]][1], ALX_TUN[s["tun"]][2]
+    je: dict[str, list] = {}
+    for i in ids:
+        if i not in bekannt or bekannt[i].get("state") == "unavailable":
+            schlecht.append(f"{_ha_name(bekannt[i]) if i in bekannt else i} (nicht erreichbar)")
+        elif i.split(".")[0] not in dienste:
+            schlecht.append(f"{_ha_name(bekannt[i])} (kann man nicht {ALX_TUN[s['tun']][0].split(' (')[0]})")
+        else:
+            je.setdefault(i.split(".")[0], []).append(i)
+    for dom, gr in je.items():
+        d: dict = {feld: s["wert"] / 100 if s["tun"] == "lautstaerke" else s["wert"]} if feld else {}
+        pakete = [(gr, d)]
+        if dom == "light" and s["tun"] == "an":
+            d = {"brightness_pct": s["hell"]} if s.get("hell") else {}
+            if s.get("farbe"):   # einfarbige Lampen bekommen nur die Helligkeit
+                bunt = [i for i in gr if set((bekannt[i].get("attributes") or {}).get("supported_color_modes") or []) & {"hs", "rgb", "rgbw", "rgbww", "xy"}]
+                pakete = [(bunt, {**d, "rgb_color": _sl_rgb(s["farbe"])}), ([i for i in gr if i not in bunt], d)]
+            else:
+                pakete = [(gr, d)]
+        for g, daten in pakete:
+            if not g:
+                continue
+            try:
+                await ha_req("POST", f"services/{dienste[dom]}", {"entity_id": g, **daten})
+                gut += len(g)
+            except Exception as exc:  # noqa: BLE001 - die anderen Bereiche laufen weiter
+                schlecht.append(f"{', '.join(_ha_name(bekannt[i]) for i in g[:3])} ({str(exc)[:100]})")
+    _ha_cache["t"] = 0.0
+    t = f"an {gut} {'Gerät' if gut == 1 else 'Geräte'} geschickt" if gut else ""
+    if schlecht:
+        raise RuntimeError((t + ". " if t else "") + "Nicht geklappt: " + "; ".join(schlecht[:6]))
+    return t
+
+
+async def _alx_ansage(text: str, wo: list[str]) -> str:
+    gut, schlecht = [], []
+    for w in wo:
+        try:
+            if w == "jarvis":
+                announce(text, source="Alexa")
+            elif w.startswith("dienst:"):    # Integration „Alexa Media Player“
+                await ha_req("POST", f"services/notify/{w[7:]}", {"message": text, "data": {"type": "tts"}})
+            else:                            # Integration „Alexa Devices“ (gehört zu Home Assistant)
+                await ha_req("POST", "services/notify/send_message", {"entity_id": w, "message": text})
+            gut.append(w)
+        except Exception as exc:  # noqa: BLE001
+            schlecht.append(f"{w} ({str(exc)[:80]})")
+    if schlecht:
+        raise RuntimeError("Ansage ging nicht auf: " + ", ".join(schlecht))
+    return f"angesagt: {text[:120]}"
+
+
+async def _alx_show(s: dict) -> str:
+    sts = await ha_states(force=True)
+    ids = [i for i in _alx_ids(s["ziel"], sts) if set((next((x for x in sts if x["entity_id"] == i), {}).get("attributes") or {}).get("supported_color_modes") or []) & {"hs", "rgb", "rgbw", "rgbww", "xy"}]
+    if not ids:
+        raise RuntimeError("keine farbigen Lampen gefunden")
+    vorher, farben, t0, n = _alx_foto(ids, sts), ALX_SHOW[s["muster"]][1], time.time(), 0
+    try:
+        while time.time() - t0 < s["dauer"]:
+            await ha_req("POST", "services/light/turn_on", {"entity_id": ids, "rgb_color": list(farben[n % len(farben)]), "brightness_pct": 100 if sum(farben[n % len(farben)]) > 150 else 15, "transition": 0.4})
+            n += 1
+            await asyncio.sleep(_ALX_SEK)
+    finally:   # auch nach „Beenden“ mitten in der Show
+        await asyncio.shield(_alx_stelle_zurueck(vorher))
+    return f"{len(ids)} Lampen, danach wieder wie vorher"
+
+
+async def _alx_werkzeug(name: str, args: dict, ctx: dict) -> str:
+    r = await tool_run(name, args, ctx, confirmed=True)
+    if r.get("fehler"):
+        raise RuntimeError(r["fehler"])
+    return str(r.get("meldung") or "erledigt")
+
+
+async def _alx_schritt(s: dict, b: dict, ctx: dict) -> str:
+    a = s["art"]
+    if a == "ha":
+        return await _alx_ha_schritt(s)
+    if a == "warten":
+        await asyncio.sleep(s["sekunden"])
+        return f"{s['sekunden']} Sekunden"
+    if a == "ansage":
+        return await _alx_ansage(await _alx_text(s["text"], b), s["wo"])
+    if a == "push":
+        t = await _alx_text(s["text"], b)
+        await push(t, f"Jarvis {b['name']}", level="warn" if s["wichtig"] else "info", kind="alarm" if s["wichtig"] else "alexa", actions=_alx_knopf_ende(b))
+        return t
+    if a == "kontakt":
+        r = await _cy_kontakt_melden(await _alx_text(s["text"], b), f"Jarvis: {b['name']}")
+        if not r:
+            raise RuntimeError("Es ist keine Vertrauensperson eingetragen (Fenster Sicherheit, Dead-Man-Switch)")
+        if any("ging nicht" in x for x in r):
+            raise RuntimeError("; ".join(r))
+        return "; ".join(r)
+    if a == "pruefen":
+        w = await cy_wache()
+        if w.get("fehler"):
+            raise RuntimeError(w["fehler"])
+        if w["offen"]:
+            await push(f"{b['name']}: " + cy_wache_say({**w, "bewegung": []}), f"Jarvis {b['name']}", level="warn", kind="alexa")
+        return cy_wache_say({**w, "bewegung": []})
+    if a == "pc":
+        pcs = _cy_pcs()
+        if not pcs:
+            return "kein PC mit offenem Jarvis"
+        rs = await asyncio.gather(*(pc_call(ctx["dev"], "lock", {}, 12, target=p) for p in pcs), return_exceptions=True)
+        ok = sum(isinstance(r, dict) and not r.get("fehler") for r in rs)
+        if ok < len(pcs):
+            raise RuntimeError(f"nur {ok} von {len(pcs)} PCs gesperrt")
+        return f"{ok} PC gesperrt" if ok == 1 else f"{ok} PCs gesperrt"
+    if a == "fotos":
+        if cy_ghost().get("an"):
+            raise RuntimeError("Der Ghost-Modus ist an, da macht Jarvis keine Fotos")
+        lid = _dt.datetime.now(_tz()).strftime("%Y%m%d-%H%M%S")
+        ordner = CY_DIR / "lockdown" / lid
+        ordner.mkdir(parents=True, exist_ok=True)
+        f = await _cy_fotos(ordner)
+        if not f:
+            raise RuntimeError("keine Kamera hat ein Bild geliefert")
+        ctx["fotos"] += [{"kamera": x["kamera"], "url": f"/j/cyber/foto/{lid}/{x['datei']}"} for x in f]
+        return f"{len(f)} {'Foto' if len(f) == 1 else 'Fotos'}"
+    if a == "ghost":
+        r = await _alx_werkzeug("cyber_ghost", {"an": "an"}, ctx)
+        return r
+    if a == "lockdown":
+        return await _alx_werkzeug("cyber_lockdown", {}, ctx)
+    if a == "lichtshow":
+        return await _alx_show(s)
+    # Freier Satz: erst fester Jarvis-Befehl, sonst die KI mit ihren Werkzeugen (wie Routinen)
+    r = await routine_run({"name": b["name"], "steps": [await _alx_text(s["text"], b)]}, {k: v for k, v in ctx.items() if k != "fotos"})
+    if r.get("confirm"):
+        await push(f"{b['name']}: Für „{s['text'][:120]}“ brauche ich dein Ja.", f"Jarvis {b['name']}", kind="alexa", actions=[{"l": "Jetzt machen", "ask": s["text"]}])
+        raise RuntimeError("braucht noch dein Ja, die Frage ist am Handy")
+    return str(r.get("say") or "erledigt")[:400]
+
+
+# ---------------- Ablauf ----------------
+def _alx_laeuft() -> dict:
+    return _kv_get("alexa_laeuft", {}) or {}
+
+
+def _alx_laeuft_setzen(bid: str, stand: dict | None) -> None:
+    d = _alx_laeuft()
+    if stand is None:
+        d.pop(bid, None)
+    else:
+        d[bid] = stand
+    _kv_set("alexa_laeuft", d)
+    emit("alexa", {"id": bid})
+
+
+def _alx_log(b: dict, was: str, von: str, schritte: list[dict], fotos: list | None = None) -> None:
+    _kv_set("alexa_log", [{"t": time.time(), "id": b["id"], "name": b["name"], "was": was, "von": von, "schritte": schritte, "fotos": fotos or []},
+                          *(_kv_get("alexa_log", []) or [])][:60])
+    event(f"Alexa-Befehl „{b['name']}“ {was} ({von})")
+    emit("alexa", {"id": b["id"]})
+
+
+def _alx_knopf_ende(b: dict) -> list[dict]:
+    return [{"l": "Beenden", "tool": "alexa_befehl_ja", "args": {"id": b["id"], "was": "beenden"}}] if alx_hat_ende(b) else []
+
+
+def _alx_bis(b: dict, jetzt: _dt.datetime) -> float:
+    """Wann der Befehl von selbst endet (0 = nie). Gibt es beides, zählt das frühere."""
+    e, zeiten = b["ende"], []
+    if e["nach_min"]:
+        zeiten.append(jetzt.timestamp() + e["nach_min"] * 60)
+    if e["um"]:
+        z = jetzt.replace(hour=int(e["um"][:2]), minute=int(e["um"][3:]), second=0, microsecond=0)
+        zeiten.append((z if z > jetzt else z + _dt.timedelta(days=1)).timestamp())
+    return min(zeiten, default=0.0)
+
+
+async def alx_sperre(b: dict, jetzt: _dt.datetime | None = None) -> str:
+    """Leer = darf starten, sonst der Grund."""
+    jetzt, d = jetzt or _dt.datetime.now(_tz()), b["bedingung"]
+    if not b["an"]:
+        return "ist ausgeschaltet"
+    if d["von"] and d["bis"] and not _licht_im_fenster(d["von"], d["bis"], jetzt):
+        return f"geht nur zwischen {d['von']} und {d['bis']} Uhr"
+    if d["tage"] and _ALX_TAGE[jetzt.weekday()] not in d["tage"]:
+        return "geht heute nicht, nur: " + ", ".join(t.capitalize() for t in d["tage"])
+    if d["zuhause"]:
+        leute = [s for s in (await ha_states() if _ha_ready() else []) if s["entity_id"].startswith("person.")]
+        if not leute:
+            return "braucht Personen in Home Assistant, um zu wissen, wer zu Hause ist"
+        da = any(s.get("state") == "home" for s in leute)
+        if da != (d["zuhause"] == "jemand"):
+            return "geht nur, wenn " + ("jemand" if d["zuhause"] == "jemand" else "niemand") + " zu Hause ist"
+    return ""
+
+
+async def _alx_lauf(b: dict, schritte: list[dict], was: str, von: str, dev: str, frueh: list[dict] | None = None) -> list[dict]:
+    """Schritte nacheinander, Langes (Lichtshow, Lockdown, Fotos) nebenher. Ein Fehler hält den Rest nie auf."""
+    ctx = {"dev": dev or BG_DEVICE, "person": "", "origin": "alexa", "fotos": []}
+    _alx_kette.set((*_alx_kette.get(), b["id"]))
+    erg = [{"name": alx_schritt_text(s), "ok": None, "info": ""} for s in schritte]
+
+    async def eins(i: int, s: dict):
+        try:
+            erg[i]["info"] = (await _alx_schritt(s, b, ctx))[:400]
+            erg[i]["ok"] = True
+        except asyncio.CancelledError:
+            erg[i].update(ok=False, info="abgebrochen")
+            raise
+        except Exception as exc:  # noqa: BLE001
+            erg[i].update(ok=False, info=(str(exc) or type(exc).__name__)[:400])
+    neben = []
+    try:
+        for i, s in enumerate(schritte):
+            if s["art"] in ("lichtshow", "lockdown", "fotos", "kontakt"):
+                neben.append(asyncio.create_task(eins(i, s)))
+                await asyncio.sleep(0)
+            else:
+                await eins(i, s)
+        if neben:
+            await asyncio.gather(*neben)
+    except asyncio.CancelledError:
+        for t in neben:
+            t.cancel()
+        await asyncio.gather(*neben, return_exceptions=True)
+        for e in erg:
+            if e["ok"] is None:
+                e.update(ok=False, info="abgebrochen")
+        _alx_log(b, was + " (abgebrochen)", von, [*(frueh or []), *erg], ctx["fotos"])
+        raise
+    erg = [*(frueh or []), *erg]
+    _alx_log(b, was, von, erg, ctx["fotos"])
+    schlecht = [e for e in erg if not e["ok"]]
+    if b["meldung"] == "immer" or (schlecht and b["meldung"] == "fehler"):
+        t = f"„{b['name']}“ {was}. " + ("Nicht geklappt: " + "; ".join(f"{e['name']}: {e['info']}" for e in schlecht) if schlecht else "Alles hat geklappt.")
+        try:
+            await push(t[:900], f"Jarvis {b['name']}", level="warn" if schlecht else "info", kind="alexa", url=_ALX_URL, actions=_alx_knopf_ende(b) if was == "gestartet" else [])
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Alexa] Push: {exc}", flush=True)
+    return erg
+
+
+async def _alx_frage_handy(b: dict, was: str, grund: str) -> dict:
+    await push(f"„{b['name']}“ {was}? {grund}", f"Jarvis {b['name']}", level="warn", kind="alexa",
+               actions=[{"l": "Ja, " + was, "tool": "alexa_befehl_ja", "args": {"id": b["id"], "was": was, "bis": time.time() + _ALX_JA_S}}])
+    return {"ok": True, "gefragt": True, "meldung": f"„{b['name']}“ wartet auf dein Ja am Handy."}
+
+
+async def alx_start(bid: str, von: str = "Jarvis", dev: str = "", fern: bool = False) -> dict:
+    """Befehl starten, kommt sofort zurück. fern = über Alexa/Home Assistant, da ist nicht bekannt, wer spricht."""
+    b = next((x for x in alx_befehle() if x["id"] == bid), None)
+    if IS_PC:
+        return {"fehler": "Das geht nur auf dem Server."}
+    if not b:
+        return {"fehler": "Diesen Befehl gibt es nicht mehr."}
+    if b["id"] in _alx_kette.get():
+        return {"fehler": f"„{b['name']}“ ruft sich selbst auf."}
+    if grund := await alx_sperre(b):
+        return {"fehler": f"„{b['name']}“ {grund}."}
+    alt = _alx_jobs.get(bid)
+    if alt and not alt.done():   # Alexa schickt manchmal doppelt
+        return {"ok": True, "laeuft": True, "meldung": f"„{b['name']}“ läuft schon."}
+    sts = []
+    if _ha_ready():
+        try:
+            sts = await ha_states(force=True)
+        except Exception as exc:  # noqa: BLE001 - die übrigen Schritte laufen trotzdem
+            print(f"[Alexa] Zustände: {exc}", flush=True)
+    if fern and (b["nachfrage"] == "immer" or b["nachfrage"] == "auto" and _alx_oeffnet(b, b["schritte"], sts)):
+        return await _alx_frage_handy(b, "starten", "Der Befehl kam über Alexa." + (" Er öffnet etwas." if b["nachfrage"] == "auto" else ""))
+    if alx_hat_ende(b):
+        vorher = (_alx_laeuft().get(bid) or {}).get("vorher")   # schon aktiv: der Zustand von davor bleibt gültig
+        if vorher is None:
+            ids = [i for s in b["schritte"] if s["art"] == "ha" for i in _alx_ids(s["ziel"], sts, s["tun"])]
+            vorher = _alx_foto(list(dict.fromkeys(ids)), sts) if b["ende"]["art"] == "zurueck" else []
+        _alx_laeuft_setzen(bid, {"t": time.time(), "von": von, "bis": _alx_bis(b, _dt.datetime.now(_tz())), "vorher": vorher,
+                                 "ghost": not cy_ghost().get("an") and any(s["art"] == "ghost" for s in b["schritte"]),
+                                 "lockdown": any(s["art"] == "lockdown" for s in b["schritte"])})
+    _alx_jobs[bid] = asyncio.create_task(_alx_lauf(b, b["schritte"], "gestartet", von, dev))
+    return {"ok": True, "meldung": f"„{b['name']}“ ist gestartet."}
+
+
+async def alx_ende(bid: str, von: str = "Jarvis", dev: str = "", fern: bool = False, lockdown_weg: bool = False) -> dict:
+    b = next((x for x in alx_befehle() if x["id"] == bid), None)
+    z = _alx_laeuft().get(bid)
+    if not b:
+        return {"fehler": "Diesen Befehl gibt es nicht mehr."}
+    if bid in _alx_kette.get():
+        return {"fehler": f"„{b['name']}“ kann sich nicht selbst beenden. Dafür gibt es „Ende“ im Befehl."}
+    job = _alx_jobs.get(bid)
+    if not z and not (job and not job.done()):
+        return {"ok": True, "meldung": f"„{b['name']}“ ist gerade nicht aktiv."}
+    sts = await ha_states(force=True) if fern and _ha_ready() else []
+    if fern and (not b["ende"]["alexa"] or b["nachfrage"] == "immer" or b["nachfrage"] == "auto" and _alx_oeffnet(b, b["ende"]["schritte"], sts)):
+        return await _alx_frage_handy(b, "beenden", "Das kam über Alexa.")
+    z, erg = z or {}, []
+    if z.get("lockdown") and not lockdown_weg and _cy_ld().get("an"):
+        # Der Stimm-Schlüssel gilt auch hier: Ohne ihn bleibt alles zu
+        r = await tool_run("cyber_lockdown_aufheben", {}, {"dev": dev or BG_DEVICE, "person": "", "origin": "alexa"}, confirmed=True)
+        if r.get("fehler"):
+            if fern or not dev:
+                await push(f"„{b['name']}“ nicht beendet: Lockdown aufheben braucht deinen Stimm-Schlüssel. Sag oder schreib Jarvis „Lockdown aufheben“.",
+                           f"Jarvis {b['name']}", level="warn", kind="alexa", actions=[{"l": "Lockdown aufheben", "ask": "Lockdown aufheben"}])
+            return {"fehler": r["fehler"]}
+        erg.append({"name": "Lockdown aufheben", "ok": True, "info": str(r.get("meldung") or "")})
+    if job and not job.done():
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
+    _alx_laeuft_setzen(bid, None)
+
+    async def rest():
+        vorab = list(erg)
+        if z.get("ghost"):
+            try:
+                vorab.append({"name": "Ghost-Modus aus", "ok": True, "info": await _alx_werkzeug("cyber_ghost", {"an": "aus"}, {"dev": dev or BG_DEVICE, "origin": "alexa"})})
+            except Exception as exc:  # noqa: BLE001
+                vorab.append({"name": "Ghost-Modus aus", "ok": False, "info": str(exc)[:300]})
+        if z.get("vorher"):
+            try:
+                vorab.append({"name": "Alles wie vorher", "ok": True, "info": await _alx_stelle_zurueck(z["vorher"])})
+            except Exception as exc:  # noqa: BLE001
+                vorab.append({"name": "Alles wie vorher", "ok": False, "info": str(exc)[:300]})
+        await _alx_lauf(b, b["ende"]["schritte"], "beendet", von, dev, frueh=vorab)
+    _alx_jobs[bid] = asyncio.create_task(rest())
+    return {"ok": True, "meldung": f"„{b['name']}“ ist beendet."}
+
+
+async def alx_probe(b: dict) -> list[dict]:
+    """Trockenlauf: was würde passieren? Schaltet nichts."""
+    sts = []
+    if _ha_ready():
+        try:
+            sts = await ha_states(force=True)
+        except Exception:  # noqa: BLE001
+            pass
+    namen, out = {s["entity_id"]: _ha_name(s) for s in sts}, []
+    for s in b["schritte"]:
+        ok, info = True, ""
+        if s["art"] in ("ha", "lichtshow"):
+            ids = _alx_ids(s["ziel"], sts, s.get("tun", ""))
+            fehlt = [i for i in ids if i not in namen]
+            info = ", ".join(namen[i] for i in ids if i in namen) or ("Home Assistant ist nicht verbunden" if not sts else "keine passenden Geräte" if s["ziel"] else "noch kein Gerät gewählt")
+            if fehlt:
+                info += " · gibt es nicht: " + ", ".join(fehlt)
+            ok = bool(ids) and not fehlt
+        elif s["art"] in ("ansage", "push", "kontakt", "jarvis"):
+            info = await _alx_text(s["text"], b)
+            if s["art"] == "kontakt" and not (cy_conf()["dms_mail"] or cy_conf()["dms_sms"]):
+                ok, info = False, "Es ist keine Vertrauensperson eingetragen (Fenster Sicherheit, Dead-Man-Switch)"
+        elif s["art"] == "pc":
+            info = f"{len(_cy_pcs())} PC(s) mit offenem Jarvis"
+        elif s["art"] == "pruefen":
+            info = cy_wache_say({**w, "bewegung": []}) if not (w := await cy_wache()).get("fehler") else w["fehler"]
+            ok = not w.get("fehler")
+        out.append({"name": alx_schritt_text(s, namen), "ok": ok, "info": info})
+    return out
+
+
+# ---------------- Uhr: von selbst starten und beenden ----------------
+async def _alx_tick(jetzt: _dt.datetime | None = None) -> None:
+    jetzt = jetzt or _dt.datetime.now(_tz())
+    bs = {b["id"]: b for b in alx_befehle()}
+    for bid, z in list(_alx_laeuft().items()):
+        if bid not in bs:
+            _alx_laeuft_setzen(bid, None)
+        elif z.get("bis") and jetzt.timestamp() >= z["bis"]:
+            r = await alx_ende(bid, "von selbst")
+            if r.get("fehler") and (z := _alx_laeuft().get(bid)):   # braucht den Stimm-Schlüssel: nicht alle 20 Sekunden fragen
+                _alx_laeuft_setzen(bid, {**z, "bis": 0})
+        elif z.get("lockdown") and not _cy_ld().get("an") and time.time() - z["t"] > 60:   # an anderer Stelle aufgehoben
+            await alx_ende(bid, "Lockdown aufgehoben", lockdown_weg=True)
+    tag, war = jetzt.date().isoformat(), _kv_get("alexa_auto", {}) or {}
+    for b in bs.values():
+        a = b["auto"]
+        if not (b["an"] and a["an"] and a["um"]) or war.get(b["id"]) == tag:
+            continue
+        if not 0 <= jetzt.hour * 60 + jetzt.minute - _hm(a["um"]) < 3 or a["datum"] and a["datum"] != jetzt.strftime("%d.%m.") or a["tage"] and _ALX_TAGE[jetzt.weekday()] not in a["tage"]:
+            continue
+        war[b["id"]] = tag
+        _kv_set("alexa_auto", war)
+        r = await alx_start(b["id"], "von selbst")
+        if r.get("fehler"):
+            await push(f"Nicht von selbst gestartet: {r['fehler']}", f"Jarvis {b['name']}", level="warn", kind="alexa")
+
+
+@app.on_event("startup")
+async def _alx_startup() -> None:
+    if IS_PC or PREFS_UPSTREAM:
+        return
+
+    async def loop():
+        while True:
+            await asyncio.sleep(_ALX_TAKT)
+            try:
+                await _alx_tick()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Alexa] Uhr: {exc!r}"[:300], flush=True)
+    t = asyncio.create_task(loop())
+    _alx_neben.add(t)
+
+
+# ---------------- Werkzeuge ----------------
+_R_ALX_TEILE = [(_re.compile(p, _re.I), s) for p, s in (
+    (r"^(?:alle\s+)?roll(?:l|)(?:ä|ae)den\s+(?:zu|runter|schlie(?:ß|ss)en)$", _alx_ha("alle:cover", "zu")),
+    (r"^(?:alle\s+)?roll(?:l|)(?:ä|ae)den\s+(?:auf|hoch|(?:ö|oe)ffnen)$", _alx_ha("alle:cover", "auf")),
+    (r"^(?:alle\s+lichter|alle\s+lampen|licht|lichter)\s+aus(?:schalten)?$", _alx_ha("alle:light", "aus")),
+    (r"^(?:alle\s+lichter|alle\s+lampen)\s+(?:an|ein)(?:schalten)?$", _alx_ha("alle:light", "an")),
+    (r"^(?:alle\s+)?(?:t(?:ü|ue)ren?|schl(?:ö|oe)sser)\s+(?:ab|zu)(?:schlie(?:ß|ss)en)?$", _alx_ha("alle:lock", "abschliessen")),
+    (r"^(?:alle\s+|den\s+)?(?:pcs?|computer|rechner)\s+sperren$", {"art": "pc"}),
+    (r"^(?:t(?:ü|ue)ren\s+und\s+)?fenster\s+pr(?:ü|ue)fen$", {"art": "pruefen"}),
+    (r"^(?:kamera)?fotos?\s+(?:machen|mit\s+allen\s+kameras)$", {"art": "fotos"}),
+    (r"^roter\s+alarm$", {"art": "lichtshow", "muster": "alarm", "dauer": 20, "ziel": ["alle:light"]}),
+    (r"^lockdown$", {"art": "lockdown"}))]
+
+
+def alx_schritt_aus_text(t: str) -> dict:
+    """„Rollläden zu“ -> fester Schritt, alles andere sagt Jarvis sich selbst."""
+    t = " ".join(str(t).split()).strip(" .")
+    for r, s in _R_ALX_TEILE:
+        if r.match(t):
+            return _json.loads(_json.dumps(s))
+    if m := _re.match(r"^(?:warte?n?)\s+(\d{1,4})\s*(sekunden?|minuten?)$", t, _re.I):
+        return {"art": "warten", "sekunden": int(m.group(1)) * (60 if m.group(2).lower().startswith("m") else 1)}
+    if m := _re.match(r"^(?:sag|sage|ansage)[:\s]+(.+)$", t, _re.I):
+        return {"art": "ansage", "text": m.group(1), "wo": ["jarvis"]}
+    return {"art": "jarvis", "text": t}
+
+
+def _alx_neu(name: str, teile: list[str], saetze: list | None = None) -> dict:
+    alt = alx_finde(name)
+    b = alx_speichern({**(alt or {}), "name": name[:1].upper() + name[1:], "schritte": [alx_schritt_aus_text(t) for t in teile if str(t).strip()],
+                       **({"saetze": saetze} if saetze else {}), **({} if alt else {"ende": {"art": "zurueck", "alexa": True}})})
+    return {"meldung": f"Befehl „{b['name']}“ {'geändert' if alt else 'angelegt'}: {alx_kurz(b)}. Alexa kennt ihn in etwa einer Minute, sag dann „Alexa, suche neue Geräte“."}
+
+
+def alx_liste_text() -> str:
+    bs, l = [b for b in alx_befehle() if b["an"]], _alx_laeuft()
+    return "Deine Alexa-Befehle: " + ", ".join(b["name"] + (" (aktiv)" if b["id"] in l else "") for b in bs) + "." if bs else "Es gibt gerade keine Alexa-Befehle."
+
+
+_ALXG = "Alexa-Befehle"
+
+
+@_tool("alexa_befehle", "Alexa-Befehle (Lockdown, Silvester, Abriegelung, eigene) mit ihren Schritten zeigen", {}, "lesen", group=_ALXG)
+async def _t_alx_liste(a, ctx):
+    return {"meldung": alx_liste_text(), "befehle": [{"name": b["name"], "an": b["an"], "aktiv": b["id"] in _alx_laeuft(), "schritte": alx_kurz(b)} for b in alx_befehle()]}
+
+
+@_tool("alexa_befehl", "Einen Alexa-Befehl starten oder beenden. Nur wenn der Nutzer das ausdrücklich will", {"name": ("text", True, "Name des Befehls"), "was": ("text", False, "starten|beenden")},
+       "normal", group=_ALXG)
+async def _t_alx_befehl(a, ctx):
+    b = alx_finde(a["name"])
+    if not b:
+        return {"fehler": f"Diesen Befehl kenne ich nicht. {alx_liste_text()}"}
+    dev = str(ctx.get("dev") or "")
+    if dev == "discord":
+        return {"fehler": "Alexa-Befehle gehen nicht über Discord."}
+    return await (alx_ende if str(a.get("was") or "").startswith("beend") else alx_start)(b["id"], "Jarvis", dev, fern=_is_ha_dev(dev))
+
+
+@_tool("alexa_befehl_speichern", "Eigenen Alexa-Befehl anlegen oder ändern. schritte = einfache Sätze in der richtigen Reihenfolge, z. B. „Rollläden zu“, „Alle Lichter aus“, "
+       "„PCs sperren“, „Warte 10 Sekunden“, „Sag: Gute Nacht“, sonst ein Satz, den Jarvis ausführt",
+       {"name": ("text", True, "so heißt er bei Alexa"), "schritte": ("liste", True, ""), "saetze": ("liste", False, "weitere Sätze bei Jarvis")}, "normal", group=_ALXG)
+async def _t_alx_neu(a, ctx):
+    if str(ctx.get("dev") or "") == "discord":
+        return {"fehler": "Alexa-Befehle gehen nicht über Discord."}
+    try:
+        return _alx_neu(a["name"], a["schritte"], a.get("saetze"))
+    except ValueError as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("alexa_befehl_loeschen", "Einen Alexa-Befehl löschen (lässt sich zurückholen)", {"name": ("text", True, "")}, "normal", group=_ALXG)
+async def _t_alx_weg(a, ctx):
+    b = alx_finde(a["name"])
+    return alx_loeschen(b["id"]) if b and str(ctx.get("dev") or "") != "discord" else {"fehler": "Diesen Befehl kenne ich nicht."}
+
+
+@_tool("alexa_befehl_ja", "Ja-Knopf am Handy für einen Alexa-Befehl", {"id": ("text", True, ""), "was": ("text", True, ""), "bis": ("zahl", False, "")}, "knopf", group=_ALXG)
+async def _t_alx_ja(a, ctx):
+    if a.get("bis") and time.time() > a["bis"]:
+        return {"fehler": "Die Frage ist zu alt. Bitte den Befehl noch einmal geben."}
+    r = await (alx_ende if a["was"] == "beenden" else alx_start)(a["id"], "Handy", str(ctx.get("dev") or ""))
+    return {"ergebnis": r["meldung"]} if r.get("meldung") else r
+
+
+TOOL_BEREICHE.append(("alexa", _ALXG, ("alexa_",), ("alexa", "abriegel", "silvester", "sprachbefehl", "eigener befehl", "eigenen befehl"),
+                      "Alexa-Befehle wie Lockdown, Silvester, Abriegelung und eigene: starten, beenden, anlegen, ändern, löschen"))
+_TB_NAME["alexa"] = _ALXG
+
+
+# ---------------- Sprache ----------------
+_R_ALX_VOR = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:(?:starte?|aktivier\w*|l(?:ö|oe)se)\s+)?(?:(?:den|das|die)\s+)?(?:(?:alexa[\s-]*)?(?:befehl|protokoll)\s+)?[„\"]?(.+?)[“\"]?"
+                         r"(?:\s+(?:starten|aktivieren|ausl(?:ö|oe)sen|an|jetzt|bitte))?[\s.!]*$", _re.I)
+_R_ALX_ENDE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:beende|stoppe?|deaktivier\w*)\s+(?:(?:den|das|die)\s+)?(?:(?:alexa[\s-]*)?(?:befehl|protokoll)\s+)?[„\"]?(.+?)[“\"]?|"
+                          r"[„\"]?(.+?)[“\"]?\s+(?:beenden|stoppen|deaktivieren|aufheben|aus|ende))[\s.!]*$", _re.I)
+_R_ALX_NEU = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:erstelle?|lege?|mach\w*|baue?|neuer)\s+(?:mir\s+)?(?:einen\s+)?(?:neuen\s+|eigenen\s+)?alexa[\s-]*befehl\s+(?:namens\s+)?[„\"]?(.+?)[“\"]?\s*(?:\s+an)?\s*:\s*(.+)$", _re.I)
+_R_ALX_LISTE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:welche|was\s+f(?:ü|ue)r)\s+alexa[\s-]*befehle\b.*|meine\s+alexa[\s-]*befehle)[\s.?!]*$", _re.I)
+_R_ALX_AUF = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:ö|oe)ffne|zeig\w*)\s+(?:mir\s+)?(?:die\s+|meine\s+|das\s+fenster\s+)?alexa(?:[\s-]*befehle)?[\s.!]*$", _re.I)
+_alx_prev_phase2 = phase2_intent
+
+
+def _alx_nur_lockdown(b: dict) -> bool:
+    """Unveränderter Lockdown: Den kennt Jarvis schon immer, samt Schlüssel und eigener Ansage."""
+    return [s["art"] for s in b["schritte"]] == ["lockdown"] and not b["ende"]["nach_min"] and not b["ende"]["um"] and not b["ende"]["schritte"]
+
+
+async def _alx_nl(t: str, dev: str) -> dict | None:
+    if _R_ALX_AUF.match(t):
+        return {"say": "Ich öffne die Alexa-Befehle.", "show": {"type": "web", "title": _ALXG, "url": _ALX_URL}}
+    if _R_ALX_LISTE.match(t):
+        return {"say": alx_liste_text()}
+    if m := _R_ALX_NEU.match(t):
+        try:
+            return {"say": _alx_neu(_re.sub(r"\s+an$", "", m.group(1)), _routine_split(m.group(2)))["meldung"]}
+        except ValueError as exc:
+            return {"say": str(exc)}
+    if t.endswith("?"):  # eine Frage ist kein Befehl
+        return None
+    if b := alx_finde(_re.sub(r"^\s*jarvis[\s,]*", "", t, flags=_re.I).strip(" .!")) or ((m := _R_ALX_VOR.match(t)) and alx_finde(m.group(1))):
+        if _alx_nur_lockdown(b) or not b["an"]:
+            return None
+        r = await alx_start(b["id"], "Sprache", dev, fern=_is_ha_dev(dev))
+        return {"say": r.get("fehler") or r["meldung"]}
+    if (m := _R_ALX_ENDE.match(t)) and (b := alx_finde(m.group(1) or m.group(2))) and b["id"] in _alx_laeuft():
+        r = await alx_ende(b["id"], "Sprache", dev, fern=_is_ha_dev(dev))
+        return {"say": r.get("fehler") or r["meldung"]}
+    return None
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Alexa-Befehle auch direkt bei Jarvis
+    t = str(text or "").strip()
+    if not PREFS_UPSTREAM and not IS_PC and dev != "discord" and 2 < len(t) < 400 and not _listen_active(dev):
+        try:
+            if r := await _alx_nl(t, dev):
+                return {"handled": True, "display": r["say"], **r}
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Alexa] Sprache: {exc!r}"[:300], flush=True)
+    return await _alx_prev_phase2(text, dev)
+
+
+# ---------------- HTTP ----------------
+def alx_szenen() -> list[dict]:
+    """Was Alexa sehen soll. „… beenden“ nur, wenn Sven es für Alexa freigegeben hat."""
+    out = []
+    for b in alx_befehle():
+        if b["an"] and b["alexa"]:
+            out.append({"id": b["id"], "name": b["name"], "was": "start"})
+            if b["ende"]["alexa"] and alx_hat_ende(b):
+                out.append({"id": b["id"], "name": b["name"] + " beenden", "was": "beenden"})
+    return out
+
+
+@app.get("/j/alexa/szenen")
+async def j_alx_szenen():
+    return JSONResponse({"szenen": alx_szenen()}, headers={"Cache-Control": "no-store"})
+
+
+_alx_namen: dict = {"job": None}
+
+
+@app.get("/j/alexa")
+async def j_alx():
+    # Gerätenamen nebenbei holen, damit das Fenster nicht auf Home Assistant wartet
+    if _ha_ready() and time.time() - _ha_cache["t"] > 60 and (not _alx_namen["job"] or _alx_namen["job"].done()):
+        _alx_namen["job"] = asyncio.create_task(ha_states())
+    l = _alx_laeuft()
+    return JSONResponse({"befehle": [{**b, "kurz": [alx_schritt_text(s) for s in b["schritte"]], "hat_ende": alx_hat_ende(b), "aktiv": {k: l[b["id"]].get(k) for k in ("t", "bis", "von")} if b["id"] in l else None}
+                                     for b in alx_befehle()],
+                         "log": (_kv_get("alexa_log", []) or [])[:20], "weg": [{"id": x["id"], "name": x["name"]} for x in _kv_get("alexa_weg", []) or []],
+                         "vorlagen": [{k: v[k] for k in ("id", "name", "info")} for v in ALX_VORLAGEN], "arten": ALX_ARTEN, "bereiche": ALX_BEREICHE, "alle": _ALX_ALLE,
+                         "tun": {k: {"name": n, "domains": list(d), "wert": bool(f)} for k, (n, d, f) in ALX_TUN.items()}, "shows": {k: n for k, (n, _f) in ALX_SHOW.items()},
+                         "ha": {"bereit": _ha_ready(), **(_kv_get("alexa_ha", {}) or {})}}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/alexa/geraete")
+async def j_alx_geraete():
+    """Auswahl für den Editor: schaltbare Geräte und Echos zum Ansagen."""
+    if not _ha_ready():
+        return JSONResponse({"geraete": [], "echos": [], "fehler": "Home Assistant ist noch nicht verbunden (Einstellungen, Zugangsdaten, Home Assistant)."})
+    sts = await ha_states(force=True)
+    fehler = f"Home Assistant antwortet nicht: {_ha_cache['error']}" if _ha_cache.get("error") else ""
+    eigene = set(((_kv_get("alexa_ha", {}) or {}).get("szenen") or {}).values())
+    ger = sorted(({"id": s["entity_id"], "name": _ha_name(s), "art": s["entity_id"].split(".")[0]} for s in sts
+                  if s["entity_id"].split(".")[0] in ALX_BEREICHE and s["entity_id"] not in eigene), key=lambda x: x["name"].lower())
+    echos = [{"id": s["entity_id"], "name": _ha_name(s)} for s in sts if s["entity_id"].startswith("notify.")]
+    try:
+        for d in await ha_req("GET", "services") or []:
+            if d.get("domain") == "notify":
+                echos += [{"id": f"dienst:{k}", "name": str(v.get("name") or k).replace("alexa_media_", "").replace("_", " ")}
+                          for k, v in (d.get("services") or {}).items() if k.startswith("alexa_media_") and k != "alexa_media_last_called"]
+    except Exception as exc:  # noqa: BLE001
+        fehler = fehler or f"Echos nicht geladen: {str(exc)[:100]}"
+    return JSONResponse({"geraete": ger, "echos": echos, "fehler": fehler}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/alexa")
+async def j_alx_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = None
+    if not isinstance(d, dict):
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    dev, a, bid = _device_id(request), str(d.get("aktion") or ""), str(d.get("id") or "")
+    fern = _is_ha_dev(dev)
+    try:
+        if a in ("start", "beenden"):
+            r = await (alx_start if a == "start" else alx_ende)(bid, "Alexa / Home Assistant" if fern else "Fenster", dev, fern=fern)
+            if r.get("fehler") and fern:   # Alexa kann den Grund nicht vorlesen
+                await push(r["fehler"], "Jarvis Alexa", level="warn", kind="alexa")
+        elif a == "ha_stand" and fern:   # welche Szenen Home Assistant angelegt hat
+            sz = d.get("szenen") if isinstance(d.get("szenen"), dict) else {}
+            _kv_set("alexa_ha", {"t": time.time(), "szenen": {str(k)[:60]: str(v)[:120] for k, v in list(sz.items())[:150]}})
+            r = {"ok": True}
+        elif fern:   # Home Assistant löst nur aus, geändert wird in Jarvis
+            return JSONResponse({"fehler": "Das geht nur in Jarvis."}, status_code=403)
+        elif a == "speichern":
+            b = alx_speichern(d.get("befehl") or {})
+            r = {"ok": True, "id": b["id"], "meldung": f"„{b['name']}“ ist gespeichert."}
+        elif a == "schalter":
+            b = next((x for x in alx_befehle() if x["id"] == bid), None)
+            r = {"ok": True, "meldung": f"„{b['name']}“ ist {'an' if d.get('an') else 'aus'}."} if b and alx_speichern({**b, "an": bool(d.get("an"))}) else {"fehler": "Diesen Befehl gibt es nicht."}
+        elif a == "loeschen":
+            r = alx_loeschen(bid)
+        elif a in ("vorlage", "zurueckholen"):
+            v = next((x for x in (ALX_VORLAGEN if a == "vorlage" else _kv_get("alexa_weg", []) or []) if x["id"] == bid), None)
+            if not v:
+                return JSONResponse({"fehler": "Diese Vorlage gibt es nicht."}, status_code=404)
+            if any(x["id"] == bid for x in alx_befehle()):
+                return JSONResponse({"fehler": f"„{v['name']}“ hast du schon."}, status_code=409)
+            b = alx_speichern(v)
+            _kv_set("alexa_weg", [x for x in _kv_get("alexa_weg", []) or [] if x["id"] != bid])
+            r = {"ok": True, "id": b["id"], "meldung": f"„{b['name']}“ ist da."}
+        elif a == "probe":
+            r = {"ok": True, "schritte": await alx_probe(alx_norm(d.get("befehl") or {}))}
+        else:
+            return JSONResponse({"fehler": "Unbekannte Aktion"}, status_code=400)
+    except ValueError as exc:
+        return JSONResponse({"fehler": str(exc)}, status_code=400)
+    return JSONResponse(r, status_code=409 if r.get("fehler") else 200)
+
+
+@app.get("/j/alexa/fenster")
+async def j_alx_fenster():
+    return HTMLResponse(_ALX_HTML)
+
+
+_ALX_HTML = _CA_HTML.split("</style>")[0].replace("<title>Programm-Steuerung", "<title>Alexa-Befehle") + r"""
+.kopf{display:flex;gap:10px;align-items:flex-start}.kopf>div{flex:1;min-width:0}.kopf b{font-size:16px}.an{border-color:var(--ok)}
+ol.sch{margin:8px 0 10px;padding-left:20px}ol.sch li{margin:3px 0}ol.sch .mut{display:block}
+.fld{display:block;margin:10px 0 0}.fld>span{display:block;font-size:12px;color:var(--mut);margin-bottom:4px}.fld input:not([type=checkbox]):not([type=color]),.fld select{width:100%}
+.ck{display:flex;gap:10px;align-items:center;padding:7px 0;cursor:pointer}.ck input{flex:none;width:20px;height:20px;accent-color:var(--acc);margin:0}.ck span{min-width:0}
+.st2{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;background:var(--pan2)}.st2 .kopf b{font-size:14px}.st2 input,.st2 select,.st2 textarea{background:var(--bg)}
+.ic{padding:6px 11px;min-width:38px}.zwei{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:0 10px}
+.wahl{max-height:300px;overflow-y:auto;overflow-x:hidden;border:1px solid var(--line);border-radius:8px;padding:2px 10px;margin-top:6px}.wahl h3{font-size:12px;color:var(--mut);margin:8px 0 2px;font-weight:600}
+.pill{display:flex;gap:6px;flex-wrap:wrap}.pill button{padding:7px 10px}.pill button.on{border-color:var(--acc);background:#0f3b55}
+.fuss{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 0;z-index:4}input[type=color]{width:52px;height:38px;padding:3px}
+details>summary{cursor:pointer;padding:4px 0}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}.fotos{display:flex;gap:6px;flex-wrap:wrap}.fotos img{width:96px;height:64px;object-fit:cover;border-radius:6px}
+#msg:empty{display:none}
+</style></head><body>
+<div class="top"><h1>Alexa-Befehle</h1><div class="tabs" id="tabs"><button data-t="liste" class="on">Befehle</button><button data-t="vor">Vorlagen</button><button data-t="alexa">Mit Alexa verbinden</button><button data-t="log">Verlauf</button></div></div>
+<div class="wrap"><div class="mut" id="msg" role="status"></div><div id="in" class="wrap" style="padding:0;width:100%"></div></div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let D=null,G=null,T="liste",B=null,ALT="",auf=-1,q="",ja="",jt,timer,bild="",DEV="";try{DEV=localStorage.getItem("jarvis.device")||""}catch{}
+const TAGE={mo:"Mo",di:"Di",mi:"Mi",do:"Do",fr:"Fr",sa:"Sa",so:"So"},kl=x=>JSON.parse(JSON.stringify(x));
+const msg=(t,f)=>{$("msg").textContent=t||"";$("msg").className=f?"bad":"mut";if(t)$("msg").scrollIntoView({block:"nearest"});};
+async function post(b){const r=await fetch("/j/alexa",{method:"POST",headers:{"content-type":"application/json","x-jarvis-device":DEV},body:JSON.stringify(b)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.fehler||j.detail||"Das ging nicht (HTTP "+r.status+").");return j;}
+async function laden(){clearTimeout(timer);try{const r=await fetch("/j/alexa",{cache:"no-store"});const j=await r.json();if(!r.ok||!j.befehle)throw 0;D=j;if(!B)malen();}catch{if(!D)msg("Jarvis antwortet gerade nicht.",1);}timer=setTimeout(laden,document.hidden?15000:4000);}
+async function geraete(){if(G)return;try{const r=await fetch("/j/alexa/geraete",{cache:"no-store"});G=await r.json();}catch{G={geraete:[],echos:[],fehler:"Die Geräte sind gerade nicht ladbar."};}if(B)malen();}
+const wann=t=>new Date(t*1000).toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+const knopf=(k,t,c)=>`<button data-k="${k}" class="${c||""}">${t}</button>`;
+/* ---- Übersicht ---- */
+function liste(){const h=D.ha,n=Object.keys(h.szenen||{}).length;
+ return `<section class="card"><div class="row">${knopf("neu","Eigenen Befehl erstellen","pri")}${knopf("t:vor","Vorlage nehmen")}</div><div class="mut" style="margin-top:8px">${!h.bereit?"Home Assistant ist noch nicht verbunden. Ohne Home Assistant kann Jarvis keine Geräte schalten und Alexa sieht nichts.":n?`Home Assistant hat ${n} Szenen für Alexa angelegt (${wann(h.t)}).`:"Home Assistant hat die Befehle noch nicht abgeholt. Wie es geht, steht unter „Mit Alexa verbinden“."}</div></section><div class="grid">`+
+ (D.befehle.map(b=>`<section class="card ${b.aktiv?"an":""}"><div class="kopf"><div><b>${esc(b.name)}</b> ${b.aktiv?`<span class="st ok">aktiv</span>`:""}<div class="mut">${b.alexa?`„Alexa, aktiviere ${esc(b.name)}“`:"nur bei Jarvis, nicht bei Alexa"}</div></div><label class="ck" style="padding:0;min-width:46px;min-height:46px;margin:-8px -8px 0 0;justify-content:center"><input type="checkbox" data-an="${esc(b.id)}" ${b.an?"checked":""} aria-label="${esc(b.name)} eingeschaltet"></label></div>
+ <ol class="sch">${b.schritte.map((s,i)=>`<li>${esc(b.kurz[i])}</li>`).join("")}</ol>${b.aktiv?`<div class="mut">Seit ${wann(b.aktiv.t)}${b.aktiv.bis?`, endet ${wann(b.aktiv.bis)}`:""}</div>`:""}${b.auto.an?`<div class="mut">Startet von selbst: ${esc([b.auto.datum,b.auto.tage.map(t=>TAGE[t]).join(", "),b.auto.um+" Uhr"].filter(Boolean).join(" · "))}</div>`:""}
+ <div class="row" style="margin-top:8px">${knopf("edit:"+b.id,"Einstellen","pri")}${b.aktiv?knopf("ende:"+b.id,ja==="ende:"+b.id?"Ja, beenden":"Beenden"):b.an?knopf("start:"+b.id,ja==="start:"+b.id?"Ja, jetzt starten":"Starten"):""}</div></section>`).join("")||'<div class="mut">Noch keine Befehle.</div>')+"</div>";}
+function vorlagen(){const da=new Set(D.befehle.map(b=>b.id)),vs=D.vorlagen.filter(v=>!da.has(v.id));
+ return `<div class="grid">`+(vs.map(v=>`<section class="card"><b>${esc(v.name)}</b><p class="mut" style="margin:4px 0 10px">${esc(v.info)}</p>${knopf("vor:"+v.id,"Übernehmen","pri")}</section>`).join("")||'<div class="mut">Du hast schon alle Vorlagen.</div>')+`</div>`+
+ (D.weg.filter(x=>!da.has(x.id)).length?`<section class="card"><h2>Gelöschte Befehle</h2><div class="row">${D.weg.filter(x=>!da.has(x.id)).map(x=>knopf("weg:"+x.id,esc(x.name)+" zurückholen")).join("")}</div></section>`:"");}
+const hilfe=()=>`<section class="card"><h2>Einmal einrichten</h2><ol style="padding-left:20px;line-height:1.6;margin:0">
+<li>Home Assistant: HACS, Jarvis, auf 1.9.0 oder neuer aktualisieren und Home Assistant neu starten.</li>
+<li>Etwa eine Minute warten. Jeder Befehl wird in Home Assistant zu einer Szene.</li>
+<li>Sag: „Alexa, suche neue Geräte“.</li><li>Fertig. Sag zum Beispiel: „Alexa, aktiviere Lockdown“.</li></ol>
+<div class="mut" style="margin-top:8px">Fehlt ein Befehl bei Alexa: Home Assistant, Einstellungen, Sprachassistenten, „Verfügbar machen“ und die Szene bei Alexa hinzufügen. Ohne Home Assistant Cloud gelten deine Alexa-Filter in der YAML-Konfiguration (Bereich scene erlauben).</div></section>
+<section class="card"><h2>Nur „Alexa, Lockdown“ sagen</h2><ol style="padding-left:20px;line-height:1.6;margin:0"><li>Alexa-App: Mehr, Routinen, Plus.</li><li>Auslöser: Stimme, dann deinen Satz eintragen, zum Beispiel „Lockdown“.</li><li>Aktion: Smart Home, Szenen, den Befehl wählen.</li><li>Speichern.</li></ol></section>
+<section class="card"><h2>Gut zu wissen</h2><div class="mut">Neue und geänderte Befehle kommen von selbst zu Home Assistant. Nach einem neuen Befehl einmal „Alexa, suche neue Geräte“ sagen.<br>Alexa antwortet nur mit „Okay“. Geht etwas schief, bekommst du eine Meldung aufs Handy.<br>Alexa weiß nicht, wer spricht, und hört auch durchs offene Fenster. Was ein Schloss oder Tor öffnet, fragt deshalb erst auf deinem Handy nach.<br>Ohne Alexa: Sag bei Jarvis einfach den Namen des Befehls.</div></section>`;
+const verlauf=()=>D.log.map(l=>`<section class="card"><b>${esc(l.name)}</b> ${esc(l.was)} <span class="mut">${wann(l.t)} · ${esc(l.von)}</span><ol class="sch">${l.schritte.map(s=>`<li><span class="${s.ok?"ok":"bad"}">${s.ok?"✓":"✗"}</span> ${esc(s.name)}<span class="mut">${esc(s.info)}</span></li>`).join("")}</ol>${(l.fotos||[]).length?`<div class="fotos">${l.fotos.map(f=>`<a href="${esc(f.url)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(f.url)}" alt="${esc(f.kamera)}"></a>`).join("")}</div>`:""}</section>`).join("")||'<section class="card mut">Noch nichts gelaufen.</section>';
+/* ---- Editor ---- */
+const LEER=()=>({name:"",info:"",an:true,alexa:true,saetze:[],schritte:[],ende:{art:"zurueck",nach_min:0,um:"",alexa:true,schritte:[]},bedingung:{von:"",bis:"",tage:[],zuhause:""},auto:{an:false,um:"",datum:"",tage:[]},nachfrage:"auto",meldung:"fehler"});
+const NEU={ha:{ziel:[],tun:"an"},ansage:{text:"",wo:["jarvis"]},push:{text:""},lichtshow:{ziel:["alle:light"],muster:"alarm",dauer:20},jarvis:{text:""},warten:{sekunden:10},kontakt:{text:"Hier ist Jarvis: Zu Hause wurde um {zeit} Uhr „{name}“ ausgelöst."}};
+const opt=(o,v)=>Object.entries(o).map(([k,n])=>`<option value="${esc(k)}" ${k===String(v)?"selected":""}>${esc(n)}</option>`).join("");
+const feld=(t,i)=>`<label class="fld"><span>${t}</span>${i}</label>`,haken=(p,v,t)=>`<label class="ck"><input type="checkbox" data-p="${p}" ${v?"checked":""}><span>${t}</span></label>`;
+const get=p=>p.split(".").reduce((o,k)=>o&&o[k],B),set=(p,v)=>{const k=p.split("."),l=k.pop();k.reduce((o,x)=>o[x],B)[l]=v;};
+const inp=(p,a="",ph="")=>`<input data-p="${p}" value="${esc(get(p)??"")}" placeholder="${esc(ph)}" ${a}>`;
+const tage=p=>`<div class="pill">${Object.entries(TAGE).map(([k,n])=>`<button type="button" data-tag="${p}|${k}" class="${get(p).includes(k)?"on":""}" aria-pressed="${get(p).includes(k)}">${n}</button>`).join("")}</div>`;
+const zname=z=>z.startsWith("alle:")?"Alle "+D.bereiche[z.slice(5)]:((G&&G.geraete.find(g=>g.id===z))||{}).name||z;
+function picker(pf,s){const offen=auf===pf,dom=s.art==="lichtshow"?["light"]:D.tun[s.tun].domains,al=D.alle.filter(d=>dom.includes(d)).map(d=>({id:"alle:"+d,name:"Alle "+D.bereiche[d],art:"alle"}));
+ let h=`<div class="fld"><span>Geräte</span><div class="chips" style="margin:0">${s.ziel.map(z=>`<button type="button" data-zw="${pf}|${esc(z)}" aria-label="${esc(zname(z))} entfernen">${esc(zname(z))} ✕</button>`).join("")||'<span class="mut">Noch keins gewählt.</span>'}</div><button type="button" data-pick="${pf}" style="margin-top:8px">${offen?"Auswahl schließen":"Geräte auswählen"}</button>`;
+ if(offen){const su=q.trim().toLowerCase(),L=[...al,...((G||{}).geraete||[]).filter(g=>dom.includes(g.art))].filter(g=>!su||(g.name+" "+g.id).toLowerCase().includes(su));let a="";
+  h+=`<input data-suche="${pf}" type="search" value="${esc(q)}" placeholder="Suchen, zum Beispiel Küche" style="margin-top:8px"><div class="wahl">${!G?'<div class="mut">Lade …</div>':(G.fehler?`<div class="bad" style="padding:8px 0">${esc(G.fehler)}</div>`:"")+L.slice(0,200).map(g=>{const t=g.art===a?"":`<h3>${g.art==="alle"?"Alle auf einmal":esc(D.bereiche[g.art])}</h3>`;a=g.art;return t+`<label class="ck"><input type="checkbox" data-ziel="${pf}|${esc(g.id)}" ${s.ziel.includes(g.id)?"checked":""}><span>${esc(g.name)}</span></label>`;}).join("")+(L.length?"":'<div class="mut" style="padding:8px 0">Nichts gefunden.</div>')}</div>`;}
+ return h+"</div>";}
+function schritt(pf,s,i,n){const p=pf+"."+i,t=D.tun[s.tun]||{};let h="";
+ if(s.art==="ha"){h=feld("Was soll passieren?",`<select data-p="${p}.tun" data-neu="1">${opt(Object.fromEntries(Object.entries(D.tun).map(([k,v])=>[k,v.name])),s.tun)}</select>`)+picker(p,s);
+  if(s.tun==="an"&&(!s.ziel.length||s.ziel.some(z=>/^(alle:)?light/.test(z))))h+=`<div class="zwei">${feld("Helligkeit in Prozent (leer = wie zuletzt)",inp(p+".hell",'type="number" inputmode="numeric" min="1" max="100"'))}<div class="fld"><span>Farbe</span><div class="row"><label class="ck" style="padding:0"><input type="checkbox" data-farbe="${p}" ${s.farbe?"checked":""}><span>Farbe setzen</span></label>${s.farbe?`<input type="color" data-p="${p}.farbe" value="${esc(s.farbe)}" aria-label="Farbe">`:""}</div></div></div>`;
+  if(t.wert)h+=feld(s.tun==="temperatur"?"Grad":"Prozent",inp(p+".wert",'type="number" inputmode="numeric"'));}
+ else if(s.art==="lichtshow")h=`<div class="zwei">${feld("Muster",`<select data-p="${p}.muster">${opt(D.shows,s.muster)}</select>`)}${feld("Dauer in Sekunden",inp(p+".dauer",'type="number" inputmode="numeric" min="3" max="1800"'))}</div>`+picker(p,s);
+ else if(s.art==="warten")h=feld("Sekunden",inp(p+".sekunden",'type="number" inputmode="numeric" min="1" max="3600"'));
+ else if("text"in s){h=feld({jarvis:"Was sagst du sonst zu Jarvis?",ansage:"Text"}[s.art]||"Nachricht",`<textarea data-p="${p}.text" maxlength="500" placeholder="${s.art==="jarvis"?"zum Beispiel: Spiel ruhige Musik im Wohnzimmer":""}">${esc(s.text)}</textarea>`);
+  if(s.art!=="jarvis")h+=`<div class="mut">{zeit} = Uhrzeit, {offen} = offene Türen und Fenster</div>`;
+  if(s.art==="push")h+=haken(p+".wichtig",s.wichtig,"Wichtig (wie ein Alarm)");
+  if(s.art==="ansage")h+=`<div class="fld"><span>Wo?</span>${[{id:"jarvis",name:"Jarvis-Geräte"},...((G||{}).echos||[])].map(e=>`<label class="ck"><input type="checkbox" data-wo="${p}|${esc(e.id)}" ${s.wo.includes(e.id)?"checked":""}><span>${esc(e.name)}</span></label>`).join("")}${G&&!G.echos.length?'<div class="mut">Damit deine Echos sprechen: in Home Assistant die Integration „Alexa Devices“ einrichten.</div>':""}</div>`;
+  if(s.art==="kontakt")h+=`<div class="mut">Mail und Handynummer der Vertrauensperson stehen im Fenster Sicherheit, Dead-Man-Switch.</div>`;}
+ else h=`<div class="mut">${({pc:"Sperrt alle PCs, auf denen Jarvis läuft.",pruefen:"Sind Türen oder Fenster offen, bekommst du eine Meldung.",fotos:"Ein Bild von jeder Kamera. Die Fotos stehen danach im Verlauf.",ghost:"Mikrofon, Kamera und Standort aller Jarvis-Geräte aus, bis der Befehl endet.",lockdown:"Was dabei passiert, stellst du im Fenster Sicherheit ein."})[s.art]||""}</div>`;
+ return `<div class="st2"><div class="kopf"><div><b>${i+1}. ${esc(D.arten[s.art])}</b></div><div class="row" style="flex:none;flex-wrap:nowrap;gap:4px"><button type="button" class="ic" data-hoch="${p}" ${i?"":"disabled"} aria-label="Nach oben">↑</button><button type="button" class="ic" data-runter="${p}" ${i<n-1?"":"disabled"} aria-label="Nach unten">↓</button><button type="button" class="ic rot" data-raus="${p}" aria-label="Schritt entfernen">✕</button></div></div>${h}</div>`;}
+const schritte=pf=>get(pf).map((s,i,a)=>schritt(pf,s,i,a.length)).join("")+`<select data-plus="${pf}" aria-label="Schritt hinzufügen" style="width:100%;margin-top:6px"><option value="">+ Schritt hinzufügen …</option>${opt(D.arten)}</select>`;
+function editor(){const e=B.ende,b=B.bedingung,a=B.auto;
+ return `<section class="card"><h2>${B.id?"Befehl einstellen":"Neuer Befehl"}</h2>${feld("Name (so sagst du ihn zu Alexa)",inp("name",'maxlength="40"',"zum Beispiel Kinoabend"))}<div class="mut" id="satz" style="margin-top:4px"></div>
+ ${feld("Weitere Sätze bei Jarvis, mit Komma getrennt",`<input data-saetze value="${esc(B.saetze.join(", "))}" placeholder="zum Beispiel: Film ab, Kino an">`)}${haken("alexa",B.alexa,"Alexa darf diesen Befehl starten")}</section>
+ <section class="card"><h2>Was soll passieren?</h2><div class="mut">Der Reihe nach von oben nach unten.</div>${schritte("schritte")}</section>
+ <section class="card"><h2>Ende</h2>${feld("Beim Beenden",`<select data-p="ende.art">${opt({zurueck:"Geräte wieder wie vorher",nichts:"Nichts zurückstellen"},e.art)}</select>`)}<div class="mut" style="margin-top:4px">Schlösser und Tore öffnet Jarvis dabei nie.</div>
+ <div class="zwei">${feld("Von selbst beenden nach Minuten (0 = nie)",inp("ende.nach_min",'type="number" inputmode="numeric" min="0"'))}${feld("oder um",inp("ende.um",'type="time"'))}</div>${haken("ende.alexa",e.alexa,"Alexa darf den Befehl auch beenden")}
+ <details ${e.schritte.length||auf.toString().startsWith("ende")?"open":""}><summary>Zusätzliche Schritte beim Beenden</summary>${schritte("ende.schritte")}</details></section>
+ <section class="card"><details ${a.an?"open":""}><summary>Von selbst starten</summary>${haken("auto.an",a.an,"Zu einer festen Zeit starten")}<div class="zwei">${feld("Uhrzeit",inp("auto.um",'type="time"'))}${feld("Nur am Datum (leer = jeden Tag)",inp("auto.datum",'inputmode="decimal"',"31.12."))}</div><div class="fld"><span>Nur an diesen Tagen (keiner = alle)</span>${tage("auto.tage")}</div></details>
+ <details ${b.von||b.tage.length||b.zuhause?"open":""}><summary>Nur erlauben, wenn …</summary><div class="zwei">${feld("Von",inp("bedingung.von",'type="time"'))}${feld("Bis",inp("bedingung.bis",'type="time"'))}${feld("Zu Hause",`<select data-p="bedingung.zuhause">${opt({"":"egal",jemand:"jemand ist da",niemand:"niemand ist da"},b.zuhause)}</select>`)}</div><div class="fld"><span>Tage (keiner = alle)</span>${tage("bedingung.tage")}</div></details>
+ <details><summary>Sicherheit und Meldungen</summary>${feld("Nachfrage am Handy, wenn Alexa startet",`<select data-p="nachfrage">${opt({auto:"Nur wenn ein Schloss oder Tor aufgeht",immer:"Immer",nie:"Nie"},B.nachfrage)}</select>`)}${feld("Meldung aufs Handy",`<select data-p="meldung">${opt({fehler:"Nur wenn etwas nicht klappt",immer:"Immer",nie:"Nie"},B.meldung)}</select>`)}</details></section>
+ <section class="card" id="probe" hidden></section>
+ <div class="fuss"><div class="row">${knopf("save","Speichern","pri")}${knopf("probe","Trockenlauf")}${knopf("zu",ja==="zu"?"Ja, verwerfen":"Abbrechen")}${B.id?knopf("del",ja==="del"?"Ja, löschen":"Löschen","rot"):""}</div></div>`;}
+function satz(){const s=$("satz");if(s)s.textContent=B.name.trim()?`„Alexa, aktiviere ${B.name.trim()}“`:"";}
+function malen(){if(!D)return;document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",!B&&b.dataset.t===T));
+ const h=B?editor():{liste,vor:vorlagen,alexa:hilfe,log:verlauf}[T]();if(h===bild&&!B)return;bild=h;const w=document.querySelector(".wahl"),y=w?w.scrollTop:0;$("in").innerHTML=h;const n=document.querySelector(".wahl");if(n)n.scrollTop=y;if(B)satz();}
+const oeffne=b=>{B=kl(b);for(const k of["kurz","hat_ende","aktiv"])delete B[k];ALT=JSON.stringify(B);auf=-1;q="";ja="";msg("");malen();scrollTo(0,0);geraete();},schliesse=()=>{B=null;ja="";bild="";malen();scrollTo(0,0);};
+const frage=k=>{if(ja===k){ja="";return true;}ja=k;clearTimeout(jt);jt=setTimeout(()=>{ja="";nurFuss();},6000);nurFuss();return false;};
+function nurFuss(){if(!B)return malen();const d=document.createElement("div");d.innerHTML=editor();const f=document.querySelector(".fuss");if(f)f.innerHTML=d.querySelector(".fuss").innerHTML;}
+async function mach(b,zu){try{const r=await post(b);if(zu)schliesse();msg(r.meldung||"");await laden();return r;}catch(e){msg(e.message,1);return null;}}
+document.addEventListener("click",async ev=>{const b=ev.target.closest("button");if(!b)return;const d=b.dataset;
+ if(d.t){if(B&&JSON.stringify(B)!==ALT&&!frage("zu"))return msg("Nicht gespeichert. Noch einmal antippen verwirft die Änderungen.",1);B=null;ja="";T=d.t;bild="";msg("");return malen();}
+ if(d.tag){const[p,k]=d.tag.split("|"),L=get(p);L.includes(k)?L.splice(L.indexOf(k),1):L.push(k);b.classList.toggle("on");b.setAttribute("aria-pressed",L.includes(k));return;}
+ if(d.pick){auf=auf===d.pick?-1:d.pick;q="";geraete();return malen();}
+ if(d.zw){const[p,z]=d.zw.split("|");get(p).ziel=get(p).ziel.filter(x=>x!==z);return malen();}
+ for(const k of["hoch","runter","raus"])if(d[k]){const t=d[k].split("."),i=+t.pop(),L=get(t.join("."));auf=-1;if(k==="raus")L.splice(i,1);else{const j=i+(k==="hoch"?-1:1);[L[i],L[j]]=[L[j],L[i]];}return malen();}
+ if(!d.k)return;const[k,id]=d.k.split(/:(.*)/s);
+ if(k==="t"){T=id;bild="";return malen();}
+ if(k==="neu")return oeffne(LEER());
+ if(k==="edit")return oeffne(D.befehle.find(x=>x.id===id));
+ if(k==="start"||k==="ende"){if(!frage(d.k))return;b.disabled=true;return mach({aktion:k==="ende"?"beenden":"start",id});}
+ if(k==="vor"||k==="weg"){const r=await mach({aktion:k==="vor"?"vorlage":"zurueckholen",id});const n=r&&D.befehle.find(x=>x.id===r.id);if(n){T="liste";oeffne(n);msg(r.meldung+" Prüf kurz die Geräte und die Schritte.");}return;}
+ if(k==="save"){b.disabled=true;await mach({aktion:"speichern",befehl:B},true);b.disabled=false;return;}
+ if(k==="zu"){if(JSON.stringify(B)!==ALT&&!frage("zu"))return;msg("");return schliesse();}
+ if(k==="del"){if(frage("del"))mach({aktion:"loeschen",id:B.id},true);return;}
+ if(k==="probe"){b.disabled=true;try{const r=await post({aktion:"probe",befehl:B}),p=$("probe");p.hidden=false;p.innerHTML=`<h2>Trockenlauf</h2><div class="mut">Es wurde nichts geschaltet. Das würde passieren:</div><ol class="sch">${r.schritte.map(s=>`<li><span class="${s.ok?"ok":"bad"}">${s.ok?"✓":"✗"}</span> ${esc(s.name)}<span class="mut">${esc(s.info)}</span></li>`).join("")}</ol>`;p.scrollIntoView({block:"center"});msg("");}catch(e){msg(e.message,1);}b.disabled=false;}});
+document.addEventListener("input",ev=>{const t=ev.target,d=t.dataset;if(d.suche){q=t.value;const p=t.selectionStart;malen();const n=document.querySelector("[data-suche]");n.focus();n.setSelectionRange(p,p);return;}
+ if("saetze"in d){B.saetze=t.value.split(",").map(x=>x.trim()).filter(Boolean);return;}
+ if(d.p&&t.type!=="checkbox"&&t.tagName!=="SELECT"){set(d.p,t.value);if(d.p==="name")satz();}});
+document.addEventListener("change",async ev=>{const t=ev.target,d=t.dataset;
+ if(d.an){t.disabled=true;await mach({aktion:"schalter",id:d.an,an:t.checked});bild="";return malen();}
+ if(d.plus&&t.value){const L=get(d.plus);L.push({art:t.value,...kl(NEU[t.value]||{})});auf=t.value==="ha"?d.plus+"."+(L.length-1):-1;q="";malen();return;}
+ if(d.ziel||d.wo){const[p,z]=(d.ziel||d.wo).split("|"),s=get(p),f=d.ziel?"ziel":"wo";s[f]=t.checked?[...s[f],z]:s[f].filter(x=>x!==z);return d.ziel?malen():0;}
+ if(d.farbe){get(d.farbe).farbe=t.checked?"#ff9040":"";return malen();}
+ if(d.p){if(t.type==="checkbox")set(d.p,t.checked);else if(t.tagName==="SELECT")set(d.p,t.value);
+  if(d.neu){const s=get(d.p.replace(/\.tun$/,"")),dom=D.tun[s.tun].domains;s.ziel=s.ziel.filter(z=>dom.includes(z.replace(/^alle:/,"").split(".")[0]));malen();}}});
+if(/^#(vor|alexa|log)$/.test(location.hash))T=location.hash.slice(1);
+laden();
+</script></body></html>"""
+
+
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
