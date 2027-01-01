@@ -13246,7 +13246,8 @@ onServerEvent = function (e) {
   if (e.type === "announce") {
     // Farbe nach der Stufe vom Server, nicht nach Wörtern im Text („ist aktuell … einzelne Fehler nachreicht“ war rot, Sven 20.12.)
     const lv = String(e.data.level || "info"), tx = String(e.data.text);
-    toast(tx, lv === "warn" ? "warn" : /^(err|error|fehler)$/.test(lv) ? "err" : TOAST_ERR.test(tx.slice(0, 40)) ? "err" : "info", true);
+    const updRot = lv === "warn" && e.data.source === "Updates" && /nicht (?:alles hat )?geklappt/i.test(tx);  // rot = mit „Jarvis beheben lassen“
+    toast(tx, updRot ? "err" : lv === "warn" ? "warn" : /^(err|error|fehler)$/.test(lv) ? "err" : TOAST_ERR.test(tx.slice(0, 40)) ? "err" : "info", true);
     const me = !e.data.speaker || e.data.speaker === DEVICE_ID;
     if (me && !e.data.quiet && !J.quiet && !(typeof ECHO !== "undefined" && ECHO.dnd())) { SFX.play("reminder"); if (settings.voice && !isSpeaking() && !abortCtl) setTimeout(() => speak(e.data.text), 600); }
     if (e.data.source === "GitHub") loadGithub(); if (e.data.source === "Website") loadSites(); if (e.data.source === "System") loadApps();
@@ -32430,7 +32431,8 @@ const UPDALL = (() => {
       const bad = S.filter(x => x.status === "fehler");
       const txt = !L.fertig ? "Das Update wurde nicht fertig. Du kannst es neu starten." : bad.length ? bad.map(x => `${x.name}: ${x.text}`).join(" ") : "Alles ist aktualisiert.";
       const schlecht = bad.length || !L.fertig;
-      kuRender(txt, schlecht ? "bad" : "done"); toast(schlecht ? "Update: " + txt : txt, schlecht ? "err" : undefined);
+      // Die Einzelheiten sagt der Server schon als Meldung (mit Knopf zum Beheben), hier nur kurz, was offen ist
+      kuRender(!L.fertig || !bad.length ? txt : "Nicht alles hat geklappt: " + bad.map(x => x.name.split(/[ ,(]/)[0]).join(", ") + ". Mehr im Fenster „Updates“.", schlecht ? "bad" : "done");
       kuEnde(); hideLater(schlecht ? 20000 : 8000);
       try { checkUpdates(false); } catch {}
       return;

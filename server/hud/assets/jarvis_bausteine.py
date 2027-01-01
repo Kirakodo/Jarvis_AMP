@@ -16,8 +16,10 @@ passt: Damit kann Jarvis sich selbst umbauen (Knopf „Jarvis anpassen“), als 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -153,10 +155,43 @@ def neueste(q: dict) -> str:
     if art == "android":
         return android_version(hole("https://dl.google.com/android/repository/repository2-3.xml")[1], q["paket"])
     if art == "apt":
-        r = subprocess.run(["apt-cache", "policy", q["paket"]], capture_output=True, text=True, timeout=30, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
-        m = re.search(r"Candidate:\s*(?:\d+:)?(\d[\w.]*)", r.stdout or "")
-        return m.group(1) if m else ""
+        return apt_version(q["paket"])
     return ""
+
+
+def apt_version(paket: str) -> str:
+    """Version aus den Paketquellen des Servers. Docker-Abbilder werfen ihre Paketlisten oft weg, dann kennt apt gar keine: Listen in einen
+    Wegwerf-Ordner laden (ohne root, am System ändert sich nichts)."""
+    def lauf(befehl: list[str], zeit: int) -> subprocess.CompletedProcess:
+        umgebung = {k: v for k, v in os.environ.items() if k.lower() in ("http_proxy", "https_proxy", "no_proxy")}
+        return subprocess.run(befehl, capture_output=True, text=True, timeout=zeit, env={**umgebung, "LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+
+    def frage(wo: list[str]) -> str:
+        m = re.search(r"Candidate:\s*(?:\d+:)?(\d[\w.]*)", lauf(["apt-cache", *wo, "policy", paket], 60).stdout or "")
+        return m.group(1) if m else ""
+    try:
+        if v := frage([]):
+            return v
+        with tempfile.TemporaryDirectory(prefix="jarvis-apt-", ignore_cleanup_errors=True) as t:
+            for d in ("state/lists/partial", "cache/archives/partial"):
+                (Path(t) / d).mkdir(parents=True)
+            wo = ["-o", f"Dir::State={t}/state", "-o", "Dir::State::status=/var/lib/dpkg/status", "-o", f"Dir::Cache={t}/cache", "-o", "Debug::NoLocking=1",
+                  "-o", f"APT::Sandbox::User={_benutzer()}", "-o", "Acquire::Retries=2", "-o", "Acquire::Languages=none"]
+            r = lauf(["apt-get", *wo, "-qq", "update"], 180)
+            v = frage(wo)   # eine nicht erreichbare Quelle stört nicht, solange das Paket in einer anderen steht
+            if not v and r.returncode != 0:
+                raise RuntimeError("Paketlisten nicht ladbar: " + (r.stderr or "").strip()[:200])
+            return v
+    except FileNotFoundError:   # kein Debian/Ubuntu
+        return ""
+
+
+def _benutzer() -> str:
+    try:
+        import pwd  # noqa: PLC0415 - gibt es unter Windows nicht
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError):
+        return "root"
 
 
 def android_version(xml: bytes, paket: str) -> str:

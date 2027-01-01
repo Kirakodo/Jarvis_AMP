@@ -337,6 +337,40 @@ async def hintergrund(ctx):
     h._pb_antwort(a["id"], False)
     W.apps.pop(5)
 
+    # wie Freefall 0.6: nach jedem Schritt nachsehen, ob er gewirkt hat
+    fertig = {"fertig": True, "antwort": "ok"}
+    W.werte.clear()
+    W.nach_klick["Kunde"] = lambda: W.apps[1]["el"].append(("Text", "Kunde gesperrt", ""))
+    echt_lesen = W.lesen
+    W.lesen = lambda h_, n=400: {**(d_ := echt_lesen(h_, n)), "elemente": [{**e, "w": "gesperrt"} if e["n"] == "Kunde" else e for e in d_["elemente"]]}
+    KI.clear()
+    a = await auftrag(ctx, "Trag in der Kasse Beck ein", "Kasse", {"feld": 0, "text": "Beck"}, fertig, fertig)
+    check(a["status"] == "fehler" and "nicht sicher" in a["antwort"] and "Kunde" in a["antwort"] and "nicht dein Text" in KI[1][0][-1]["content"], f"Text kam nicht an: nie „fertig“ behaupten ({a['status']}, {a['antwort']})")
+    W.lesen = echt_lesen
+    W.apps[1]["el"].pop()
+    a = await auftrag(ctx, "Trag in der Kasse Beck ein", "Kasse", {"feld": 0, "text": "Beck"}, fertig)
+    check(a["status"] == "fertig" and W.werte["Kunde"] == "Beck", "Text kam an: fertig")
+    a = await auftrag(ctx, "Sichere die Kasse bitte einmal", "Kasse", {"klick": 1}, {"klick": 77}, fertig, {"klick": 1}, fertig)
+    check(a["status"] == "fertig" and len(W.log) == 2, f"Nach einem Fehlschritt zählt „fertig“ erst, wenn es danach geklappt hat ({a['status']}, {W.log})")
+    a = await auftrag(ctx, "Sichere die Kasse bitte einmal", "Kasse", *[{"klick": 1}] * 8)
+    check(a["status"] == "fehler" and "tut sich nichts" in a["antwort"] and len(W.log) == 4, f"Viermal ohne Wirkung: ehrlich aufhören statt 45 Schritte ({a['antwort']}, {len(W.log)})")
+    W.nach_klick["Speichern"] = lambda: W.apps[1]["el"].append(("Text", "Wird geladen", ""))
+    asyncio.get_running_loop().call_later(4, lambda: W.apps[1]["el"].__setitem__(-1, ("Text", "Gespeichert", "")))
+    a = await auftrag(ctx, "Sichere die Kasse bitte einmal", "Kasse", {"klick": 1}, {"warten_weg": "Wird geladen"}, {"warten_auf": "gespeichert"}, fertig)
+    check(a["status"] == "fertig" and W.apps[1]["el"][-1][1] == "Gespeichert", f"wartet, bis das Laden vorbei ist ({a['status']}, {a['antwort']})")
+    W.apps[1]["el"].pop()
+    alt_w, h._PB_WARTEN_AUF = h._PB_WARTEN_AUF, 1
+    KI.clear()
+    a = await auftrag(ctx, "Sichere die Kasse bitte einmal", "Kasse", {"klick": 1}, {"warten_auf": "Kommt nie"}, fertig)
+    h._PB_WARTEN_AUF = alt_w
+    check("nicht erschienen" in KI[-1][0][-1]["content"], "kommt der Text nicht, erfährt es die KI")
+    W.apps[9] = {"exe": "Fremd", "titel": "Fremd", "el": [("Button", "Удалить", ""), ("ListItem", "Иван", ""), ("Button", "Usuń", ""), ("Button", "OK", "")]}
+    P.sehen("Fremd")
+    check(P.bedienen({"i": 0}).get("heikel") and P.bedienen({"i": 2}).get("heikel") and P.bedienen({"i": 1}).get("ok") and P.bedienen({"i": 3}).get("ok"), "fremde Sprachen: unbekannte und heikle Knöpfe fragen, Listeneinträge nicht")
+    check(P.bedienen({"i": 2, "ok": True}).get("ok"), "nach dem Ja geht auch der fremde Knopf")
+    del W.apps[9]
+    check(not any(M.heikel(x) for x in ("Backup", "Cancel", "Abbrechen", "Annuler", "Kopieren", "Skopiuj", "Silber", "Páginas", "Guardar", "Enregistrer")), "Alltägliches fragt weiter nicht")
+
     # wie Freefall 0.3.2: Aktionen am PC selbst und Freigaben nie ohne Ja, Alltägliches weiter ohne Nachfrage
     ja_noetig = ("Neustart", "Restart now", "Shut down", "Ruhezustand", "Task beenden", "Force quit", "Zulassen", "Zugriff erlauben", "Don't allow", "Allow", "Verweigern")
     ohne = ("Speichern", "Weiter", "Schnellzugriff", "Fernzugriff", "Suchen", "Öffnen", "Shallow copy", "Ansicht")

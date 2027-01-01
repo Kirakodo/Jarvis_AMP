@@ -3523,6 +3523,9 @@ lego, scrcpy und Weltblick kommen mindestens in der getesteten Version mit, die 
 eine Probe, und bei lego und scrcpy bleibt die vorherige Version als Ersatz liegen. Ganz festhalten geht mit `JARVIS_LEGO_VERSION` und
 `JARVIS_WELTBLICK_REF`. Nur TripoSR bleibt bei `transformers<4.50`, mit neueren läuft es nicht.
 
+Ist ein Baustein gerade belegt (RE-Labor arbeitet, ein Gerät wird beschrieben) oder wird Jarvis mittendrin beendet, steht dort **wird nachgeholt**:
+Jarvis aktualisiert ihn von selbst, sobald es geht. Ruflo lässt sich auch während eines Programmier-Auftrags erneuern.
+
 Auch firebreak (Echo), llama.cpp (KI-Cluster), Ruflo, faster-whisper, REA, Ghidra und jadx erneuerst du im Fenster **Updates**. Jarvis bringt
 eine geprüfte Version mit, die neuere muss erst eine Probe bestehen:
 

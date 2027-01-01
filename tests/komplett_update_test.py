@@ -268,6 +268,15 @@ async def main():
     check("AMP" in tx(z)["server"] and "Büro-PC (keine Antwort)" in tx(z)["geraete"] and "Handy" in tx(z)["geraete"], "Gründe stehen dabei")
     check("nicht alles" in pushes[0], "Der Push sagt, dass nicht alles geklappt hat")
 
+    neu()
+    bst["antwort"] = {"ok": True, "spaeter": True, "meldung": "Später."}
+    bst["zeilen"] = [dict(id="piper", name="Piper", status="update", knopf="Aktualisieren")]
+    h._kv_set("bausteine_spaeter", {"piper": {"t": time.time(), "text": "„R1 umflashen“ läuft noch.", "mal": 0}})
+    await h.ku_start("Test")
+    z = await fertig()
+    h._kv_set("bausteine_spaeter", {})
+    check(st(z)["server"] == "fertig" and "Hole ich nach" in tx(z)["server"] and "Piper" in tx(z)["server"] and "nicht alles" not in pushes[0], f"Gerade belegt ist kein Fehler: {tx(z)['server']}")
+
     # 5. Auswahl und HTTP (so ruft die Szene in Home Assistant auf)
     neu()
     bst["antwort"] = {"ok": True, "aktuell": True}
