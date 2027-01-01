@@ -87,7 +87,7 @@ final class Kern {
     private final Object weck = new Object();
     private volatile boolean halt;
     private volatile AtomicBoolean arbeit;          // läuft gerade ein Auftrag? darin: stopp
-    private volatile String art = "", abbruch = "", grund = "", wunsch = "", wunschKi = "", wunschKlein = "", kiGrund = "", verbindung = "noch nicht verbunden";
+    private volatile String art = "", abbruch = "", grund = "", wunsch = "", wunschKi = "", wunschKlein = "", wunschMini = "", kiGrund = "", verbindung = "noch nicht verbunden";
     private volatile long verbunden, zuletztGerechnet;
     private volatile Thread lader, kiLader;
     private volatile long ladePause, kiPause, kiZuletzt;
@@ -372,6 +372,7 @@ final class Kern {
                 wunsch = w == null ? "" : w.optString("whisper", "");
                 wunschKi = w == null ? "" : w.optString("ki", "");
                 wunschKlein = w == null ? "" : w.optString("ki_klein", "");
+                wunschMini = w == null ? "" : w.optString("ki_mini", "");
                 modellPflege();
                 kiPflege();
                 JSONObject app = r.optJSONObject("app");
@@ -444,14 +445,18 @@ final class Kern {
     /** Welches Modell dieses Handy nimmt: das gewünschte, wenn es in den Arbeitsspeicher passt, sonst das kleinere.
      *  Einmal gemessen bleibt es dabei. Vom kleinen wechselt es nur zum großen, wenn dafür reichlich frei ist. */
     private String kiWahl() {
-        Modelle.Modell g = Modelle.KI.get(wunschKi), k = Modelle.KI.get(wunschKlein);
-        if (g == null) return k == null ? "" : wunschKlein;
-        if (k == null) return wunschKi;
-        String fest = speicher.lies("ki.modell", "");
-        if (fest.equals(wunschKi) && zahl("ki.tempo." + fest) > 0) return fest;
+        List<String> w = new ArrayList<>();   // vom größten zum kleinsten
+        for (String n : new String[]{wunschKi, wunschKlein, wunschMini}) if (Modelle.KI.containsKey(n) && !w.contains(n)) w.add(n);
+        if (w.isEmpty()) return "";
         long frei = geraet.freiMb();
-        if (fest.equals(wunschKlein) && zahl("ki.tempo." + fest) > 0) return frei >= g.ramMb ? wunschKi : fest;
-        return frei >= g.sparMb ? wunschKi : wunschKlein;
+        String fest = speicher.lies("ki.modell", "");
+        int f = w.indexOf(fest);
+        if (f >= 0 && zahl("ki.tempo." + fest) > 0) {   // gemessen: bleibt, außer ein größeres passt jetzt bequem
+            for (int i = 0; i < f; i++) if (frei >= Modelle.KI.get(w.get(i)).ramMb) return w.get(i);
+            return fest;
+        }
+        for (String n : w) if (frei >= Modelle.KI.get(n).sparMb) return n;
+        return w.get(w.size() - 1);
     }
 
     /** Sparsam laden, wenn für die schnelle Art nicht genug frei ist. Läuft das Programm schon, zählt sein eigener Speicher nicht als frei. */

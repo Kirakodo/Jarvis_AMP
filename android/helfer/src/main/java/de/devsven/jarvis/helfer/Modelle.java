@@ -56,6 +56,9 @@ final class Modelle {
         KI.put("qwen3.5:4b", new Modell("Qwen3.5-4B-Q4_K_M.gguf", 2_740_937_888L, 4600, 3300, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", null));
         KI.put("qwen3.5:2b", new Modell("Qwen3.5-2B-Q4_K_M.gguf", 1_280_835_840L, 2100, 1500, "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
                 "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/"));
+        // Dasselbe Modell dichter gepackt (Q3_K_S), für Handys mit 1,3 GB freiem Arbeitsspeicher (Galaxy S6). Gemessen: 1,2 GB, gleiche Prüfung bestanden.
+        KI.put("qwen3.5:2b-q3", new Modell("Qwen3.5-2B-Q3_K_S.gguf", 1_030_947_072L, 1700, 1250, "21026bce70a757887bce861047c26966109206ebe2adeb7b662de9a179952d28",
+                "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/"));
     }
 
     private final File ordner;

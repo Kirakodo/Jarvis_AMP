@@ -127905,6 +127905,7 @@ def _clu_ersetzbar(m: str) -> bool:
 CLU_HANDY_MAX_S = 240.0   # länger soll ein Auftrag auf dem Handy nicht dauern, sonst hat ihn der Server längst selbst fertig
 
 
+_MDL_MINI = "qwen3.5:2b-q3"                     # dasselbe Modell dichter gepackt, für Handys mit nur 1,3 GB freiem Arbeitsspeicher
 _MDL_KLEIN = "qwen3.5:2b"                        # für Handys, in deren Arbeitsspeicher das Modell darüber nicht passt (Galaxy S6)
 CLU_PRUEF_STAND = 1                              # hochzählen, wenn sich die Prüfung ändert: dann legt sie jedes Handy neu ab
 _CLU_PR_GESPR = ("Sven: Morgen um 10 Uhr kommt der Elektriker wegen der Steckdose im Flur. Jarvis: Notiert. Sven: Bestell bitte AA-Batterien für die Fernbedienung. "
@@ -127966,7 +127967,7 @@ _CLU_PRUEFUNG: dict[str, list[tuple]] = {
 def _clu_handy_modell(h: dict) -> str:
     """Das Sprachmodell, das dieses Handy geladen und gemessen hat."""
     md = h["status"].get("modelle") or {}
-    return next((m for m in (_MDL_SCHNELL, _MDL_KLEIN) if m in md), "")
+    return next((m for m in (_MDL_SCHNELL, _MDL_KLEIN, _MDL_MINI) if m in md), "")
 
 
 def _clu_eignung(h: dict, hm: str) -> dict:
@@ -128018,7 +128019,7 @@ def _clu_handy_ki(h: dict, m: str, body: dict | None, aufgabe: str) -> str:
     if not hm or aufgabe == "bild":
         return ""
     # Dasselbe Modell wie gefragt: gleiche Qualität. Als Ersatz für ein größeres nur Arten, die das Handy in der Prüfung bestanden hat.
-    if m != hm and (not clu_cfg()["schnell"] or _clu_braucht_gross(aufgabe) or not (_clu_ersetzbar(m) or (m == _MDL_SCHNELL and hm == _MDL_KLEIN))
+    if m != hm and (not clu_cfg()["schnell"] or _clu_braucht_gross(aufgabe) or not (_clu_ersetzbar(m) or (m in (_MDL_SCHNELL, _MDL_KLEIN) and hm in (_MDL_KLEIN, _MDL_MINI)))
                     or not _clu_eignung(h, hm).get(aufgabe or "chat")):
         return ""
     msgs = (body or {}).get("messages") or []
@@ -128643,7 +128644,7 @@ async def _clu_wunsch(handy: bool = False) -> dict:
             print(f"[Cluster] Modellliste: {exc}", flush=True)
     # Alte Handys laden die Spracherkennung gleich nach dem Einrichten, sonst käme sie für die erste lange Aufnahme zu spät
     return {**_clu["wunsch"], "schnell": clu_cfg()["schnell"], "whisper": _stt_wanted() if handy or time.time() - _clu["whisper_t"] < 3600 else "",
-            **({"ki": _MDL_SCHNELL if clu_cfg()["schnell"] else "", "ki_klein": _MDL_KLEIN if clu_cfg()["schnell"] else ""} if handy else {})}
+            **({"ki": _MDL_SCHNELL if clu_cfg()["schnell"] else "", "ki_klein": _MDL_KLEIN if clu_cfg()["schnell"] else "", "ki_mini": _MDL_MINI if clu_cfg()["schnell"] else ""} if handy else {})}
 
 
 def _clu_darf(request: Request, hid: str) -> bool:
@@ -129130,7 +129131,7 @@ function qwen(g){const t=g.turbo;if(!t||g.art!=="pc")return"";const n="Qwen 4 (3
  return `<div class="mut"><b>${n}</b>: ${z}${g.tempo_qwen4?`, ${R(g.tempo_qwen4)} Wörter/s`:""}${t.bild?", sieht auch Bilder":""}</div>`+(kl||U.schnell===false?`<div class="mut"><b>Qwen 3.5 (4B)</b>: ${U.schnell===false?"aus, Qwen 4 beantwortet alles":`beantwortet einfache Fragen${g.tempo_schnell?`, ${R(g.tempo_schnell)} Wörter/s`:""}`}</div><div class="row" style="margin:6px 0"><button data-s="${U.schnell===false?1:0}">${U.schnell===false?"Einfache Fragen schneller beantworten":"Immer Qwen 4 nehmen"}</button></div>`:"")+(g.nur_hintergrund?`<div class="mut">Schreibt langsamer als der Server, hilft darum nur im Hintergrund.</div>`:"")+(da<2?`<div class="mut">Ohne Filter: ${t.ohne_filter?E(t.ohne_filter)+", macht der Server":"noch nicht geladen"}</div>`:"")+(t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:"");}
 function schutz(g){const x=g.schutz;if(!x)return"";if(x.akku)return `<div class="mut">Akku: ${R(g.akku)} %${g.strom?", lädt":""} · ${x.akku.grad} °C (Pause ab ${x.akku.grenze} °C)</div>`;const T=(n,w)=>w.grad===null?`${n} nicht lesbar`:`${n} ${w.grad} °C (Pause ab ${w.grenze} °C)`;
  return `<div class="mut">Temperatur: ${T("CPU",x.cpu)}${(g.gpus||[]).length?" · "+T("Grafik",x.gpu):""}</div>`+(g.geheilt||[]).map(h=>`<div class="mut">🔧 ${new Date(h[0]*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})} ${E(h[1])}</div>`).join("");}
-const HM={"qwen3.5:4b":"Qwen 3.5 (4B)","qwen3.5:2b":"Qwen 3.5 (2B)"},HA={schnell:"kurze Entscheidungen",uebersetzen:"Übersetzen",hintergrund:"Hintergrund-Arbeit",chat:"Gespräche im Hintergrund"};
+const HM={"qwen3.5:4b":"Qwen 3.5 (4B)","qwen3.5:2b":"Qwen 3.5 (2B)","qwen3.5:2b-q3":"Qwen 3.5 (2B, dicht gepackt)"},HA={schnell:"kurze Entscheidungen",uebersetzen:"Übersetzen",hintergrund:"Hintergrund-Arbeit",chat:"Gespräche im Hintergrund"};
 function handy(g){if(g.art!=="handy")return"";const n=`<b>${HM[g.ki_modell]||"Sprachmodell"}</b>: `,k=(g.zahl||{}).ki||0,e=Object.entries(g.eignung||{}),ja=e.filter(x=>x[1][0]===x[1][1]).map(x=>HA[x[0]]||x[0]),nein=e.filter(x=>x[1][0]!==x[1][1]).map(x=>`${HA[x[0]]||x[0]} (${x[1][0]} von ${x[1][1]} richtig)`);
  return g.ki_tempo>0&&!g.ki_grund?`<div class="mut">${n}${String(Math.round(g.ki_tempo*10)/10).replace(".",",")} Wörter/s, hilft, wenn der Server beschäftigt ist${k?`, ${k} Antworten geschrieben`:""}</div>`+
    (e.length?`<div class="mut">Prüfung bestanden: ${ja.join(", ")||"nichts"}${nein.length?`. Nicht bestanden, macht der Server: ${nein.join(", ")}`:""}</div>`:g.ki_modell?`<div class="mut">Legt gerade die Prüfung ab, danach bekommt es Aufgaben</div>`:""):
