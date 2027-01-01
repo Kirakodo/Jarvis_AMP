@@ -37,7 +37,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
-DATEN = ANSICHT = HA_SCHALTEN = FRAGE = STIMME = LADEN = SPEICHERN = FIRMWARE = SEITE_DATEN = TUN = BEFEHL = BILD = None
+DATEN = ANSICHT = HA_SCHALTEN = FRAGE = STIMME = LADEN = SPEICHERN = FIRMWARE = SEITE_DATEN = TUN = BEFEHL = BILD = WLAN_ORT = None
 LOG = print
 SPUR = None
 
@@ -1360,10 +1360,14 @@ class Geraet:
     def _braucht(self, a: dict, nur: str) -> list[tuple]:
         return [(s, self.arg_von(s), (self.klingelt or {}).get("id")) for s in self._zu_malen(a, nur)[2] if s in APPS.MALEN or (s == "uhr" and START.braucht(a, "timer", "akku"))]
 
+    def hier(self, d: dict) -> dict:
+        """Dieselben Daten mit dem Wetter von da, wo dieses Display ist. Fehlt es noch, lieber keins als das von einem anderen Ort."""
+        return {**d, "wetter": (d.get("wetter_orte") or {}).get(self.id)} if self.g.get("ort") else d
+
     async def zeichnen(self, frisch: bool = False, nur: str = "", warten: bool = True):
         """Alle Seiten neu malen (nur = bloß diese eine). Die Uhr gleich auch für die nächste Minute, dann springt sie pünktlich um.
         Geholt wird vorher und ohne Schloss: Eine langsame Seite (Kamera, Musik, Kalender) hält so kein Tippen und keine Antwort auf."""
-        d = await daten(frisch, warten and not nur)
+        d = self.hier(await daten(frisch, warten and not nur))
         geholt: dict[tuple, tuple[int, dict]] = {}
         while not await self._malen(d, nur, geholt):
             fehlt = [k for k in self._braucht(ansicht(), nur) if k not in geholt]
@@ -1821,7 +1825,7 @@ class Geraet:
 
     def annehmen(self, ev: str, was: str, wert: int, mehr: dict | None = None) -> None:
         """Ereignis nebenbei erledigen, das Display wartet nicht darauf. Auf derselben Seite (und beim selben HA-Gerät) bleibt die Reihenfolge."""
-        if ev != "netze":
+        if ev not in ("netze", "funk"):
             self.gesehen = self.beruehrt = time.time()
         t = was.split(":")
         k = f"{ev}:{secrets.token_hex(4)}"
@@ -1829,7 +1833,7 @@ class Geraet:
             k = "x:" + (t[2] if t[1] in ("v", "r", "z") else t[1])
         elif ev == "tippen" and t[0] == "ha":
             k = was
-        elif ev in ("eingabe", "netze"):
+        elif ev in ("eingabe", "netze", "funk"):
             k = ev
         vor = self.reihe.get(k)
 
@@ -1851,6 +1855,15 @@ class Geraet:
                 self.g["netze"], self.g["wlan_an"] = l, str(mehr.get("an") or "")[:32]
                 sichern()
                 GEAENDERT()
+            return
+        if ev == "funk":  # Router ringsum, nach jedem Verbinden: daraus der Ort, sonst gilt der Standard-Ort
+            ort = await WLAN_ORT(str(mehr.get("text") or "")) if WLAN_ORT else None
+            if ort != self.g.get("ort"):
+                self.g["ort"] = ort
+                sichern()
+                GEAENDERT()
+                vergessen()
+                await self.zeichnen(True)
             return
         self.gesehen = self.beruehrt = time.time()
         if ev in ("tippen", "eingabe"):
@@ -1884,7 +1897,7 @@ class Geraet:
                 GEAENDERT()
                 return
             elif was.startswith("sag:"):
-                d = await daten()
+                d = self.hier(await daten())
                 a, t = ansicht(), jetzt()
                 await self.sagen(wetter_text(d, a) if was == "sag:wetter" else f"Es ist {t.hour} Uhr {t.minute or ''}".strip() + "." if was == "sag:zeit" else ueberblick_text(d, a, t), zeigen=False)
                 return
@@ -2038,7 +2051,7 @@ class Geraet:
         return {"id": self.id, "name": self.name, "online": self.online(), "gesehen": int(self.gesehen or self.g.get("gesehen") or 0),
                 "version": str(i.get("fw") or self.g.get("version") or "").strip('"'), "ip": i.get("ip") or self.g.get("ip") or "", "rssi": i.get("rssi"),
                 "laeuft": i.get("an"), "sr": i.get("sr"), "mikro": i.get("mikro"), "codec": i.get("codec"), "heap": i.get("heap"), "psram": i.get("psram"),
-                "seit": self.g.get("seit"), "zustand": self.z, "akku": i.get("akku"), "laedt": i.get("laedt"), "ms": i.get("ms"), "stufe": self.stufe(), "netze": self.g.get("netze") or [], "wlan_an": self.g.get("wlan_an") or "", "update": i.get("update") or "",
+                "seit": self.g.get("seit"), "zustand": self.z, "akku": i.get("akku"), "laedt": i.get("laedt"), "ms": i.get("ms"), "stufe": self.stufe(), "netze": self.g.get("netze") or [], "ort": str((self.g.get("ort") or {}).get("label") or ""), "wlan_an": self.g.get("wlan_an") or "", "update": i.get("update") or "",
                 "aktualisiert": bool(self.update_ab and time.time() - self.update_ab < 240)}
 
 

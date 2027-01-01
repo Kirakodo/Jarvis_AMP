@@ -30,7 +30,9 @@ const cfg = { ansicht: { ...STD, termine_anzahl: 2, aufgaben: true, ha: ["sensor
     mute_kurz: "stumm", mute_lang: "befehl:Mach das Licht aus", mute_doppelt: "nichts" } };
 const face = { wetter: { temp: 7, desc: "bewölkt", icon: "☁", min: 2, max: 8 }, termine: [{ title: "Zahnarzt", start: "2026-12-19T09:30:00+01:00" }, { title: "B" }, { title: "C" }],
   aufgaben: ["Müll raus"], ha: [{ name: "Wohnzimmer", wert: "21.5 °C" }] };
-global.fetch = async u => ({ json: async () => (u.includes("ansicht") ? cfg : face) });
+const geholt = [];
+global.gemessenerOrt = () => ({ latitude: 48.1, longitude: 11.5 });
+global.fetch = async u => (geholt.push(u), { json: async () => (u.includes("ansicht") ? cfg : face) });
 const a = s.indexOf("const SPOTFACE = (() => {"), b = s.indexOf("})();", a) + 5;
 ok(a > 0, "Modul SPOTFACE gefunden");
 global.setTimeout = global.setTimeout; // echte Zeitgeber
@@ -125,6 +127,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(window.jarvisAssistKey() === true && said.filter(t => t === "Mach das Licht aus").length === 2, "Assistent-Aufruf nimmt Mute lang");
   // Sven (27.12.): Ring darf im Sparmodus in Ruhe nicht drehen (SVG-Drehung = 60 Layouts/s am Echo)
   ok(/body\.echo:not\(\.echo-schoen\) #echo-ov\.ruhe \.er \* \{ animation: none !important; \}/.test(s), "Echo-Sparmodus: Ring steht in Ruhe still");
+  ok(geholt.some(u => u.includes("/j/spot/face") && u.includes("&lat=48.1&lon=11.5")), "Selbst gemessener Ort geht mit: " + geholt.slice(0, 3));
   if (fehler.filter(Boolean).length) { console.log("FEHLER:\n" + fehler.filter(Boolean).join("\n")); process.exit(1); }
   console.log("Spot-Zifferblatt + Tasten OK");
   process.exit(0);
