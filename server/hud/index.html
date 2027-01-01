@@ -39955,7 +39955,7 @@ const HUB = (() => {
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "spiele", "avatar", "crucible", "mcn", "dcb"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
-    { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "clia", "plern", "voice", "stimmelernen", "audio"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
+    { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "alexa", "clia", "plern", "voice", "stimmelernen", "audio"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
   ];
   /* Kamera-Funktionen (bisher nur über die Kamera-Kachel/Sprache) als Menüpunkte der Gruppe Kamera.
      Mimik nur, wenn das Modul MIMIK da ist (Gesicht & Mimik). */
@@ -39984,6 +39984,8 @@ const HUB = (() => {
     /* Jarvis auf einen anderen Server umziehen (Server /j/umzug/fenster) */
     { id: "umzug", n: "Umzug", i: "i-net", run: () => SHOW.open({ type: "web", title: "Umzug", url: "/j/umzug/fenster" }) },
     /* Alle Regeln, die Jarvis befolgt (Server /j/regeln/fenster), Reiter neben dem Gehirn */
+    /* Eigene Befehle für Alexa: Lockdown, Silvester … (Server /j/alexa/fenster) */
+    { id: "alexa", n: "Alexa-Befehle", i: "i-speaker", run: () => SHOW.open({ type: "web", title: "Alexa-Befehle", url: "/j/alexa/fenster" }) },
     { id: "regeln", n: "Regeln", i: "i-shield", run: () => SHOW.open({ type: "web", title: "Regeln", url: "/j/regeln/fenster" }) },
   ];
   for (const c of CAM_ACTS) {
@@ -40001,7 +40003,7 @@ const HUB = (() => {
   const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
   /* Mitglieder, die ein Anzeige-Fenster öffnen (keine eigene Ansicht: Web-Fenster vom Server, Kamera-Fenster …):
      bekommen die Reiter oben im Anzeige-Fenster und öffnen am PC groß wie die übrigen Gruppen-Fenster. */
-  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", spiele: "/j/spiele/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster", updates: "/j/bausteine/fenster", umzug: "/j/umzug/fenster", regeln: "/j/regeln/fenster" };
+  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", spiele: "/j/spiele/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster", updates: "/j/bausteine/fenster", umzug: "/j/umzug/fenster", regeln: "/j/regeln/fenster", alexa: "/j/alexa/fenster" };
   const SWT = { camwin: d => d.type === "cam", mimik: d => d.type === "tile" && d.id === "camera", vrules: d => d.type === "vrules", vxwin: d => d.type === "vx", meeting: d => d.type === "meeting", show: d => d.type === "ask" };
   const ohneAnker = u => String(u || "").split("#")[0];   // „…/fenster#auftrag“ (Sprache, Push) ist dieselbe Funktion
   const webWin = id => {

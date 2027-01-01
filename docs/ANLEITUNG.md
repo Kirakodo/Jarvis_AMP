@@ -1324,6 +1324,22 @@ Die Integration bringt die Szene **Jarvis Update** mit. Sie startet das Komplett
 
 Alexa bestätigt nur den Start. Das Ergebnis oder einen Grund, warum es nicht losging, schickt Jarvis als Push.
 
+**8. Eigene Alexa-Befehle (ab Integration 1.9.0)**
+
+Im HUD unter **KI & Stimme** → **Alexa-Befehle** stehen Lockdown, Silvester und Abriegelung schon bereit. Weitere Vorlagen (Ablieferung, Filmabend, Urlaub …)
+und ganz eigene Befehle kommen mit einem Klick dazu. Jeder Schritt ist einstellbar: Geräte schalten, Ansage auf Jarvis-Geräten und Echos, Nachricht,
+Lichtshow, Türen und Fenster prüfen, PCs sperren, Kamerafotos, Lockdown, warten oder ein beliebiger Satz an Jarvis.
+1. HACS → **Jarvis** → auf 1.9.0 aktualisieren, dann Home Assistant neu starten. Jeder Befehl wird dort zu einer Szene und für Alexa freigegeben.
+2. Sagen: „Alexa, suche neue Geräte“.
+3. Sagen: „Alexa, aktiviere Lockdown“. Beenden: „Alexa, aktiviere Silvester beenden“.
+4. Nur „Alexa, Lockdown“ sagen: Alexa-App → **Mehr** → **Routinen** → **+**, Satz eintragen, Aktion **Smart Home** → **Szenen** → Befehl wählen.
+
+- **Trockenlauf** im Editor zeigt, was passieren würde, ohne etwas zu schalten.
+- Beim Beenden stellt Jarvis die Geräte wieder wie vorher. Schlösser und Tore öffnet er dabei nie.
+- Was ein Schloss oder Tor öffnet, fragt bei Alexa erst am Handy nach. Ein Lockdown mit Stimm-Schlüssel lässt sich über Alexa nicht aufheben.
+- Per Sprache anlegen: „Erstelle einen Alexa-Befehl Leseabend: Rollläden zu, alle Lichter aus, sag: Viel Spaß“.
+- Ansagen auf Echos brauchen in Home Assistant die Integration **Alexa Devices** (oder Alexa Media Player).
+
 Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD
   (Einstellungen → Zugangsdaten → Home Assistant).

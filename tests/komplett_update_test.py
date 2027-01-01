@@ -343,8 +343,12 @@ def szene():
         m.__dict__.update(kw)
         m.__path__ = []
         sys.modules[name] = m
-    for n in ("homeassistant", "homeassistant.components", "homeassistant.helpers"):
+    for n in ("homeassistant", "homeassistant.components", "homeassistant.components.homeassistant", "homeassistant.helpers"):
         mod(n)
+    # Die Szenen der Alexa-Befehle in derselben Datei prüft tests/alexa_befehle_test.py
+    mod("homeassistant.components.homeassistant.exposed_entities", async_expose_entity=None)
+    sys.modules["homeassistant.helpers"].entity_registry = None
+    mod("homeassistant.helpers.event", async_track_time_interval=lambda *a: None)
     mod("homeassistant.components.scene", Scene=object)
     mod("homeassistant.config_entries", ConfigEntry=object)
     mod("homeassistant.core", HomeAssistant=object)
@@ -364,7 +368,7 @@ def szene():
             if len(rufe) > 1:
                 raise sys.modules["jx.api"].JarvisError("HTTP 409: läuft noch")
     neu_ = []
-    e = types.SimpleNamespace(entry_id="x", title="Jarvis", runtime_data=Client())
+    e = types.SimpleNamespace(entry_id="x", title="Jarvis", runtime_data=Client(), async_on_unload=lambda f: None, async_create_background_task=lambda hs, c, n: c.close())
     asyncio.run(m.async_setup_entry(None, e, neu_.extend))
     s = neu_[0]
     asyncio.run(s.async_activate())
