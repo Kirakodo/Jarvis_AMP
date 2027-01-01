@@ -18,6 +18,7 @@ public final class HelferProbe {
         Modelle.basisKi = a[4];
         Modelle.KI.put("qwen3.5:4b", new Modelle.Modell("ki.bin", Long.parseLong(a[5]), 4600, 3600, a[6], null));
         Modelle.KI.put("qwen3.5:2b", new Modelle.Modell("ki2.bin", Long.parseLong(a[5]), 2400, 1800, a[6], null));
+        Modelle.KI.put("qwen3.5:2b-q3", new Modelle.Modell("ki3.bin", Long.parseLong(a[5]), 1700, 1300, a[6], null));
         Kern.kiRuheMs = 4000;
         Kern.kiPauseMs = 2000;
         final Map<String, String> m = new ConcurrentHashMap<>();
