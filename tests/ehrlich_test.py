@@ -839,7 +839,8 @@ async def main():
     h._rules_save([])
 
     # ---- „Erinnere mich“ ohne alles, Ruhe, Anrede ----
-    for satz, soll in (("Erinnere mich", "Woran"), ("an den Müll", "Um wie viel Uhr"), ("heute Abend", "19:00 Uhr: Müll."), ("Erinnere mich bitte", "Woran"), ("dass ich Tom anrufe morgen um 9", "09:00 Uhr: Tom anrufen."),
+    abend = "heute Abend" if h._dt.datetime.now(h._tz()).hour < 19 else "morgen Abend"   # nach 19 Uhr wäre „heute Abend“ zu Recht schon vorbei
+    for satz, soll in (("Erinnere mich", "Woran"), ("an den Müll", "Um wie viel Uhr"), (abend, "19:00 Uhr: Müll."), ("Erinnere mich bitte", "Woran"), ("dass ich Tom anrufe morgen um 9", "09:00 Uhr: Tom anrufen."),
                        ("Erinnere mich", "Woran"), ("morgen um 8 an den Zahnarzt", "08:00 Uhr: Zahnarzt."), ("Erinnere mich", "Woran"), ("Egal", "")):
         s = await frag(satz) or ""
         check(soll in s, f"„{satz}“ -> {s}")
