@@ -839,7 +839,7 @@ async def main():
     h._rules_save([])
 
     # ---- „Erinnere mich“ ohne alles, Ruhe, Anrede ----
-    abend = "19:00 Uhr: Müll." if h._eg_jetzt().hour < 19 else "19:00 Uhr ist schon vorbei"  # läuft der Test nach 19 Uhr, fragt Jarvis nach
+    abend = "19:00 Uhr: Müll." if dt.datetime.now(h._tz()).hour < 19 else "19:00 Uhr ist schon vorbei"  # „heute Abend“ = 19 Uhr, der Test läuft auch nachts
     for satz, soll in (("Erinnere mich", "Woran"), ("an den Müll", "Um wie viel Uhr"), ("heute Abend", abend), ("Erinnere mich bitte", "Woran"), ("dass ich Tom anrufe morgen um 9", "09:00 Uhr: Tom anrufen."),
                        ("Erinnere mich", "Woran"), ("morgen um 8 an den Zahnarzt", "08:00 Uhr: Zahnarzt."), ("Erinnere mich", "Woran"), ("Egal", "")):
         s = await frag(satz) or ""

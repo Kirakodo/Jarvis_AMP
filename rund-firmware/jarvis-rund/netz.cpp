@@ -591,11 +591,29 @@ static bool wlanWaehlen(WlanNetz &ziel, const char *zuletzt) {
   return true;
 }
 
+// Dem Server die Router ringsum nennen, daraus bestimmt er den Ort (Wetter). Einmal nach jedem Verbinden.
+static bool funkSenden() {
+  if (z.wlanSuche || arbeitLaeuft()) return false;
+  int n = WiFi.scanNetworks(false, false, false, 120);
+  if (n < 0) return false;
+  String s;
+  for (int i = 0; i < n && i < 20; i++) {
+    const uint8_t *b = WiFi.BSSID(i);
+    if (!b || WiFi.SSID(i).endsWith("_nomap")) continue;  // der Besitzer will nicht für Ortung benutzt werden
+    char x[32];
+    snprintf(x, sizeof x, "%s%02x%02x%02x%02x%02x%02x,%d,%d", s.length() ? ";" : "", b[0], b[1], b[2], b[3], b[4], b[5], (int)WiFi.RSSI(i), (int)WiFi.channel(i));
+    s += x;
+  }
+  if (!z.wlanSuche) WiFi.scanDelete();
+  return arbeitText("funk", "", s.c_str());
+}
+
 static bool netzeMelden = true;  // dem Server sagen, welche WLANs das Gerät kennt (nur die Namen)
 static void netzTask(void *) {
   uint32_t warte = 1000, wlanSeit = 0, start = millis();
   uint32_t ohneServer = 0, serverPause = 180000;  // verbunden, aber der Server antwortet nicht: seit wann, und wann neu verbinden
-  int versuche = 0;
+  int versuche = 0, funk = 0;  // funk: so viele Versuche noch, die Router ringsum zu melden
+  uint32_t funkAb = 0;
   bool verbunden = false;
   uint32_t liste = 0;
   static WlanNetz jetzt, k[MAX_NETZE];
@@ -632,10 +650,11 @@ static void netzTask(void *) {
       if (millis() - wlanSeit > 20000 && WiFi.scanComplete() != WIFI_SCAN_RUNNING) verbunden = false;  // ganz neu verbinden
       vTaskDelay(300);
     } else {
-      if (!z.wlan) { z.wlan = true; z.neuMalen = 1; }
+      if (!z.wlan) { z.wlan = true; z.neuMalen = 1; funk = 5; funkAb = millis(); }
       versuche = 0;
       if (taktEinmal()) {
         if (netzeMelden) netzeMelden = !arbeitMelden("netze", "");
+        if (funk && millis() - funkAb > 15000) funk = funkSenden() ? 0 : funk - 1;  // erst die Seiten laden, die Suche stört das Funkteil kurz
         warte = 1000;
         ohneServer = 0;
         serverPause = 180000;
@@ -678,13 +697,15 @@ bool arbeitMelden(const char *ev, const char *id, int wert) {
   kopie(a.id, id);
   return ereignis(a);
 }
-bool arbeitEingabe(const char *wohin, const char *text) {
-  Auftrag a = {A_EREIGNIS, "eingabe", "", 0, strdup(text), 0};
-  kopie(a.id, wohin);
+bool arbeitText(const char *ev, const char *id, const char *text) {
+  Auftrag a = {A_EREIGNIS, "", "", 0, strdup(text), 0};
+  kopie(a.ev, ev);
+  kopie(a.id, id);
   if (a.text && ereignis(a)) return true;
   free(a.text);
   return false;
 }
+bool arbeitEingabe(const char *wohin, const char *text) { return arbeitText("eingabe", wohin, text); }
 bool arbeitSprechen() {
   if (arbeitLaeuft()) return false;
   Auftrag a = {A_SPRECHEN, "", "", 0, nullptr, stoppNr};

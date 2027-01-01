@@ -49,6 +49,30 @@ async def main():
     h._devices[PC] = {"seen": now, "name": "Büro-PC"}
     h._devices[HANDY] = {"seen": now - 5, "name": "S26"}
 
+    # ---------- Standard-Ort: Nuthetal, solange nichts gemessen ist ----------
+    check(h._standort()["label"] == "Nuthetal" and h._standort_echt() is None, "Ohne Standort: Nuthetal")
+    h._kv_set("location", {"lat": 52.52, "lon": 13.405, "label": "Berlin"})
+    check(h._standort()["label"] == "Nuthetal", "Alter Eintrag ohne Zeit (kann geraten sein): Nuthetal")
+    for d in ({}, {"acc": 25000}, {"acc": "x"}):
+        await c.post("/j/location", json={"lat": 52.52, "lon": 13.405, "label": "Berlin", **d})
+        check(h._standort()["label"] == "Nuthetal", f"Geratener Ort zählt nicht {d}")
+    await c.post("/j/location", json={"lat": 53.55, "lon": 9.99, "label": "Hamburg", "acc": 40})
+    check(h._standort()["label"] == "Hamburg", "Gemessener Ort zählt")
+    wo = []
+
+    async def wetter(loc=None):
+        wo.append((loc or h._standort())["label"])
+        return {"temp": 1, "place": wo[-1]}
+    echt, h._widget_weather = h._widget_weather, wetter
+    await c.get("/j/spot/face")
+    await c.get("/j/spot/face?lat=48.1&lon=11.5&ort=Muenchen")
+    await c.get("/j/widget")
+    check(wo == ["Nuthetal", "Muenchen", "Hamburg"], f"Echo bleibt zu Hause, Handy-Widget geht mit {wo}")
+    h._widget_weather = echt
+    h._kv_set("location", {**h._kv_get("location"), "t": time.time() - 13 * 3600})
+    check(h._standort()["label"] == "Nuthetal", "Nach 12 Stunden wieder Nuthetal")
+    h._kv_set("location", {})
+
     # ---------- Rechnen ----------
     a, b = [52.0, 13.0], [52.0, 13.01]
     d = h._gs_dist(a, b)

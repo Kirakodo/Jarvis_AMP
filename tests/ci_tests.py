@@ -120,6 +120,7 @@ TESTS: list[dict] = [
     dict(name="Neuer Minecraft-Server: Zugriff für devsven.de von selbst (Attrappe)", cmd=[["py", "tests/mc_zugriff_test.py"]], s=63),
     dict(name="Minecraft-Spieler (kicken, bannen, entbannen, Whitelist, Rückfragen, nur Inhaber, keine IPs, Attrappe)", cmd=[["py", "tests/mc_spieler_test.py"]], s=82),
     dict(name="AMP-Stopp über das Panel, wenn die Instanz die Anmeldung ablehnt (Session.Exists/401)", cmd=[["py", "tests/amp_stop_ersatz_test.py"]], s=52),
+    dict(name="Standort im HUD (nur Gemessenes zählt, sonst Nuthetal)", cmd=[["node", "tests/standort_ort_test.js"]], s=2),
     dict(name="Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)", cmd=[["py", "tests/standort_sim_test.py"]], s=68),
     dict(name="Discord-Automatik (Willkommen, Protokoll, Moderation, Geplant, Level, Hinweise, devsven-Abgleich, Sprache)", cmd=[["py", "tests/discord_auto_test.py"]], s=65),
     dict(name="Discord eigene Automatisierungen (Wenn/Dann, Support, FAQ, Allgemein, Sprache)", cmd=[["py", "tests/discord_regeln_test.py"]], s=54),

@@ -218,7 +218,7 @@ with TestClient(h.app) as cl:
     rr = run(h._cam_snap("cam1"))
     check(getattr(rr, "status_code", 0) == 423, "Server holt im Ghost-Modus keine Kamerabilder")
     loc0 = h._kv_get("location")
-    cl.post("/j/location", json={"lat": 52.5, "lon": 13.4}, headers=hd)
+    cl.post("/j/location", json={"lat": 52.5, "lon": 13.4, "acc": 20}, headers=hd)
     check(h._kv_get("location") == loc0, "Standort wird im Ghost-Modus nicht angenommen")
     r = run(say("Ghost-Modus aus"))
     check(not h.cy_ghost().get("an"), "Ghost-Modus aus")

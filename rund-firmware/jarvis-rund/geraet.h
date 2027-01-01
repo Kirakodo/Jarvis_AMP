@@ -98,6 +98,7 @@ const char *wlanText();     // eine Zeile fürs Display: was mit dem WLAN los is
 bool arbeitMelden(const char *ev, const char *id, int wert = 0);  // Ereignis an den Server
 bool arbeitSprechen();      // zuhören, senden, Antwort abspielen
 bool arbeitTon(const char *id);
+bool arbeitText(const char *ev, const char *id, const char *text);  // Ereignis mit Text
 bool arbeitEingabe(const char *ziel, const char *text);  // am Gerät getippter Text
 void arbeitStopp();         // laufende Sprach-Runde beenden
 bool arbeitLaeuft();

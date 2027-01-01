@@ -4537,7 +4537,7 @@ async def status():
                "provider": confs[0]["provider"] if confs else "", "model": confs[0]["model"] if confs else ""},
         "whatsapp": bool(s.get("whatsapp_phone") and s.get("whatsapp_key")),
         "calendars": len([u for u in (s.get("ical_urls") or "").split() if u.startswith("http")]) + len(_hacal_selected(await ha_calendars())),
-        "location": bool(_kv_get("location")),
+        "location": bool(_standort_echt()),
         "version": _vname(_current_version()),
         "title": USER_TITLE,
         "ha": _ha_ready(s), "gmail": _gmail_ready(), "mail_accounts": len(_mail_accounts(s)),
@@ -4560,16 +4560,33 @@ _WMO = {0: ("Klar", "☀"), 1: ("Überwiegend klar", "🌤"), 2: ("Teilweise bew
         77: ("Schneegriesel", "🌨"), 80: ("Regenschauer", "🌦"), 81: ("Regenschauer", "🌧"), 82: ("Heftige Schauer", "⛈"),
         85: ("Schneeschauer", "🌨"), 86: ("Schneeschauer", "❄"), 95: ("Gewitter", "⛈"), 96: ("Gewitter mit Hagel", "⛈"),
         99: ("Gewitter mit Hagel", "⛈")}
-_widget_wx: dict = {"t": 0.0, "data": None, "key": None}
+_widget_wx: dict = {}  # (lat, lon) -> (wann, Wetter)
+
+# Standard-Ort überall: gilt, solange kein Gerät seinen Ort wirklich gemessen hat (WLAN/GPS). Geraten wird nie.
+HEIM = {"lat": 52.35, "lon": 13.1, "label": "Nuthetal"}
+STANDORT_ALT = 12 * 3600      # so lange gilt ein gemessener Standort
+STANDORT_GENAU = 2500         # Meter. Ungenauer heißt: nur aus der Internet-Adresse geschätzt, das ist oft eine andere Stadt
 
 
-async def _widget_weather():
-    loc = _kv_get("location") or {}
-    if not loc.get("lat"):
+def _standort_echt(alt: float | None = STANDORT_ALT) -> dict | None:
+    """Zuletzt gemessener Standort eines Geräts. Ohne Zeitstempel stammt er von früher und kann geraten sein: zählt nicht."""
+    o = _kv_get("location") or {}
+    if o.get("lat") is None or o.get("lon") is None or not o.get("t") or (alt and time.time() - o["t"] > alt):
         return None
+    return o
+
+
+def _standort() -> dict:
+    return _standort_echt() or dict(HEIM)
+
+
+async def _widget_weather(loc: dict | None = None):
+    """Wetter am Standort des Nutzers oder an loc (Geräte mit festem oder eigenem Ort)."""
+    loc = loc or _standort()
     key = (loc["lat"], loc["lon"])
-    if _widget_wx["key"] == key and time.time() - _widget_wx["t"] < 600:
-        return _widget_wx["data"]
+    alt = _widget_wx.get(key)
+    if alt and time.time() - alt[0] < 600:
+        return alt[1]
     try:
         async with httpx.AsyncClient(timeout=10.0) as c:
             r = await c.get("https://api.open-meteo.com/v1/forecast", params={
@@ -4588,8 +4605,10 @@ async def _widget_weather():
                 "rain": first("precipitation_probability_max"), "place": str(loc.get("label") or "").split(",")[0]}
     except Exception as exc:  # noqa: BLE001
         print(f"Widget-Wetter: {exc}", flush=True)
-        return _widget_wx["data"]
-    _widget_wx.update(t=time.time(), data=data, key=key)
+        return alt[1] if alt else None
+    if len(_widget_wx) > 50:
+        _widget_wx.clear()
+    _widget_wx[key] = (time.time(), data)
     return data
 
 
@@ -5637,8 +5656,14 @@ async def location(request: Request):
         assert -90 <= lat <= 90 and -180 <= lon <= 180
     except Exception:
         return JSONResponse({"detail": "lat/lon noetig"}, status_code=400)
-    old = _kv_get("location") or {}
-    _kv_set("location", {"lat": lat, "lon": lon, "label": str(d.get("label", ""))[:80]})
+    try:
+        genau = float(d.get("acc") or 0)
+    except (TypeError, ValueError):
+        genau = 0.0
+    if not d.get("sim") and not 0 < genau <= STANDORT_GENAU:  # geraten (Standard-Stadt, Internet-Adresse) oder ein HUD von vor dem Update
+        return JSONResponse({"ok": True, "ungenau": True})
+    old = _standort()
+    _kv_set("location", {"lat": lat, "lon": lon, "label": str(d.get("label", ""))[:80], "t": int(time.time())})
     if (old.get("lat"), old.get("lon")) != (lat, lon):
         _wx["t"] = 0.0
         asyncio.create_task(_weather_check())
@@ -5646,9 +5671,7 @@ async def location(request: Request):
 
 
 async def _weather_check() -> None:
-    loc = _kv_get("location")
-    if not loc:
-        return
+    loc = _standort()
     try:
         async with httpx.AsyncClient(timeout=20.0) as c:
             r = await c.get("https://api.brightsky.dev/alerts", params={"lat": loc["lat"], "lon": loc["lon"], "tz": TIMEZONE})
@@ -5685,7 +5708,7 @@ async def weather_alerts():
     out = [{"level": _SEV.get(str(a.get("severity", "")).lower(), "gelb"), "headline": a.get("headline_de") or a.get("event_de") or "",
             "event": a.get("event_de") or "", "description": a.get("description_de") or "", "instruction": a.get("instruction_de") or "",
             "onset": a.get("onset") or a.get("effective"), "expires": a.get("expires")} for a in _wx["alerts"]]
-    return JSONResponse({"alerts": out, "error": _wx["error"], "location": _kv_get("location")})
+    return JSONResponse({"alerts": out, "error": _wx["error"], "location": _standort()})
 
 
 # ---------------- Kalender (private iCal-Links) ----------------
@@ -9487,9 +9510,7 @@ async def _calendar_intent(text: str, low: str, dev: str) -> dict | None:
 
 # ---------------- Morgen-Briefing ----------------
 async def _wx_brief() -> str:
-    loc = _kv_get("location")
-    if not loc:
-        return ""
+    loc = _standort()
     try:
         async with httpx.AsyncClient(timeout=15.0) as c:
             r = await c.get("https://api.open-meteo.com/v1/forecast", params={
@@ -19680,12 +19701,9 @@ def _wb_hash(url: str) -> str:
     return "#" + url.split("#", 1)[1] if "#" in str(url) else ""
 
 
-def _wb_home() -> dict | None:
-    loc = _kv_get("location")
-    try:
-        return {"lat": float(loc["lat"]), "lon": float(loc["lon"])} if loc else None
-    except (KeyError, TypeError, ValueError):
-        return None
+def _wb_home() -> dict:
+    loc = _standort()
+    return {"lat": float(loc["lat"]), "lon": float(loc["lon"])}
 
 
 def _wb_simple_view(text: str) -> dict:
@@ -40460,19 +40478,12 @@ def wn_say(j: dict, kurz: bool = False) -> str:
     return " ".join(parts) or "Der WeatherNow-Server hat gerade keine Werte."
 
 
-def _wn_home() -> dict | None:
-    loc = _kv_get("location") or {}
-    return loc if loc.get("lat") is not None and loc.get("lon") is not None else None
-
-
-async def wn_weather_for(ort: str = "") -> dict:
-    """Für einen Ort (Name) oder ohne Ort für den eigenen Standort."""
+async def wn_weather_for(ort: str = "", loc: dict | None = None) -> dict:
+    """Für einen Ort (Name) oder ohne Ort für den eigenen Standort bzw. loc."""
     ort = (ort or "").strip()
     if ort and not _re.fullmatch(r"(?i)(hier|zuhause|zu ?hause|daheim|draußen|draussen)", ort):
         return await wn_weather(ort=ort)
-    loc = _wn_home()
-    if not loc:
-        raise RuntimeError("Ich kenne deinen Standort noch nicht. Öffne einmal das HUD oder nenne einen Ort.")
+    loc = loc or _standort()
     return await wn_weather(loc["lat"], loc["lon"], name=str(loc.get("label") or "").split(",")[0])
 
 
@@ -40480,24 +40491,24 @@ async def wn_weather_for(ort: str = "") -> dict:
 _wn_prev_widget_weather = _widget_weather
 
 
-async def _widget_weather():  # noqa: F811
-    if _wn_conf() and _wn_home():
+async def _widget_weather(loc: dict | None = None):  # noqa: F811
+    if _wn_conf():
         try:
-            j = await wn_weather_for("")
+            j = await wn_weather_for("", loc)
             d = dict(j.get("jarvis") or {})
             if d.get("temp") is not None:
                 d["src"] = "WeatherNow"
                 return d
         except Exception as exc:  # noqa: BLE001
             print(f"Widget-Wetter (WeatherNow): {exc}", flush=True)
-    return await _wn_prev_widget_weather()
+    return await _wn_prev_widget_weather(loc)
 
 
 _wn_prev_wx_brief = _wx_brief
 
 
 async def _wx_brief() -> str:  # noqa: F811 - Briefing/Routinen: echte Messwerte + Regen-Vorhersage
-    if _wn_conf() and _wn_home():
+    if _wn_conf():
         try:
             return wn_say(await wn_weather_for(""))
         except Exception as exc:  # noqa: BLE001
@@ -40583,7 +40594,7 @@ async def wn_test() -> dict:
             return {"ok": False, "msg": "WeatherNow ist ausgeschaltet."}
         return {"ok": False, "msg": "Bitte Adresse und API-Token eintragen."}
     try:
-        j = await (wn_weather_for("") if _wn_home() else wn_weather(ort="Berlin"))
+        j = await wn_weather_for("")
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "msg": str(exc)[:300]}
     _wn_learn(j)
@@ -40598,7 +40609,7 @@ _wn_prev_learn_once = learn_once
 async def learn_once() -> dict:  # noqa: F811 - WeatherNow-Quelle und Heimat-Station ins Gehirn
     out = await _wn_prev_learn_once()
     try:
-        if _wn_conf() and _wn_home():
+        if _wn_conf():
             _wn_learn(await wn_weather_for(""))
     except Exception as exc:  # noqa: BLE001
         print(f"[Lernen] WeatherNow: {exc}", flush=True)
@@ -40721,9 +40732,8 @@ async def rb_call(method: str, path: str, params: dict | None = None, body: dict
     return j if isinstance(j, dict) else {}
 
 
-def _rb_home() -> dict | None:
-    loc = _kv_get("location") or {}
-    return loc if loc.get("lat") is not None and loc.get("lon") is not None else None
+def _rb_home() -> dict:
+    return _standort()
 
 
 def _rb_dist(m) -> str:
@@ -84028,13 +84038,16 @@ async def spot_ansicht_post(request: Request):
 
 
 @app.get("/j/spot/face")
-async def spot_face(geraet: str = "spot"):
-    """Daten fürs Zifferblatt auf dem Spot/R1: nur was eingeschaltet ist (Wetter, Termine, Aufgaben, HA-Werte)."""
+async def spot_face(geraet: str = "spot", lat: float | None = None, lon: float | None = None, ort: str = ""):
+    """Daten fürs Zifferblatt auf dem Spot/R1: nur was eingeschaltet ist (Wetter, Termine, Aufgaben, HA-Werte).
+    lat/lon schickt das Gerät nur, wenn es seinen Ort selbst gemessen hat. Sonst gilt der Standard-Ort, nicht der vom Handy."""
+    da = lat is not None and lon is not None and abs(lat) <= 90 and abs(lon) <= 180
+    wo = {"lat": round(lat, 3), "lon": round(lon, 3), "label": ort[:80]} if da else HEIM
     a = spot_ansicht_get(geraet)["ansicht"]
     out: dict = {"t": int(time.time()), "wetter": None, "termine": [], "aufgaben": [], "ha": []}
     if a["wetter"]:
         try:
-            w = await _widget_weather()
+            w = await _widget_weather(wo)
             if w:
                 out["wetter"] = {k: w.get(k) for k in ("temp", "feel", "desc", "icon", "max", "min", "rain", "wind", "hum", "place")}
         except Exception:  # noqa: BLE001
@@ -84947,15 +84960,57 @@ async def _rund_ha_werte(ids: list[str]) -> dict:
     return aus
 
 
+_WX_FELDER = ("temp", "feel", "desc", "icon", "max", "min", "rain", "wind", "hum", "place")
+_rund_orte: dict = {}  # Router-Kennungen -> Ort oder None (nicht gefunden)
+
+
+async def _wlan_ort(funk: str) -> dict | None:
+    """Ort aus den WLANs ringsum ("aabbccddeeff,-51,6;…") über BeaconDB (offen, ohne Konto). None = Standard-Ort nehmen.
+    Nur aus WLANs: eine Schätzung aus der Internet-Adresse wird abgelehnt, die liegt oft in einer anderen Stadt."""
+    aps = []
+    for x in str(funk or "")[:2000].split(";"):
+        m = _re.fullmatch(r"([0-9a-f]{12}),(-\d{1,3}),(\d{1,2})", x)
+        if m and not int(m.group(1)[:2], 16) & 3:  # ohne Handy-Hotspots (selbst vergebene Kennung), die wandern
+            aps.append({"macAddress": ":".join(_re.findall("..", m.group(1))), "signalStrength": int(m.group(2)), "channel": int(m.group(3))})
+    if len(aps) < 2:
+        return None
+    aps = sorted(aps, key=lambda a: -a["signalStrength"])[:15]
+    key = ",".join(sorted(a["macAddress"] for a in aps))
+    if key in _rund_orte:
+        return _rund_orte[key]
+    try:
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": "JarvisHUD/1.0"}) as c:
+            r = await c.post("https://api.beacondb.net/v1/geolocate", json={"considerIp": False, "fallbacks": {"lacf": False, "ipf": False}, "wifiAccessPoints": aps})
+        if r.status_code not in (200, 404):
+            raise RuntimeError(f"HTTP {r.status_code}")
+        j = r.json() if r.status_code == 200 else {}
+        o = None
+        if j.get("location") and not j.get("fallback") and 0 < float(j.get("accuracy") or 0) <= STANDORT_GENAU:
+            lat, lon = round(float(j["location"]["lat"]), 3), round(float(j["location"]["lng"]), 3)
+            if _gs_dist((lat, lon), (HEIM["lat"], HEIM["lon"])) > 5000:  # rund um den Standard-Ort bleibt es beim Standard-Ort
+                o = {"lat": lat, "lon": lon, "label": await _geo_place(lat, lon)}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Display] Ort aus WLANs: {type(exc).__name__} {exc}", flush=True)
+        return None
+    if len(_rund_orte) > 50:
+        _rund_orte.clear()
+    _rund_orte[key] = o
+    return o
+
+
 async def _rund_daten() -> dict:
     """Alles fürs Display. Es hat eigene Seiten für Wetter und Heute, darum immer Wetter, Termine und Aufgaben."""
     a = spot_ansicht_get("rund")["ansicht"]
     await _rund_wand()
     out: dict = {"wetter": None, "termine": [], "aufgaben": [], "ha": [], "meldung": ""}
     try:
-        w = await _widget_weather()
+        w = await _widget_weather(HEIM)
         if w:
-            out["wetter"] = {k: w.get(k) for k in ("temp", "feel", "desc", "icon", "max", "min", "rain", "wind", "hum", "place")}
+            out["wetter"] = {k: w.get(k) for k in _WX_FELDER}
+        for g in list(_rund().GERAETE.values()):  # Displays, die gerade woanders sind
+            if g.g.get("ort"):
+                w = await _widget_weather(g.g["ort"]) or {}
+                out.setdefault("wetter_orte", {})[g.id] = {k: w.get(k) for k in _WX_FELDER}
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -85068,6 +85123,7 @@ def _rund():
         m.FRAGE = _rund_sprachrunde
         m.STIMME = _rund_stimme
         m.BEFEHL, m.SEITE_DATEN, m.TUN, m.BILD = _rund_befehl, _rund_seite_daten, _rund_tippen, lambda: _rund_puffer.get("wand", (0, "", None))[2]
+        m.WLAN_ORT = _wlan_ort
         m.LADEN = lambda: _kv_get("rund_geraete", {}) or {}
         m.SPEICHERN = lambda d: _kv_set("rund_geraete", d)
         m.LOG = lambda t: print(t, flush=True)
@@ -85142,12 +85198,7 @@ async def _rund_wand() -> None:
     _rund_puffer["wand"] = (time.time(), a["hintergrund_bild"], neu or (bild if url == a["hintergrund_bild"] else None))
 
 
-async def _rund_vorhersage() -> dict:
-    loc = _kv_get("location") or {}
-    if not loc.get("lat"):
-        loc = _wn_home() or {}
-    if not loc.get("lat"):
-        return {}
+async def _rund_vorhersage(loc: dict) -> dict:
     async with httpx.AsyncClient(timeout=10.0) as cl:
         r = await cl.get("https://api.open-meteo.com/v1/forecast", params={
             "latitude": loc["lat"], "longitude": loc["lon"], "timezone": "auto", "timeformat": "unixtime", "forecast_days": 6,
@@ -85322,7 +85373,8 @@ async def _rund_seite_daten(seite: str, g, arg: str = "") -> dict:
         sz = [{"id": x["entity_id"], "name": _ha_name(x)} for x in _ha_cache["states"] if x.get("entity_id", "").startswith(("scene.", "script."))]
         return {"szenen": sorted(sz, key=lambda e: (e["id"].startswith("script."), e["name"].lower()))}
     if seite in ("vorhersage", "sonne"):
-        return {"vorhersage": await _rund_gemerkt("vorhersage", 1800, _rund_vorhersage), "ort": str((_kv_get("location") or {}).get("label") or "").split(",")[0]}
+        wo = (g.g.get("ort") if g else None) or HEIM
+        return {"vorhersage": await _rund_gemerkt(f"vorhersage {wo['lat']} {wo['lon']}", 1800, lambda: _rund_vorhersage(wo)), "ort": wo["label"].split(",")[0]}
     if seite == "kalender":
         async def tage():
             evs, _e = await calendar_events(60)
@@ -103055,7 +103107,7 @@ def gs_overview() -> dict:
     routen = [{k: v for k, v in r.items() if k != "pts"} | {"n": len(r.get("pts") or []), "start": (r.get("pts") or [[0, 0]])[0],
                "ziel": (r.get("pts") or [[0, 0]])[-1]} for r in d["routen"]]
     return {"orte": d["orte"], "routen": routen, "geraete": ger, "devs": _gs_known_devs(), "tempo": GS_TEMPO, "modi": GS_MODI,
-            "now": time.time(), "echt": _kv_get("location") or {}}
+            "now": time.time(), "echt": _standort_echt(None) or {}}
 
 
 # ---------- HTTP ----------
@@ -103328,7 +103380,7 @@ async def _t_gs_ort_speichern(a, ctx):
         g = await _gs_geocode(q)
     else:
         me = gs_me(_gs_dev("", ctx.get("dev", "")))
-        loc = me.get("pos") or _kv_get("location") or {}
+        loc = me.get("pos") or _standort_echt() or {}
         g = {"lat": loc.get("lat"), "lon": loc.get("lon"), "label": loc.get("label", "")} if loc.get("lat") is not None else None
     if not g:
         return {"fehler": "Den Ort finde ich nicht." if q else "Ich kenne den aktuellen Standort noch nicht."}
@@ -103467,7 +103519,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Standort simuliere
             if r and r.get("tool"):
                 name, args = r["tool"]
                 if name == "standort_sim_status" and not args and "simul" not in t.lower() and not (_gs_load()["geraete"].get(dev) or {}).get("an"):
-                    o = _kv_get("location") or {}   # „Wo bin ich?“ meint den echten Ort, nicht die Simulation
+                    o = _standort_echt(None) or {}   # „Wo bin ich?“ meint den echten Ort, nicht die Simulation
                     wo = (await _geo_place(float(o["lat"]), float(o["lon"])) or str(o.get("label") or "")) if o.get("lat") is not None else ""
                     say = f"Der zuletzt gemeldete Standort ist {wo}." if wo else "Das weiß ich gerade nicht: Es ist noch kein Standort gemeldet. Er kommt vom Gerät, sobald dort der Standort für Jarvis erlaubt ist." if not o else \
                         f"Zuletzt gemeldet wurden die Koordinaten {float(o['lat']):.3f}, {float(o['lon']):.3f}. Den Ortsnamen dazu konnte ich gerade nicht nachsehen."
@@ -139323,8 +139375,8 @@ async def _gm_hier() -> dict | None:
                 return {"lat": float(p["attributes"]["latitude"]), "lon": float(p["attributes"]["longitude"]), "name": "deinem Standort"}
         except Exception as exc:  # noqa: BLE001
             print(f"Standort aus HA: {exc}", flush=True)
-    h = _wb_home()
-    return {**h, "name": "deinem Standort"} if h else await _gm_zuhause()
+    h = _standort_echt()
+    return {"lat": float(h["lat"]), "lon": float(h["lon"]), "name": "deinem Standort"} if h else await _gm_zuhause()
 
 
 async def _gm_ort(t: str) -> dict:
