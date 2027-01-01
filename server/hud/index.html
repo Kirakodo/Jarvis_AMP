@@ -2516,6 +2516,7 @@ body.mobile #holo .ho-tag span{display:none}
   <symbol id="i-att-files" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
   <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-9 8"/></symbol>
+  <symbol id="i-challenge" viewBox="0 0 24 24"><path d="M8 4h8v6a4 4 0 0 1-8 0zM8 6H4v1a4 4 0 0 0 4 4M16 6h4v1a4 4 0 0 1-4 4M12 14v4M8 20h8M10 18h4"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
   <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14 4l6 6-8.5 8.5a3 3 0 0 1-2 .9L5 20l.6-4.5a3 3 0 0 1 .9-2z"/><path d="m12 6 6 6"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></symbol>
@@ -3047,6 +3048,12 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="panel-body"><div id="cyt-box" style="cursor:pointer" data-act="cyt-open"><span class="hint">Lade…</span></div></div>
   </section>
 </template>
+<template id="tpl-challenges">
+  <section class="panel" data-panel="challenges">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title" style="cursor:pointer" data-act="cht-open"><svg class="i"><use href="#i-challenge"/></svg>Challenges</span><button class="small-btn" data-act="cht-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div id="cht-box"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
 <template id="tpl-dcb">
   <section class="panel" data-panel="dcb">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title" style="cursor:pointer" data-act="dcbt-open"><svg class="i"><use href="#i-dcb"/></svg>Discord-Bots</span><button class="small-btn" data-act="dcbt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
@@ -3406,6 +3413,7 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="row"><label for="opt-push-k-claude"><span class="mic-pre">Melden: </span>Claude (Kosten, Rückfragen und fertige Aufträge)</label><input type="checkbox" class="switch" id="opt-push-k-claude" data-push="push_k_claude"></div>
     <div class="row"><label for="opt-push-k-update"><span class="mic-pre">Melden: </span>Updates (neue App- oder Server-Version)</label><input type="checkbox" class="switch" id="opt-push-k-update" data-push="push_k_update"></div>
     <div class="row"><label for="opt-push-k-play"><span class="mic-pre">Melden: </span>Google Play (neue Version, Prüfung, Tester)</label><input type="checkbox" class="switch" id="opt-push-k-play" data-push="push_k_play"></div>
+    <div class="row"><label for="opt-push-k-challenge"><span class="mic-pre">Melden: </span>Challenges (Erinnerungen)</label><input type="checkbox" class="switch" id="opt-push-k-challenge" data-push="push_k_challenge"></div>
     <div class="row"><label for="opt-push-k-sonstiges"><span class="mic-pre">Melden: </span>Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
     <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button> <button class="small-btn" data-act="push-bgnote" id="push-bgnote" hidden>„Jarvis ist verbunden“ ausblenden…</button></span></div>
     <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste. Mit „Im Hintergrund“ kommen sie sofort, sonst prüft die App unsichtbar etwa alle 15 Minuten, auch wenn sie geschlossen ist (dann auch auf App-Updates). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
@@ -4999,6 +5007,7 @@ if (!("speechSynthesis" in window)) {
 }
 /* ================= Zustand & Speicher ================= */
 const PANELS = {
+  challenges: { name: "Challenges", hide: true },
   system:  { name: "Systeme (Ringe)" },
   cluster: { name: "Cluster (alle Geräte in Summe)" },
   calendar: { name: "Termine" },
@@ -5831,7 +5840,7 @@ window.AUTO_MSG = (() => {
         const method = String((o && o.method) || "GET").toUpperCase();
         if (method === "GET" || method === "HEAD") return;
         const path = typeof u === "string" ? u.replace(/^https?:\/\/[^/]+/, "") : "";
-        if (!path.startsWith("/") || SKIP.test(path) || path.startsWith("/j/postfach/")) return;   // das Postfach meldet selbst
+        if (!path.startsWith("/") || SKIP.test(path) || path.startsWith("/j/postfach/") || path.startsWith("/j/challenges/")) return;   // Postfach und Challenges melden selbst
         if (Date.now() - lastAct > 2500) return;   // nur Anfragen direkt nach einer Bedienung
         watch(p, path, method);
       } catch {}
@@ -12985,6 +12994,7 @@ function showAnswer(j) {
   if (j.ue_say && typeof UE !== "undefined") UE.say(j.ue_say.text, j.ue_say.lang);
   if (j.postfach && typeof PF !== "undefined") PF.voice(j.postfach);
   if (j.ntfenster && typeof NTW !== "undefined") NTW.voice(j.ntfenster);
+  if (j.challenges && !Array.isArray(j.challenges) && typeof CHW !== "undefined") CHW.voice(j.challenges);
   if (j.maildesign && typeof MDES !== "undefined") MDES.voice(j.maildesign);
   if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
@@ -13268,6 +13278,7 @@ onServerEvent = function (e) {
     if (me && !e.data.quiet && !J.quiet && !(typeof ECHO !== "undefined" && ECHO.dnd())) { SFX.play("reminder"); if (settings.voice && !isSpeaking() && !abortCtl) setTimeout(() => speak(e.data.text), 600); }
     if (e.data.source === "GitHub") loadGithub(); if (e.data.source === "Website") loadSites(); if (e.data.source === "System") loadApps();
   } else if (e.type === "notes") { loadNotes(); if (typeof NTW !== "undefined") NTW.live(); }
+  else if (e.type === "challenge") { if (typeof CHW !== "undefined") CHW.live(); }
   else if (e.type === "systems" && vis("apps")) loadApps();
 };
 
@@ -17575,6 +17586,7 @@ const ASSIST = {
     if (c.ue_say && typeof UE !== "undefined") UE.say(c.ue_say.text, c.ue_say.lang);
     if (c.postfach && typeof PF !== "undefined") PF.voice(c.postfach);
     if (c.ntfenster && typeof NTW !== "undefined") NTW.voice(c.ntfenster);
+    if (c.challenges && !Array.isArray(c.challenges) && typeof CHW !== "undefined") CHW.voice(c.challenges);
     if (c.maildesign && typeof MDES !== "undefined") MDES.voice(c.maildesign);
     if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
@@ -31865,7 +31877,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["notizfenster", "#nt-dlg"], ["amp", "#amp-dlg"], ["mcn", "#mcn-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["postfach", "#pf-dlg"], ["meld", "#meld-dlg"], ["maildesign", "#mdes-dlg"],
+  for (const [id, sel] of [["notizfenster", "#nt-dlg"], ["challenges", "#ch-dlg"], ["amp", "#amp-dlg"], ["mcn", "#mcn-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["postfach", "#pf-dlg"], ["meld", "#meld-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.sms = FRAMES.telefon = [".drawer", () => cls("drawer-open")];
@@ -31875,7 +31887,7 @@ const SOLO = (() => {
     meeting: () => { if (!(LISTEN.on && LISTEN.state && LISTEN.state.mode === "meeting")) { if (LISTEN.on) LISTEN.stop(); LISTEN.toggle("meeting"); } else LISTEN.meetWin(); },
     claude: () => runAct("claude"), show: () => runAct("show"),
   };
-  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "cluster", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim"])
+  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "cluster", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim", "challenges"])
     WINS["k_" + k] = () => runAct("k_" + k);
   const OWN = {
     listen: { t: "Zuhören", r: listen },
@@ -32910,7 +32922,8 @@ const TC = (() => {
       ["takt", "Aktualisieren alle", "sel", 30, [[10, "10 Sekunden"], [30, "30 Sekunden"], [60, "1 Minute"], [300, "5 Minuten"]], "aktualisieren takt intervall"],
       ["klick", "Server antippen öffnet", "sel", 0, [[0, "Netzwerk-Fenster"], [1, "AMP-Instanz"], [2, "Nichts"]], "klick antippen öffnet"]],
   };
-  const OPT_DO = { clock: () => { try { tick(); } catch {} }, calendar: () => { try { loadCalendar(); } catch {} }, mcn: () => { try { MCNT.draw(MCNT.last || {}); } catch {} } };
+  Object.defineProperty(OPTS, "challenges", { enumerable: true, get: () => typeof CHW === "undefined" ? [] : CHW.opts() });   // Auswahl hängt an den eigenen Challenges
+  const OPT_DO = { challenges: () => { try { CHW.malK(); } catch {} }, clock: () => { try { tick(); } catch {} }, calendar: () => { try { loadCalendar(); } catch {} }, mcn: () => { try { MCNT.draw(MCNT.last || {}); } catch {} } };
   const COLORS = { rot: "#ff4d4d", hellrot: "#f87171", dunkelrot: "#b91c1c", orange: "#fb923c", gelb: "#facc15", gold: "#fbbf24", gruen: "#4ade80", hellgruen: "#86efac",
     dunkelgruen: "#16a34a", tuerkis: "#2dd4bf", cyan: "#22d3ee", blau: "#3b82f6", hellblau: "#7dd3fc", dunkelblau: "#1e40af", violett: "#a78bfa", lila: "#a855f7",
     pink: "#f472b6", magenta: "#e879f9", rosa: "#f9a8d4", weiss: "#e2e8f0", grau: "#94a3b8", silber: "#cbd5e1", braun: "#a16207", mint: "#6ee7b7", eisblau: "#a5f3fc" };
@@ -37322,7 +37335,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "uebersetzer", n: "Li
     telefon: () => ZOOM.goSet("conn", "Telefon"),
     convs: () => { setMobileTab("chat"); const b = $('[data-act="convs-open"]'); if (b) b.click(); },
   };
-  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "cluster", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim"]) W["k_" + k] = big(k);
+  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "cluster", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim", "challenges"]) W["k_" + k] = big(k);
   const _run = runAct;
   runAct = function (id) {
     if (!ACT(id) && W[id]) { try { return W[id](); } catch (e) { console.warn("Widget-Aktion", id, e); return; } }
@@ -37964,6 +37977,279 @@ ACTS.splice(ACTS.findIndex(a => a.id === "maildesign"), 0, { id: "notizfenster",
     #nt-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
     #nt-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
   }`; document.head.appendChild(st);
+}
+
+</script>
+<script>
+/* ================= Fenster „Challenges“ (Sven, 01.01.2027: „jeden Tag einen Liegestütz mehr“, „auch neue anlegen, egal was für welche“) =================
+   Ansichten: Übersicht, eine Challenge (Kalender, Verlauf, Nachtragen), anlegen/ändern, Archiv. Dazu die Kachel. Gerechnet wird nur auf dem Server: /j/challenges… */
+const CHW = (() => {
+  const S = { d: null, v: "liste", id: "", det: null, tag: "", mon: "", alle: false, bar: -1, f: null, vor: null, auf: new Set(), undo: null, undoT: 0, vT: 0, lauf: 0, fehler: "" };
+  const E = s => escapeHtml(String(s ?? ""));
+  const IC = { "i-back": "m15 5-7 7 7 7", "i-check": "m5 12.5 4.5 4.5L19 7.5", "i-trash": "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" };
+  const use = k => IC[k] ? `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${IC[k]}"/></svg>` : `<svg class="i"><use href="#${k}"/></svg>`;
+  const D = () => $("#ch-dlg"), an = () => D() && !D().hidden, B = () => $("#chw");
+  const Z = v => (Math.round(v * 100) / 100).toLocaleString("de-DE");
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const heute = () => (S.d && S.d.heute) || iso(new Date());
+  const dat = (t, o = { weekday: "short", day: "numeric", month: "long" }) => t === heute() ? "Heute" : new Date(t + "T12:00").toLocaleDateString("de-DE", o);
+  const schlecht = e => { SFX.play("error"); toast(e.message || String(e), "err"); };
+  const get = async p => { const r = await fetch("/j/challenges" + p, { cache: "no-store" }), j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.detail || "Der Server antwortet gerade nicht."); return j; };
+  const post = async b => { const r = await jpost("/j/challenges/aktion", b), j = await r.json().catch(() => ({})); if (!r.ok || j.ok === false) throw new Error(j.detail || "Der Server antwortet gerade nicht."); return j; };
+  const ring = (k, g = 64) => { const r = g / 2 - 4, u = 2 * Math.PI * r, p = k.zuviel ? 100 : k.prozent;
+    return `<span class="chw-ring${k.fertig ? " voll" : ""}${k.zuviel ? " zuviel" : ""}" style="width:${g}px;height:${g}px"><svg viewBox="0 0 ${g} ${g}" aria-hidden="true"><circle cx="${g / 2}" cy="${g / 2}" r="${r}"/><circle class="p" cx="${g / 2}" cy="${g / 2}" r="${r}" stroke-dasharray="${u * p / 100} ${u}"${p ? "" : ' style="opacity:0"'}/></svg><i style="font-size:${Math.round(g * .38)}px">${E(k.symbol)}</i></span>`; };
+  const serie = k => k.serie > 1 ? `<span class="chw-serie">🔥 ${E(k.serie_text)}</span>` : "";
+
+  function ensure() {
+    if (D()) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "ch-bg"; bg.hidden = true; bg.dataset.act = "chw-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "ch-dlg"; d.hidden = true; d.dataset.toast = "aus"; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Challenges");
+    d.innerHTML = `<div class="drawer-head"><h2>${use("i-challenge")}Challenges</h2><button class="icon-btn" data-act="chw-close" aria-label="Schließen">${use("i-x")}</button></div>
+      <div class="dlg-body"><div id="chw"></div></div><div class="chw-undo" id="chw-undo" role="status" hidden></div>`;
+    document.body.append(bg, d);
+    new ResizeObserver(() => { if (d.clientWidth) d.classList.toggle("schmal", d.clientWidth <= 760); }).observe(d);
+  }
+  async function open(on, o = {}) {
+    ensure(); D().hidden = $("#ch-bg").hidden = !on; if (!on) return;
+    openDrawer(false); D().classList.toggle("schmal", D().clientWidth <= 760);
+    if (o.neu) return neu(); if (o.id) return zeig(o.id);
+    S.v = "liste"; malen(); await laden();
+  }
+  async function laden() {
+    const n = ++S.lauf;
+    try { const d = await get(""); let t = null; if (S.v === "detail" && S.id) t = await get("/" + encodeURIComponent(S.id)).catch(() => null);
+      if (n !== S.lauf) return; S.d = d; S.fehler = ""; if (S.v === "detail") { if (t) S.det = t; else S.v = "liste"; } } catch (e) { if (n !== S.lauf) return; S.fehler = e.message; }
+    if (an() && S.v !== "form") malen(); tile(false);
+  }
+  const zeig = id => { S.v = "detail"; if (S.id !== id) S.det = null; S.id = id; S.tag = S.mon = ""; S.bar = -1; malen(); B().parentElement.scrollTop = 0; return laden(); };
+
+  /* ---------- Ansichten ---------- */
+  function malen() {
+    const b = B(); if (!b) return; const a = document.activeElement, fk = a && b.contains(a) && a.id;
+    const h = S.fehler && !S.d ? `<div class="chw-leer"><b>Das hat nicht geklappt.</b><span>${E(S.fehler)}</span><button class="small-btn" data-act="chw-laden">Nochmal versuchen</button></div>`
+      : S.v === "form" ? form() : !S.d || S.v === "detail" && !S.det ? '<div class="chw-leer">Lade…</div>' : S.v === "detail" ? detail() : S.v === "archiv" ? archiv() : liste();
+    const w = document.getElementById("chw-menge"), alt = w && fk === "chw-menge" ? w.value : null;
+    b.innerHTML = h; if (fk) { const x = document.getElementById(fk); if (x) { x.focus({ preventScroll: true }); if (alt !== null) x.value = alt; } }
+  }
+  const knoepfe = (k, tag = "") => {   /* Eintragen: Schnell-Knöpfe und „Geschafft“ */
+    if (!["laeuft", "pause", "fertig"].includes(k.zustand)) return ""; const t = tag ? ` data-tag="${tag}"` : "";
+    const plus = k.schnell.map(n => `<button class="small-btn" data-act="chw-plus" data-id="${E(k.id)}" data-n="${n}"${t} aria-label="${Z(n)} ${E(k.einheit)} eintragen">+${Z(n)}</button>`).join("");
+    const gut = k.richtung === "hoechst" ? "" : k.fertig ? (k.art === "haken" ? `<button class="small-btn" data-act="chw-leeren" data-id="${E(k.id)}"${t}>Doch nicht</button>` : "") : k.ziel || tag ? `<button class="small-btn go" data-act="chw-fertig" data-id="${E(k.id)}"${t}>Geschafft</button>` : "";
+    return plus || gut ? `<div class="chw-kn">${plus}${gut}</div>` : ""; };
+  const karte = k => `<article class="chw-k" data-farbe="${E(k.farbe)}"><button class="chw-kk" data-act="chw-auf" data-id="${E(k.id)}">${ring(k)}<span class="chw-kt"><b>${E(k.name)}</b><span class="chw-st">${E(k.text)}</span><small>${k.fertig && k.zustand === "laeuft" ? '<span class="chw-ok">Geschafft</span>' : ""}${serie(k)}${k.zustand === "laeuft" ? k.fertig && k.naechst ? `<span>${E(k.naechst)}</span>` : k.tage ? `<span>Tag ${k.tag} von ${k.tage}</span>` : `<span>Tag ${k.tag}</span>` : ""}</small></span></button>${k.zustand === "laeuft" && !k.frei ? knoepfe(k) : ""}</article>`;
+  function liste() {
+    const l = S.d.liste, lauf = l.filter(k => k.zustand === "laeuft" && !k.frei), rest = l.filter(k => !lauf.includes(k)), zu = lauf.filter(k => k.richtung === "mind"), da = zu.filter(k => k.fertig).length, e = S.d.einst;
+    return `<div class="chw-top"><p>${zu.length ? da === zu.length ? "Alles geschafft für jetzt. Stark!" : `${da} von ${zu.length} geschafft` : "Was willst du schaffen?"}</p><button class="small-btn go" data-act="chw-neu">${use("i-plus")}Neue Challenge</button></div>
+      ${l.length ? `<div class="chw-g">${lauf.map(karte).join("")}</div>${rest.length ? `<h3>Gerade nicht dran</h3><div class="chw-g">${rest.map(karte).join("")}</div>` : ""}` : '<div class="chw-leer"><b>Noch keine Challenge</b><span>Leg eine an oder sag: „Neue Challenge, jeden Tag 2 Liter Wasser trinken“.</span></div>'}
+      <details class="chw-opt"${S.auf.has("opt") ? " open" : ""} data-k="opt"><summary>Einstellungen</summary>
+        <label><span>An offene Challenges erinnern<small>Uhrzeiten stellst du bei jeder Challenge ein.</small></span><input type="checkbox" class="switch" data-chwe="erinnern"${e.erinnern ? " checked" : ""}></label>
+        <label><span>Erinnerungen auch ansagen</span><input type="checkbox" class="switch" data-chwe="ansage"${e.ansage ? " checked" : ""}></label>
+        <label><span>Im Briefing erwähnen</span><input type="checkbox" class="switch" data-chwe="briefing"${e.briefing ? " checked" : ""}></label>
+        ${S.d.archiv.length ? `<button class="small-btn" data-act="chw-archiv">Archiv (${S.d.archiv.length})</button>` : ""}</details>`;
+  }
+  const zurueck = t => `<div class="chw-top"><button class="small-btn" data-act="chw-zur">${use("i-back")}${t}</button></div>`;
+  const archiv = () => zurueck("Challenges") + `<h3>Archiv</h3><div class="chw-g">${S.d.archiv.map(karte).join("") || '<p class="hint">Das Archiv ist leer.</p>'}</div>`;
+
+  const perVon = t => S.det.per.find(p => p.von <= t && t <= p.bis);
+  const STN = { ok: "geschafft", nein: "nicht geschafft", joker: "Joker", offen: "offen", frei: "frei", pause: "Pause" };
+  function detail() {
+    const { c, kurz: k, per } = S.det, t = S.tag || heute(), p = perVon(t), hk = c.art === "haken";
+    const kt = { ...k, ...(p ? { ziel: p.ziel, menge: p.menge, fertig: p.st === "ok" } : {}) }, kannEin = k.zustand !== "kommt" && t >= c.start && (!c.ende || t <= c.ende);
+    const zahl = (a, b) => `<div><b>${a}</b><small>${b}</small></div>`;
+    const tl = { tag: "Tage", woche: "Wochen", monat: "Monate" }[c.zeitraum];
+    return zurueck(c.archiv ? "Archiv" : "Challenges") + `<div class="chw-d" data-farbe="${E(c.farbe)}">
+      <section class="chw-kopf">${ring(k, 132)}<div><h2>${E(c.name)}</h2><p class="chw-gr">${E(k.text)}</p><p>${E(k.regel)}</p>${k.naechst ? `<p>${E(k.naechst)}</p>` : ""}${S.det.ausblick ? `<p>${E(S.det.ausblick)}</p>` : ""}${c.notiz ? `<p class="chw-notiz">${E(c.notiz)}</p>` : ""}</div></section>
+      ${kannEin && !c.archiv ? `<section class="chw-ein"><div class="chw-wann"><label for="chw-tag">Eintragen für</label><input type="date" id="chw-tag" value="${t}" min="${c.start}" max="${c.ende && c.ende < heute() ? c.ende : heute()}"></div>
+        ${t !== heute() && p ? `<p class="hint">${E(dat(t))}: ${hk ? STN[p.st] : `${Z(p.menge)} von ${Z(p.ziel)} ${E(c.einheit)}, ${STN[p.st]}`}</p>` : ""}
+        ${t === heute() && k.saetze.length > 1 ? `<div class="chw-saetze"><small>In Sätzen, antippen wenn fertig:</small>${k.saetze.map((n, i) => `<button class="small-btn" data-act="chw-plus" data-id="${E(c.id)}" data-n="${n}" aria-label="Satz ${i + 1}, ${Z(n)} eintragen">${Z(n)}</button>`).join("")}</div>` : ""}
+        ${knoepfe({ ...kt, zustand: "laeuft" }, t)}
+        ${hk ? "" : `<form class="chw-mf" id="chw-mf"><input type="text" inputmode="decimal" id="chw-menge" placeholder="Andere Menge" aria-label="Menge" autocomplete="off"><button class="small-btn" type="submit">Dazu</button><button class="small-btn" type="button" data-act="chw-setz">Genau so viel</button></form>`}</section>` : ""}
+      <section class="chw-zahlen">${zahl(k.serie, "Serie " + tl)}${zahl(k.beste, "Beste Serie")}${zahl(S.det.geschafft, "Geschafft")}${zahl(S.det.verpasst, "Verpasst")}${hk ? "" : zahl(Z(k.gesamt), "Insgesamt")}${c.joker ? zahl(S.det.joker, "Joker übrig") : ""}</section>
+      <section>${kalender()}</section>${hk || per.length < 2 ? "" : `<section>${verlauf()}</section>`}
+      ${S.det.log.length ? `<details class="chw-opt"${S.auf.has("log") ? " open" : ""} data-k="log"><summary>Einträge (${S.det.log.length})</summary>${S.det.log.slice(0, 60).map(x => `<div class="chw-log"><span>${E(dat(x.tag))}${hk ? "" : `<b>${Z(x.menge)} ${E(c.einheit)}</b>`}</span><button class="small-btn" data-act="chw-logweg" data-l="${x.id}" aria-label="Eintrag löschen">${use("i-trash")}</button></div>`).join("")}</details>` : ""}
+      <div class="chw-akt">${c.archiv ? `<button class="small-btn" data-act="chw-zu" data-w="aktiv">Zurückholen</button>` : `<button class="small-btn" data-act="chw-edit">${use("i-gear")}Ändern</button>${k.zustand === "pause" ? '<button class="small-btn" data-act="chw-zu" data-w="weiter">Weitermachen</button>' : k.zustand === "laeuft" ? '<button class="small-btn" data-act="chw-zu" data-w="pause">Pause</button>' : ""}${S.d.liste.length > 1 && S.d.liste[0].id !== c.id ? '<button class="small-btn" data-act="chw-hoch">Nach oben</button>' : ""}<button class="small-btn" data-act="chw-zu" data-w="archiv">Ins Archiv</button>`}<button class="small-btn weg" data-act="chw-zu" data-w="loeschen">Löschen</button></div></div>`;
+  }
+  function kalender() {
+    const { c, log } = S.det, m = S.mon || (S.tag || heute()).slice(0, 7), [j, mo] = m.split("-").map(Number), n = new Date(j, mo, 0).getDate(), vor = (new Date(j, mo - 1, 1).getDay() + 6) % 7, sum = {};
+    log.forEach(x => { sum[x.tag] = (sum[x.tag] || 0) + x.menge; });
+    let h = "Mo Di Mi Do Fr Sa So".split(" ").map(x => `<small>${x}</small>`).join("") + "<i></i>".repeat(vor);
+    for (let d = 1; d <= n; d++) { const t = `${m}-${String(d).padStart(2, "0")}`, p = perVon(t), zu = t > heute() || t < c.start || c.ende && t > c.ende, st = zu || !p ? "" : p.st, mg = c.zeitraum === "tag" ? p && p.menge : sum[t];
+      h += `<button data-act="chw-tag" data-t="${t}" class="${st}${t === (S.tag || heute()) ? " an" : ""}"${zu ? " disabled" : ""} aria-label="${d}. ${zu ? "" : `${STN[st] || ""}${mg ? ", " + Z(mg) : ""}`}"><b>${d}</b><span>${zu ? "" : c.art === "haken" ? (st === "ok" ? "✓" : "") : mg ? Z(mg) : ""}</span></button>`; }
+    return `<div class="chw-mon"><button class="small-btn" data-act="chw-mon" data-n="-1" aria-label="Monat zurück"${m <= c.start.slice(0, 7) ? " disabled" : ""}>‹</button><h3>${new Date(j, mo - 1, 1).toLocaleDateString("de-DE", { month: "long", year: "numeric" })}</h3><button class="small-btn" data-act="chw-mon" data-n="1" aria-label="Monat vor"${m >= heute().slice(0, 7) ? " disabled" : ""}>›</button></div><div class="chw-kal">${h}</div>
+      <p class="chw-leg"><span class="ok">geschafft</span><span class="nein">verpasst</span>${c.joker ? '<span class="joker">Joker</span>' : ""}<span>Tag antippen zum Nachtragen</span></p>`;
+  }
+  function verlauf() {
+    const { c, per } = S.det, l = S.alle ? per : per.slice(-30), b = 600, h = 150, mx = Math.max(1, ...l.map(p => Math.max(p.ziel, p.menge))), w = Math.min(b / l.length, 44), y = v => h - v / mx * (h - 8), g = l.length > 90 ? 0 : 2;
+    const sel = l[S.bar], rg = p => p.von === p.bis ? dat(p.von) : `${dat(p.von, { day: "numeric", month: "short" })} bis ${dat(p.bis, { day: "numeric", month: "short" })}`, W = w * l.length;
+    const bars = l.map((p, i) => { const q = y(p.menge), r = Math.min(4, (w - g) / 2, h - q); return (p.menge ? `<path class="b" d="M${i * w} ${h}V${q + r}q0 ${-r} ${r} ${-r}H${(i + 1) * w - g - r}q${r} 0 ${r} ${r}V${h}z"/>` : "") + (p.ziel ? `<path class="z" d="M${i * w} ${y(p.ziel)}H${(i + 1) * w - g}"/>` : "") + `<rect class="h${i === S.bar ? " an" : ""}" data-chwbar="${i}" x="${i * w}" y="0" width="${w}" height="${h}"/>`; }).join("");
+    return `<div class="chw-mon"><h3>Verlauf</h3>${per.length > 30 ? `<button class="small-btn" data-act="chw-alle">${S.alle ? "Letzte 30" : "Alles zeigen"}</button>` : ""}</div>
+      <p class="chw-leg"><span class="ok">gemacht</span><span class="ziel">Ziel</span><span id="chw-tip">${sel ? `${E(rg(sel))}: ${Z(sel.menge)} von ${Z(sel.ziel)} ${E(c.einheit)}` : `höchster Wert ${Z(mx)} ${E(c.einheit)}`}</span></p>
+      <svg class="chw-v" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none" style="max-width:${Math.round(W * 1.4)}px" role="img" aria-label="Verlauf, gemacht und Ziel">${bars}</svg><div class="chw-x" style="max-width:${Math.round(W * 1.4)}px"><small>${E(rg(l[0]))}</small><small>${E(rg(l[l.length - 1]))}</small></div>`;
+  }
+
+  /* ---------- Anlegen und Ändern ---------- */
+  async function neu(c) {
+    $("#chw-undo").hidden = true; S.v = "form"; S.regel = ""; S.ferr = "";
+    try { S.vor = S.vor || await get("/vorlagen"); } catch (e) { S.v = "liste"; malen(); laden(); return schlecht(e); }
+    S.f = { ...S.vor.leer, start: heute(), ...(c || {}) }; S.f.id = c && c.id || ""; malen(); B().parentElement.scrollTop = 0; pruef();
+  }
+  const ARTEN = [["steigend", "Wird mehr", "z. B. jeden Tag einer mehr"], ["fest", "Immer gleich viel", "z. B. 2 Liter am Tag"], ["haken", "Gemacht oder nicht", "z. B. kalt duschen"], ["summe", "Ein großes Ziel", "z. B. 500 km im Jahr"]];
+  const wahl = (k, l) => `<div class="chw-wahl" role="group">${l.map(([v, n]) => `<button type="button" class="small-btn${S.f[k] === v ? " on" : ""}" aria-pressed="${S.f[k] === v}" data-act="chw-w" data-k="${k}" data-v="${v}">${n}</button>`).join("")}</div>`;
+  const feld = (k, n, o = {}) => `<label class="chw-f"><span>${n}</span><input id="chf-${k}" data-chf="${k}" type="${o.t || "text"}"${o.z ? ' inputmode="decimal"' : ""} value="${E(typeof S.f[k] === "number" ? String(S.f[k]).replace(".", ",") : S.f[k] ?? "")}" placeholder="${E(o.p || "")}" autocomplete="off"${o.m ? ` maxlength="${o.m}"` : ""}></label>`;
+  function form() {
+    const f = S.f, a = f.art, zr = { tag: "Tag", woche: "Woche", monat: "Monat" }[f.zeitraum], mz = { tag: "Tage", woche: "Wochen", monat: "Monate" }[f.zeitraum], det = (k, n, h) => `<details class="chw-opt"${S.auf.has(k) ? " open" : ""} data-k="${k}"><summary>${n}</summary>${h}</details>`;
+    return zurueck("Abbrechen") + `<form id="chw-form" class="chw-form" data-farbe="${E(f.farbe)}" novalidate><h2>${f.id ? "Challenge ändern" : "Neue Challenge"}</h2>
+      ${f.id ? "" : `<div class="chw-satz"><input type="text" id="chw-satz" placeholder="In einem Satz, z. B. jeden Tag 20 Kniebeugen" aria-label="Challenge in einem Satz beschreiben" maxlength="200" autocomplete="off"><button type="button" class="small-btn" data-act="chw-satz">Ausfüllen</button></div>
+      <div class="chw-vl" aria-label="Vorlagen">${S.vor.vorlagen.map((v, i) => `<button type="button" data-act="chw-vl" data-i="${i}"><i>${E(v.symbol)}</i><b>${E(v.name)}</b><small>${E(v.text)}</small></button>`).join("")}</div>`}
+      <div class="chw-z">${feld("name", "Name", { p: "z. B. Liegestütze", m: 60 })}</div>
+      <div class="chw-f"><span>Art</span><div class="chw-arten" role="group">${ARTEN.map(([v, n, t]) => `<button type="button" class="${a === v ? "on" : ""}" aria-pressed="${a === v}" data-act="chw-w" data-k="art" data-v="${v}"><b>${n}</b><small>${t}</small></button>`).join("")}</div></div>
+      <div class="chw-f"><span>${a === "summe" ? "Aufgeteilt auf" : "Zeitraum"}</span>${wahl("zeitraum", a === "haken" ? [["tag", "Jeden Tag"], ["woche", "Jede Woche"], ["monat", "Jeden Monat"]] : [["tag", "Pro Tag"], ["woche", "Pro Woche"], ["monat", "Pro Monat"]])}</div>
+      ${a === "haken" ? "" : `<div class="chw-z">${feld("ziel", a === "steigend" ? "Start mit" : a === "summe" ? "Insgesamt" : "Wie viel", { z: 1 })}${feld("einheit", "Was", { p: "z. B. Liegestütze, km", m: 20 })}</div>`}
+      ${a === "steigend" ? `<div class="chw-z">${feld("schritt", "Jedes Mal mehr (mit Minus weniger)", { z: 1 })}${feld("alle", `Steigern alle … ${mz}`, { z: 1 })}${feld("grenze", "Nicht weiter als", { z: 1, p: "ohne Grenze" })}</div>` : ""}
+      ${a === "fest" || a === "steigend" ? `<div class="chw-f"><span>Richtung</span>${wahl("richtung", [["mind", "Mindestens so viel"], ["hoechst", "Höchstens so viel"]])}</div>` : ""}
+      <div class="chw-z">${feld("start", "Start", { t: "date" })}${feld("ende", "Ende", { t: "date" })}</div>
+      <div class="chw-wahl">${[["30", "30 Tage"], ["100", "100 Tage"], ["jahr", "Bis Jahresende"], ...(a === "summe" ? [] : [["", "Ohne Ende"]])].map(([v, n]) => `<button type="button" class="small-btn" data-act="chw-ende" data-v="${v}">${n}</button>`).join("")}</div>
+      ${det("erin", "Erinnern" + (f.zeiten.length ? `: ${f.zeiten.join(", ")}` : ""), `<div class="chw-zeiten">${f.zeiten.map((z, i) => `<span><input type="time" data-chz="${i}" value="${E(z)}" aria-label="Erinnerung ${i + 1}"><button type="button" class="small-btn" data-act="chw-zw" data-i="${i}" aria-label="Erinnerung entfernen">${use("i-x")}</button></span>`).join("")}${f.zeiten.length < 6 ? `<button type="button" class="small-btn" data-act="chw-zn">${use("i-plus")}Uhrzeit</button>` : ""}</div><p class="hint">Jarvis meldet sich nur, wenn noch etwas offen ist.</p><label><span>Auch ansagen</span><input type="checkbox" class="switch" data-chb="ansage"${f.ansage ? " checked" : ""}></label>`)}
+      ${det("aus", "Aussehen", `<div class="chw-sym" role="group" aria-label="Symbol">${[...new Set([f.symbol, ...S.vor.symbole])].map(s => `<button type="button" class="${s === f.symbol ? "on" : ""}" aria-pressed="${s === f.symbol}" data-act="chw-w" data-k="symbol" data-v="${E(s)}">${E(s)}</button>`).join("")}</div><div class="chw-sym farben" role="group" aria-label="Farbe">${S.vor.farben.map(s => `<button type="button" data-farbe="${s}" class="${s === f.farbe ? "on" : ""}" aria-pressed="${s === f.farbe}" aria-label="Farbe ${s}" data-act="chw-w" data-k="farbe" data-v="${s}"></button>`).join("")}</div><div class="chw-z">${feld("symbol", "Eigenes Symbol", { m: 8 })}</div>`)}
+      ${det("mehr", "Mehr Einstellungen", `${f.zeitraum === "tag" ? `<div class="chw-f"><span>An diesen Tagen</span><div class="chw-wahl tage">${"Mo Di Mi Do Fr Sa So".split(" ").map((n, i) => `<button type="button" class="small-btn${f.tage.includes(i) ? " on" : ""}" aria-pressed="${f.tage.includes(i)}" data-act="chw-wt" data-i="${i}">${n}</button>`).join("")}</div></div>` : ""}
+        ${a === "steigend" ? `<div class="chw-f"><span>Wenn ich einen ${zr === "Woche" ? "Zeitraum" : zr} verpasse</span>${wahl("verpasst", [["weiter", "Trotzdem weiter steigern"], ["wiederholen", "Gleiches Ziel nochmal"], ["neu", "Von vorn anfangen"]])}</div>` : ""}
+        <div class="chw-z">${feld("joker", "Joker im Monat (retten die Serie)", { z: 1 })}${a === "haken" ? "" : feld("saetze", "In Sätze aufteilen", { z: 1 })}</div>
+        ${a === "haken" ? "" : `<div class="chw-f"><span>Schnell-Knöpfe</span><div class="chw-z eng">${[0, 1, 2, 3].map(i => `<input type="text" inputmode="decimal" data-chs="${i}" value="${E(String(f.schnell[i] ?? "").replace(".", ","))}" aria-label="Schnell-Knopf ${i + 1}" placeholder="+">`).join("")}</div></div>`}
+        <label class="chw-f"><span>Notiz</span><textarea data-chf="notiz" rows="2" maxlength="500" placeholder="Warum mache ich das?">${E(f.notiz)}</textarea></label>`)}
+      <div class="chw-fuss"><p id="chw-regel" role="status">${regel()}</p><button class="small-btn go" type="submit">${f.id ? "Speichern" : "Challenge starten"}</button></div></form>`;
+  }
+  const regel = () => S.ferr ? `<span class="err">${E(S.ferr)}</span>` : E(S.regel || "");
+  const fc = () => { const { id, ...c } = S.f; return { ...c, schnell: c.schnell.filter(x => String(x ?? "").trim()) }; };
+  function pruef() { clearTimeout(S.vT); S.vT = setTimeout(async () => { if (S.v !== "form") return; const f = S.f;
+    if (!String(f.name).trim()) { S.regel = "Gib ihr einen Namen oder nimm eine Vorlage."; S.ferr = ""; } else try { const j = await post({ aktion: "vorschau", id: f.id, c: fc() }); S.regel = j.regel + "." + (j.ausblick ? " " + j.ausblick : ""); S.ferr = ""; } catch (e) { S.ferr = e.message; }
+    const r = $("#chw-regel"); if (r && f === S.f) r.innerHTML = regel(); }, 250); }
+  const endeIn = v => v === "jahr" ? (S.f.start || heute()).slice(0, 4) + "-12-31" : v ? (() => { const d = new Date((S.f.start || heute()) + "T12:00"); d.setDate(d.getDate() + +v - 1); return iso(d); })() : "";
+
+  /* ---------- Handeln ---------- */
+  function undo(id, log, msg) { const u = $("#chw-undo"); if (!an() || !u) return; clearTimeout(S.undoT); S.undo = { id, log }; u.innerHTML = `<span>${E(msg)}</span>${log ? '<button class="small-btn" data-act="chw-undo">Rückgängig</button>' : ""}`; u.hidden = false; S.undoT = setTimeout(() => { u.hidden = true; }, 8000); }
+  async function ein(b, o) {
+    if (b) b.disabled = true;
+    try { const j = await post({ aktion: "eintragen", ...o }); SFX.play("confirm"); if (an()) undo(o.id, j.log_id, j.msg); else toast(j.msg, "ok"); if (j.geschafft) feiern(); await laden(); return true; }
+    catch (e) { schlecht(e); if (b && b.isConnected) b.disabled = false; return false; }
+  }
+  function feiern() { const r = D() && [...D().querySelectorAll(".chw-ring")][0]; if (!r || matchMedia("(prefers-reduced-motion: reduce)").matches) return; D().classList.add("feier"); setTimeout(() => D().classList.remove("feier"), 900); }
+  const mTag = b => b.dataset.tag && b.dataset.tag !== heute() ? { tag: b.dataset.tag } : {};
+  const form1 = () => { const k = document.activeElement; malen(); pruef(); if (k && k.id) { const x = document.getElementById(k.id); if (x) x.focus({ preventScroll: true }); } };
+  async function act(a, b) {
+    const ds = b.dataset;
+    switch (a) {
+      case "chw-close": return open(false);
+      case "chw-laden": return laden();
+      case "chw-neu": return neu();
+      case "chw-auf": return zeig(ds.id);
+      case "chw-archiv": S.v = "archiv"; return malen();
+      case "chw-zur": return raus();
+      case "chw-plus": return ein(b, { id: ds.id, menge: +ds.n, ...mTag(b) });
+      case "chw-fertig": return ein(b, { id: ds.id, fertig: true, ...mTag(b) });
+      case "chw-leeren": return ein(b, { id: ds.id, menge: 0, setzen: true, ...mTag(b) });
+      case "chw-setz": { const m = $("#chw-menge"); if (!m.value.trim()) return m.focus(); return ein(b, { id: S.id, menge: m.value, setzen: true, ...(S.tag ? { tag: S.tag } : {}) }); }
+      case "chw-undo": { $("#chw-undo").hidden = true; try { const j = await post({ aktion: "zurueck", id: S.undo.id, log: S.undo.log }); toast(j.msg, "ok"); } catch (e) { schlecht(e); } return laden(); }
+      case "chw-logweg": try { toast((await post({ aktion: "zurueck", id: S.id, log: +ds.l })).msg, "ok"); } catch (e) { schlecht(e); } return laden();
+      case "chw-tag": S.tag = ds.t === heute() ? "" : ds.t; malen(); { const x = D().querySelector(".chw-ein"); if (x) x.scrollIntoView({ block: "nearest", behavior: "smooth" }); } return;
+      case "chw-mon": { const [j, m] = (S.mon || (S.tag || heute()).slice(0, 7)).split("-").map(Number), d = new Date(j, m - 1 + +ds.n, 1); S.mon = iso(d).slice(0, 7); return malen(); }
+      case "chw-alle": S.alle = !S.alle; S.bar = -1; return malen();
+      case "chw-edit": return neu(S.det.c);
+      case "chw-hoch": try { await post({ aktion: "ordnen", ids: [S.id, ...S.d.liste.map(k => k.id).filter(i => i !== S.id)] }); toast("Steht jetzt ganz oben.", "ok"); } catch (e) { schlecht(e); } return laden();
+      case "chw-zu": {
+        const id = S.id; if (ds.w === "loeschen" && !await jConfirm(`„${S.det.c.name}“ mit allen Einträgen löschen?`, { ok: "Löschen", danger: true })) return;
+        try { const j = await post({ aktion: ds.w, id }); SFX.play("confirm"); toast(j.msg + (ds.w === "loeschen" ? ` Sag „Stell die Challenge ${S.det.c.name} wieder her“, falls du sie zurückwillst.` : ""), "ok"); if (["loeschen", "archiv", "aktiv"].includes(ds.w)) S.v = "liste"; } catch (e) { schlecht(e); } return laden(); }
+      /* Formular */
+      case "chw-w": S.f[ds.k] = ds.v; if (ds.k === "art" && ds.v === "summe" && !S.f.ende) S.f.ende = endeIn("jahr"); if (ds.k === "art" && (ds.v === "haken" || ds.v === "summe")) S.f.richtung = "mind"; return form1();
+      case "chw-wt": { const i = +ds.i; S.f.tage = S.f.tage.includes(i) ? S.f.tage.filter(x => x !== i) : [...S.f.tage, i].sort(); return form1(); }
+      case "chw-ende": S.f.ende = endeIn(ds.v); return form1();
+      case "chw-zn": S.f.zeiten = [...S.f.zeiten, S.f.zeiten.length ? "20:00" : "19:00"]; return form1();
+      case "chw-zw": S.f.zeiten = S.f.zeiten.filter((_, i) => i !== +ds.i); return form1();
+      case "chw-vl": { const { text, ...v } = S.vor.vorlagen[+ds.i]; S.f = { ...S.vor.leer, start: heute(), ...v, id: "" }; if (v.ende) S.f.ende = endeIn(String(v.ende)); form1(); { const x = $("#chf-name"); if (x) x.closest(".chw-z").scrollIntoView({ block: "center", behavior: "smooth" }); } return; }
+      case "chw-satz": { const t = $("#chw-satz"); if (!t.value.trim()) return t.focus(); b.disabled = true; try { const { c } = await post({ aktion: "satz", text: t.value }); S.f = { ...S.vor.leer, ...Object.fromEntries(Object.keys(S.vor.leer).map(k => [k, c[k]])), id: "" }; form1(); } catch (e) { schlecht(e); b.disabled = false; } return; }
+    }
+  }
+  document.addEventListener("click", e => {
+    const t = e.target; if (!t.closest) return;
+    const b = t.closest("[data-act^='chw-']"); if (b && b.closest("#ch-dlg, #ch-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    const r = t.closest("[data-chwbar]"); if (r) { S.bar = +r.dataset.chwbar; return malen(); }
+    if (t.closest('[data-mact="challenges"]')) { e.preventDefault(); return open(true); }
+    const k = t.closest("[data-act^='cht-']"); if (!k) return; e.preventDefault(); e.stopPropagation();
+    if (k.dataset.act === "cht-refresh") return tile(true); if (k.dataset.act === "cht-open") return open(true, k.dataset.id ? { id: k.dataset.id } : {});
+    ein(k, k.dataset.act === "cht-plus" ? { id: k.dataset.id, menge: +k.dataset.n } : { id: k.dataset.id, fertig: true });
+  });
+  document.addEventListener("pointerover", e => { const r = e.target.closest && e.target.closest("[data-chwbar]"); if (!r || e.pointerType === "touch" || +r.dataset.chwbar === S.bar) return; S.bar = +r.dataset.chwbar; const a = D().querySelector(".chw-v .an"); if (a) a.classList.remove("an"); r.classList.add("an");
+    const l = S.alle ? S.det.per : S.det.per.slice(-30), p = l[S.bar]; $("#chw-tip").textContent = `${dat(p.von)}: ${Z(p.menge)} von ${Z(p.ziel)} ${S.det.c.einheit}`; });
+  document.addEventListener("toggle", e => { const d = e.target; if (d.dataset && d.dataset.k && d.closest && d.closest("#ch-dlg")) S.auf[d.open ? "add" : "delete"](d.dataset.k); }, true);
+  const merk = e => { const t = e.target, f = S.f; if (!t.closest || !f || !t.closest("#chw-form")) return false; const d = t.dataset;
+    if (d.chf) f[d.chf] = t.value; else if (d.chz !== undefined) f.zeiten[+d.chz] = t.value; else if (d.chs !== undefined) f.schnell[+d.chs] = t.value; else if (d.chb) f[d.chb] = t.checked; else return t.id === "chw-satz"; pruef(); return true; };
+  document.addEventListener("input", merk);
+  document.addEventListener("change", async e => { if (merk(e)) return; const t = e.target;
+    if (t.id === "chw-tag") { S.tag = !t.value || t.value === heute() ? "" : t.value; S.mon = ""; return malen(); }
+    if (t.dataset && t.dataset.chwe) try { const j = await post({ aktion: "einstellen", [t.dataset.chwe]: t.checked }); S.d.einst = j.einst; toast(j.msg, "ok"); } catch (f) { t.checked = !t.checked; schlecht(f); } });
+  document.addEventListener("submit", async e => {
+    if (e.target.id === "chw-mf") { e.preventDefault(); const m = $("#chw-menge"); if (!m.value.trim()) return m.focus(); m.blur(); return ein(null, { id: S.id, menge: m.value, ...(S.tag ? { tag: S.tag } : {}) }); }
+    if (e.target.id !== "chw-form") return; e.preventDefault(); if (document.activeElement && document.activeElement.id === "chw-satz") return act("chw-satz", D().querySelector('[data-act="chw-satz"]'));
+    const b = e.target.querySelector("[type=submit]"); b.disabled = true;
+    try { const j = await post({ aktion: S.f.id ? "aendern" : "anlegen", id: S.f.id, c: fc() }); SFX.play("confirm"); toast(j.msg, "ok"); S.f = null; await zeig(j.id); } catch (f) { schlecht(f); b.disabled = false; }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && an() && !e.defaultPrevented && raus()) e.stopPropagation(); });
+  /** Zurück-Taste: eine Ansicht hoch. false = Fenster schließen. */
+  function raus() { if (S.v === "liste") return false; if (S.v === "form" && S.f && S.f.id) { S.f = null; S.v = "detail"; } else S.v = S.v === "detail" && S.det && S.det.c.archiv ? "archiv" : "liste"; malen(); laden(); return true; }
+
+  /* ---------- Kachel: welche, wie viele, Knöpfe (Zahnrad an der Kachel) ---------- */
+  const nr = id => [...id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 999983, 7) + 1;   // feste Zahl je Challenge, die Auswahl der Kachel merkt sich nur Zahlen
+  const opts = () => [["wahl", "Welche Challenge", "sel", 0, [[0, "Alle"], ...((S.d && S.d.liste) || []).map(k => [nr(k.id), k.name])], "welche challenge auswahl"],
+    ["max", "Höchstens", "sel", 5, [[1, "1"], [3, "3"], [5, "5"], [10, "10"]], "anzahl höchstens"], ["offen", "Nur offene zeigen", "bool", false, null, "nur offene"],
+    ["knopf", "Knöpfe", "sel", 1, [[0, "Keine"], [1, "Geschafft"], [2, "Schnell-Knöpfe"], [3, "Beides"]], "knöpfe geschafft schnell"], ["serie", "Serie zeigen", "bool", true, null, "serie"]];
+  function malK() {
+    const box = $("#cht-box"); if (!box || !S.d) return; const o = (k, d) => tcOpt("challenges", k, d), w = +o("wahl", 0), kn = +o("knopf", 1);
+    let l = S.d.liste.filter(k => w ? nr(k.id) === w : k.zustand === "laeuft"); if (!l.length && w) l = S.d.liste.filter(k => k.zustand === "laeuft"); const alle = l.length; if (o("offen", false)) l = l.filter(k => !k.fertig && !k.frei);
+    const h = l.slice(0, +o("max", 5)).map(k => `<div class="cht-z" data-farbe="${E(k.farbe)}"><button class="cht-n" data-act="cht-open" data-id="${E(k.id)}">${ring(k, 40)}<span>${E(k.name)}<small>${E(k.text)}${o("serie", true) && k.serie > 1 ? ` · 🔥 ${k.serie}` : ""}</small></span></button>${k.frei || k.zustand !== "laeuft" ? "" : `${kn > 1 ? k.schnell.slice(0, 2).map(n => `<button class="small-btn" data-act="cht-plus" data-id="${E(k.id)}" data-n="${n}" aria-label="${Z(n)} bei ${E(k.name)} eintragen">+${Z(n)}</button>`).join("") : ""}${kn % 2 && !k.fertig && k.richtung === "mind" ? `<button class="small-btn" data-act="cht-fertig" data-id="${E(k.id)}" aria-label="${E(k.name)} geschafft">${use("i-check")}</button>` : ""}`}</div>`).join("")
+      || `<button class="cht-n" data-act="cht-open"><span>${alle ? "Alles geschafft" : "Keine Challenge aktiv"}<small>${alle ? "Stark!" : "Antippen und eine anlegen"}</small></span></button>`;
+    if (box._h !== h) { box._h = h; box.innerHTML = h; }
+  }
+  async function tile(neu = true) { if (!vis("challenges")) return; if (neu) try { S.d = await get(""); } catch { if (!S.d && $("#cht-box")) $("#cht-box").innerHTML = '<span class="hint">Gerade nicht erreichbar.</span>'; } malK(); }
+  let lT = 0;
+  const live = () => { clearTimeout(lT); lT = setTimeout(() => { if (an()) { if (S.v !== "form") laden(); } else tile(); }, 300); };
+  setInterval(() => { if (!document.hidden) { if (an() && S.v === "liste") laden(); else if (!an()) tile(); } }, 60000);
+  return { open, raus, live, tile, malK, opts, voice(c) { open(true, c || {}); }, S };
+})();
+{ const _chPrev = refreshPanels; refreshPanels = function () { _chPrev(); CHW.tile(); }; }
+setTimeout(() => CHW.tile(), 2500);
+ACTS.splice(ACTS.findIndex(a => a.id === "maildesign"), 0, { id: "challenges", n: "Challenges", i: "i-challenge", g: "jarvis", m: "challenges" });
+{ const st = document.createElement("style"); st.textContent = `
+  [data-farbe] { --cf: #22d3ee; } [data-farbe=blau] { --cf: #60a5fa; } [data-farbe=gruen] { --cf: #4ade80; } [data-farbe=gelb] { --cf: #facc15; } [data-farbe=orange] { --cf: #fb923c; } [data-farbe=rot] { --cf: #f87171; } [data-farbe=pink] { --cf: #f472b6; } [data-farbe=lila] { --cf: #a78bfa; }
+  .chw-ring { position: relative; display: grid; place-items: center; flex: none; } .chw-ring svg { position: absolute; inset: 0; transform: rotate(-90deg); } .chw-ring circle { fill: none; stroke: color-mix(in srgb, var(--cf) 20%, transparent); stroke-width: 5; } .chw-ring .p { stroke: var(--cf); stroke-linecap: round; transition: stroke-dasharray .5s ease-out; } .chw-ring i { position: relative; font-style: normal; line-height: 1; } .chw-ring.voll circle { fill: color-mix(in srgb, var(--cf) 16%, transparent); } .chw-ring.zuviel .p { stroke: var(--bad); }
+  #ch-dlg { width: min(980px, 98vw); height: 90vh; } #ch-dlg > .dlg-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; } #chw { max-width: 900px; margin: 0 auto; padding-bottom: 70px; } #chw:has(.chw-form) { padding-bottom: 0; }
+  #ch-dlg .i { width: 17px; height: 17px; flex: none; } #ch-dlg .small-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; min-height: 36px; padding: 0 12px; font-size: 14px; } #ch-dlg .small-btn.go { background: var(--accent); border-color: var(--accent); color: #04222a; font-weight: 600; } #ch-dlg .small-btn.on { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); } #ch-dlg .small-btn.weg { color: var(--bad); } #ch-dlg .small-btn:disabled { opacity: .4; }
+  #ch-dlg h3 { margin: 22px 0 10px; font: 600 15px/1.3 var(--sans, inherit); letter-spacing: normal; text-transform: none; color: var(--text); } #chw > *:first-child { margin-top: 0; } #chw p { margin: 0; }
+  #ch-dlg .chw-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; } #ch-dlg .chw-top p { font-size: 17px; font-weight: 600; }
+  #ch-dlg .chw-g { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+  #ch-dlg .chw-k { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; } #ch-dlg .chw-kk { display: flex; align-items: center; gap: 14px; min-width: 0; background: none; border: 0; padding: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; border-radius: 8px; }
+  #ch-dlg .chw-kt { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; } #ch-dlg .chw-kt b { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; } #ch-dlg .chw-st { font-size: 15px; } #ch-dlg .chw-kt small { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 13px; color: var(--muted); } #ch-dlg .chw-ok { color: var(--ok); font-weight: 600; } #ch-dlg .chw-serie { white-space: nowrap; }
+  #ch-dlg .chw-kn { display: flex; gap: 8px; flex-wrap: wrap; } #ch-dlg .chw-kn > * { flex: 1 1 56px; } #ch-dlg .chw-kn > .go { flex: 3 1 120px; }
+  #ch-dlg .chw-leer { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 50px 16px; text-align: center; color: var(--muted); font-size: 14px; } #ch-dlg .chw-leer b { color: var(--text); font-size: 16px; }
+  #ch-dlg .chw-opt { margin-top: 18px; border-top: 1px solid var(--line); } #ch-dlg .chw-opt > summary { padding: 13px 0; font-size: 15px; font-weight: 600; cursor: pointer; } #ch-dlg .chw-opt > label:not(.chw-f) { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 0; margin: 0; font-size: 14.5px; color: var(--text); } #ch-dlg .chw-opt label small { display: block; color: var(--muted); font-size: 12.5px; } #ch-dlg .chw-opt .small-btn { margin: 6px 0; }
+  #ch-dlg .chw-d > section { margin-bottom: 20px; } #ch-dlg .chw-kopf { display: flex; align-items: center; gap: 22px; } #ch-dlg .chw-kopf > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; } #ch-dlg .chw-kopf h2 { margin: 0; font: 600 22px/1.2 var(--sans, inherit); letter-spacing: normal; text-transform: none; color: var(--text); overflow-wrap: anywhere; } #ch-dlg .chw-kopf p { color: var(--muted); font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; } #ch-dlg .chw-kopf .chw-gr { font-size: 18px; color: var(--text); } #ch-dlg .chw-notiz { white-space: pre-wrap; }
+  #ch-dlg .chw-ein { display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 14px; } #ch-dlg .chw-wann { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } #ch-dlg .chw-wann label { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); } #ch-dlg .chw-wann input { width: 170px; }
+  #ch-dlg .chw-saetze { display: flex; flex-wrap: wrap; gap: 8px; } #ch-dlg .chw-saetze small { flex: 1 0 100%; color: var(--muted); font-size: 13px; } #ch-dlg .chw-mf { display: flex; gap: 8px; flex-wrap: wrap; } #ch-dlg .chw-mf input { flex: 1 1 130px; min-width: 0; }
+  #ch-dlg .chw-zahlen { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 12px 10px; } #ch-dlg .chw-zahlen b { display: block; font-size: 22px; font-weight: 600; } #ch-dlg .chw-zahlen small { color: var(--muted); font-size: 12.5px; }
+  #ch-dlg .chw-mon { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; } #ch-dlg .chw-mon h3 { margin: 0; } #ch-dlg .chw-mon .small-btn { min-width: 42px; } #ch-dlg .chw-mon [data-act=chw-mon] { font-size: 20px; }
+  #ch-dlg .chw-kal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 8px; } #ch-dlg .chw-kal > small { text-align: center; color: var(--muted); font-size: 12px; } #ch-dlg .chw-kal button { min-width: 0; height: 50px; padding: 4px 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: none; border: 1px solid transparent; border-radius: 8px; color: var(--text); font: inherit; cursor: pointer; } #ch-dlg .chw-kal b { font-size: 12px; font-weight: 400; color: var(--muted); } #ch-dlg .chw-kal span { font-size: 14px; font-weight: 600; min-height: 17px; line-height: 17px; }
+  #ch-dlg .chw-kal .ok { background: color-mix(in srgb, var(--cf) 24%, transparent); } #ch-dlg .chw-kal .nein { background: color-mix(in srgb, var(--bad) 16%, transparent); } #ch-dlg .chw-kal .joker { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--cf) 22%, transparent) 0 4px, transparent 4px 8px); } #ch-dlg .chw-kal .an { border-color: var(--text); } #ch-dlg .chw-kal button:disabled { opacity: .4; cursor: default; }
+  #ch-dlg .chw-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px !important; font-size: 12.5px; color: var(--muted); } #ch-dlg .chw-leg [class]::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; background: var(--cf); } #ch-dlg .chw-leg .nein::before { background: color-mix(in srgb, var(--bad) 50%, transparent); } #ch-dlg .chw-leg .joker::before { background: repeating-linear-gradient(135deg, var(--cf) 0 2px, transparent 2px 4px); } #ch-dlg .chw-leg .ziel::before { height: 2px; border-radius: 0; background: var(--text); vertical-align: 3px; }
+  #ch-dlg .chw-v { display: block; width: 100%; height: 150px; margin-top: 10px; border-bottom: 1px solid var(--line-strong); } #ch-dlg .chw-v .b { fill: var(--cf); } #ch-dlg .chw-v .z { stroke: var(--text); stroke-width: 2; vector-effect: non-scaling-stroke; } #ch-dlg .chw-v .h { fill: transparent; cursor: pointer; } #ch-dlg .chw-v .h.an { fill: rgba(255, 255, 255, .09); } #ch-dlg .chw-x { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 12.5px; }
+  #ch-dlg .chw-log { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--line); font-size: 14px; } #ch-dlg .chw-log span { display: flex; flex: 1; justify-content: space-between; gap: 10px; flex-wrap: wrap; } #ch-dlg .chw-log b { font-weight: 600; } #ch-dlg .chw-akt { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+  #ch-dlg .chw-form { display: flex; flex-direction: column; gap: 16px; } #ch-dlg .chw-form h2 { margin: 0; font: 600 20px/1.2 var(--sans, inherit); letter-spacing: normal; text-transform: none; color: var(--text); } #ch-dlg .chw-form .chw-opt { margin: 0; } #ch-dlg .chw-form .chw-opt > * + * { margin-bottom: 14px; }
+  #ch-dlg .chw-satz { display: flex; gap: 8px; } #ch-dlg .chw-satz input { flex: 1; min-width: 0; } #ch-dlg .chw-vl { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; } #ch-dlg :is(.chw-vl, .chw-arten) button { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; } #ch-dlg :is(.chw-vl, .chw-arten) b { display: block; font-size: 14px; font-weight: 600; } #ch-dlg :is(.chw-vl, .chw-arten) small { color: var(--muted); font-size: 12.5px; line-height: 1.3; display: block; } #ch-dlg .chw-vl button { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; align-items: center; } #ch-dlg .chw-vl i { grid-row: 1 / 3; font-style: normal; font-size: 21px; } #ch-dlg .chw-arten { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; } #ch-dlg .chw-arten .on { border-color: var(--accent); background: var(--accent-dim); }
+  #ch-dlg .chw-f { display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 0; font-size: 13.5px; color: var(--muted); } #ch-dlg .chw-f > :is(input, textarea) { width: 100%; } #ch-dlg .chw-z { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; } #ch-dlg .chw-z.eng { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } #ch-dlg .chw-wahl { display: flex; flex-wrap: wrap; gap: 8px; } #ch-dlg .chw-wahl.tage { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; } #ch-dlg .chw-wahl.tage .small-btn { padding: 0; min-width: 0; } #ch-dlg .chw-opt .chw-wahl .small-btn { margin: 0; }
+  #ch-dlg .chw-sym { display: flex; flex-wrap: wrap; gap: 6px; } #ch-dlg .chw-sym button { width: 44px; height: 44px; padding: 0; border: 2px solid transparent; border-radius: 10px; background: none; font-size: 22px; line-height: 1; cursor: pointer; } #ch-dlg .chw-sym .on { border-color: var(--text); } #ch-dlg .chw-sym.farben button { border-radius: 50%; background: var(--cf); background-clip: content-box; padding: 5px; } #ch-dlg .chw-zeiten { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; } #ch-dlg .chw-zeiten span { display: flex; gap: 4px; align-items: center; } #ch-dlg .chw-zeiten input { width: 110px; }
+  #ch-dlg .chw-fuss { position: sticky; bottom: 0; display: flex; align-items: center; gap: 14px; padding: 12px 0; background: rgb(var(--panel-rgb)); box-shadow: 0 60px 0 0 rgb(var(--panel-rgb)); border-top: 1px solid var(--line); z-index: 2; } #ch-dlg .chw-fuss p { flex: 1; min-width: 0; font-size: 14px; line-height: 1.35; } #ch-dlg .chw-fuss .err { color: var(--bad); }
+  #ch-dlg .chw-undo { position: absolute; left: 50%; transform: translateX(-50%); width: min(620px, calc(100% - 28px)); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: rgb(var(--panel-rgb)); border: 1px solid var(--line-strong); border-radius: 12px; font-size: 14px; z-index: 3; } #ch-dlg .chw-undo[hidden] { display: none; } #ch-dlg .chw-undo span { flex: 1; min-width: 0; }
+  #ch-dlg.feier .chw-ring.voll { animation: chwfeier .8s ease-out; } @keyframes chwfeier { 0% { transform: scale(1); } 35% { transform: scale(1.14); } 100% { transform: scale(1); } }
+  #ch-dlg.schmal .small-btn { min-height: 44px; } #ch-dlg.schmal .chw-kopf { gap: 16px; } #ch-dlg.schmal .chw-kopf .chw-ring { zoom: .74; } #ch-dlg.schmal :is(input:not([type=checkbox]), textarea) { font-size: 16px; min-height: 44px; } #ch-dlg.schmal .chw-vl { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 168px; overflow-x: auto; margin: 0 -4px; padding: 0 4px 6px; } #ch-dlg.schmal .chw-arten { grid-template-columns: 1fr 1fr; } #ch-dlg.schmal .chw-zahlen { grid-template-columns: repeat(3, minmax(0, 1fr)); } #ch-dlg.schmal .chw-akt > * { flex: 1 1 130px; }
+  #cht-box { display: flex; flex-direction: column; gap: 8px; } .cht-z { display: flex; align-items: center; gap: 6px; min-width: 0; } .cht-n { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; background: none; border: 0; padding: 2px 0; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; } .cht-n > span:last-child { min-width: 0; overflow-wrap: anywhere; } .cht-n small { display: block; color: var(--muted); font-size: 12.5px; } .cht-z .small-btn { flex: none; min-width: 40px; min-height: 36px; white-space: nowrap; }
+  @media (max-width: 760px) { #ch-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; } #ch-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; } }`; document.head.appendChild(st);
 }
 
 /* ================= Postfach (PF): alle E-Mail-Konten in einem Fenster, Gruppe Kommunikation =================
@@ -39391,6 +39677,7 @@ const VIEWS = (() => {
     F("meld", "Benachrichtigungen", "i-bell", "#meld-dlg"),
     F("postfach", "Postfach", "i-mail", "#pf-dlg"),
     F("notizfenster", "Notizen & Aufgaben", "i-note", "#nt-dlg"),
+    F("challenges", "Challenges", "i-challenge", "#ch-dlg"),
     F("maildesign", "Mail-Designer", "i-mail", "#mdes-dlg"),
     F("fern", "Fernsteuerung", "i-screen", "#fern-dlg"),
     F("diag", "Diagnose", "i-cpu", "#dg-dlg"),
@@ -39490,7 +39777,7 @@ const VIEWS = (() => {
   function back(el) {
     el = el || pages().sort((a, b) => (+getComputedStyle(b).zIndex || 0) - (+getComputedStyle(a).zIndex || 0))[0];
     if (!el) return false;
-    { const M = { "esp-dlg": ESPDEV, "knot-dlg": KNOT, "rv-dlg": RVW, "spot-dlg": SPOT, "pf-dlg": PF, "nt-dlg": NTW }[el.id]; if (M && M.raus()) return true; }  // Geräte-Seiten: aus einem Gerät/Werkzeug erst zurück zur Übersicht
+    { const M = { "esp-dlg": ESPDEV, "knot-dlg": KNOT, "rv-dlg": RVW, "spot-dlg": SPOT, "pf-dlg": PF, "nt-dlg": NTW, "ch-dlg": CHW }[el.id]; if (M && M.raus()) return true; }  // Geräte-Seiten: aus einem Gerät/Werkzeug erst zurück zur Übersicht
     const f = featOf(el);
     if (f) H.stack = H.stack.filter(x => x !== f.id);
     closeEl(el);

@@ -44,6 +44,10 @@ public class WidgetSetup extends Activity {
     private boolean mcBtns, mcProxy, mcPlayers, mcConfirm, mcOff;
     private int mcAdr, mcTap, mcRow;
     private String mcNetz = "";
+    // Challenge-Widget
+    private String chId = "";
+    private int chBtns, chMenge, chMehr, chRow, chTap;
+    private boolean chSerie;
 
     private int dp(float v) { return (int) Hud.dp(this, v); }
 
@@ -68,6 +72,8 @@ public class WidgetSetup extends Activity {
             slots.addAll(Arrays.asList(Widgets.buttons(this, id, kind)));
             mcBtns = Widgets.mcButtons(this, id); mcProxy = Widgets.mcProxy(this, id); mcPlayers = Widgets.mcPlayers(this, id);
             mcConfirm = Widgets.mcConfirm(this, id); mcOff = Widgets.mcOnlyOff(this, id); mcAdr = Widgets.mcAdr(this, id);
+            chId = Widgets.chWahl(this, id); chBtns = Widgets.chBtns(this, id); chMenge = Widgets.chMenge(this, id); chMehr = Widgets.chMehr(this, id);
+            chRow = Widgets.chRow(this, id); chTap = Widgets.chTap(this, id); chSerie = Widgets.chSerie(this, id);
             mcTap = Widgets.mcTap(this, id); mcRow = Widgets.mcRow(this, id); mcNetz = Widgets.mcNetz(this, id);
         }
         interval = Widgets.interval(this);
@@ -108,6 +114,7 @@ public class WidgetSetup extends Activity {
                 chips(n, Math.max(0, Math.min(3, count - 2)), i -> count = i + 2);
             }
             if (kind.equals(Widgets.MC)) mcSettings();
+            if (kind.equals(Widgets.CHALLENGE)) chSettings();
             if (kind.equals(Widgets.KLEIN) || kind.equals(Widgets.BEFEHLE)) {
                 section(kind.equals(Widgets.BEFEHLE) ? "Jarvis-Kern antippen" : "Beim Tippen");
                 String[] ids = new String[Widgets.ACTS.length];
@@ -167,7 +174,7 @@ public class WidgetSetup extends Activity {
 
     private static boolean isData(String k) {
         return k.equals(Widgets.WETTER) || k.equals(Widgets.TERMINE) || k.equals(Widgets.AUFGABEN) || k.equals(Widgets.SERVER) || k.equals(Widgets.ANTWORT)
-                || k.equals(Widgets.AMP) || k.equals(Widgets.ROOTSRV) || k.equals(Widgets.MC);
+                || k.equals(Widgets.AMP) || k.equals(Widgets.ROOTSRV) || k.equals(Widgets.MC) || k.equals(Widgets.CHALLENGE);
     }
 
     private static String name(String k) {
@@ -183,6 +190,7 @@ public class WidgetSetup extends Activity {
             case Widgets.AMP: return "AMP-Instanzen";
             case Widgets.ROOTSRV: return "Root-Server";
             case Widgets.MC: return "Minecraft-Netzwerk";
+            case Widgets.CHALLENGE: return "Challenge";
             default: return k;
         }
     }
@@ -195,6 +203,9 @@ public class WidgetSetup extends Activity {
                     .putInt(w + "count", count).putString(w + "tap", tap == null ? "mic" : tap);
             if (colorSet) e.putInt(w + "color", color); else e.remove(w + "color");
             if (!slots.isEmpty()) e.putString(w + "buttons", String.join(",", slots));
+            if (kind.equals(Widgets.CHALLENGE))
+                e.putString(w + "ch_id", chId).putInt(w + "ch_btns", chBtns).putInt(w + "ch_menge", chMenge).putInt(w + "ch_mehr", chMehr)
+                        .putInt(w + "ch_row", chRow).putInt(w + "ch_tap", chTap).putBoolean(w + "ch_serie", chSerie);
             if (kind.equals(Widgets.MC))
                 e.putBoolean(w + "mc_btns", mcBtns).putBoolean(w + "mc_proxy", mcProxy).putBoolean(w + "mc_players", mcPlayers)
                         .putBoolean(w + "mc_confirm", mcConfirm).putBoolean(w + "mc_off", mcOff).putInt(w + "mc_adr", mcAdr)
@@ -212,6 +223,48 @@ public class WidgetSetup extends Activity {
         if (id != AppWidgetManager.INVALID_APPWIDGET_ID)
             setResult(RESULT_OK, new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id));
         finish();
+    }
+
+    /** Eigene Einstellungen des Challenge-Widgets. Die Liste kommt aus den letzten Daten, beim ersten Widget wird sie nachgeladen. */
+    private void chSettings() {
+        section("Welche Challenge");
+        LinearLayout ganz = col, platz = new LinearLayout(this);
+        platz.setOrientation(LinearLayout.VERTICAL);
+        ganz.addView(platz);
+        chAuswahl(platz);
+        if (Widgets.chListe(Widgets.data(this)).isEmpty())
+            new Thread(() -> {
+                Widgets.laden(getApplicationContext());
+                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) chAuswahl(platz); });
+            }).start();
+        section("Knöpfe");
+        chips(new String[]{"Schnell und Geschafft", "Nur Geschafft", "Nur Schnell", "Keine"}, chBtns, i -> chBtns = i);
+        section("Schnell-Knöpfe");
+        chips(new String[]{"Wie in der Challenge", "+1 +5 +10", "+5 +10 +20", "+10 +25 +50"}, chMenge, i -> chMenge = i);
+        section("Weitere Challenges darunter");
+        chips(new String[]{"Keine", "1", "2", "3", "4"}, chMehr, i -> chMehr = i);
+        section("Weitere antippen");
+        chips(new String[]{"Öffnen", "Geschafft eintragen"}, chRow, i -> chRow = i);
+        section("Serie zeigen");
+        chips(new String[]{"An", "Aus"}, chSerie ? 0 : 1, i -> chSerie = i == 0);
+        section("Widget antippen");
+        chips(new String[]{"Challenges-Fenster", "Kachel groß", "Neu laden"}, chTap, i -> chTap = i);
+    }
+
+    private void chAuswahl(LinearLayout platz) {
+        List<org.json.JSONObject> l = Widgets.chListe(Widgets.data(this));
+        String[] n = new String[l.size() + 1];
+        n[0] = "Die nächste offene";
+        int sel = 0;
+        for (int i = 0; i < l.size(); i++) {
+            n[i + 1] = l.get(i).optString("symbol") + " " + l.get(i).optString("name");
+            if (l.get(i).optString("id").equals(chId)) sel = i + 1;
+        }
+        LinearLayout ganz = col;
+        platz.removeAllViews();
+        col = platz;   // chips() hängt an col an
+        chips(n, sel, i -> chId = i == 0 ? "" : l.get(i - 1).optString("id"));
+        col = ganz;
     }
 
     /** Eigene Einstellungen des Minecraft-Widgets. */

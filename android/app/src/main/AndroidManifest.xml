@@ -198,6 +198,12 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mc" />
         </receiver>
+        <receiver android:name=".Widgets$Challenge" android:exported="false" android:label="@string/w_challenge">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_challenge" />
+        </receiver>
+        <!-- Knöpfe im Challenge-Widget: im Hintergrund eintragen -->
+        <receiver android:name=".Widgets$ChAction" android:exported="false" />
         <!-- Knöpfe im Minecraft-Widget: Start/Stopp/Neustart im Hintergrund -->
         <receiver android:name=".Widgets$McAction" android:exported="false" />
         <!-- Eigener Befehl aus dem Kurzbefehle-Widget: läuft im Hintergrund -->

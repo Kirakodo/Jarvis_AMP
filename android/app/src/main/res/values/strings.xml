@@ -25,6 +25,8 @@
     <string name="w_amp_desc">Welche AMP-Instanzen laufen, mit Spielern und CPU</string>
     <string name="w_rootsrv">Root-Server</string>
     <string name="w_rootsrv_desc">Deine Root-Server: online, CPU, RAM, Platte</string>
+    <string name="w_challenge">Challenge</string>
+    <string name="w_challenge_desc">Liegestütze, Wasser, Lesen …: Stand von heute, Serie, direkt eintragen</string>
     <string name="w_mc">Minecraft-Netzwerk</string>
     <string name="w_mc_desc">Proxy, Hub und Spiele-Server: Zustand, Spieler, Start/Stopp/Neustart</string>
     <string name="w_antwort">Jarvis-Antwort</string>
