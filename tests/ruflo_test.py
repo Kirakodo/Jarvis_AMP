@@ -278,6 +278,22 @@ async def main():
     check(a["status"] == "gestoppt" and time.time() - t0 < 2.5, "Stopp wirkt, während das Modell noch schreibt")
     modus["warten"] = 0.0
 
+    # ---- Nie auf „läuft“ hängen bleiben (Svens Fenster Updates: „Jarvis baut gerade um (0 Schritte)“, Ruflo blieb gesperrt) ----
+    alt_kern = h._code_agent_lauf
+
+    async def kracht(a_):
+        raise OSError("Platte voll")
+    h._code_agent_lauf = kracht
+    r = await h.code_auftrag_start_async("Etwas, das beim Start abstürzt", "demo")
+    a = await fertig(r["id"])
+    h._code_agent_lauf = alt_kern
+    check(a["status"] == "fehler" and "Platte voll" in a["fehler"] and not h._code_runs, f"Absturz im Auftrag: Fehler genannt, nichts bleibt belegt ({a['status']}, {h._code_runs})")
+    h._code_auftrag_save({"id": "ctot", "projekt": "demo", "ziel": "Verwaist", "status": "laeuft", "start": time.time(), "schritte": [], "plan": []})
+    h._code_signal("ctot", vorab=True)
+    h._code_stopp("ctot")
+    h._code_stopp("gibtsnicht")
+    check(h._code_auftrag_get("ctot")["status"] == "gestoppt" and not h._code_runs, "Verwaister Auftrag lässt sich stoppen und hinterlässt keinen Eintrag")
+
     # ---- Lokal weiterbauen bis zum Ende: Schrittgrenze gilt nur für Bezahltes (29.12., RPG blieb liegen) ----
     h.code_cfg_set(max_schritte=5)
     bezahlt.clear()

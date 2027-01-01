@@ -324,7 +324,7 @@ if will weltblick || will node; then echo "[7/12] $(will weltblick && echo "Welt
 # Globus mit Live-Daten als Seite im HUD. Aus mit JARVIS_WELTBLICK=0 in data/settings.env.
 # Quellcode: github.com/bilawalsidhu/gods-eye-view (MIT). Mindestens der getestete Stand (WB_GEPRUEFT), im Fenster Updates der neueste. Vor dem
 # Austausch startet jeder neue Stand zur Probe (weltblick/probelauf.mjs). Ganz fest: JARVIS_WELTBLICK_REF in data/settings.env.
-WB_GEPRUEFT=38365345a25111538690df01151ba5e3ca233501 WB_TAG=2026-12-28
+WB_GEPRUEFT=ed7c914ad153aad729ec1b9e1cb7738cb297adac WB_TAG=2027-01-01
 WB_ON="$(setting JARVIS_WELTBLICK)"
 WB_REF="$(setting JARVIS_WELTBLICK_REF)"
 WB_HAT="$(cat weltblick/ref 2>/dev/null || true)"

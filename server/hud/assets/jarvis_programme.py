@@ -24,6 +24,7 @@ import re
 import subprocess
 import threading
 import time
+import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -53,9 +54,15 @@ _HEIKEL = re.compile(
     r"überweis|formatier|installier|install\b|zurücksetz|\breset\b|nicht speichern|don.?t save|verwerf|discard|überschreib|ersetzen|replace|kündig|abmeld|"
     r"\bzahlen\b|zahlungspflichtig|abonnier|subscribe|unterschr|signier|\btransfer\b|"
     r"sign out|log ?out|freigeben|zustimm|akzeptier|\baccept\b|\bagree\b|drucken|\bprint\b|hochladen|\bupload\b|hinunterfahren|herunterfahren|neu starten|"
-    # wie Freefall 0.3.2: Aktionen am PC selbst und Freigaben (Zugriff erlauben oder ablehnen) nie ohne Ja
+    # wie Freefall: Aktionen am PC selbst und Freigaben (Zugriff erlauben oder ablehnen) nie ohne Ja
     r"\brestart\b|\bshut ?down\b|force quit|end task|task beenden|sofort beenden|energie sparen|ruhezustand|\bhibernate\b|power off|neustart|"
     r"erlaub|zulass|\ballow\b|\bgrant\b|\bdeny\b|verweiger|(?<!schnell)(?<!fern)zugriff", re.I)
+# wie Freefall 0.6: dieselben Aktionen in Programmen mit anderer Oberflächen-Sprache (Polnisch, Tschechisch, Französisch, Spanisch, Portugiesisch, Italienisch, Niederländisch, Türkisch)
+_HEIKEL_FREMD = re.compile(
+    r"\busu[nń]|\bwy[sś]lij|\bkup\b|\bzap[lł]a[cć]|\bzam[oó]w|\bwyczy[sś][cć]|\bzainstaluj|\bodinstaluj|\bsmaza|\bodstran|\bodeslat|\bkoupit|\bzaplatit|"
+    r"\bsupprim|\benvoyer|\bacheter|\bcommander\b|\bpayer\b|\beffacer|\bpublier|\bd[eé]sinstaller|\bsuprimir|\beliminar?\b|\bborrar|\benviar|\bcomprar|\bpagar|\bpublicar|\bdesinstalar|"
+    r"\bexcluir|\bapagar|\binviar?\b|\bcancella(?:re)?\b|\bacquista|\bpaga(?:re)?\b|\bpubblica|\bdisinstalla|\bverwijder|\bverzend|\bverstuur|\bbetalen|\bkopen\b|"
+    r"\bsil(?:mek)?\b|\bg[oö]nder|\bsat[iı]n al|\b[oö]de(?:me)?\b", re.I)
 _TASTEN_OK = re.compile(r"^(?:(?:ctrl|alt|shift)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|enter|tab|esc|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown|[+\-.,/])$")
 _NAME_ARTEN = {"Button", "MenuItem", "CheckBox", "RadioButton", "SplitButton", "ComboBox", "Edit", "TabItem", "MenuBar", "ToolBar", "Slider", "Spinner"}
 _ART_DE = {"Button": "Knopf", "MenuItem": "Menü", "CheckBox": "Häkchen", "RadioButton": "Auswahl", "SplitButton": "Knopf", "ComboBox": "Auswahlliste", "Edit": "Feld", "TabItem": "Reiter",
@@ -69,9 +76,19 @@ def gesperrt(exe: str, titel: str, eigene: list | None = None, lernen: bool = Tr
     return any(x and (x.lower() == e or x.lower() in (titel or "").lower()) for x in eigene or [])
 
 
+def fremde_schrift(name: str) -> bool:
+    """Beschriftung in einer Schrift, für die es hier keine Wortliste gibt (Kyrillisch, Chinesisch, Arabisch …): lieber fragen als raten."""
+    b = [c for c in str(name or "") if c.isalpha()]
+    return bool(b) and sum("LATIN" not in unicodedata.name(c, "LATIN") for c in b) * 2 > len(b)
+
+
 def heikel(name: str, taste: str = "") -> bool:
     """Schritt, den Jarvis nie ohne Ja macht."""
-    return bool(_HEIKEL.search(name or "")) or "delete" in (taste or "").split("+") or taste in ("alt+f4", "ctrl+p", "ctrl+enter")
+    return bool(_HEIKEL.search(name or "") or _HEIKEL_FREMD.search(name or "")) or "delete" in (taste or "").split("+") or taste in ("alt+f4", "ctrl+p", "ctrl+enter")
+
+
+def _heikel_wort(text: str) -> re.Match | None:
+    return _HEIKEL.search(text) or _HEIKEL_FREMD.search(text)
 
 
 GESTOPPT = "Gestoppt, wie gewünscht (zweimal Esc)."
@@ -1135,7 +1152,7 @@ class Programme:
             raise RuntimeError("Der Punkt liegt außerhalb des Fensters.")
         return round(fo["x"] + x * fo["b"] / 1000), round(fo["y"] + y * fo["h"] / 1000)
 
-    def _heikel(self, f: dict, name: str, taste: str = "", bild: bool = False) -> str:
+    def _heikel(self, f: dict, name: str, taste: str = "", bild: bool = False, art: str = "") -> str:
         """Warum dieser Schritt ein Ja braucht, leer = braucht keins."""
         el, kasse = self.gesehen["el"], bool(_KASSE.search(f["titel"]))
         if taste:
@@ -1149,8 +1166,10 @@ class Programme:
             return ""
         if heikel(name) or not name.strip() and (kasse or bild):
             return f"„{name[:80]}“" if name.strip() else "eine Stelle ohne Beschriftung"
+        if (bild or art in ("Button", "MenuItem", "SplitButton", "Hyperlink")) and fremde_schrift(name):
+            return f"„{name[:80]}“ (die Sprache kenne ich nicht)"
         if _JA_KNOPF.match(name) and len(el) < 30:  # „Ja“ in „Wirklich löschen?“
-            m = _HEIKEL.search(" ".join([f["titel"], *(e["n"] for e in el.values() if e["t"] in ("Text", "Edit", "Document", "Pane"))]))
+            m = _heikel_wort(" ".join([f["titel"], *(e["n"] for e in el.values() if e["t"] in ("Text", "Edit", "Document", "Pane"))]))
             if m:
                 fo, self.folge = self.folge, None  # Sicherheitsfrage zu genau dem, was der Nutzer eben erlaubt hat
                 if fo and fo[0] == f["exe"] and time.time() < fo[1] and fo[2] == m.group(0).lower()[:5]:
@@ -1221,11 +1240,12 @@ class Programme:
                     ui.tippen(text)
             self._tun(f, lambda: ui.tun(e["i"], "text", e["n"], text, hg=True, h=f["h"]), vorn)
             return {"ok": True, "schritt": {**s, "wert": text[:200]}}
-        h = not ok and self._heikel(f, e["n"])
+        h = not ok and self._heikel(f, e["n"], art=e["t"])
         if h:
             return {"heikel": h if h.startswith("„" + e["n"][:80] + "“ bei") else f"{_ART_DE.get(e['t'], e['t'])} {h}"}
         if ok and heikel(e["n"]):
-            self.folge = (f["exe"], time.time() + 45, _HEIKEL.search(e["n"]).group(0).lower()[:5])
+            m = _HEIKEL.search(e["n"])   # fremde Sprache: kein gemeinsames Wort mit der Sicherheitsfrage, dort fragt Jarvis noch einmal
+            self.folge = (f["exe"], time.time() + 45, m.group(0).lower()[:5]) if m else None
         self._zeigen(e["i"], text=e["n"][:60])
         self._tun(f, lambda: ui.tun(e["i"], "klick", e["n"], hg=True, h=f["h"]), lambda: ui.tun(e["i"], "klick", e["n"]))
         return {"ok": True, "schritt": s}

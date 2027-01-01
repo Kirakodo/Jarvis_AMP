@@ -739,6 +739,7 @@ async def main():
         check(await h._eg_benannt(satz, DEV) is None, f"„{satz}“ meint kein Projekt")
     h._kv_set("code_auftraege", [{**vogel, "status": "laeuft"}])
     h._eg_letzt[DEV] = ("cv", time.time())
+    h._code_runs["cv"] = {"stop": False}
     s = await frag("Brich ab") or ""
     check("stoppe" in s and h._code_runs.pop("cv", {}).get("stop"), f"„Brich ab“ hält den laufenden Bau an: {s}")
     check("Bescheid" in (await frag("Sag mir Bescheid, wenn die Vogelseite fertig ist") or ""), "Bescheid geben ist zugesagt und passiert von selbst")

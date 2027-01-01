@@ -97,6 +97,25 @@ check(m.neueste(q["node"]) == "24.30.0" and m.neueste(q["adb"]) == "37.0.1", "No
 WEB["https://api.anaconda.org/package/conda-forge/colmap"] = ("", json.dumps({"latest_version": "5.0.1", "versions": ["3.8", "4.10.0", "4.2.1", "5.0.1", "4.11.0rc1"]}).encode())
 check(m.neueste(q["colmap"]) == "4.10.0", "COLMAP bleibt in der Reihe, die mit dem 3D-Scan geprüft ist")
 del WEB["https://api.anaconda.org/package/conda-forge/colmap"]
+# PrusaSlicer: Docker-Abbilder ohne Paketlisten (stand bei Sven auf „unbekannt“): eigene Listen laden, danach ist alles wieder weg
+apt, ordner = [], []
+
+
+def apt_lauf(befehl, **kw):
+    apt.append(befehl)
+    ordner.extend(x.split("=", 1)[1] for x in befehl if x.startswith("Dir::State=") and Path(x.split("=", 1)[1]).is_dir())
+    policy = "prusa-slicer:\n  Installed: (none)\n  Candidate: 2.9.2+dfsg-1\n" if befehl[0] == "apt-cache" and len(befehl) > 3 else ""
+    return subprocess.CompletedProcess(befehl, apt_rc[0] if befehl[0] == "apt-get" else 0, policy if not apt_rc[0] else "", "E: kein Netz")
+apt_rc, echt_run = [0], m.subprocess.run
+m.subprocess.run = apt_lauf
+check(m.neueste(q["slicer"]) == "2.9.2" and [b[0] for b in apt] == ["apt-cache", "apt-get", "apt-cache"] and ordner and not Path(ordner[0]).exists(), f"PrusaSlicer ohne Paketlisten: Version trotzdem da ({apt})")
+apt_rc[0] = 100
+try:
+    m.neueste(q["slicer"])
+    check(False, "Paketlisten nicht ladbar: Fehler")
+except RuntimeError as exc:
+    check("Paketlisten" in str(exc), "Paketlisten nicht ladbar: ehrlich gesagt")
+m.subprocess.run = echt_run
 aus = "Resolved 3 packages\n - numpy==2.0.0\n + numpy==2.1.0\n - pypdf==5.0\n + pypdf==6.0\n + segno==1.6\n - pillow-heif==1.0\n + pillow_heif==1.1\n"
 check([(p["name"], p["neu"]) for p in m.uv_lesen(aus, ["pypdf", "pillow-heif", "segno"])] == [("pypdf", "6.0"), ("pillow_heif", "1.1")], "uv-Vorschau: nur genannte Pakete, nur wirklich neuere")
 
@@ -300,8 +319,30 @@ async def lauf():
 
     # Während ein Gerät geflasht wird, startet nichts neu
     h._r1_srv["job"] = {"titel": "R1 umflashen", "t": time.time()}
-    check("R1 umflashen" in (await h.bausteine_aktualisieren(["piper"])).get("fehler", ""), "Kein Neustart, während ein Gerät beschrieben wird")
+    h._bst_job.clear()
+    r = await h.bausteine_aktualisieren(["piper"])
+    check(r.get("spaeter") and "R1 umflashen" in r["meldung"] and not h._bst_job and not h.SELFUPDATE_REQ.exists(), f"Kein Neustart, während ein Gerät beschrieben wird ({r})")
+    check(not await h._bst_nachholen() and "piper" in h._kv_get("bausteine_spaeter"), "Solange das Gerät beschrieben wird, bleibt das Update vorgemerkt")
     h._r1_srv["job"] = None
+    r = await h._bst_nachholen()
+    for _ in range(100):
+        if h.SELFUPDATE_REQ.exists():
+            break
+        await asyncio.sleep(0.05)
+    check(r.get("laeuft") and h.SELFUPDATE_REQ.read_text().splitlines()[2] == "piper" and not h._kv_get("bausteine_spaeter"), "Danach holt Jarvis es von selbst nach")
+    h.SELFUPDATE_REQ.unlink()
+    h._bst_job.clear()
+    h._kv_set("bausteine_lauf", None)
+    # Mitten in der Arbeit beendet: den Rest nachholen, aber nicht endlos
+    for mal in (0, 3):
+        h._kv_set("bausteine_spaeter", {})
+        h._bst_unterbrochen({"t": time.time(), "punkte": [{"id": "adb", "name": "ADB", "status": "läuft", "mal": mal}, {"id": "node", "name": "Node", "status": "fertig"}]})
+        p, d = h._kv_get("bausteine_lauf"), h._kv_get("bausteine_spaeter")
+        check(p["fertig"] and p["punkte"][1]["status"] == "fertig" and (p["punkte"][0]["status"], bool(d)) == (("spaeter", True) if not mal else ("fehler", False)),
+              "Unterbrochenes wird nachgeholt" if not mal else "Nach drei Unterbrechungen ist Schluss")
+    h._kv_set("bausteine_spaeter", {"ollama": {"t": time.time(), "text": "x", "mal": 0}})
+    check(not await h._bst_nachholen() and not h._kv_get("bausteine_spaeter"), "Schon aktuell: nichts nachzuholen")
+    h._kv_set("bausteine_lauf", None)
 
     # ---------------- 5. Eigene Einrichtung und angemeldete Bausteine ----------------
     v = {"v": "1.0"}
@@ -557,6 +598,55 @@ async def lauf():
     alt_e, h.rea_einrichten = h.rea_einrichten, einrichten
     check((await h._bst_zurueck("ghidra")).get("ok") and gerufen and rea._ver("ghidra") == RM.GHIDRA_VERSION and not zt("ghidra")["zurueck"], "Ghidra: Weg zurück lädt die gelieferte Version")
     h.rea_einrichten = alt_e
+
+    # RE-Labor arbeitet gerade: kein Fehler, kommt danach von selbst
+    h._kv_set("bausteine_passt", {})
+    h._rea_jobs["x1"] = {"status": "läuft"}
+    h._rea_jobs["einrichten"] = {"status": "fertig"}
+    ANSAGEN.clear()
+    p = await lade("ghidra")
+    check(p["status"] == "spaeter" and "RE-Labor" in p["text"] and "von selbst nach" in p["text"] and "Nicht geklappt" not in ANSAGEN[-1] and "Hole ich nach" in ANSAGEN[-1], f"RE-Labor belegt: wird nachgeholt ({p}, {ANSAGEN})")
+    check(not await h._bst_nachholen(), "Noch belegt: weiter warten")
+    h._rea_jobs["x1"]["status"] = "fertig"
+    await h._bst_nachholen()
+    p = (await fertig())["ghidra"]
+    check(p["status"] == "fertig" and not h._kv_get("bausteine_spaeter"), f"RE-Labor frei: Ghidra kommt von selbst ({p})")
+    # Ruflo mitten in einem Programmier-Auftrag (Sven 01.01.: „Gerade läuft ein Programmier-Auftrag, danach geht es.“, kam aber nie)
+    leg("ruflo/ready")
+    leg("ruflo/version", "3.88.1")
+    await h.bausteine_pruefen(["ruflo"])
+
+    async def inst_neu_ruflo(ids):
+        leg("ruflo/version", "9.9.9")
+        return {}
+    halt, alt_inst, folge = h.RUFLO.stop, h._bst_install, []
+
+    async def stopp():
+        folge.append(h.RUFLO.busy)
+    h._bst_install, h.RUFLO.stop, h.RUFLO.busy = inst_neu_ruflo, stopp, 1
+    h._code_runs["cx"] = {"stop": False}
+    asyncio.get_running_loop().call_later(0.5, lambda: setattr(h.RUFLO, "busy", 0))
+    p = await lade("ruflo")
+    check(p["status"] == "fertig" and p["text"] == "3.88.1 → 9.9.9" and folge == [0], f"Ruflo geht auch während eines Programmier-Auftrags, eine laufende Frage wird noch beantwortet ({p}, {folge})")
+    h._code_runs.pop("cx")
+    h._bst_install, h.RUFLO.stop = alt_inst, halt
+    # Stand des Umbaus: ehrlich statt „0 Schritte“, und überflüssig, wenn die Version mit Jarvis kam
+    a = {"id": "cu", "schluessel": "baustein:umbau:ruflo:9.9.9", "status": "laeuft", "start": time.time() - 300, "schritte": []}
+    AUF.append(a)
+    check("liest sich" in h._bst_umbau("ruflo", "9.9.9")["text"] and "5 Min" in h._bst_umbau("ruflo", "9.9.9")["text"], "Umbau ohne Schritte: Jarvis liest sich ein")
+    check(h._bst_umbau_erledigt(a["schluessel"]) and not h._bst_umbau_erledigt("baustein:umbau:ruflo:10.0.0") and not h._bst_umbau_erledigt("baustein:neues:ruflo:9.9.9") and not h._bst_umbau_erledigt(""), "Umbau überflüssig, wenn die Version schon da ist")
+    AUF.remove(a)
+    # Das Komplett-Update meldet am Ende alles zusammen
+    ANSAGEN.clear()
+    PUSH.clear()
+    h._kv_set("komplett_update", {"t": time.time(), "fertig": False, "neustart": 0, "schritte": [{"id": "server", "name": "Server", "status": "läuft", "text": ""}]})
+    h._bst_job.clear()
+    h._bst_job.update(t=int(time.time()), fertig=False, punkte=[{"id": "adb", "name": "ADB", "status": "fehler", "text": "kaputt", "alt": "1", "neu": "2"}])
+    r = await h._bst_ende()
+    check(not ANSAGEN and not PUSH and "kaputt" in r["fehler"], "Im Komplett-Update kommt dieselbe Meldung nicht doppelt")
+    h._kv_set("komplett_update", None)
+    await h._bst_ende()
+    check(len(ANSAGEN) == len(PUSH) == 1, "Einzeln gestartet: eine Meldung")
 
     leg("ruflo/ready")
     leg("ruflo/version", "3.99.0")
