@@ -154269,6 +154269,923 @@ laden();
 </script></body></html>"""
 
 
+# =====================================================================
+# Challenges (Sven, 01.01.2027: „jeden Tag einen Liegestütz mehr als am Vortag … eine Oberfläche mit allen Funktionen, die ich einstellen kann“,
+# „auch neue anlegen können, egal was für welche“). HUD: Modul CHW in index.html (#ch-dlg), Kachel challenges, Handy-Widget Widgets$Challenge.
+# Eine Challenge = Regel, wie viel je Zeitraum (Tag, Woche, Monat) dran ist. Gerechnet wird immer frisch aus den Einträgen (challenge_log),
+# deshalb stimmen Serie und Ziele auch nach dem Nachtragen alter Tage. Gelöschtes bleibt ausgeblendet gespeichert.
+#   art: fest (immer gleich viel) | steigend (wird mehr oder weniger) | summe (Gesamtziel bis zum Ende) | haken (gemacht oder nicht)
+# =====================================================================
+CH_FARBEN = ("cyan", "blau", "gruen", "gelb", "orange", "rot", "pink", "lila")
+CH_SYMBOLE = ("💪", "🏃", "🚴", "🏋️", "🧘", "🚶", "🏊", "💧", "📖", "🧠", "🎸", "🎨", "🌍", "💻", "🧹", "💰", "🥗", "🍎", "🚭", "🍬", "☕", "📵", "😴", "🌅", "✍️", "❤️", "⭐", "🎯", "🔥", "🏆")
+CH_MEILEN = (3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 250, 300, 365, 500, 730, 1000)
+_CH_ZR = {"tag": ("Tag", "Tage", "Heute", "Morgen"), "woche": ("Woche", "Wochen", "Diese Woche", "Nächste Woche"), "monat": ("Monat", "Monate", "Diesen Monat", "Nächsten Monat")}
+_CH_LEER = {"name": "", "symbol": "🎯", "farbe": "cyan", "einheit": "", "art": "haken", "richtung": "mind", "zeitraum": "tag", "ziel": 1.0, "schritt": 1.0, "alle": 1, "grenze": None,
+            "start": "", "ende": "", "tage": [0, 1, 2, 3, 4, 5, 6], "verpasst": "weiter", "joker": 0, "saetze": 1, "schnell": [], "zeiten": [], "ansage": True, "notiz": "",
+            "pausen": [], "archiv": False, "weg": 0, "erstellt": 0}
+# Vorlagen im Fenster: nur, was vom Standard abweicht
+CH_VORLAGEN = [
+    {"name": "Liegestütze", "symbol": "💪", "einheit": "Liegestütze", "art": "steigend", "ziel": 1, "schritt": 1, "ende": "jahr", "text": "Jeden Tag einer mehr"},
+    {"name": "Wasser trinken", "symbol": "💧", "farbe": "blau", "einheit": "Liter", "art": "fest", "ziel": 2, "schnell": [0.25, 0.5, 1], "text": "2 Liter am Tag"},
+    {"name": "Lesen", "symbol": "📖", "farbe": "gelb", "einheit": "Seiten", "art": "fest", "ziel": 20, "schnell": [5, 10, 20], "text": "20 Seiten am Tag"},
+    {"name": "Sport", "symbol": "🏋️", "farbe": "orange", "einheit": "mal", "art": "fest", "ziel": 3, "zeitraum": "woche", "text": "3 mal pro Woche"},
+    {"name": "Laufen", "symbol": "🏃", "farbe": "gruen", "einheit": "km", "art": "summe", "ziel": 500, "ende": "jahr", "schnell": [1, 3, 5], "text": "500 km in diesem Jahr"},
+    {"name": "Plank", "symbol": "🧘", "farbe": "lila", "einheit": "Sekunden", "art": "steigend", "ziel": 20, "schritt": 5, "ende": 30, "text": "30 Tage, täglich 5 Sekunden mehr"},
+    {"name": "Ohne Zucker", "symbol": "🍬", "farbe": "pink", "art": "haken", "ende": 30, "text": "30 Tage durchhalten"},
+    {"name": "Weniger Kaffee", "symbol": "☕", "farbe": "rot", "einheit": "Tassen", "art": "fest", "richtung": "hoechst", "ziel": 2, "schnell": [1], "text": "Höchstens 2 am Tag"},
+    {"name": "Meditieren", "symbol": "🧠", "farbe": "lila", "einheit": "Minuten", "art": "fest", "ziel": 10, "schnell": [5, 10], "text": "10 Minuten am Tag"},
+]
+PUSH_KINDS["challenge"] = "Challenges (Erinnerungen)"
+PLAIN_FIELDS |= {"push_k_challenge"}
+_ch_da = [False]
+
+
+class ChFehler(ValueError):
+    """Eingabe passt nicht. Der Text geht so an Sven."""
+
+
+def _ch_heute() -> _dt.date:
+    return _dt.datetime.now(_tz()).date()
+
+
+def _ch_tab() -> None:
+    if not _ch_da[0]:
+        _q("CREATE TABLE IF NOT EXISTS challenge_log (id INTEGER PRIMARY KEY, cid TEXT, tag TEXT, menge REAL, ts REAL)")
+        _q("CREATE INDEX IF NOT EXISTS challenge_log_cid ON challenge_log(cid, tag)")
+        _ch_da[0] = True
+
+
+def ch_alle() -> list[dict]:
+    _ch_tab()
+    l = _kv_get("challenges")
+    if l is None:   # Svens Vorsatz für 2027 steht gleich da
+        l = [{**_CH_LEER, "id": "liegestuetze", "name": "Liegestütze", "symbol": "💪", "einheit": "Liegestütze", "art": "steigend", "ziel": 1, "start": "2027-01-01", "ende": "2027-12-31",
+              "schnell": [1, 5, 10], "zeiten": ["19:00"], "erstellt": time.time()}]
+        _kv_set("challenges", l)
+    return [{**_CH_LEER, **c} for c in l]
+
+
+def ch_einst() -> dict:
+    return {"briefing": True, "erinnern": True, "ansage": True, **(_kv_get("challenges_einst") or {})}
+
+
+def _ch_speichern(c: dict) -> None:
+    l = ch_alle()
+    i = next((i for i, x in enumerate(l) if x["id"] == c["id"]), None)
+    if i is None:
+        l.append(c)
+    else:
+        l[i] = c
+    _kv_set("challenges", l)
+
+
+def _ch_z(v) -> str:
+    """Zahl auf Deutsch: 12, 2,5, 1.000"""
+    v = round(float(v), 2)
+    t = f"{int(v):,}" if v == int(v) else f"{v:,.2f}".rstrip("0")
+    return t.replace(",", "#").replace(".", ",").replace("#", ".")
+
+
+def _ch_num(v, was: str, lo: float, hi: float, ganz: bool = False) -> float:
+    try:
+        n = float(str(v).strip().replace(",", ".")) if not isinstance(v, bool) else float("nan")
+    except (TypeError, ValueError):
+        n = float("nan")
+    if not lo <= n <= hi:   # auch NaN
+        raise ChFehler(f"{was}: Bitte eine Zahl von {_ch_z(lo)} bis {_ch_z(hi)} eingeben.")
+    return int(n) if ganz or n == int(n) else round(n, 3)
+
+
+def _ch_tag(v, was: str) -> str:
+    try:
+        d = _dt.date.fromisoformat(str(v)[:10])
+    except ValueError:
+        raise ChFehler(f"{was}: Das Datum passt nicht.") from None
+    if not 2000 <= d.year <= 2100:
+        raise ChFehler(f"{was}: Das Jahr passt nicht.")
+    return d.isoformat()
+
+
+def ch_pruefen(d: dict, alt: dict | None = None) -> dict:
+    """Eingaben (Fenster, Sprache, KI) in eine gültige Challenge verwandeln, sonst ChFehler."""
+    c = {**_CH_LEER, **(alt or {})}
+    for k in _CH_LEER:
+        if k in d and k not in ("pausen", "archiv", "weg", "erstellt"):
+            c[k] = d[k]
+    c["name"] = " ".join(str(c["name"] or "").split())[:60]
+    if not c["name"]:
+        raise ChFehler("Wie soll die Challenge heißen?")
+    for k, erlaubt in (("art", ("fest", "steigend", "summe", "haken")), ("richtung", ("mind", "hoechst")), ("zeitraum", tuple(_CH_ZR)), ("verpasst", ("weiter", "wiederholen", "neu")), ("farbe", CH_FARBEN)):
+        if c[k] not in erlaubt:
+            raise ChFehler(f"„{str(c[k])[:30]}“ kenne ich bei {k} nicht.")
+    c["symbol"] = str(c["symbol"] or "🎯").strip()[:8] or "🎯"
+    c["einheit"] = " ".join(str(c["einheit"] or "").split())[:20]
+    c["notiz"] = str(c["notiz"] or "").strip()[:500]
+    c["ansage"] = bool(c["ansage"])
+    c["start"] = _ch_tag(c["start"] or _ch_heute().isoformat(), "Start")
+    e = c["ende"]
+    if e == "jahr":
+        e = f"{c['start'][:4]}-12-31"
+    elif isinstance(e, (int, float)) and not isinstance(e, bool) and 1 <= e <= 3650:   # Vorlage: Anzahl Tage
+        e = (_dt.date.fromisoformat(c["start"]) + _dt.timedelta(days=int(e) - 1)).isoformat()
+    c["ende"] = _ch_tag(e, "Ende") if e else ""
+    if c["ende"] and c["ende"] < c["start"]:
+        raise ChFehler("Das Ende liegt vor dem Start.")
+    if c["ende"] and (_dt.date.fromisoformat(c["ende"]) - _dt.date.fromisoformat(c["start"])).days > 3660:
+        raise ChFehler("Länger als zehn Jahre geht nicht. Lass das Ende leer, dann läuft sie ohne Ende.")
+    if c["art"] == "haken":
+        c["ziel"], c["richtung"], c["einheit"] = 1, "mind", ""
+    else:
+        c["ziel"] = _ch_num(c["ziel"], "Ziel", 0 if c["richtung"] == "hoechst" or c["art"] == "steigend" else 0.01, 1e7)
+    if c["art"] == "steigend":
+        c["schritt"] = _ch_num(c["schritt"], "Schritt", -1e5, 1e5)
+        if not c["schritt"]:
+            raise ChFehler("Schritt: Bei 0 ändert sich nichts. Nimm dann „Immer gleich viel“.")
+        c["alle"] = _ch_num(c["alle"] or 1, "Steigern alle", 1, 365, True)
+        c["grenze"] = None if c["grenze"] in (None, "") else _ch_num(c["grenze"], "Grenze", 0, 1e7)
+    else:
+        c["schritt"], c["alle"], c["grenze"], c["verpasst"] = 1, 1, None, "weiter"
+    if c["art"] == "summe":
+        c["richtung"] = "mind"
+        if not c["ende"]:
+            raise ChFehler("Ein Gesamtziel braucht ein Ende. Bis wann willst du es schaffen?")
+    try:
+        t = sorted({int(x) for x in c["tage"]})
+    except (TypeError, ValueError):
+        t = []
+    c["tage"] = [0, 1, 2, 3, 4, 5, 6] if c["zeitraum"] != "tag" else [x for x in t if 0 <= x <= 6]
+    if not c["tage"]:
+        raise ChFehler("Wähl mindestens einen Wochentag.")
+    c["joker"] = _ch_num(c["joker"] or 0, "Joker", 0, 15, True)
+    c["saetze"] = _ch_num(c["saetze"] or 1, "Sätze", 1, 50, True)
+    c["schnell"] = [_ch_num(x, "Schnell-Knöpfe", 0.01, 1e6) for x in (c["schnell"] if isinstance(c["schnell"], list) else []) if str(x).strip()][:4]
+    z = []
+    for x in (c["zeiten"] if isinstance(c["zeiten"], list) else []):
+        m = _re.fullmatch(r"(\d{1,2}):(\d{2})", str(x).strip())
+        if not m or int(m[1]) > 23 or int(m[2]) > 59:
+            raise ChFehler("Erinnerung: Die Uhrzeit passt nicht, zum Beispiel 19:00.")
+        z.append(f"{int(m[1]):02d}:{m[2]}")
+    c["zeiten"] = sorted(set(z))[:6]
+    if not alt:
+        c.update(id=os.urandom(5).hex(), erstellt=time.time(), pausen=[], archiv=False, weg=0)
+    return c
+
+
+def _ch_pause(c: dict, tag: str) -> bool:
+    return any(a <= tag and (not b or tag <= b) for a, b in c["pausen"])
+
+
+def _ch_fenster(c: dict, bis: _dt.date):
+    """Zeiträume (von, bis, Anteil) ab dem Start. Anteil < 1: angebrochene erste oder letzte Woche, dort ist weniger dran."""
+    von, ende = _dt.date.fromisoformat(c["start"]), _dt.date.fromisoformat(c["ende"]) if c["ende"] else None
+    a = von
+    while a <= bis and (not ende or a <= ende):
+        if c["zeitraum"] == "tag":
+            b, erster = a, a
+        elif c["zeitraum"] == "woche":
+            erster = a - _dt.timedelta(days=a.weekday())
+            b = erster + _dt.timedelta(days=6)
+        else:
+            erster = a.replace(day=1)
+            b = (erster + _dt.timedelta(days=32)).replace(day=1) - _dt.timedelta(days=1)
+        voll = (b - erster).days + 1
+        e = min(b, ende) if ende else b
+        yield a, e, ((e - a).days + 1) / voll
+        a = b + _dt.timedelta(days=1)
+
+
+def ch_rechnen(c: dict, mengen: dict[str, float], heute: _dt.date | None = None) -> dict:
+    """Alle Zeiträume bis heute mit Ziel und Zustand, dazu Serie und Zahlen. mengen: ISO-Tag -> Summe."""
+    heute = heute or _ch_heute()
+    hoechst, ganz = c["richtung"] == "hoechst", float(c["ziel"]) == int(c["ziel"]) and float(c["schritt"]) == int(c["schritt"])
+    start, ende = _dt.date.fromisoformat(c["start"]), _dt.date.fromisoformat(c["ende"]) if c["ende"] else None
+    dran = lambda a: a.weekday() in c["tage"] and not _ch_pause(c, a.isoformat())   # noqa: E731
+    # Ein Zeitraum mehr als nötig: daraus kommt „Morgen: …“
+    weit = {"tag": 8, "woche": 8, "monat": 32}[c["zeitraum"]]
+    alle = list(_ch_fenster(c, ende if c["art"] == "summe" and ende else max(heute, start) + _dt.timedelta(days=weit)))
+    n_dran = sum(dran(a) for a, _b, _t in alle) or 1
+    stufe = k = serie = beste = geschafft = verpasst = jok_n = 0
+    jok_mon, kum, per, jetzt, naechst = "", 0.0, [], None, None
+    for a, b, teil in alle:
+        m = sum(mengen.get((a + _dt.timedelta(days=i)).isoformat(), 0) for i in range((b - a).days + 1)) if a <= heute else 0
+        if not dran(a):
+            kum += m
+            x = {"von": a, "bis": b, "ziel": 0, "menge": m, "st": "pause" if _ch_pause(c, a.isoformat()) else "frei"}
+        else:
+            k += 1
+            if c["art"] == "summe":   # Soll nach Plan bis hierhin, minus was schon da ist
+                soll = c["ziel"] * k / n_dran
+                soll = _math.floor(soll + 1e-6) if ganz else round(soll, 1)
+                z = max(0, round((c["ziel"] if k == n_dran else soll) - kum, 2))
+            elif c["art"] == "steigend":
+                z = c["ziel"] + (stufe // c["alle"]) * c["schritt"]
+                if c["grenze"] is not None:
+                    z = min(z, c["grenze"]) if c["schritt"] > 0 else max(z, c["grenze"])
+                z = max(0, z)
+            else:
+                z = c["ziel"]
+            if teil < 1 and c["art"] in ("fest", "steigend") and z:
+                z = max(1, _math.ceil(z * teil - 1e-6)) if ganz else round(z * teil, 1)
+            z = round(z, 2)
+            kum += m
+            gut = m <= z + 1e-6 if hoechst else m >= z - 1e-6
+            lauf = a <= heute <= b
+            if a > heute:
+                st = "kommt"
+            elif gut and not (hoechst and lauf):
+                st = "ok"
+            elif lauf:
+                st = "offen" if not hoechst or gut else "nein"
+            else:
+                st = "nein"
+            x = {"von": a, "bis": b, "ziel": z, "menge": m, "st": st}
+            if st == "nein" and not lauf:   # Joker hält eine laufende Serie
+                mon = a.isoformat()[:7]
+                if mon != jok_mon:
+                    jok_mon, jok_n = mon, 0
+                if serie and jok_n < c["joker"]:
+                    jok_n += 1
+                    x["st"] = "joker"
+            if x["st"] == "ok":
+                serie += 1
+                geschafft += 1
+                beste = max(beste, serie)
+            elif x["st"] == "nein":
+                serie = 0
+                verpasst += not lauf
+            # Steigerung: nach Kalender, nur wenn geschafft, oder nach einem Ausfall von vorn
+            if x["st"] == "ok" or c["verpasst"] == "weiter" or (a >= heute and x["st"] != "ok"):
+                stufe += 1
+            elif x["st"] == "nein" and c["verpasst"] == "neu":
+                stufe = 0
+        if a <= heute <= b:
+            jetzt = x
+        elif a > heute and naechst is None and x["st"] == "kommt":
+            naechst = x
+        if a <= heute:
+            per.append(x)
+    gesamt = round(sum(mengen.values()), 2)
+    zustand = "kommt" if start > heute else "fertig" if ende and heute > ende else "laeuft"
+    if c["art"] == "summe" and gesamt >= c["ziel"] and zustand == "laeuft":
+        zustand = "fertig"
+    if zustand == "laeuft" and _ch_pause(c, heute.isoformat()):
+        zustand = "pause"
+    mon = heute.isoformat()[:7]
+    return {"per": per, "jetzt": jetzt, "naechst": naechst, "serie": serie, "beste": beste, "geschafft": geschafft, "verpasst": verpasst, "gesamt": gesamt, "zustand": zustand,
+            "tag": min((heute - start).days + 1, (ende - start).days + 1 if ende else 10 ** 6) if start <= heute else 0, "tage": (ende - start).days + 1 if ende else 0,
+            "joker": max(0, c["joker"] - (jok_n if jok_mon == mon else 0)), "bestwert": round(max(mengen.values(), default=0), 2)}
+
+
+def _ch_mengen(cid: str) -> dict[str, float]:
+    _ch_tab()
+    return {r["tag"]: round(r["m"], 3) for r in _q("SELECT tag, SUM(menge) AS m FROM challenge_log WHERE cid=? GROUP BY tag", (cid,))}
+
+
+def _ch_e(c: dict, v: float) -> str:
+    """Zahl mit Einheit: „12 Liegestütze“, „1 Liegestütz“, „2 Liter“"""
+    e = c["einheit"]
+    if v == 1 and (n := {"liegestütze": "Liegestütz", "tassen": "Tasse", "seiten": "Seite", "minuten": "Minute", "stunden": "Stunde", "sekunden": "Sekunde", "schritte": "Schritt", "bücher": "Buch",
+                         "kniebeugen": "Kniebeuge", "klimmzüge": "Klimmzug", "punkte": "Punkt", "zigaretten": "Zigarette", "vokabeln": "Vokabel", "gläser": "Glas"}.get(e.lower())):
+        e = n
+    return f"{_ch_z(v)} {e}".strip()
+
+
+def ch_regel(c: dict) -> str:
+    """Die Challenge in einem Satz."""
+    je = {"tag": "am Tag", "woche": "pro Woche", "monat": "im Monat"}[c["zeitraum"]]
+    h = "höchstens " if c["richtung"] == "hoechst" else ""
+    if c["art"] == "haken":
+        t = {"tag": "einmal am Tag abhaken", "woche": "einmal pro Woche abhaken", "monat": "einmal im Monat abhaken"}[c["zeitraum"]]
+    elif c["art"] == "fest":
+        t = f"{h}{_ch_e(c, c['ziel'])} {je}"
+    elif c["art"] == "summe":
+        t = f"{_ch_e(c, c['ziel'])} insgesamt"
+    else:
+        ein, viele = _CH_ZR[c["zeitraum"]][:2]
+        takt = {"Tag": "jeden Tag", "Woche": "jede Woche", "Monat": "jeden Monat"}[ein] if c["alle"] == 1 else f"alle {c['alle']} {viele}"
+        t = f"{h}{_ch_e(c, c['ziel'])} {je}, {takt} {_ch_z(abs(c['schritt']))} {'mehr' if c['schritt'] > 0 else 'weniger'}"
+        if c["grenze"] is not None:
+            t += f", bis {_ch_z(c['grenze'])}"
+    if c["zeitraum"] == "tag" and len(c["tage"]) < 7:
+        t += ", " + ("Montag bis Freitag" if c["tage"] == [0, 1, 2, 3, 4] else " ".join(("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")[i] for i in c["tage"]))
+    if c["ende"]:
+        t += f", bis {_dt.date.fromisoformat(c['ende']).strftime('%d.%m.%Y')}"
+    return t[:1].upper() + t[1:]
+
+
+def ch_kurz(c: dict, r: dict | None = None) -> dict:
+    """Alles für Übersicht, Kachel und Widget."""
+    r = r or ch_rechnen(c, _ch_mengen(c["id"]))
+    j, n, zr = r["jetzt"], r["naechst"], _CH_ZR[c["zeitraum"]]
+    z, m = (j["ziel"], j["menge"]) if j else (0, 0)
+    fertig = bool(j and j["st"] == "ok") or r["zustand"] == "fertig"
+    frei = bool(j and j["st"] in ("frei", "pause"))
+    hoechst = c["richtung"] == "hoechst"
+    rest = max(0, round(z - m, 2))
+    if r["zustand"] == "kommt":
+        t = "Startet am " + _dt.date.fromisoformat(c["start"]).strftime("%d.%m.%Y")
+    elif r["zustand"] == "fertig":
+        t = "Challenge beendet"
+    elif r["zustand"] == "pause":
+        t = "Pausiert"
+    elif frei:
+        t = "Heute frei"
+    elif c["art"] == "haken":
+        t = f"{zr[2]} geschafft" if fertig else f"{zr[2]} noch offen"
+    elif hoechst:
+        t = f"{_ch_z(m)} von höchstens {_ch_e(c, z)}"
+    elif c["art"] == "summe" and not z:
+        t = "Im Plan"
+    else:
+        t = f"{_ch_z(m)} von {_ch_e(c, z)}"
+    saetze = []
+    if c["saetze"] > 1 and not hoechst and rest and c["art"] != "haken":
+        q = int(min(c["saetze"], max(1, rest)))
+        saetze = [int(rest) // q + (i < int(rest) % q) for i in range(q)] if rest == int(rest) else [round(rest / q, 1)] * q
+    return {"id": c["id"], "name": c["name"], "symbol": c["symbol"], "farbe": c["farbe"], "einheit": c["einheit"], "art": c["art"], "richtung": c["richtung"], "zeitraum": c["zeitraum"],
+            "zustand": r["zustand"], "ziel": z, "menge": m, "rest": rest, "fertig": fertig, "frei": frei, "zuviel": bool(j and j["st"] == "nein"), "text": t, "wann": zr[2],
+            "serie": r["serie"], "serie_text": f"{r['serie']} {zr[0] if r['serie'] == 1 else zr[1]}", "beste": r["beste"], "tag": r["tag"], "tage": r["tage"], "gesamt": r["gesamt"], "gesamtziel": c["ziel"] if c["art"] == "summe" else 0,
+            "prozent": 100 if fertig else min(100, round(100 * m / z)) if z else 0, "schnell": c["schnell"] or ([] if c["art"] == "haken" else [1]), "saetze": saetze,
+            "naechst": (zr[3] if (n["von"] - _ch_heute()).days == 1 or c["zeitraum"] != "tag" else "Am " + n["von"].strftime("%d.%m.")) + ": " + ("höchstens " if hoechst else "") + _ch_e(c, n["ziel"])
+            if n and c["art"] in ("fest", "steigend") and n["ziel"] != z else "", "regel": ch_regel(c)}
+
+
+def ch_liste(archiv: bool = False) -> list[dict]:
+    return [ch_kurz(c) for c in ch_alle() if not c["weg"] and bool(c["archiv"]) == archiv]
+
+
+def ch_offen() -> list[dict]:
+    return [k for k in ch_liste() if k["zustand"] == "laeuft" and not k["frei"] and not k["fertig"] and k["richtung"] == "mind"]
+
+
+def ch_ausblick(c: dict) -> str:
+    """Wohin es führt: „Am letzten Tag sind es 365, zusammen 66.795.“"""
+    if c["art"] != "steigend" or not c["ende"] or c["verpasst"] != "weiter":
+        return ""
+    z = [p["ziel"] for p in ch_rechnen(c, {}, _dt.date.fromisoformat(c["ende"]))["per"] if p["st"] not in ("frei", "pause")]
+    return f"Am Ende {'höchstens ' if c['richtung'] == 'hoechst' else ''}{_ch_e(c, z[-1])}{' am Tag' if c['zeitraum'] == 'tag' else ''}, zusammen {_ch_z(sum(z))}." if len(z) > 1 else ""
+
+
+def ch_detail(cid: str) -> dict:
+    c = _ch_hol(cid)
+    r = ch_rechnen(c, _ch_mengen(cid))
+    return {"c": {k: v for k, v in c.items() if k != "weg"}, "kurz": ch_kurz(c, r), "ausblick": ch_ausblick(c), "geschafft": r["geschafft"], "verpasst": r["verpasst"], "joker": r["joker"], "bestwert": r["bestwert"],
+            "per": [{"von": p["von"].isoformat(), "bis": p["bis"].isoformat(), "ziel": p["ziel"], "menge": round(p["menge"], 2), "st": p["st"]} for p in r["per"]],
+            "log": [{"id": x["id"], "tag": x["tag"], "menge": x["menge"], "ts": x["ts"]} for x in _q("SELECT * FROM challenge_log WHERE cid=? ORDER BY tag DESC, id DESC LIMIT 400", (cid,))]}
+
+
+def _ch_hol(cid: str) -> dict:
+    c = next((x for x in ch_alle() if x["id"] == cid), None)
+    if not c:
+        raise ChFehler("Diese Challenge gibt es nicht mehr.")
+    return c
+
+
+def _ch_merken(c: dict) -> None:
+    """Ins Gedächtnis und damit ins Gehirn: ein Eintrag je Challenge, immer mit dem neuesten Stand."""
+    try:
+        r = ch_rechnen(c, _ch_mengen(c["id"]))
+        fact_add(f"Challenge „{c['name']}“: {ch_regel(c)}, seit {_dt.date.fromisoformat(c['start']).strftime('%d.%m.%Y')}. Stand {_ch_heute().strftime('%d.%m.%Y')}: {r['geschafft']} mal geschafft, "
+                 f"beste Serie {r['beste']}" + (f", insgesamt {_ch_e(c, r['gesamt'])}" if c["art"] != "haken" else "") + (", archiviert" if c["archiv"] else "") + ".",
+                 "plan", "Challenges", f"challenge:{c['id']}", "ok", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001 - die Challenge selbst ist gespeichert
+        print(f"Challenge ins Gedächtnis: {exc!r}"[:200], flush=True)
+
+
+def _ch_melden(cid: str) -> None:
+    emit("challenge", {"id": cid})
+
+
+def ch_eintragen(cid: str, menge=None, tag: str = "", fertig: bool = False, setzen: bool = False) -> dict:
+    """Menge dazu (oder mit setzen: genau so viel), fertig = was noch fehlt. Rückgabe: {msg, kurz, geschafft, log_id}"""
+    c = _ch_hol(cid)
+    tag = _ch_tag(tag, "Tag") if tag else _ch_heute().isoformat()
+    if tag > _ch_heute().isoformat():
+        raise ChFehler("In die Zukunft eintragen geht nicht.")
+    if tag < c["start"]:
+        raise ChFehler(f"{c['name']} startet erst am {_dt.date.fromisoformat(c['start']).strftime('%d.%m.%Y')}.")
+    if c["ende"] and tag > c["ende"]:
+        raise ChFehler(f"{c['name']} ist seit dem {_dt.date.fromisoformat(c['ende']).strftime('%d.%m.%Y')} zu Ende.")
+    d, heute = _dt.date.fromisoformat(tag), tag == _ch_heute().isoformat()
+    finde = lambda r: next((p for p in r["per"] if p["von"] <= d <= p["bis"]), None)   # noqa: E731
+    vor = finde(ch_rechnen(c, _ch_mengen(cid)))
+    if fertig:
+        if c["richtung"] == "hoechst":
+            raise ChFehler("Hier zählt, was du nimmst. Sag mir die Menge, zum Beispiel: eine.")
+        menge = max(0, round(vor["ziel"] - vor["menge"], 3)) if vor and vor["ziel"] else (1 if c["art"] == "haken" and not (vor and vor["menge"]) else 0)
+        if not menge:
+            return {"msg": f"{c['name']} ist {'heute' if heute else 'an dem Tag'} schon geschafft.", "kurz": ch_kurz(c), "geschafft": False, "log_id": 0}
+    menge = _ch_num(menge if menge is not None else 1, "Menge", 0 if setzen else 0.001, 1e6)
+    if c["art"] == "haken":
+        menge, setzen = min(1, menge), True
+    if setzen:
+        _q("DELETE FROM challenge_log WHERE cid=? AND tag=?", (cid, tag))
+    lid = _q("INSERT INTO challenge_log(cid, tag, menge, ts) VALUES(?, ?, ?, ?)", (cid, tag, menge, time.time())) if menge else 0
+    r = ch_rechnen(c, _ch_mengen(cid))
+    k, p = ch_kurz(c, r), finde(r)
+    neu = bool(p and p["st"] == "ok" and (not vor or vor["st"] != "ok"))
+    wann = "" if heute else f" am {d.strftime('%d.%m.')}"
+    if c["richtung"] == "hoechst":
+        t = f"{c['name']}{wann}: {_ch_z(p['menge'])} von höchstens {_ch_e(c, p['ziel'])}." + (" Das ist über deiner Grenze." if p["menge"] > p["ziel"] else "") if p else f"{c['name']}: eingetragen."
+    elif neu and heute:
+        t = f"Geschafft! {c['name']}: " + (f"{_ch_e(c, p['menge'])}. " if c["art"] != "haken" else "erledigt. ") + (f"Serie: {k['serie_text']}. " if k["serie"] > 1 else "") + (k["naechst"] + "." if k["naechst"] else "")
+        if r["serie"] in CH_MEILEN:
+            t = f"Meilenstein, {k['serie_text']} am Stück! " + t
+        if r["zustand"] == "fertig" or c["ende"] == tag:
+            t += f" Damit ist die Challenge zu Ende, {r['geschafft']} mal geschafft. Stark!"
+    elif not menge:
+        t = f"{c['name']}{wann}: Eintrag entfernt."
+    elif p and p["ziel"] > p["menge"] and c["art"] != "haken":
+        t = f"{_ch_e(c, menge)} eingetragen{wann}. Noch {_ch_z(p['ziel'] - p['menge'])} bis zum Ziel."
+    else:
+        t = f"{_ch_e(c, menge) if c['art'] != 'haken' else c['name']} eingetragen{wann}." + (f" Das sind {_ch_z(p['menge'])}." if p and c["art"] != "haken" and p["menge"] != menge else "")
+    _ch_merken(c)
+    _ch_melden(cid)
+    return {"msg": " ".join(t.split()).replace("..", "."), "kurz": k, "geschafft": neu, "log_id": lid}
+
+
+def ch_zurueck(cid: str, lid: int = 0) -> dict:
+    """Letzten (oder einen bestimmten) Eintrag wegnehmen."""
+    c = _ch_hol(cid)
+    x = _q("SELECT * FROM challenge_log WHERE cid=?" + (" AND id=?" if lid else "") + " ORDER BY ts DESC, id DESC LIMIT 1", (cid, lid) if lid else (cid,), one=True)
+    if not x:
+        raise ChFehler(f"Bei {c['name']} ist nichts eingetragen.")
+    _q("DELETE FROM challenge_log WHERE id=?", (x["id"],))
+    _ch_merken(c)
+    _ch_melden(cid)
+    d = _dt.date.fromisoformat(x["tag"])
+    return {"msg": f"Zurückgenommen: {_ch_e(c, x['menge']) if c['art'] != 'haken' else c['name']}" + ("" if d == _ch_heute() else f" vom {d.strftime('%d.%m')}") + ".", "kurz": ch_kurz(c)}
+
+
+def ch_anlegen(d: dict) -> dict:
+    l = [c for c in ch_alle() if not c["weg"]]
+    if len(l) >= 100:
+        raise ChFehler("Mehr als 100 Challenges gehen nicht.")
+    c = ch_pruefen(d)
+    if any(not x["archiv"] and _pc_norm(x["name"]) == _pc_norm(c["name"]) and _pc_norm(c["name"]) for x in l):
+        raise ChFehler(f"Eine Challenge „{c['name']}“ gibt es schon.")
+    _ch_speichern(c)
+    _ch_merken(c)
+    _ch_melden(c["id"])
+    return c
+
+
+def ch_zustand(cid: str, was: str) -> str:
+    """pause, weiter, archiv, aktiv, loeschen, wiederherstellen"""
+    c, h = _ch_hol(cid), _ch_heute()
+    offen = bool(c["pausen"]) and not c["pausen"][-1][1]
+    if was == "pause":
+        if offen:
+            return f"{c['name']} ist schon pausiert."
+        c["pausen"] = [*c["pausen"], [h.isoformat(), ""]]
+        t = f"{c['name']} ist pausiert. Deine Serie bleibt."
+    elif was == "weiter":
+        if not offen:
+            return f"{c['name']} läuft schon."
+        von = c["pausen"][-1][0]
+        c["pausen"] = c["pausen"][:-1] + ([[von, (h - _dt.timedelta(days=1)).isoformat()]] if von < h.isoformat() else [])
+        t = f"{c['name']} läuft wieder."
+    elif was in ("archiv", "aktiv"):
+        c["archiv"] = was == "archiv"
+        t = f"{c['name']} ist {'im Archiv' if c['archiv'] else 'wieder aktiv'}."
+    elif was in ("loeschen", "wiederherstellen"):
+        c["weg"] = time.time() if was == "loeschen" else 0
+        t = f"{c['name']} ist {'gelöscht' if c['weg'] else 'wieder da'}."
+    else:
+        raise ChFehler("Das kenne ich nicht.")
+    _ch_speichern(c)
+    if c["weg"]:
+        _q("DELETE FROM facts WHERE ref=?", (f"challenge:{cid}",))
+    else:
+        _ch_merken(c)
+    _ch_melden(cid)
+    return t
+
+
+# ---- Aus einem Satz eine Challenge machen („jeden Tag 2 Liter Wasser trinken“) ----
+_CH_ZW = {"ein": 1, "eine": 1, "einen": 1, "einem": 1, "einer": 1, "eins": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10, "elf": 11, "zwölf": 12,
+          "fünfzehn": 15, "zwanzig": 20, "fünfundzwanzig": 25, "dreißig": 30, "vierzig": 40, "fünfzig": 50, "sechzig": 60, "hundert": 100, "tausend": 1000}
+_CH_N = r"(?:\d+(?:\.\d{3})+|\d+(?:[.,]\d+)?|" + "|".join(sorted(_CH_ZW, key=len, reverse=True)) + r")"
+_CH_EINH = {"km": "km", "kilometer": "km", "kilometern": "km", "liter": "Liter", "l": "Liter", "minute": "Minuten", "minuten": "Minuten", "min": "Minuten", "stunde": "Stunden", "stunden": "Stunden", "sekunden": "Sekunden",
+            "seiten": "Seiten", "seite": "Seiten", "schritte": "Schritte", "euro": "Euro", "€": "Euro", "kg": "kg", "kilo": "kg", "gläser": "Gläser", "glas": "Gläser", "tassen": "Tassen", "tasse": "Tassen", "mal": "mal",
+            "vokabeln": "Vokabeln", "meter": "Meter", "kalorien": "Kalorien", "punkte": "Punkte"}
+_CH_SYM = (("liegest|klimmz|push|muskel", "💪"), ("jogg|lauf|renn", "🏃"), ("rad|bike", "🚴"), ("sport|train|fitness|kniebeug|gewicht|sit", "🏋️"), ("plank|yoga|dehn", "🧘"), ("schritt|spazier|geh", "🚶"), ("schwimm", "🏊"),
+           ("wasser|trink", "💧"), ("les|buch|büch|seite", "📖"), ("medit|gehirn|denk", "🧠"), ("gitarre|klavier|musik|üben", "🎸"), ("mal|zeichn", "🎨"), ("sprach|vokab|englisch|spanisch", "🌍"), ("programm|code|cod", "💻"),
+           ("putz|aufräum|haushalt", "🧹"), ("spar|euro|geld", "💰"), ("gemüse|gesund|salat", "🥗"), ("obst|apfel", "🍎"), ("rauch|zigar", "🚭"), ("zucker|süß|naschen", "🍬"), ("kaffee", "☕"), ("handy|social|bildschirm|insta|tiktok", "📵"),
+           ("schlaf|bett", "😴"), ("aufsteh|früh", "🌅"), ("schreib|tagebuch", "✍️"))
+
+
+def _ch_wert(t: str) -> float:
+    t = t.lower()
+    if t in _CH_ZW:
+        return _CH_ZW[t]
+    return float(t.replace(".", "") if _re.fullmatch(r"\d+(?:\.\d{3})+", t) else t.replace(",", "."))
+
+
+def ch_aus_satz(text: str) -> dict:
+    """Felder aus einem Satz lesen. Was nicht klar ist, bleibt beim Standard, im Fenster kann man es noch ändern."""
+    s = " " + " ".join(str(text or "").replace("„", "").replace("“", "").split())[:200].rstrip(".!") + " "
+    d: dict = {}
+    h = _ch_heute()
+
+    def nimm(rx):
+        nonlocal s
+        m = _re.search(rx, s, _re.I)
+        if m:
+            s = s[:m.start()] + " " + s[m.end():]
+        return m
+    nimm(r"^\s*(?:ich\s+(?:will|möchte|werde|muss)|lass\s+uns)\s+")
+    if m := nimm(r"\s(?:bis\s+(?:zum\s+)?)(\d{1,2})\.(\d{1,2})\.(\d{4})?(?=\s)"):
+        try:
+            e = _dt.date(int(m[3] or h.year), int(m[2]), int(m[1]))
+            d["ende"] = (e if m[3] or e >= h else e.replace(year=h.year + 1)).isoformat()
+        except ValueError:
+            pass
+    elif nimm(r"\s(?:(?:in\s+)?diese[sm]\s+jahr|bis\s+(?:zum\s+)?(?:jahresende|silvester|ende\s+des\s+jahres)|ein\s+jahr\s+lang)(?=\s)"):
+        d["ende"] = "jahr"
+    elif nimm(r"\s(?:in\s+)?diese[nm]\s+monat(?=\s)"):
+        d["ende"] = ((h.replace(day=1) + _dt.timedelta(days=32)).replace(day=1) - _dt.timedelta(days=1)).isoformat()
+    elif m := nimm(rf"\s(?:für\s+|in\s+)?({_CH_N})\s+(tagen?|wochen?|monaten?|monate)(?:\s+lang)?(?=\s)(?!\s+(?:pro|die|in\s+der)\s+woche)"):
+        n = int(_ch_wert(m[1])) * (1 if m[2].lower().startswith("tag") else 7 if m[2].lower().startswith("woche") else 30)
+        d["ende"] = max(1, min(3650, n))
+    # Mehr oder weniger werden
+    st = nimm(rf"(?:\s(?:jeden\s+tag|täglich|pro\s+tag|am\s+tag|jede\s+woche))?\s(?:immer\s+)?({_CH_N})\s+([\wäöüß]+\s+)?(mehr|weniger)(?:\s+als\s+(?:am\s+vortag|am\s+tag\s+davor|gestern|(?:in\s+der\s+)?(?:vorwoche|letzten?\s+woche)))?(?=[\s,])")
+    if st:
+        d.update(art="steigend", schritt=_ch_wert(st[1]) * (-1 if st[3].lower() == "weniger" else 1), ziel=1)
+        if "woche" in st[0].lower():
+            d["alle"] = 7
+        if (st[2] or "").strip():
+            s = f" {st[2].strip()} " + s
+    if nimm(r"\s(?:höchstens|maximal|nicht\s+mehr\s+als|max\.?)(?=\s)"):
+        d["richtung"] = "hoechst"
+    if nimm(r"\s(?:jede\s+woche|pro\s+woche|(?:in|die)\s+(?:der\s+)?woche|wöchentlich)(?=[\s,])"):
+        d["zeitraum"] = "woche"
+    elif nimm(r"\s(?:jeden\s+monat|pro\s+monat|im\s+monat|monatlich)(?=[\s,])"):
+        d["zeitraum"] = "monat"
+    tag = nimm(r"\s(?:jeden\s+tag|pro\s+tag|am\s+tag|täglich)(?=[\s,])")
+    if nimm(r"\s(?:montags?\s+bis\s+freitags?|werktags|unter\s+der\s+woche)(?=\s)"):
+        d["tage"] = [0, 1, 2, 3, 4]
+    nimm(r"\s(?:start(?:e|en)?\s+(?:mit|bei)|angefangen\s+(?:mit|bei)|beginnend\s+mit|mit)(?=\s+\d)")
+    if m := nimm(rf"\s({_CH_N})\s*(?:x\s|-?mal(?=\s)|([\wäöüß€]+)(?=\s))"):
+        w = (m[2] or "mal").strip()
+        d["ziel"], d["einheit"] = _ch_wert(m[1]), _CH_EINH.get(w.lower(), w)
+        if "art" not in d:
+            d["art"] = "summe" if d.get("ende") and not tag and "zeitraum" not in d and d["ziel"] > 1 else "fest"
+        if w.lower() not in _CH_EINH:   # „30 Kniebeugen“: das ist auch der Name
+            s = f" {w} " + s
+    s = _re.sub(r"^[\s,:-]*(?:und|dann|mit|zu|an)?\s+|[\s,:-]+(?:und|zu|mit)?\s*$", " ", s).strip(" ,:-")
+    d["name"] = (s[:1].upper() + s[1:])[:60] if s else d.get("einheit") or ""
+    if d.get("art") == "steigend" and not d.get("einheit") and len(s.split()) == 1:
+        d["name"] = {"Liegestütz": "Liegestütze", "Kniebeuge": "Kniebeugen", "Klimmzug": "Klimmzüge"}.get(d["name"], d["name"])
+        d["einheit"] = d["name"]
+    d["symbol"] = next((e for rx, e in _CH_SYM if _re.search(rx, (d["name"] + " " + d.get("einheit", "")).lower())), "🎯")
+    return d
+
+
+# ---- Erinnern ----
+async def ch_erinnern(jetzt: _dt.datetime | None = None) -> list[str]:
+    """Fällige Erinnerungen senden. Nur wenn heute noch etwas offen ist, jede Uhrzeit einmal am Tag."""
+    jetzt = jetzt or _dt.datetime.now(_tz())
+    e = ch_einst()
+    if not e["erinnern"]:
+        return []
+    war, aus, neu = _kv_get("challenges_erinnert") or {}, [], False
+    for c in ch_alle():
+        if c["weg"] or c["archiv"] or not c["zeiten"]:
+            continue
+        for z in c["zeiten"]:
+            s, m = map(int, z.split(":"))
+            alt = (jetzt - jetzt.replace(hour=s, minute=m, second=0, microsecond=0)).total_seconds()
+            key = f"{c['id']}|{z}"
+            if not 0 <= alt < 900 or war.get(key) == jetzt.date().isoformat():   # bis 15 Min. nachholen (Neustart)
+                continue
+            war[key], neu = jetzt.date().isoformat(), True
+            k = ch_kurz(c)
+            if k["zustand"] != "laeuft" or k["frei"] or k["fertig"]:
+                continue
+            if c["richtung"] == "hoechst":
+                t = f"{c['name']}: heute bisher {k['text']}."
+            elif c["art"] == "haken":
+                t = f"{c['name']}: {k['text'].lower()}."
+            else:
+                t = f"{k['wann']} noch {_ch_e(c, k['rest'])}" + (f" in {len(k['saetze'])} Sätzen" if len(k["saetze"]) > 1 else "") + ("." if _pc_norm(c["einheit"]) == _pc_norm(c["name"]) else f" für {c['name']}.")
+            if k["serie"] > 1:
+                t += f" Deine Serie: {k['serie_text']}."
+            aus.append(t)
+            if c["ansage"] and e["ansage"]:
+                emit("announce", {"text": t, "level": "info", "source": "Challenges", "speaker": _speaker_device(), "quiet": _in_quiet()})
+            knopf = [] if c["richtung"] == "hoechst" else [{"l": "Geschafft", "tool": "challenge_eintragen", "args": {"name": c["id"], "fertig": "ja"}}]
+            await push(t, f"{c['symbol']} {c['name']}", kind="challenge", actions=[*knopf, {"l": "In 1 Std nochmal", "tool": "erinnerung", "args": {"_in_min": 60, "text": f"Challenge {c['name']}"}}])
+    if neu:
+        gibt = {f"{c['id']}|{z}" for c in ch_alle() for z in c["zeiten"]}
+        _kv_set("challenges_erinnert", {k: v for k, v in war.items() if k in gibt})
+    return aus
+
+
+@app.on_event("startup")
+async def _ch_start():
+    if PREFS_UPSTREAM:
+        return
+
+    async def lauf():
+        await asyncio.sleep(20)
+        while True:
+            try:
+                await ch_erinnern()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Challenges] {exc!r}"[:200], flush=True)
+            await asyncio.sleep(30)
+    asyncio.create_task(lauf())
+
+
+# ---- Fenster, Kachel, Widget ----
+@app.get("/j/challenges")
+async def j_challenges():
+    alle = [c for c in ch_alle() if not c["weg"]]
+    return JSONResponse({"liste": [ch_kurz(c) for c in alle if not c["archiv"]], "archiv": [ch_kurz(c) for c in alle if c["archiv"]], "einst": ch_einst(), "heute": _ch_heute().isoformat()}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/challenges/vorlagen")
+async def j_challenges_vorlagen():
+    return {"vorlagen": CH_VORLAGEN, "symbole": CH_SYMBOLE, "farben": CH_FARBEN, "leer": {k: v for k, v in _CH_LEER.items() if k not in ("pausen", "archiv", "weg", "erstellt")}}
+
+
+@app.get("/j/challenges/{cid}")
+async def j_challenge(cid: str):
+    try:
+        return JSONResponse(ch_detail(cid), headers={"Cache-Control": "no-store"})
+    except ChFehler as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=404)
+
+
+@app.post("/j/challenges/aktion")
+async def j_challenges_aktion(request: Request):
+    try:
+        b = await request.json()
+        akt, cid = str(b["aktion"]), str(b.get("id") or "")
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "aktion fehlt"}, status_code=400)
+    try:
+        if akt == "anlegen":
+            c = ch_anlegen(b.get("c") or {})
+            return {"ok": True, "msg": f"Challenge „{c['name']}“ läuft. {ch_regel(c)}.", "id": c["id"]}
+        if akt == "aendern":
+            c = ch_pruefen(b.get("c") or {}, _ch_hol(cid))
+            _ch_speichern(c)
+            _ch_merken(c)
+            _ch_melden(cid)
+            return {"ok": True, "msg": f"Gespeichert. {ch_regel(c)}.", "id": cid}
+        if akt == "vorschau":   # Satz unter dem Formular
+            c = ch_pruefen(b.get("c") or {}, _ch_hol(cid) if cid else None)
+            return {"ok": True, "regel": ch_regel(c), "ausblick": ch_ausblick(c)}
+        if akt == "satz":
+            return {"ok": True, "c": ch_pruefen({**ch_aus_satz(str(b.get("text") or ""))})}
+        if akt == "eintragen":
+            return {"ok": True, **ch_eintragen(cid, b.get("menge"), str(b.get("tag") or ""), b.get("fertig") is True, b.get("setzen") is True)}
+        if akt == "zurueck":
+            return {"ok": True, **ch_zurueck(cid, int(b.get("log") or 0))}
+        if akt == "einstellen":
+            _kv_set("challenges_einst", {**ch_einst(), **{k: b[k] is True for k in ("briefing", "erinnern", "ansage") if k in b}})
+            return {"ok": True, "msg": "Gespeichert.", "einst": ch_einst()}
+        if akt == "ordnen":
+            l, o = ch_alle(), [str(x) for x in b.get("ids") or []]
+            l.sort(key=lambda c: o.index(c["id"]) if c["id"] in o else len(o))
+            _kv_set("challenges", l)
+            _ch_melden("")
+            return {"ok": True}
+        return {"ok": True, "msg": ch_zustand(cid, akt)}
+    except (ChFehler, TypeError, ValueError) as exc:
+        return JSONResponse({"ok": False, "detail": str(exc) if isinstance(exc, ChFehler) else "Die Eingabe passt nicht."}, status_code=400)
+
+
+_ch_prev_widget_more = _widget_more
+
+
+async def _widget_more(out: dict) -> None:  # noqa: F811 - Challenges fürs Handy-Widget
+    try:
+        out["challenges"] = [{k: x[k] for k in ("id", "name", "symbol", "farbe", "einheit", "art", "richtung", "ziel", "menge", "rest", "fertig", "frei", "zustand", "text", "serie", "serie_text", "prozent", "schnell", "naechst")}
+                             for x in ch_liste() if x["zustand"] in ("laeuft", "pause", "kommt")][:20]
+    except Exception:  # noqa: BLE001
+        out["challenges"] = []
+    await _ch_prev_widget_more(out)
+
+
+_ch_prev_briefing = briefing_data
+
+
+async def briefing_data(weather: str = "") -> dict:  # noqa: F811 - was heute bei den Challenges dran ist
+    out = await _ch_prev_briefing(weather)
+    try:
+        if ch_einst()["briefing"] and (x := ch_offen()):
+            out["challenges_heute"] = [f"{k['name']}: {k['text']}" + (f", Serie {k['serie_text']}" if k["serie"] > 1 else "") for k in x[:6]]
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+# ---- Sprache und Werkzeuge, alles ohne Fenster ----
+_CH_ALLG = {"mal", "km", "liter", "minuten", "minute", "stunden", "stunde", "sekunden", "kg", "euro", "meter", "punkte", "tassen", "glaeser", "challenge", "ohne", "weniger", "mehr", "jeden", "heute", "machen", "eine", "einen", "meine",
+            "trinken", "lesen", "essen", "laufen", "gehen", "fahren", "ueben", "lernen", "spielen", "schreiben", "schwimmen", "sparen"}   # Tätigkeit allein sagt nicht, welche (außer sie ist der ganze Name)
+
+
+def ch_finden(text: str, streng: bool = False) -> dict | None:
+    """Challenge, die im Text gemeint ist (Name oder Einheit, auch gebeugt). streng = jedes lange Wort des Namens muss vorkommen."""
+    l = [c for c in ch_alle() if not c["weg"]]
+    roh = str(text or "").strip()
+    if c := next((c for c in l if c["id"] == roh), None):
+        return c
+    w = _pc_norm(roh).split()
+
+    def drin(x):
+        return any(x == y or len(x) >= 5 and len(y) >= 5 and (x.startswith(y) or y.startswith(x)) for y in w)
+    best = []
+    for c in l:
+        n = [x for x in _pc_norm(c["name"]).split() if len(x) > 2 and x not in _CH_ALLG] or _pc_norm(c["name"]).split()
+        e = [x for x in _pc_norm(c["einheit"]).split() if x not in _CH_ALLG]
+        t = sum(map(drin, n))
+        p = (2 if n and t == len(n) else 1 if t and not streng else 0) or (1 if e and all(map(drin, e)) else 0)
+        if p:
+            best.append((p, t, not c["archiv"], c))
+    best.sort(key=lambda x: x[:3], reverse=True)
+    return best[0][3] if best and (len(best) == 1 or best[0][:3] > best[1][:3]) else None
+
+
+def ch_stand_satz(c: dict | None = None) -> str:
+    if c:
+        k = ch_kurz(c)
+        if k["zustand"] != "laeuft":
+            return f"{c['name']}: {k['text']}. Geschafft hast du {ch_rechnen(c, _ch_mengen(c['id']))['geschafft']} mal."
+        if k["frei"]:
+            return f"{c['name']}: heute frei."
+        if k["fertig"]:
+            t = f"{c['name']} ist {k['wann'].lower()} geschafft" + (f", {_ch_e(c, k['menge'])}." if c["art"] not in ("haken",) and k["menge"] else ".")
+        elif c["richtung"] == "hoechst" or c["art"] == "haken":
+            t = f"{c['name']}: {k['text']}."
+        else:
+            t = f"{k['wann']} sind es {_ch_e(c, k['ziel'])}" + (f", {_ch_z(k['menge'])} hast du, es fehlen noch {_ch_z(k['rest'])}." if k["menge"] else ".")
+            if len(k["saetze"]) > 1:
+                t += " Zum Beispiel in Sätzen: " + ", ".join(_ch_z(x) for x in k["saetze"]) + "."
+        return t + (f" Serie: {k['serie_text']}." if k["serie"] > 1 else "") + (f" {k['naechst']}." if k["fertig"] and k["naechst"] else "")
+    l = [k for k in ch_liste() if k["zustand"] in ("laeuft", "pause")]
+    if not l:
+        return "Gerade läuft keine Challenge. Sag zum Beispiel: Neue Challenge, jeden Tag 2 Liter Wasser trinken."
+    return " ".join(f"{k['name']}: {k['text']}" + (f", Serie {k['serie_text']}" if k["serie"] > 1 else "") + "." for k in l[:8])
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "challenges")
+
+
+def _ch_ja(v) -> bool:
+    return str(v or "").strip().lower() in ("ja", "true", "1", "an", "yes")
+
+
+@_tool("challenges_zeigen", "Svens Challenges (Liegestütze, Wasser, Lesen …): was heute dran ist, Stand, Serie. Ohne Name alle.", {"name": ("text", False, "nur diese Challenge")}, "lesen", group="Challenges")
+async def _t_challenges_zeigen(a, ctx):
+    c = ch_finden(str(a["name"])) if a.get("name") else None
+    if a.get("name") and not c:
+        return {"fehler": f"Eine Challenge „{a['name']}“ gibt es nicht.", "es_gibt": [k["name"] for k in ch_liste()]}
+    return {"meldung": ch_stand_satz(c), **({} if c else {"challenges": [{"name": k["name"], "regel": k["regel"], "stand": k["text"], "serie": k["serie"]} for k in ch_liste()]})}
+
+
+@_tool("challenge_eintragen", "Bei einer Challenge etwas eintragen (menge kommt dazu), als geschafft melden (fertig=ja), auf einen Wert setzen oder den letzten Eintrag zurücknehmen.",
+       {"name": ("text", True, "Name der Challenge"), "menge": ("zahl", False, "wie viel dazu kommt"), "fertig": ("text", False, "ja = alles für heute geschafft"), "tag": ("text", False, "JJJJ-MM-TT, leer = heute"),
+        "setzen": ("text", False, "ja = der Tag hat genau diese Menge"), "zurueck": ("text", False, "ja = letzten Eintrag zurücknehmen")}, "normal", group="Challenges")
+async def _t_challenge_eintragen(a, ctx):
+    c = ch_finden(str(a["name"]))
+    if not c:
+        return {"fehler": f"Welche Challenge meinst du? Es gibt: {', '.join(k['name'] for k in ch_liste()) or 'noch keine'}."}
+    try:
+        r = ch_zurueck(c["id"]) if _ch_ja(a.get("zurueck")) else ch_eintragen(c["id"], a.get("menge"), str(a.get("tag") or ""), _ch_ja(a.get("fertig")), _ch_ja(a.get("setzen")))
+    except ChFehler as exc:
+        return {"fehler": str(exc)}
+    return {"ergebnis": r["msg"], "meldung": r["msg"]}
+
+
+_CH_FELDER = {"name": ("text", False, "kurzer Name"), "art": ("text", False, "fest (immer gleich viel), steigend (wird mehr oder weniger), summe (Gesamtziel bis ende), haken (gemacht oder nicht)"),
+              "ziel": ("zahl", False, "Menge, bei steigend der Startwert"), "einheit": ("text", False, "z. B. Liegestütze, Liter, km"), "schritt": ("zahl", False, "bei steigend: wie viel mehr, negativ = weniger"),
+              "alle": ("ganz", False, "bei steigend: alle wie viele Tage"), "zeitraum": ("text", False, "tag, woche oder monat"), "richtung": ("text", False, "mind oder hoechst (höchstens so viel)"),
+              "start": ("text", False, "JJJJ-MM-TT"), "ende": ("text", False, "JJJJ-MM-TT"), "zeiten": ("liste", False, "Erinnerungen, z. B. 19:00"), "joker": ("ganz", False, "freie Tage im Monat"),
+              "saetze": ("ganz", False, "in wie viele Sätze aufteilen"), "verpasst": ("text", False, "weiter, wiederholen oder neu"), "symbol": ("text", False, "ein Emoji"), "notiz": ("text", False, "")}
+
+
+@_tool("challenge_anlegen", "Neue Challenge jeder Art anlegen. beschreibung = Svens Satz, daraus wird alles gelesen, die anderen Felder überschreiben das.",
+       {"beschreibung": ("text", False, "z. B. jeden Tag 2 Liter Wasser trinken"), **_CH_FELDER}, "normal", group="Challenges")
+async def _t_challenge_anlegen(a, ctx):
+    d = {**(ch_aus_satz(a["beschreibung"]) if a.get("beschreibung") else {}), **{k: v for k, v in a.items() if k in _CH_FELDER}}
+    if "art" not in d and "ziel" in d:
+        d["art"] = "steigend" if a.get("schritt") else "fest"
+    try:
+        c = ch_anlegen(d)
+    except ChFehler as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": f"Challenge „{c['name']}“ läuft: {ch_regel(c)}. {ch_stand_satz(c)}"}
+
+
+@_tool("challenge_aendern", "Eine Challenge ändern (Ziel, Erinnerung, Ende …), pausieren, fortsetzen, archivieren, löschen oder wiederherstellen.",
+       {"challenge": ("text", True, "welche Challenge"), "aktion": ("text", False, "pause, weiter, archiv, aktiv, loeschen, wiederherstellen; leer = Felder ändern"), **_CH_FELDER}, "normal", group="Challenges")
+async def _t_challenge_aendern(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "")
+    if akt == "wiederherstellen":   # Gelöschtes findet die normale Suche nicht
+        c = next((x for x in reversed(ch_alle()) if x["weg"] and _pc_norm(a["challenge"]) in _pc_norm(x["name"])), None)
+    else:
+        c = ch_finden(str(a["challenge"]))
+    if not c:
+        return {"fehler": f"Welche Challenge meinst du? Es gibt: {', '.join(k['name'] for k in ch_liste()) or 'noch keine'}."}
+    try:
+        if akt and akt != "aendern":
+            return {"meldung": ch_zustand(c["id"], akt)}
+        d = {k: v for k, v in a.items() if k in _CH_FELDER}
+        if not d:
+            return {"fehler": "Was soll ich ändern?"}
+        n = ch_pruefen(d, c)
+        _ch_speichern(n)
+        _ch_merken(n)
+        _ch_melden(n["id"])
+        return {"meldung": f"Geändert. {n['name']}: {ch_regel(n)}."}
+    except ChFehler as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("challenge_fenster", "Fenster „Challenges“ öffnen. Nur wenn das Fenster gewünscht ist.", {"name": ("text", False, "gleich diese Challenge zeigen")}, "lesen", group="Challenges")
+async def _t_challenge_fenster(a, ctx):
+    c = ch_finden(str(a["name"])) if a.get("name") else None
+    return {"ok": True, "meldung": "Deine Challenges sind offen.", "_client": {"challenges": {"id": c["id"]} if c else {}}}
+
+
+TOOL_BEREICHE.append(("challenges", "Challenges", ("challenge_", "challenges_"), ("challenge", "liegestütz", "liegestuetz", "vorsatz", "serie", "kniebeuge", "klimmz", "sit-up", "training"),
+                      "Challenges jeder Art: was heute dran ist, eintragen, anlegen, ändern, pausieren"))
+_TB_NAME["challenges"] = "Challenges"
+
+_CH_AN = r"^\W*(?:(?:hey|ok|okay)\s+)?(?:jarvis\W+)?(?:bitte\s+)?(?:(?:kannst|könntest)\s+du\s+(?:mir\s+)?(?:bitte\s+)?)?"
+_CH_R_NEU = _re.compile(_CH_AN + r"(?:(?:ich\s+(?:will|möchte|brauche|starte)|starte?|leg\w*|erstell\w*|mach\w*|füg\w*)\s+(?:mir\s+)?(?:bitte\s+)?)?(?:eine?\s+)?neue\s+challenge(?!\s*me\b)(?:\s+(?:an|hinzu|starten|anlegen|erstellen))?\s*[:,.]?\s*(?:(?:und\s+zwar|dass\s+ich|ich\s+will)\s+)?(?P<was>.*?)\W*$", _re.I)
+_CH_R_AUF = _re.compile(_CH_AN + r"(?:öffne\w*|zeig\w*|mach\w*)\s+(?:mir\s+)?(?:bitte\s+)?(?:das\s+fenster\s+|die\s+|meine\s+|den\s+)?challenges?(?:[\s-]*(?:fenster|seite|übersicht))?(?:\s+(?:auf|an))?\W*$", _re.I)
+_CH_R_ALLE = _re.compile(_CH_AN + r"(?:(?:was|welche|wie)\b.{0,40}\bchallenges?\b(?!\s*me\b).{0,40}|(?:stand|status)\s+(?:der|meiner|bei\s+den|bei\s+meinen)\s+challenges?)\W*$", _re.I)
+_CH_R_WEG = _re.compile(_CH_AN + r"(?:nimm|mach|lösch\w*)\s+(?:bitte\s+)?(?:den\s+)?letzten\s+(?:challenge-?\s*)?eintrag\s+(?:bei|von|für|zu)\s+(?:den\s+|der\s+|dem\s+)?(?P<was>.+?)(?:\s+(?:zurück|rückgängig|weg))?\W*$", _re.I)
+_CH_GETAN = r"(?:gemacht|geschafft|erledigt|fertig|absolviert|getrunken|gelesen|gelaufen|gejoggt|gefahren|gegangen|geübt|gelernt|trainiert|meditiert|geschwommen|gespart|geraucht|gegessen|geschrieben|durchgehalten|hinter\s+mir)"
+_CH_R_TAT = _re.compile(r"\b" + _CH_GETAN + r"\W*$", _re.I)
+_CH_R_TRAG = _re.compile(_CH_AN + r"(?:trag\w*|schreib\w*|notier\w*|füg\w*|buch\w*)\b.*\b(?:ein|auf|dazu|hinzu|bei|zu|eintragen|gut)\b", _re.I)
+_CH_R_FRAGE = _re.compile(_CH_AN + r"(?:wie\s*viele?|was)\b.*\b(?:muss|soll|fehlen|fehlt|noch|dran|schon)\b|" + _CH_AN + r"wie\s+(?:läuft|laufen|steht|stehen|weit)\b.*", _re.I)
+
+
+def ch_sprache(text: str) -> dict | None:
+    """Klare Sätze sofort beantworten, alles andere macht die KI mit den Werkzeugen. None = nicht gemeint."""
+    t = " ".join(str(text or "").split())
+    if not t or len(t) > 160:
+        return None
+    if m := _CH_R_NEU.match(t):
+        if not m["was"]:
+            return {"say": f"Was für eine, {USER_TITLE}? Ich habe das Fenster geöffnet, du kannst sie dort anlegen oder mir sagen: Neue Challenge, jeden Tag 2 Liter Wasser trinken.", "challenges": {"neu": True}}
+        try:
+            c = ch_anlegen(ch_aus_satz(m["was"]))
+        except ChFehler as exc:
+            return {"say": str(exc)}
+        return {"say": f"Challenge {c['name']} läuft: {ch_regel(c)}. {ch_stand_satz(c)}"}
+    if _CH_R_AUF.match(t):
+        return {"say": f"Deine Challenges, {USER_TITLE}.", "challenges": {}}
+    if _re.search(r"challenge\s*me\b", t, _re.I):
+        return None
+    if (m := _CH_R_WEG.match(t)) and (c := ch_finden(m["was"])):
+        try:
+            return {"say": ch_zurueck(c["id"])["msg"]}
+        except ChFehler as exc:
+            return {"say": str(exc)}
+    frage, tat, trag = _CH_R_FRAGE.match(t), _CH_R_TAT.search(t), _CH_R_TRAG.match(t)
+    if (frage or tat or trag) and (c := ch_finden(t, streng=True)) and not c["archiv"]:
+        if frage:
+            return {"say": ch_stand_satz(c)}
+        if _re.search(r"\b(?:nicht|kein\w*|nie|wann|wer|warum|ob|morgen|wenn|würde|hätte|müsste|woche|monat|jahr|insgesamt)\b|\?", t, _re.I):
+            return None
+        gestern = _re.search(r"\b(vor)?gestern\b", t, _re.I)
+        tag = (_ch_heute() - _dt.timedelta(days=2 if gestern[1] else 1)).isoformat() if gestern else ""
+        zahlen = _re.findall(rf"(?<![\w.,])({_CH_N})(?![\w.,]*\d)(?=\s)", t, _re.I)
+        if len(zahlen) > 1:
+            return None
+        ganz = _re.search(r"\b(?:alle|meine|die)\b", t, _re.I) or _re.search(r"\b(?:geschafft|erledigt|fertig|durchgehalten)\W*$", t, _re.I)
+        if not zahlen and not (ganz or c["art"] == "haken"):
+            return None
+        try:
+            return {"say": ch_eintragen(c["id"], _ch_wert(zahlen[0]) if zahlen else None, tag, fertig=not zahlen)["msg"]}
+        except ChFehler as exc:
+            return {"say": str(exc)}
+    if _CH_R_ALLE.match(t):
+        return {"say": ch_stand_satz(ch_finden(t, streng=True))}
+    return None
+
+
+_ch_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Challenges per Sprache, ohne Fenster
+    if PREFS_UPSTREAM or dev == "discord" or _listen_active(dev) or eg_frage_offen(dev):
+        return await _ch_prev_phase2(text, dev)
+    try:
+        r = ch_sprache(text)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Challenges per Sprache: {exc!r}"[:200], flush=True)
+        r = None
+    return {"handled": True, **r} if r else await _ch_prev_phase2(text, dev)
+
+
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)

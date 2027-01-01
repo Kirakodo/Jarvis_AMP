@@ -997,6 +997,18 @@ gefährlichen Befehlen fallen weg. Aus mit `JARVIS_ECC=0` (nicht installieren) o
 - **Vervollständigen im Editor:** `POST /j/code/vervollstaendigen` mit `{"vor": "…", "nach": "…", "pfad": "x.py", "projekt": "…"}`.
   Über MCP gibt es dazu `code_verstehen` und `code_wissen`.
 
+## Challenges (Liegestütze, Wasser, Lesen, was du willst)
+
+Menü → **Challenges**. Der Vorsatz „jeden Tag ein Liegestütz mehr“ ist schon angelegt (1. Januar bis 31. Dezember 2027, Start mit 1).
+
+- **Eintragen:** +1, +5, +10 oder **Geschafft**. Vergessene Tage: im Kalender antippen und nachtragen.
+- **Neue Challenge:** in einem Satz beschreiben („jeden Tag 2 Liter Wasser trinken“), eine Vorlage nehmen oder alles selbst einstellen.
+  Arten: wird mehr (oder weniger), immer gleich viel, gemacht oder nicht, ein großes Ziel bis zu einem Datum. Pro Tag, Woche oder Monat, mindestens oder höchstens.
+- **Einstellen:** Start, Ende, Grenze, Wochentage, Erinnerungen, Sätze, Joker (retten die Serie), was nach einem verpassten Tag passiert, Schnell-Knöpfe, Symbol, Farbe.
+- **Sprache:** „Ich habe 12 Liegestütze gemacht“, „Liegestütze geschafft“, „Wie viele Liegestütze muss ich heute noch machen?“, „Neue Challenge: 30 Tage ohne Zucker“, „Lösche den letzten Eintrag bei Liegestütze“, „Öffne die Challenges“.
+- **Kachel:** Designer → Kachel **Challenges** einschalten. Zahnrad: welche Challenge, wie viele, welche Knöpfe.
+- **Handy-Widget „Challenge“:** Startbildschirm lange drücken → Widgets → Jarvis. Wählbar: Challenge, Knöpfe, Mengen, weitere Challenges darunter. Eintragen geht direkt im Widget.
+
 ## Zuhör-Modus (nur mitschreiben, danach Notizen oder Aufgaben)
 
 Knopf **Zuhören** oben im HUD, unter dem Jarvis-Kreis oder am Handy unter **Mehr**. Oder sag/tippe „Jarvis, hör nur zu“ bzw. „Schreib mit“.

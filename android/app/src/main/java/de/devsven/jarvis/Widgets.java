@@ -39,7 +39,7 @@ public final class Widgets {
 
     // ---------- Arten ----------
     static final String KLEIN = "klein", LEISTE = "leiste", BEFEHLE = "befehle", WETTER = "wetter", TERMINE = "termine",
-            AUFGABEN = "aufgaben", SERVER = "server", ANTWORT = "antwort", AMP = "amp", ROOTSRV = "rootserver", MC = "mc";
+            AUFGABEN = "aufgaben", SERVER = "server", ANTWORT = "antwort", AMP = "amp", ROOTSRV = "rootserver", MC = "mc", CHALLENGE = "challenge";
 
     public abstract static class Base extends AppWidgetProvider {
         abstract String kind();
@@ -78,8 +78,9 @@ public final class Widgets {
     public static class Amp extends Base { @Override String kind() { return AMP; } }
     public static class RootServer extends Base { @Override String kind() { return ROOTSRV; } }
     public static class Mc extends Base { @Override String kind() { return MC; } }
+    public static class Challenge extends Base { @Override String kind() { return CHALLENGE; } }
 
-    static final Class<?>[] ALL = {Klein.class, Leiste.class, Befehle.class, Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class, Amp.class, RootServer.class, Mc.class};
+    static final Class<?>[] ALL = {Klein.class, Leiste.class, Befehle.class, Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class, Amp.class, RootServer.class, Mc.class, Challenge.class};
 
     static String kindOf(Context c, int id) {
         android.appwidget.AppWidgetProviderInfo info = AppWidgetManager.getInstance(c).getAppWidgetInfo(id);
@@ -117,6 +118,7 @@ public final class Widgets {
             new Act("Jarvis", "screen", "Bildschirm", R.drawable.w_screen),
             new Act("Jarvis", "doc", "Dokument", R.drawable.w_doc),
             new Act("Fenster", "mem", "Gedächtnis", R.drawable.w_brain),
+            new Act("Fenster", "challenges", "Challenges", R.drawable.w_trophy),
             new Act("Fenster", "think", "Gedanken", R.drawable.w_think),
             new Act("Fenster", "hist", "Verlauf", R.drawable.w_hist),
             new Act("Fenster", "kg", "Gehirn", R.drawable.w_brain),
@@ -150,6 +152,7 @@ public final class Widgets {
             new Act("Kacheln", "k_timers", "Timer", R.drawable.w_timer),
             new Act("Kacheln", "k_system", "Systeme", R.drawable.w_server),
             new Act("Kacheln", "k_news", "Nachrichten", R.drawable.w_news),
+            new Act("Kacheln", "k_challenges", "Challenges", R.drawable.w_trophy),
             new Act("Kacheln", "k_mcn", "Minecraft", R.drawable.w_cube),
             new Act("Fragen", "q_tag", "Mein Tag", R.drawable.w_cal, "Was steht heute an? Termine, Aufgaben und Wetter kurz zusammengefasst."),
             new Act("Fragen", "q_mail", "Neue Mails?", R.drawable.w_mail, "Habe ich neue wichtige E-Mails?"),
@@ -294,6 +297,30 @@ public final class Widgets {
     static int count(Context c, int id) { return prefs(c).getInt("w" + id + "_count", 4); }
     static String tap(Context c, int id) { return prefs(c).getString("w" + id + "_tap", "mic"); }
 
+    // ---------- Challenge-Widget: eigene Einstellungen ----------
+    /** Welche Challenge ("" = die erste, die noch offen ist). */
+    static String chWahl(Context c, int id) { return prefs(c).getString("w" + id + "_ch_id", ""); }
+    /** 0 = Schnell-Knöpfe und Geschafft, 1 = nur Geschafft, 2 = nur Schnell-Knöpfe, 3 = keine. */
+    static int chBtns(Context c, int id) { return prefs(c).getInt("w" + id + "_ch_btns", 0); }
+    /** Mengen der Schnell-Knöpfe: 0 = wie in der Challenge, sonst CH_MENGEN. */
+    static int chMenge(Context c, int id) { return prefs(c).getInt("w" + id + "_ch_menge", 0); }
+    /** Wie viele weitere Challenges darunter stehen (0 bis 4). */
+    static int chMehr(Context c, int id) { return prefs(c).getInt("w" + id + "_ch_mehr", 2); }
+    static boolean chSerie(Context c, int id) { return prefs(c).getBoolean("w" + id + "_ch_serie", true); }
+    /** Weitere Challenge antippen: 0 = öffnen, 1 = als geschafft eintragen. */
+    static int chRow(Context c, int id) { return prefs(c).getInt("w" + id + "_ch_row", 0); }
+    /** Widget antippen: 0 = Fenster, 1 = Kachel groß, 2 = neu laden. */
+    static int chTap(Context c, int id) { return prefs(c).getInt("w" + id + "_ch_tap", 0); }
+    static final double[][] CH_MENGEN = {{}, {1, 5, 10}, {5, 10, 20}, {10, 25, 50}};
+
+    /** Challenges aus den letzten Daten, für die Auswahl in den Einstellungen. */
+    static java.util.List<JSONObject> chListe(JSONObject d) {
+        java.util.List<JSONObject> l = new java.util.ArrayList<>();
+        JSONArray a = d.optJSONArray("challenges");
+        if (a != null) for (int i = 0; i < a.length(); i++) if (a.optJSONObject(i) != null) l.add(a.optJSONObject(i));
+        return l;
+    }
+
     // ---------- Minecraft-Widget: eigene Einstellungen ----------
     /** Knöpfe Start/Stopp/Neustart/Öffnen zeigen. */
     static boolean mcButtons(Context c, int id) { return prefs(c).getBoolean("w" + id + "_mc_btns", true); }
@@ -376,7 +403,7 @@ public final class Widgets {
     /** Gibt es ein Widget, das Daten vom Server braucht? */
     static boolean hasData(Context c) {
         AppWidgetManager m = AppWidgetManager.getInstance(c);
-        for (Class<?> k : new Class<?>[]{Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class, Amp.class, RootServer.class, Mc.class})
+        for (Class<?> k : new Class<?>[]{Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class, Amp.class, RootServer.class, Mc.class, Challenge.class})
             if (m.getAppWidgetIds(new ComponentName(c, k)).length > 0) return true;
         return false;
     }
@@ -393,6 +420,9 @@ public final class Widgets {
             save(c, 1);
         }
     }
+
+    /** Daten sofort holen (Einstellungen eines neuen Widgets). Nicht im Haupt-Thread. */
+    static void laden(Context c) { fetch(c); }
 
     private static void check(Context c, BroadcastReceiver.PendingResult pr, boolean force) {
         Context app = c.getApplicationContext();
@@ -659,6 +689,7 @@ public final class Widgets {
                 return v;
             }
             case MC: return buildMc(c, id, st, d, acc);
+            case CHALLENGE: return buildChallenge(c, id, st, d, acc);
             case ANTWORT: {
                 v = new RemoteViews(pkg, R.layout.widget_antwort);
                 frame(v, c, id);
@@ -711,6 +742,125 @@ public final class Widgets {
 
     private static final int[][] MROWS = {{R.id.w_m0, R.id.w_m0a, R.id.w_m0b}, {R.id.w_m1, R.id.w_m1a, R.id.w_m1b}, {R.id.w_m2, R.id.w_m2a, R.id.w_m2b},
             {R.id.w_m3, R.id.w_m3a, R.id.w_m3b}, {R.id.w_m4, R.id.w_m4a, R.id.w_m4b}, {R.id.w_m5, R.id.w_m5a, R.id.w_m5b}};
+
+    private static final int[][] CROWS = {{R.id.w_c0, R.id.w_c0a, R.id.w_c0b}, {R.id.w_c1, R.id.w_c1a, R.id.w_c1b}, {R.id.w_c2, R.id.w_c2a, R.id.w_c2b}, {R.id.w_c3, R.id.w_c3a, R.id.w_c3b}};
+    private static final int[] CBTN = {R.id.w_cb0, R.id.w_cb1, R.id.w_cb2};
+    private static final int GREEN = Color.parseColor("#4BE39A");
+
+    private static boolean chLos(JSONObject o) { return "laeuft".equals(o.optString("zustand")) && !o.optBoolean("frei"); }
+
+    private static String chZahl(double v) {
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.format(Locale.GERMANY, "%.2f", v).replaceAll("0+$", "");
+    }
+
+    /** Challenge: Fortschritt von heute, Serie, Knöpfe zum Eintragen ohne App, weitere Challenges darunter. */
+    static RemoteViews buildChallenge(Context c, int id, int st, JSONObject d, int acc) {
+        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_challenge);
+        frame(v, c, id);
+        java.util.List<JSONObject> l = chListe(d);
+        String want = chWahl(c, id);
+        JSONObject n = null;
+        for (JSONObject o : l) if (o.optString("id").equals(want)) n = o;
+        if (n == null) for (JSONObject o : l) if (n == null && chLos(o) && !o.optBoolean("fertig")) n = o;
+        if (n == null && !l.isEmpty()) n = l.get(0);
+        int zu = 0, da = 0;
+        for (JSONObject o : l) if (chLos(o) && "mind".equals(o.optString("richtung"))) { zu++; if (o.optBoolean("fertig")) da++; }
+        head(v, c, id, "CHALLENGES", st != 0 && st != -1 ? stateText(c, st) : zu == 0 ? "" : da + " von " + zu);
+        v.setViewVisibility(R.id.w_cmain, n == null ? View.GONE : View.VISIBLE);
+        v.setViewVisibility(R.id.w_cbar, View.GONE);
+        if (n != null) {
+            String cid = n.optString("id");
+            boolean fertig = n.optBoolean("fertig"), los = chLos(n), hoechst = "hoechst".equals(n.optString("richtung"));
+            v.setTextViewText(R.id.w_cs, n.optString("symbol"));
+            v.setTextViewText(R.id.w_cn, n.optString("name"));
+            v.setTextViewText(R.id.w_ct1, n.optString("text"));
+            v.setTextColor(R.id.w_ct1, fertig ? GREEN : TEXT);
+            String s = chSerie(c, id) && n.optInt("serie") > 1 ? "Serie " + n.optString("serie_text") : "";
+            String m = fertig ? n.optString("naechst") : "";
+            v.setTextViewText(R.id.w_ct2, s + (s.isEmpty() || m.isEmpty() ? "" : " · ") + m);
+            v.setViewVisibility(R.id.w_ct2, s.isEmpty() && m.isEmpty() ? View.GONE : View.VISIBLE);
+            v.setProgressBar(R.id.w_cp, 100, n.optInt("prozent"), false);
+            if (Build.VERSION.SDK_INT >= 31) v.setColorStateList(R.id.w_cp, "setProgressTintList", ColorStateList.valueOf(fertig ? GREEN : acc));
+            int art = chBtns(c, id);
+            boolean haken = "haken".equals(n.optString("art")), schnell = los && !haken && (art == 0 || art == 2), gut = los && !fertig && !hoechst && (art == 0 || art == 1);
+            double[] w = CH_MENGEN[Math.max(0, Math.min(CH_MENGEN.length - 1, chMenge(c, id)))];
+            JSONArray eigen = n.optJSONArray("schnell");
+            for (int i = 0; i < CBTN.length; i++) {
+                double menge = !schnell ? 0 : w.length > 0 ? w[i] : eigen == null ? 0 : eigen.optDouble(i, 0);
+                v.setViewVisibility(CBTN[i], menge > 0 ? View.VISIBLE : View.GONE);
+                if (menge <= 0) continue;
+                v.setTextViewText(CBTN[i], "+" + chZahl(menge));
+                v.setContentDescription(CBTN[i], chZahl(menge) + " " + n.optString("einheit") + " eintragen");
+                v.setOnClickPendingIntent(CBTN[i], chIntent(c, id, i, cid, menge));
+            }
+            v.setViewVisibility(R.id.w_cb3, gut ? View.VISIBLE : View.GONE);
+            v.setTextColor(R.id.w_cb3, acc);
+            v.setOnClickPendingIntent(R.id.w_cb3, chIntent(c, id, 3, cid, 0));
+            v.setViewVisibility(R.id.w_cbar, schnell || gut ? View.VISIBLE : View.GONE);
+        }
+        int max = chMehr(c, id), k = 0;
+        for (JSONObject o : l) {
+            if (o == n || k >= max || k >= CROWS.length || !chLos(o)) continue;
+            boolean fertig = o.optBoolean("fertig");
+            v.setViewVisibility(CROWS[k][0], View.VISIBLE);
+            v.setTextViewText(CROWS[k][1], o.optString("symbol") + " " + o.optString("name"));
+            v.setTextViewText(CROWS[k][2], o.optString("text"));
+            v.setTextColor(CROWS[k][2], fertig ? GREEN : MUTED);
+            if (chRow(c, id) == 1 && !fertig && "mind".equals(o.optString("richtung"))) v.setOnClickPendingIntent(CROWS[k][0], chIntent(c, id, 10 + k, o.optString("id"), 0));
+            else v.setOnClickPendingIntent(CROWS[k][0], open(c, "w_chwin", "/?run=challenges"));
+            k++;
+        }
+        for (; k < CROWS.length; k++) v.setViewVisibility(CROWS[k][0], View.GONE);
+        String empty = n != null ? "" : d.length() == 0 ? stateText(c, st) : !d.has("challenges") ? "Der Jarvis-Server braucht zuerst ein Update." : "Noch keine Challenge. Antippen und eine anlegen.";
+        v.setViewVisibility(R.id.w_empty, empty.isEmpty() ? View.GONE : View.VISIBLE);
+        v.setTextViewText(R.id.w_empty, empty);
+        int tap = chTap(c, id);
+        v.setOnClickPendingIntent(R.id.w_click, tap == 1 ? open(c, "w_chk", "/?solo=k_challenges") : tap == 2 ? recheck(c) : open(c, "w_chwin", "/?run=challenges"));
+        return v;
+    }
+
+    /** menge 0 = „Geschafft“. Der Platz (Knopf oder Zeile) macht den Intent eindeutig. */
+    private static PendingIntent chIntent(Context c, int id, int platz, String cid, double menge) {
+        Intent i = new Intent(c, ChAction.class).setAction("de.devsven.jarvis.CHALLENGE")
+                .setData(Uri.parse("jarvis-challenge://" + id + "/" + platz)).putExtra("cid", cid).putExtra("menge", menge);
+        return PendingIntent.getBroadcast(c, 9000, i, FLAGS);
+    }
+
+    /** Knopf im Challenge-Widget: POST /j/challenges/aktion im Hintergrund, Ergebnis als kurze Meldung. */
+    public static class ChAction extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            Context app = c.getApplicationContext();
+            String cid = i.getStringExtra("cid");
+            double menge = i.getDoubleExtra("menge", 0);
+            if (cid == null) return;
+            PendingResult pr = goAsync();
+            new Thread(() -> {
+                String msg;
+                try {
+                    JSONObject b = new JSONObject().put("aktion", "eintragen").put("id", cid);
+                    if (menge > 0) b.put("menge", menge); else b.put("fertig", true);
+                    Net.Result r = Net.json(app, "/j/challenges/aktion", b.toString(), 8000);
+                    JSONObject j = r.body != null && r.body.startsWith("{") ? new JSONObject(r.body) : new JSONObject();
+                    if (r.code == 400 && j.has("detail")) msg = j.optString("detail");
+                    else {
+                        int st = stateOf(r);
+                        save(app, st);
+                        msg = st == 2 ? "Bitte in der Jarvis-App anmelden." : st != 0 ? "Jarvis antwortet nicht (Fehler " + r.code + ")." : j.optString("msg", "Eingetragen.");
+                        if (st == 0) fetch(app);
+                    }
+                } catch (Exception e) {
+                    save(app, 1);
+                    msg = "Keine Verbindung, nicht eingetragen.";
+                }
+                final String m = msg;
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                        android.widget.Toast.makeText(app, m, android.widget.Toast.LENGTH_LONG).show());
+                draw(app);
+                pr.finish();
+            }).start();
+        }
+    }
 
     /** Minecraft-Netzwerk: Kopf (Name, x/y an, Spieler), Adresse, Fortschritt, Knöpfe, Server-Zeilen. */
     static RemoteViews buildMc(Context c, int id, int st, JSONObject d, int acc) {
